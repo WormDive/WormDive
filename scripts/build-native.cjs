@@ -1,0 +1,27 @@
+const { spawnSync } = require('node:child_process');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+
+if (process.platform !== 'win32') throw new Error('WormDive requires Windows.');
+const root = resolve(__dirname, '..');
+const windows = process.env.SystemRoot;
+const framework = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+mkdirSync(join(root, 'build'), { recursive: true });
+// What Windows shows under Properties, Details.
+const { version } = require('../package.json');
+const about = join(root, 'build', 'About.cs');
+writeFileSync(about, `using System.Reflection;
+[assembly: AssemblyTitle("WormDive desktop helper")]
+[assembly: AssemblyProduct("WormDive")]
+[assembly: AssemblyCompany("WormDive")]
+[assembly: AssemblyVersion("${version}")]
+`);
+const result = spawnSync(join(framework, 'csc.exe'), [
+  '/nologo', '/optimize+', '/target:exe', '/platform:anycpu',
+  '/lib:' + join(framework, 'WPF'), '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll', '/r:WindowsBase.dll',
+  '/r:Microsoft.CSharp.dll', '/r:System.Core.dll', '/r:System.Data.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
+  `/out:${join(root, 'build', 'WormDiveNative.exe')}`,
+  join(root, 'native', 'Desktop.cs'), about,
+], { stdio: 'inherit' });
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;

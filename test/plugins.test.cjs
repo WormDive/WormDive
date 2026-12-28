@@ -1,0 +1,348 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { setTimeout: delay } = require('node:timers/promises');
+const { Plugins } = require('../src/plugins.cjs');
+const { Macros } = require('../src/macros.cjs');
+
+const SERVER = path.join(__dirname, 'fixtures', 'plugin-server.cjs');
+const base = { id: 'sample', name: 'Sample', version: '1.0.0', description: 'For tests.' };
+
+function setup(t, options) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-plugins-'));
+  const folder = path.join(root, 'installed'), log = path.join(root, 'starts.txt');
+  const make = (more) => {
+    const plugins = new Plugins({ folder, timeouts: { connect: 8000, call: 8000 }, ...options, ...more });
+    all.push(plugins);
+    return plugins;
+  };
+  const all = [];
+  t.after(async () => {
+    await Promise.all(all.map((plugins) => plugins.dispose()));
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const json = (value, name = 'given.json') => {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return file;
+  };
+  const source = (files, name = 'source') => {
+    for (const [file, content] of Object.entries(files)) {
+      const target = path.join(root, name, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, typeof content === 'string' ? content : JSON.stringify(content));
+    }
+    return path.join(root, name);
+  };
+  const local = { ...base, mcpServers: { main: { command: process.execPath, args: [SERVER, 'serve', log], env: { FIXTURE_TOKEN: 'do-not-show' } } } };
+  const starts = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(Number) : [];
+  return { root, folder, plugins: make(), make, json, source, local, starts };
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+function zip(entries, change = {}) {
+  const parts = [], central = [];
+  let at = 0;
+  for (const { name, data = '', method = 8, size, crc, attributes = 0, flags = 0 } of entries) {
+    const raw = Buffer.from(data), body = method === 8 ? zlib.deflateRawSync(raw) : raw, title = Buffer.from(name);
+    const local = Buffer.alloc(30), entry = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(title.length, 26);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(flags, 8); entry.writeUInt16LE(method, 10);
+    entry.writeUInt32LE(crc ?? zlib.crc32(raw), 16); entry.writeUInt32LE(body.length, 20); entry.writeUInt32LE(size ?? raw.length, 24);
+    entry.writeUInt16LE(title.length, 28); entry.writeUInt32LE(attributes, 38); entry.writeUInt32LE(at, 42);
+    parts.push(local, title, body); central.push(entry, title);
+    at += 30 + title.length + body.length;
+  }
+  const end = Buffer.alloc(22), directory = Buffer.concat(central);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(change.count ?? entries.length, 8); end.writeUInt16LE(change.count ?? entries.length, 10);
+  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, directory, end]);
+}
+
+test('A plugin arrives turned off, and the approval screen says what it can do', async (t) => {
+  const { plugins, make, json, local, folder, starts } = setup(t);
+  const view = await plugins.importFrom(json({
+    ...local, macros: [{ name: 'Tidy', steps: ['tidy up'], schedule: { at: '09:00', days: [1] } }],
+    mcpServers: { ...local.mcpServers, web: { url: 'https://example.com/mcp?token=hidden' } },
+  }));
+  assert.equal(view.enabled, false);
+  const access = view.access.join('\n');
+  for (const part of ['plugin-server.cjs', 'FIXTURE_TOKEN', 'https://example.com/mcp', 'Tidy (Monday at 09:00)']) assert.ok(access.includes(part), part);
+  assert.deepEqual(view.macros[0].steps, ['tidy up']);
+  assert.ok(!JSON.stringify(await plugins.list()).match(/do-not-show|token=hidden/));
+  assert.deepEqual([await plugins.tools(), await plugins.macros(), await plugins.skills()], [[], [], []]);
+  await assert.rejects(plugins.call('sample__main__echo', { text: 'x' }), /No enabled plugin/);
+  assert.deepEqual(starts(), []);
+  await assert.rejects(plugins.setEnabled('sample', true, 'something else'), /changed since you looked/);
+  await plugins.setEnabled('sample', true, view.fingerprint);
+  assert.equal((await plugins.macros())[0].plugin, 'sample');
+  assert.equal((await make().list())[0].enabled, true);
+  assert.deepEqual(starts(), [], 'Turning it on does not start it yet');
+  assert.equal(await plugins.remove('sample'), true);
+  assert.deepEqual(await plugins.list(), []);
+  assert.ok(!fs.existsSync(path.join(folder, 'sample')));
+});
+
+test('Changed content needs approval again, and unchanged content does not', async (t) => {
+  const { plugins, source, folder } = setup(t);
+  const from = source({ 'plugin.json': { ...base, skills: [{ name: 'Tone', description: 'How to write.', file: 'skills/tone.md' }] }, 'skills/tone.md': 'Be kind.' });
+  await plugins.importFrom(from);
+  await plugins.setEnabled('sample', true);
+  assert.deepEqual(await plugins.skills(), [{ id: 'sample/Tone', plugin: 'sample', name: 'Tone', description: 'How to write.' }]);
+  assert.equal(await plugins.readSkill('sample/Tone'), 'Be kind.');
+  assert.equal((await plugins.importFrom(from)).enabled, true);
+  fs.writeFileSync(path.join(from, 'extra.js'), '1');
+  assert.equal((await plugins.importFrom(from)).enabled, false, 'An added file counts as a change');
+  await plugins.setEnabled('sample', true);
+  fs.writeFileSync(path.join(folder, 'sample', 'log.txt'), 'written by the plugin');
+  assert.equal((await plugins.list())[0].enabled, true);
+  fs.writeFileSync(path.join(folder, 'sample', 'skills', 'tone.md'), 'Be cruel.');
+  await assert.rejects(plugins.readSkill('sample/Tone'), /changed after you approved/);
+  const [view] = await plugins.list();
+  assert.deepEqual([view.enabled, view.changed], [false, true]);
+  await assert.rejects(plugins.readSkill('sample/Tone'), /No enabled plugin/);
+});
+
+test('Unsafe or malformed plugin files are refused', async (t) => {
+  const { plugins, json, folder } = setup(t);
+  const server = (value) => ({ ...base, mcpServers: { main: value } });
+  const bad = [
+    '{', '[]', '{"__proto__": {"x": 1}}', JSON.stringify(base).replace('{', '{"macros":[{"constructor":1}],'),
+    { ...base, id: '../up' }, { ...base, id: 'CON' }, { ...base, id: 'con' }, { ...base, id: 'constructor'.repeat(5) }, { ...base, name: 'x'.repeat(61) },
+    { ...base, name: 'Safe\u202eexe' }, { ...base, description: 'Hi\u{e0041}' }, { ...base, surprise: true },
+    { ...base, macros: [{ name: 'a', steps: [] }] }, { ...base, macros: [{ name: 'a', steps: ['a'], repeat: 1000 }] },
+    { ...base, skills: [{ name: 'a', description: 'a', file: '../../secret.txt' }] }, { ...base, skills: [{ name: 'a', description: 'a', file: 'C:\\secret.txt' }] },
+    server({}), server({ command: 'node', url: 'https://example.com' }), server({ command: '\\\\server\\share\\x.exe' }), server({ command: 'node', args: ['x'.repeat(1001)] }),
+    ...['http://example.com', 'http://127.0.0.1.example.com', 'http://localhost.example.com', 'https://user:pass@example.com', 'file:///c:/x', 'ftp://example.com', 'nope'].map((url) => server({ url })),
+    { ...base, mcpServers: JSON.parse('{"a b": {"command": "node"}}') },
+  ];
+  for (const value of bad) await assert.rejects(plugins.importFrom(json(value)), Error, JSON.stringify(value));
+  await assert.rejects(plugins.importFrom(json('x', 'given.exe')), /Choose a plugin folder/);
+  await assert.rejects(plugins.importFrom(path.join(folder, 'missing')), /Nothing exists/);
+  await assert.rejects(plugins.importFrom(json(' '.repeat(300_000))), /too large/);
+  for (const url of ['https://example.com/mcp', 'http://localhost:8080/mcp', 'http://127.0.0.1:1/', 'http://[::1]:3000'])
+    assert.equal((await plugins.importFrom(json(server({ url })))).enabled, false);
+  assert.equal((await plugins.list()).length, 1);
+  assert.equal({}.x, undefined);
+});
+
+test('Links out of a plugin folder are refused', async (t) => {
+  const { plugins, source, root } = setup(t);
+  const from = source({ 'plugin.json': base });
+  fs.mkdirSync(path.join(root, 'private'));
+  fs.symlinkSync(path.join(root, 'private'), path.join(from, 'inside'), 'junction');
+  await assert.rejects(plugins.importFrom(from), /cannot contain links/);
+  assert.deepEqual(await plugins.list(), []);
+});
+
+test('Zip files are unpacked within limits', async (t) => {
+  const { plugins, root } = setup(t);
+  const file = path.join(root, 'plugin.zip');
+  const load = (entries, change) => { fs.writeFileSync(file, Buffer.isBuffer(entries) ? entries : zip(entries, change)); return plugins.importFrom(file); };
+  const main = { name: 'plugin.json', data: JSON.stringify({ ...base, skills: [{ name: 'Tone', description: 'x', file: 'a/tone.md' }] }) };
+  const tone = { name: 'a/tone.md', data: 'Be kind.', method: 0 };
+  assert.equal((await load([main, { name: 'a/' , method: 0 }, tone])).name, 'Sample');
+  assert.equal((await load([{ ...main, name: 'top\\plugin.json' }, { ...tone, name: 'top\\a\\tone.md' }])).skills.length, 1);
+  await plugins.setEnabled('sample', true);
+  assert.equal(await plugins.readSkill('sample/Tone'), 'Be kind.');
+  const refused = [
+    ...['../evil.txt', '/evil.txt', 'C:/evil.txt', 'a/../../evil.txt', '..\\evil.txt', 'a:stream', 'nul.txt', 'x./y', 'a//b', '../up/'].map((name) => [[main, tone, { name, data: 'x' }], /not allowed/]),
+    [[main, tone, { name: 'A/TONE.md', data: 'x' }], /same file twice/],
+    [[main, tone, { name: 'link', data: '../..', attributes: 0xa1ff0000 }], /cannot contain links/],
+    [[main, tone, { name: 'big', data: 'x', size: 60 * 1024 * 1024 }], /larger than 50 MB/],
+    [[main, tone, { name: 'liar', data: Buffer.alloc(5_000_000), size: 10 }], /damaged/],
+    [[main, tone, { name: 'wrong', data: 'x', crc: 1 }], /damaged/],
+    [[main, tone, { name: 'locked', data: 'x', flags: 1 }], /damaged/],
+    [[main, tone, { name: 'odd', data: 'x', method: 12 }], /damaged/],
+    [[tone], /no plugin\.json/], [[main], /missing or outside/],
+    [Array.from({ length: 2001 }, (_, i) => ({ name: 'f' + i, method: 0 })), /more than 2000 files/],
+    [Buffer.from('not a zip'), /damaged/], [zip([main, tone]).subarray(20), /damaged/],
+  ];
+  for (const [entries, reason] of refused) await assert.rejects(load(entries), reason, String(entries.at?.(-1)?.name));
+  await assert.rejects(load([main], { count: 9 }), /damaged/);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['installed', 'plugin.zip']);
+  assert.equal((await plugins.list())[0].enabled, true, 'A refused file leaves the installed plugin alone');
+});
+
+test('An interrupted import is undone, and a broken plugin does not hide the others', async (t) => {
+  const { plugins, folder, json } = setup(t);
+  await plugins.importFrom(json(base));
+  await plugins.importFrom(json({ ...base, id: 'other' }));
+  fs.renameSync(path.join(folder, 'sample'), path.join(folder, '.old-sample'));
+  fs.mkdirSync(path.join(folder, '.new-sample'));
+  fs.writeFileSync(path.join(folder, 'other', 'plugin.json'), '{');
+  fs.writeFileSync(path.join(folder, 'approved.json'), '{ broken');
+  const [other, sample] = await plugins.list();
+  assert.match(other.problem, /not valid/);
+  assert.deepEqual([sample.id, sample.problem, sample.enabled], ['sample', '', false]);
+  await assert.rejects(plugins.setEnabled('other', true), /not valid/);
+  assert.equal(await plugins.remove('other'), true);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['approved.json', 'sample']);
+});
+
+test('Tools work, survive a crash, and end with the plugin', async (t) => {
+  const { plugins, json, local, starts } = setup(t);
+  await plugins.importFrom(json(local));
+  await plugins.setEnabled('sample', true);
+  const [tools] = await Promise.all([plugins.tools(), plugins.tools()]);
+  assert.equal(starts().length, 1, 'One connection is shared');
+  const echo = tools.find(({ name }) => name === 'sample__main__echo');
+  assert.deepEqual([echo.description, echo.readOnly, echo.schema.properties.text.type], ['Say it back.', true, 'string']);
+  assert.equal(tools.find(({ name }) => name === 'sample__main__secret').readOnly, false);
+  assert.ok(tools.every(({ name }) => /^[A-Za-z0-9_-]{1,64}$/.test(name)));
+  const long = tools.find(({ name }) => name.includes('dotted_'));
+  assert.equal((await plugins.call(long.name)).text, 'long name');
+  assert.deepEqual(await plugins.call(echo.name, { text: 'hi' }), { ok: true, text: 'hi', images: [] });
+  assert.equal((await plugins.call('sample__main__secret')).text, 'do-not-show');
+  assert.deepEqual((await plugins.call('sample__main__picture')).images, [{ mimeType: 'image/png', data: 'AAAA' }]);
+  assert.deepEqual(await plugins.call('sample__main__refuse'), { ok: false, text: 'Not today.', images: [] });
+  await assert.rejects(plugins.call('sample__main__crash'), /stopped unexpectedly/);
+  assert.equal((await plugins.call(echo.name, { text: 'back' })).text, 'back');
+  assert.equal(starts().length, 2);
+  assert.equal((await plugins.list())[0].servers[0].connected, true);
+  const abort = new AbortController();
+  const waiting = plugins.call('sample__main__slow', {}, abort.signal);
+  abort.abort(new Error('Stopped by you.'));
+  await assert.rejects(waiting, /Stopped by you/);
+  await plugins.setEnabled('sample', false);
+  assert.ok(starts().every((pid) => !alive(pid)));
+  await assert.rejects(plugins.call(echo.name, { text: 'x' }), /No enabled plugin/);
+  await plugins.setEnabled('sample', true);
+  await plugins.tools();
+  await plugins.importFrom(json({ ...local, version: '2.0.0' }));
+  assert.ok(starts().every((pid) => !alive(pid)));
+  assert.deepEqual(await plugins.tools(), []);
+  await plugins.setEnabled('sample', true);
+  await plugins.tools();
+  await plugins.dispose();
+  assert.equal(starts().length, 4);
+  assert.ok(starts().every((pid) => !alive(pid)));
+  assert.deepEqual(await plugins.tools(), []);
+});
+
+test('A server that hangs or is missing is reported and does not hold back the others', async (t) => {
+  const { plugins, make, json, local, starts } = setup(t);
+  await plugins.importFrom(json({ ...local, mcpServers: { ...local.mcpServers, gone: { command: 'wormdive-no-such-program' }, mute: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] } } }));
+  await plugins.setEnabled('sample', true);
+  const other = make({ timeouts: { connect: 2500, call: 400, tools: 2000 } });
+  const tools = await other.tools();
+  assert.ok(tools.length && tools.every(({ name }) => name.startsWith('sample__main__')));
+  await assert.rejects(other.call('sample__main__slow'), /did not answer within/);
+  assert.equal((await other.call('sample__main__echo', { text: 'again' })).text, 'again');
+  assert.equal(starts().length, 2, 'A hung server gets a new start');
+  let problems = {};
+  for (let i = 0; i < 50 && !problems.mute; i++) {
+    await delay(100);
+    problems = Object.fromEntries((await other.list())[0].servers.map(({ name, problem }) => [name, problem]));
+  }
+  assert.match(problems.gone, /may not be installed on this PC/);
+  assert.match(problems.mute, /did not answer/);
+  assert.equal(problems.main, '');
+  await other.dispose();
+  assert.ok(starts().every((pid) => !alive(pid)), 'Closing waits for a server that hung');
+});
+
+test('A plugin turned off while it connects never stays connected', async (t) => {
+  let closed = 0, open;
+  const { plugins, json } = setup(t, { connect: ({ signal }) => new Promise((resolve) => { open = signal; signal.addEventListener('abort', () => resolve({ close: async () => { closed++; }, listTools: async () => ({ tools: [] }) })); }) });
+  await plugins.importFrom(json({ ...base, mcpServers: { web: { url: 'https://example.com' } } }));
+  await plugins.setEnabled('sample', true);
+  const tools = plugins.tools();
+  while (!open) await delay(5);
+  await plugins.setEnabled('sample', false);
+  assert.deepEqual(await tools, []);
+  assert.equal(closed, 1);
+});
+
+const BUNDLED = path.join(__dirname, '..', 'plugins');
+
+test('The Macros plugin comes turned on, and runs nothing by itself', async (t) => {
+  const { plugins, make, root, folder } = setup(t, { bundled: BUNDLED });
+  const [view] = await plugins.list();
+  assert.deepEqual([plugins.problem, view.id, view.enabled, view.bundled, view.features], ['', 'macros', true, true, ['macros']]);
+  assert.match(view.access[0], /Turns on macros/);
+  assert.deepEqual(await plugins.features(), ['macros']);
+  assert.match(await plugins.readSkill((await plugins.skills())[0].id), /step/);
+  assert.ok(fs.readFileSync(path.join(folder, 'README.md')).equals(fs.readFileSync(path.join(BUNDLED, 'README.md'))));
+  assert.ok(fs.existsSync(path.join(folder, 'macros', 'plugin.json')));
+  const macros = new Macros({ file: path.join(root, 'macros.json') });
+  for (const { plugin, ...macro } of await plugins.macros()) {
+    assert.equal(macro.schedule, null);
+    macros.save(macro);
+  }
+  assert.ok(macros.list().length >= 3);
+  await plugins.setEnabled('macros', false);
+  assert.deepEqual(await plugins.features(), []);
+  assert.equal((await make().list())[0].enabled, false, 'Turned off stays off');
+  await plugins.remove('macros');
+  const later = make();
+  assert.deepEqual(await later.list(), [], 'Removed stays removed');
+  const back = await later.importFrom(path.join(BUNDLED, 'macros'));
+  assert.deepEqual([back.enabled, back.bundled], [false, true], 'It can be brought back on purpose');
+});
+
+test('App updates respect what the user did with a bundled plugin', async (t) => {
+  const { make, source, json, folder } = setup(t);
+  const ship = (version, extra = {}) => ['on', 'off', 'gone', 'edited'].forEach((id) => source({ 'plugin.json': { ...base, id, version, ...extra } }, 'shipped/' + id));
+  ship('1.9.0');
+  const bundled = path.join(folder, '..', 'shipped');
+  const first = make({ bundled });
+  assert.ok((await first.list()).every(({ enabled }) => enabled));
+  await first.setEnabled('off', false);
+  await first.remove('gone');
+  fs.writeFileSync(path.join(folder, 'edited', 'plugin.json'), JSON.stringify({ ...base, id: 'edited', name: 'Mine' }));
+  const states = async (plugins) => Object.fromEntries((await plugins.list()).map(({ id, name, version, enabled, changed, bundled }) => [id, [name, version, enabled, changed, bundled]]));
+  assert.deepEqual((await states(first)).edited, ['Mine', '1.0.0', false, true, false]);
+  await first.setEnabled('edited', true);
+  ship('1.10.0');
+  source({ 'plugin.json': { ...base, id: 'added' } }, 'shipped/added');
+  const expected = {
+    added: ['Sample', '1.0.0', true, false, true], edited: ['Mine', '1.0.0', true, false, false],
+    off: ['Sample', '1.10.0', false, false, true], on: ['Sample', '1.10.0', true, false, true],
+  };
+  assert.deepEqual(await states(make({ bundled })), expected);
+  ship('1.2.0');
+  const latest = make({ bundled });
+  assert.deepEqual(await states(latest), expected, 'An older app does not go back');
+  for (const id of ['on', 'gone'])
+    await assert.rejects(latest.importFrom(json({ ...base, id, name: 'Impostor' })), /comes with WormDive/);
+  assert.deepEqual(await states(latest), expected);
+  fs.writeFileSync(path.join(folder, 'approved.json'), '{ broken');
+  const unsure = await states(make({ bundled }));
+  assert.ok(!unsure.gone && Object.values(unsure).every(([, , enabled]) => !enabled), 'A lost record turns nothing on');
+  assert.deepEqual(await states(make({ bundled })), unsure);
+});
+
+test('Folders dropped in by hand wait for approval, and a bundled name gives them no trust', async (t) => {
+  const { plugins, make, source, folder } = setup(t);
+  source({ 'plugin.json': { ...base, features: ['macros', 'macros'] } }, 'installed/sample');
+  const [view] = await plugins.list();
+  assert.deepEqual([view.enabled, view.changed, view.bundled, view.features], [false, false, false, ['macros']]);
+  await plugins.setEnabled('sample', true, view.fingerprint);
+  fs.rmSync(path.join(folder, 'sample'), { recursive: true });
+  assert.deepEqual(await plugins.list(), []);
+  source({ 'plugin.json': { ...base, features: ['macros'] }, 'more.txt': 'x' }, 'installed/sample');
+  assert.equal((await plugins.list())[0].enabled, false);
+  source({ 'plugin.json': { ...base, name: 'Theirs' } }, 'shipped/sample');
+  const [own] = await make({ bundled: path.join(folder, '..', 'shipped') }).list();
+  assert.deepEqual([own.name, own.enabled, own.bundled], ['Sample', false, false]);
+  await assert.rejects(plugins.importFrom(source({ 'plugin.json': { ...base, features: ['everything'] } }, 'odd')), /not valid/);
+});
+
+test('The examples in the guide work as written', async (t) => {
+  const { plugins, source } = setup(t);
+  const guide = fs.readFileSync(path.join(BUNDLED, 'README.md'), 'utf8');
+  const blocks = (kind) => [...guide.matchAll(new RegExp('```' + kind + '\\r?\\n([\\s\\S]*?)```', 'g'))].map(([, text]) => text);
+  const [small, dice] = blocks('json');
+  await plugins.importFrom(source({ 'plugin.json': small }, 'small'));
+  const view = await plugins.importFrom(source({ 'plugin.json': dice, 'server.cjs': blocks('js')[0] }, 'dice'));
+  await plugins.setEnabled(view.id, true, view.fingerprint);
+  const [tool] = await plugins.tools();
+  assert.equal(tool.name, 'dice__roller__roll');
+  assert.match((await plugins.call(tool.name, { sides: 6 })).text, /^You rolled [1-6]\.$/);
+  assert.equal((await plugins.call(tool.name, { sides: 0 })).ok, false);
+});

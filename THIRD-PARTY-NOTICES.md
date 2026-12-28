@@ -1,0 +1,81 @@
+# Third-party notices
+
+WormDive includes or downloads these parts. Each keeps its own license, which the WormDive license does not change.
+
+| Part | Used for | License | Text |
+| --- | --- | --- | --- |
+| [Electron](https://github.com/electron/electron), with Chromium, Node.js, and FFmpeg | The app itself | MIT and others | `LICENSE.electron.txt` and `LICENSES.chromium.html` next to `WormDive.exe` |
+| [Whisper small.en](https://github.com/openai/whisper), converted by [k2-fsa](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en) | Speech to text | MIT | `resources/voice-model/WHISPER-LICENSE.txt` |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Noticing speech | MIT | `resources/voice-model/SILERO-LICENSE.txt` |
+| [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | The reply voice | Apache 2.0 | `resources/reply-voice/KOKORO-LICENSE.txt` |
+| [Pronunciation list](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0), made from [Misaki](https://github.com/hexgrad/misaki) | The reply voice | Apache 2.0 | The same text as Kokoro |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Running the speech models | Apache 2.0 | The same text as Kokoro |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Running the speech models | MIT | Below, with [the parts it contains](https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt) |
+| [OpenFst](https://www.openfst.org/) | Inside sherpa-onnx | Apache 2.0 | The same text as Kokoro |
+| [kaldifst](https://github.com/k2-fsa/kaldifst), [kaldi-decoder](https://github.com/k2-fsa/kaldi-decoder), [kaldi-hmm-gmm](https://github.com/csukuangfj/kaldi-hmm-gmm), [kaldi-native-fbank](https://github.com/csukuangfj/kaldi-native-fbank), [kaldi-native-io](https://github.com/csukuangfj/kaldi-native-io), [simple-sentencepiece](https://github.com/pkufool/simple-sentencepiece) | Inside sherpa-onnx | Apache 2.0 | The same text as Kokoro |
+| [Eigen](https://gitlab.com/libeigen/eigen) | Inside sherpa-onnx | MPL 2.0 | [Mozilla](https://www.mozilla.org/MPL/2.0/). The source code is at the first link |
+| [KISS FFT](https://github.com/mborgerding/kissfft) | Inside sherpa-onnx | BSD 3-Clause | Below |
+| Direct3D shader compiler (`d3dcompiler_47.dll`) | Drawing the windows, part of Electron | Microsoft Windows SDK terms | [Microsoft](https://learn.microsoft.com/legal/windows-sdk/redist) |
+| [Koffi](https://github.com/Koromix/koffi) | Calling Windows | MIT | `node_modules/koffi/LICENSE.txt` |
+| [Chart.js](https://github.com/chartjs/Chart.js) | Charts in Settings | MIT | `node_modules/chart.js/LICENSE.md` |
+| [Font Awesome Free](https://fontawesome.com/license/free) icons | Icons | CC BY 4.0 | [Creative Commons](https://creativecommons.org/licenses/by/4.0/) |
+| [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk), [Zod](https://github.com/colinhacks/zod), and the packages they need | Tools and checking input | MIT, ISC, BSD | The license file in each folder of `node_modules` |
+
+In the installed app, `node_modules` is in `resources/app`.
+
+## ONNX Runtime
+
+~~~text
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~
+
+## KISS FFT
+
+~~~text
+Copyright (c) 2003-2010 Mark Borgerding. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+may be used to endorse or promote products derived from this software without
+specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~

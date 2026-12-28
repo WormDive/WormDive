@@ -1,0 +1,35 @@
+// What WormDive says after a task it did on its own: how a person would put it, not a list of steps.
+const SHORTCUTS = { 'Ctrl+C': 'copied it', 'Ctrl+V': 'pasted it', 'Ctrl+X': 'cut it', 'Ctrl+Z': 'undid that', 'Ctrl+Y': 'redid that', 'Ctrl+A': 'selected everything',
+  'Ctrl+T': 'opened a new tab', 'Alt+Left': 'went back', 'Alt+Right': 'went forward', F5: 'refreshed the page' };
+const short = (title) => title.replace(/^\*/, '').replace(/^.*[\\/](?=[^\\/]+$)/, '');
+
+function natural(done) {
+  const pressed = /^pressed (.+)$/.exec(done);
+  if (pressed) return SHORTCUTS[pressed[1]] ?? done;
+  return done.replace(/“([^”]*)”/g, (_, title) => '“' + short(title) + '”');
+}
+
+function describe(completed) {
+  const parts = completed.filter((done) => done !== 'waited').map(natural);
+  if (!parts.length) return 'Done.';
+  const last = parts.pop();
+  return 'Done. I ' + (parts.length ? parts.join(', ') + (parts.length > 1 ? ',' : '') + ' and ' : '') + last + '.';
+}
+
+// Technical reports stay in the history. The person hears what it means for them.
+function explain(message, provider = 'your AI provider') {
+  if (/^Add an API key for (.+) in Settings/.test(message)) return 'I need the AI for that one, and there is no key for ' + /for (.+) in Settings/.exec(message)[1] + ' yet. You can add it in Settings.';
+  if (/usage limit|(?:hit|reached) your limit|weekly limit|session limit/i.test(message)) {
+    const reset = /\b(?:resets?|try again) (?:at |in )?[^.·\n]{2,40}/i.exec(message)?.[0];
+    return 'Your ' + provider + ' plan is used up for now' + (reset ? ' (' + reset.trim() + ')' : '') + '. Simple commands still work. In Settings you can choose what I use when that happens.';
+  }
+  if (/not (?:logged|signed) in|run \/login/i.test(message)) return provider + ' is not signed in on this PC yet. Open Settings, choose “Open it to sign in”, and sign in there.';
+  if (/quota|credit balance|insufficient|billing|payment required/i.test(message)) return 'Your ' + provider + ' account is out of credit, so I can’t use the AI right now. Simple commands still work. Add credit, or switch accounts in Settings.';
+  if (/\b429\b|rate limit/i.test(message)) return provider + ' is asking me to slow down. Try again in a minute.';
+  if (/\b401\b|invalid.*api key|incorrect api key/i.test(message)) return provider + ' did not accept your API key. Check it in Settings.';
+  if (/fetch failed|ENOTFOUND|ECONNRE|network/i.test(message)) return 'I couldn’t reach ' + provider + '. Check your internet connection and try again.';
+  const plain = message.replace(/^Step \d+ of \d+ \([a-z_]+\): /, '').replace(/ (?:Nothing was sent|Characters typed: \d+)\./g, '').replace(/ ?(?:Wait for the user, then )?[Oo]bserve again\./g, '');
+  return plain === message ? message : 'I couldn’t finish that. ' + plain;
+}
+
+module.exports = { describe, explain };

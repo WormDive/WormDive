@@ -1,0 +1,1438 @@
+const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, clipboard, shell, session: electronSession } = require('electron');
+const { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } = require('node:fs');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const { z } = require('zod');
+const user32 = require('koffi').load('user32.dll');
+const { NativeDesktop } = require('./native.cjs');
+const { Controller } = require('./controller.cjs');
+const { startBridge, home } = require('./bridge.cjs');
+const { EFFORTS, listModels, providers, configFor, testProvider } = require('./providers.cjs');
+const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
+const { ProviderRouter } = require('./provider-router.cjs');
+const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
+const { parseSignal, parseWake, parseFollowUp, parseAnswer } = require('./wake-phrase.cjs');
+const { parseCommand, openingStep } = require('./local-commands.cjs');
+const { checkBindings } = require('./bindings.cjs');
+const { ReplyVoice, VOICES } = require('./reply-voice.cjs');
+const { Abilities } = require('./abilities.cjs');
+const { ModelGuide } = require('./model-guide.cjs');
+const { findServers } = require('./local-servers.cjs');
+const { Updater } = require('./updater.cjs');
+const { Memory, parseMemory } = require('./memory.cjs');
+const { openClient } = require('./ai-clients.cjs');
+const { describe, explain } = require('./reply-text.cjs');
+const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
+const { History } = require('./history.cjs');
+const { LocalSpeech } = require('./local-speech.cjs');
+const getForegroundWindow = user32.func('uintptr_t __stdcall GetForegroundWindow()');
+const setForegroundWindow = user32.func('int __stdcall SetForegroundWindow(uintptr_t window)');
+const allowSetForegroundWindow = user32.func('int __stdcall AllowSetForegroundWindow(uint32_t processId)');
+const getWindowDisplayAffinity = user32.func('int __stdcall GetWindowDisplayAffinity(uintptr_t window, _Out_ uint32_t *affinity)');
+const isWindowVisible = user32.func('int __stdcall IsWindowVisible(uintptr_t window)');
+
+mkdirSync(home, { recursive: true });
+app.setPath('userData', home);
+
+const providerId = z.enum(Object.keys(providers));
+const settingInput = z.strictObject({
+  provider: providerId,
+  backup: z.enum(['', ...Object.keys(providers)]).optional(),
+  accountId: z.string().max(60).nullable(),
+  accountName: z.string().trim().min(1).max(50),
+  priority: z.number().int().min(1).max(1000),
+  includeInFallback: z.boolean(), blind: z.boolean().optional(),
+  fallbackEnabled: z.boolean(),
+  model: z.string().trim().max(180),
+  effort: z.enum(['', ...EFFORTS]).optional(),
+  base: z.string().trim().max(400),
+  key: z.string().trim().max(2048),
+  removeKey: z.boolean(),
+  speed: z.enum(['deliberate', 'balanced', 'fast']),
+  shortcut: z.string().trim().min(1).max(64),
+  custom: z.string().max(4000),
+  reviewEach: z.boolean(),
+  autoSend: z.boolean().optional(),
+  localFirst: z.boolean().optional(),
+  webSearch: z.boolean().optional(),
+  followUps: z.boolean().optional(),
+  speakReplies: z.boolean().optional(),
+  speakTyped: z.boolean().optional(),
+  replyVoice: z.enum(VOICES).optional(),
+  wakeWord: z.string().trim().max(40).regex(/^[\p{L}\p{N}' -]*$/u, 'Use only letters, numbers, and spaces in the activation term.')
+    .refine((text) => text.replace(/[^\p{L}\p{N}]/gu, '').length >= 3, 'Use an activation term with at least 3 letters.').optional(),
+  listenAtStart: z.boolean().optional(),
+  bindings: z.strictObject({ talk: z.string().max(60), handsFree: z.string().max(60), bubble: z.string().max(60) }).optional(),
+  saveHistory: z.boolean().optional(),
+  useMemory: z.boolean().optional(),
+  checkUpdates: z.boolean().optional(),
+  screenGlow: z.boolean().optional(),
+  cursorGlow: z.boolean().optional(),
+  cursorTrail: z.boolean().optional(),
+  glowColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  glowStrength: z.enum(['slight', 'medium', 'strong']).optional(),
+  bubblePosition: z.enum(['left', 'center', 'right']).optional(),
+  replyColors: z.strictObject({ color: z.string().optional(), background: z.string().optional() }).optional(),
+});
+const ICON = path.join(__dirname, 'wormdive.ico');
+const preferencesFile = path.join(home, 'preferences.json');
+const guide = new ModelGuide({ file: path.join(home, 'model-guide.json') });
+const router = new ProviderRouter();
+const updater = new Updater({
+  version: app.getVersion(), source: require('../package.json').updates, program: process.execPath, packaged: app.isPackaged,
+  onChange: (view) => { send(panel, 'update', view); if (controller) renderState(controller.snapshot()); },
+});
+let settings = {
+  provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space', custom: '',
+  reviewEach: false, mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', listenAtStart: false,
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', profiles: {},
+};
+let panel, hud, overlay, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
+let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
+let voiceInput, localSpeech, abilities;
+const voiceDraft = new VoiceDraft();
+const history = new History(home);
+const memory = new Memory(home);
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const FOLLOW_UP_TIME = 20_000;
+const OPENING_TIME = 60_000;
+let replyTimer;
+let submitting = false;
+let handsFree = null;
+let bootError = '';
+let providerCheck;
+let bubbleVisible = true;
+let composing = false;
+let showingReply = false;
+let replyVoice;
+let reply, replyHeight = 80, replySpot = 'top';
+let priorWindow;
+let taskFocus;
+
+// The first time WormDive opens, use an AI client that is already signed in, so nothing has to be set up.
+async function chooseFirstProvider() {
+  if (existsSync(preferencesFile) || Object.values(providers).some(({ key }) => key && process.env[key])) return;
+  for (const [id, { client }] of Object.entries(providers)) {
+    if (!client) continue;
+    try {
+      const { models, note } = await listModels(providerConfig(id, activeAccount(id, settings.profiles)), AbortSignal.timeout(30_000));
+      if (!note.startsWith('Using') || existsSync(preferencesFile)) continue;
+      settings = { ...settings, provider: id };
+      controller.message('event', note + ' You can change this in Settings.');
+      return;
+    } catch { /* Not installed or not signed in. */ }
+  }
+}
+
+async function managePlugins(raw) {
+  const { what, id, macro, enabled, fingerprint } = z.object({
+    what: z.enum(['list', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro']),
+    id: z.string().max(80).optional(), macro: z.unknown().optional(), enabled: z.boolean().optional(), fingerprint: z.string().max(100).optional(),
+  }).parse(raw);
+  const { plugins, macros } = abilities;
+  if (what === 'import') {
+    const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
+      title: 'Choose a plugin: its .zip, or the plugin.json in its folder', properties: ['openFile'], filters: [{ name: 'Plugins', extensions: ['zip', 'json'] }],
+    });
+    if (canceled) return null;
+    const [file] = filePaths;
+    await plugins.importFrom(path.basename(file).toLowerCase() === 'plugin.json' ? path.dirname(file) : file);
+  }
+  if (what === 'folder') { await shell.openPath(plugins.folder); return null; }
+  if (what === 'enable') { await plugins.setEnabled(id, enabled, fingerprint); await abilities.refresh(); }
+  if (what === 'remove') { await plugins.remove(id); await abilities.refresh(); }
+  if (what === 'save-macro') macros.save(macro);
+  if (what === 'remove-macro') macros.remove(id);
+  if (what === 'run-macro') abilities.start(id);
+  if (what === 'stop-macro') macros.stop();
+  return abilities.view();
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(readFileSync(preferencesFile, 'utf8'));
+    if (!Object.hasOwn(providers, saved.provider) || !saved.profiles || typeof saved.profiles !== 'object')
+      throw new Error('Invalid settings file.');
+    delete saved.autoVoice;
+    settings = { ...settings, ...saved };
+    if (settings.mode === 'guide') voiceMode = 'guide';
+  } catch (error) {
+    if (error.code !== 'ENOENT') bootError = 'Could not load preferences. Default settings are in use.';
+  }
+}
+
+function settingsView() {
+  return {
+    provider: settings.provider, backup: settings.backup, speed: settings.speed, shortcut: settings.shortcut, custom: settings.custom,
+    glowColor: settings.glowColor, glowStrength: settings.glowStrength, reviewEach: settings.reviewEach, bubblePosition: settings.bubblePosition, replyVoice: settings.replyVoice, voices: VOICES,
+    wakeWord: settings.wakeWord, bindings: settings.bindings,
+    ...Object.fromEntries(SWITCHES.map((name) => [name, settings[name]])),
+    profiles: Object.fromEntries(Object.entries(providers).map(([id, info]) => {
+      const group = providerProfiles(id, settings.profiles);
+      return [id, {
+        label: info.label, family: info.family, method: info.method, client: info.client ?? '', openList: !!info.openList, active: group.active, fallbackEnabled: group.fallbackEnabled,
+        model: info.model, base: info.base,
+        accounts: group.accounts.map(({ secret, ...account }) => ({
+          ...account, savedKey: Boolean(secret),
+          environmentKey: account.id === DEFAULT_ACCOUNT && Boolean(process.env[info.key]),
+        })),
+      }];
+    })),
+  };
+}
+
+function onBinding({ name, down }) {
+  if (name === 'talk') {
+    // Held Control, Alt, or Shift would change what WormDive types and clicks.
+    keysHeld = down && /control|alt|shift|win|super|meta/i.test(settings.bindings.talk);
+    if (down) showBubble();
+    send(hud, 'talk', down);
+  } else if (down && name === 'handsFree') setHandsFree(!handsFree || handsFree.temporary);
+  else if (down && name === 'bubble') {
+    if (hud.isVisible()) hideBubble();
+    else showBubble();
+  }
+}
+
+function showBubble() {
+  bubbleVisible = true;
+  renderState(controller.snapshot());
+}
+
+// Closing only puts the bubble away. Hands-free keeps listening, and the tray icon ends the app.
+async function hideBubble() {
+  bubbleVisible = false;
+  showingReply = false;
+  await closeComposer();
+  if (settings.trayHintShown) return;
+  // Without an icon Windows enlarges the tiny tray picture.
+  tray.displayBalloon({ icon: ICON, title: 'WormDive is still running', content: 'Find it by the clock. Right-click it and choose Quit to close it.' });
+  persistSettings({ ...settings, trayHintShown: true });
+}
+
+function panelShortcut(next) {
+  if (next === shortcut) return;
+  if (next.toLowerCase() === 'control+alt+escape') throw new Error('That shortcut is reserved for Stop.');
+  if (!globalShortcut.register(next, () => composing ? closeComposer() : openComposer()))
+    throw new Error('Windows could not register that shortcut. Choose another one.');
+  if (shortcut) globalShortcut.unregister(shortcut);
+  shortcut = next;
+}
+
+function saveSettings(raw) {
+  const input = settingInput.parse(raw);
+  const look = () => JSON.stringify(['screenGlow', 'cursorGlow', 'cursorTrail', 'glowColor', 'glowStrength'].map((name) => settings[name]));
+  const before = look();
+  const group = savedAccount(input.provider, providerProfiles(input.provider, settings.profiles), input, (key) => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows credential encryption is unavailable.');
+    return safeStorage.encryptString(key).toString('base64');
+  });
+  persistSettings({
+    ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, shortcut: input.shortcut, custom: input.custom,
+    reviewEach: input.reviewEach, ...Object.fromEntries(SWITCHES.map((name) => [name, input[name] ?? settings[name]])),
+    glowColor: input.glowColor ?? settings.glowColor, glowStrength: input.glowStrength ?? settings.glowStrength,
+    bubblePosition: input.bubblePosition ?? settings.bubblePosition, replyVoice: input.replyVoice ?? settings.replyVoice,
+    wakeWord: input.wakeWord ?? settings.wakeWord, bindings: input.bindings ?? settings.bindings,
+    profiles: { ...settings.profiles, [input.provider]: group },
+  });
+  if (look() !== before) previewGlow();
+  router.reset(input.provider, group.active);
+  return settingsView();
+}
+
+function deleteAccount(raw) {
+  const { provider, id } = z.strictObject({ provider: providerId, id: z.string().min(1).max(60) }).parse(raw);
+  const group = removeAccount(provider, providerProfiles(provider, settings.profiles), id);
+  persistSettings({ ...settings, profiles: { ...settings.profiles, [provider]: group } });
+  router.reset(provider, id);
+  return settingsView();
+}
+
+function persistSettings(next) {
+  const changed = next.shortcut !== settings.shortcut;
+  const watched = checkBindings(next.bindings, [next.shortcut]);
+  if (changed) panelShortcut(next.shortcut);
+  const temporary = preferencesFile + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
+    renameSync(temporary, preferencesFile);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch {}
+    if (changed) panelShortcut(settings.shortcut);
+    throw error;
+  }
+  Object.assign(settings, next);
+  native.request('bind', { bindings: watched }).catch((error) => controller.reportError(error.message));
+  renderState(controller.snapshot());
+}
+
+function providerConfig(id, profile) {
+  let key = profile.id === DEFAULT_ACCOUNT ? process.env[providers[id].key] || '' : '';
+  if (profile.secret) {
+    try { key = safeStorage.decryptString(Buffer.from(profile.secret, 'base64')); }
+    catch { throw new Error('The saved API key cannot be decrypted. Replace it in Settings.'); }
+  }
+  return {
+    ...configFor(id, profile, key), webSearch: settings.webSearch && Boolean(providers[id].search || providers[id].client),
+    // An empty folder, so the client finds no project files to load.
+    folder: path.join(home, 'client'),
+  };
+}
+
+function providerPool(id) {
+  const planFor = (provider) => {
+    const info = providers[provider];
+    const plan = accountPlan(providerProfiles(provider, settings.profiles), (account) => !!info.client || Boolean(account.model && (
+      provider === 'compatible' ? account.base : account.secret || (account.id === DEFAULT_ACCOUNT && process.env[info.key])
+    )));
+    return { ...plan, accounts: plan.accounts.map((account) => ({ ...account, provider })) };
+  };
+  const plan = planFor(id);
+  // For example, a plan first and an API key once it runs out.
+  if (settings.backup && settings.backup !== id) {
+    plan.accounts.push(...planFor(settings.backup).accounts);
+    plan.fallbackEnabled = true;
+  }
+  return {
+    ...plan, provider: id, label: providers[id].label,
+    resolve(account) {
+      const id = account.provider;
+      const current = providerProfiles(id, settings.profiles).accounts.find(({ id }) => id === account.id);
+      if (!current || current.secret !== account.secret || current.base !== account.base || current.model !== account.model || (current.effort ?? '') !== (account.effort ?? ''))
+        throw new Error('An account used by this task changed. Start a new request with the updated settings.');
+      return providerConfig(id, account);
+    },
+  };
+}
+
+// Moving to a display with another scale can change the size, so set it again once it is there.
+function placeWindow(window, bounds) {
+  window.setBounds(bounds);
+  const now = window.getBounds();
+  if (now.width !== bounds.width || now.height !== bounds.height) window.setBounds(bounds);
+}
+
+function send(target, channel, data) {
+  if (target && !target.isDestroyed() && !target.webContents.isLoadingMainFrame())
+    target.webContents.send(channel, data);
+}
+
+// Windows that let clicks through at the moment.
+const through = new WeakSet();
+
+// WormDive's own windows must never be in the pictures it takes. Windows drops that protection without an error
+// when a window lets clicks through before it is protected, so the order matters and the result is checked.
+function keepUnseen(window) {
+  const seen = () => {
+    const affinity = [0];
+    return getWindowDisplayAffinity(window.getNativeWindowHandle().readBigUInt64LE(), affinity) && affinity[0] === 0;
+  };
+  if (window.isDestroyed() || !window.isVisible() || !seen()) return;
+  window.setIgnoreMouseEvents(false);
+  window.setContentProtection(false);
+  window.setContentProtection(true);
+  if (through.has(window)) window.setIgnoreMouseEvents(true);
+}
+
+function letClicksThrough(window, on) {
+  if (window.isDestroyed() || through.has(window) === on) return;
+  keepUnseen(window);
+  through[on ? 'add' : 'delete'](window);
+  window.setIgnoreMouseEvents(on);
+  keepUnseen(window);
+}
+
+function windowFor(file, options) {
+  const window = new BrowserWindow({
+    show: false, autoHideMenuBar: true, backgroundColor: '#10151a',
+    icon: ICON,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true,
+      nodeIntegration: false, devTools: !app.isPackaged, backgroundThrottling: false,
+    },
+    ...options,
+  });
+  window.setContentProtection(true);
+  window.on('show', () => keepUnseen(window));
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.loadFile(path.join(__dirname, 'ui', file));
+  return window;
+}
+
+function ownHandles() {
+  return [panel, hud, reply, overlay].filter(Boolean).map((window) => {
+    const handle = window.getNativeWindowHandle();
+    return handle.length >= 8 ? handle.readBigUInt64LE().toString() : String(handle.readUInt32LE());
+  });
+}
+
+async function rememberFocus() {
+  const current = String(getForegroundWindow());
+  const window = current !== '0' && !ownHandles().includes(current)
+    ? current : await native.request('foreground').catch(() => '0');
+  if (window !== '0' && !ownHandles().includes(window)) priorWindow = window;
+}
+
+async function restoreFocus() {
+  if (!ownHandles().includes(String(getForegroundWindow()))) return;
+  // Changing whether the bubble can take focus moves focus itself, so do that before choosing the window.
+  hud.setFocusable(false);
+  const target = priorWindow;
+  if (!target || !isWindowVisible(BigInt(target))) return;
+  await native.request('allowForeground').catch(() => {});
+  for (let i = 0; i < 12 && String(getForegroundWindow()) !== target; i++) {
+    if (i % 4 === 0) setForegroundWindow(BigInt(target));
+    await delay(15);
+  }
+}
+
+async function activateWindow(target, check, activate) {
+  await check();
+  // Let go of the bubble first. Doing it afterwards would take focus back from the target.
+  if (taskFocus) await releaseTaskFocus(taskFocus);
+  if (!await activate())
+    throw new Error('Windows did not activate that app. Use its taskbar icon or ask the user to bring it forward, then observe.');
+}
+
+async function showPanel() {
+  await rememberFocus();
+  await native.request('allowForeground').catch(() => {});
+  if (panel.isMinimized()) panel.restore();
+  panel.show();
+  panel.focus();
+}
+
+// A reply stays long enough to read, then leaves the input box on its own.
+function showReply() {
+  showingReply = true;
+  clearTimeout(replyTimer);
+  const last = controller.messages.findLast(({ role }) => role === 'model')?.text ?? '';
+  replyTimer = setTimeout(() => {
+    if (controller.error) return;
+    showingReply = false;
+    renderState(controller.snapshot());
+  }, Math.min(60_000, 15_000 + last.length * 60));
+}
+
+async function openComposer() {
+  await rememberFocus();
+  bubbleVisible = true;
+  composing = true;
+  showingReply = false;
+  hud.setFocusable(true);
+  renderState(controller.snapshot());
+  hud.focus();
+}
+
+async function closeComposer({ hideDashboard = false } = {}) {
+  if (composing || taskFocus || hideDashboard) await restoreFocus();
+  if (hideDashboard && panel.isVisible()) {
+    panel.hide();
+  }
+  if (composing || taskFocus) {
+    composing = false;
+    taskFocus = null;
+    // Keys must not end up in the bubble. It gives up focus without leaving the screen.
+    if (hud.isFocused()) hud.blur();
+    if (hud.isFocusable()) hud.setFocusable(false);
+  }
+  renderState(controller.snapshot());
+}
+
+// The bubble is invisible to the model. Let a click pass through when its target is underneath.
+function clearPath(action, bounds) {
+  const covers = (window) => [[action.x, action.y], [action.toX, action.toY]].some(([x, y]) => {
+    if (x === undefined || y === undefined) return false;
+    const point = screen.screenToDipPoint({
+      x: Math.round(bounds.x + (bounds.width - 1) * x / 1000), y: Math.round(bounds.y + (bounds.height - 1) * y / 1000),
+    });
+    const area = window.getBounds();
+    return point.x >= area.x && point.x < area.x + area.width && point.y >= area.y && point.y < area.y + area.height;
+  });
+  // The reply bubble already lets clicks through while a task runs.
+  if (!hud.isVisible() || !covers(hud)) return () => {};
+  letClicksThrough(hud, true);
+  return () => letClicksThrough(hud, false);
+}
+
+async function prepareTaskFocus() {
+  taskFocus = {};
+  const hold = taskFocus;
+  composing = false;
+  bubbleVisible = true;
+  hud.setFocusable(true);
+  hud.show();
+  hud.focus();
+  if (panel.isVisible()) panel.hide();
+  renderState(controller.snapshot());
+  if (ownHandles().includes(String(getForegroundWindow()))) return hold;
+  await releaseTaskFocus(hold);
+  return null;
+}
+
+async function releaseTaskFocus(hold) {
+  if (hold && taskFocus === hold) await closeComposer({ hideDashboard: true });
+}
+
+function selectedElectronDisplay() {
+  const wanted = controller.displays.find(({ id }) => id === controller.display);
+  if (!wanted) return screen.getPrimaryDisplay();
+  const { x, y, width, height } = wanted.bounds;
+  return screen.getDisplayNearestPoint(screen.screenToDipPoint({
+    x: x + Math.floor(width / 2), y: y + Math.floor(height / 2),
+  }));
+}
+
+// What is drawn over the desktop: marks, a glow around the screen while a task can see it, and one at the cursor while it has the mouse.
+function overlayView() {
+  const { session, markings } = controller;
+  const seen = !!session?.seen || !!glowPreview;
+  const moves = seen && (session?.mode ?? 'control') === 'control';
+  return {
+    marks: markings, glow: seen && settings.screenGlow, cursor: moves && settings.cursorGlow, trail: moves && settings.cursorTrail,
+    resting: !!session && (!!session.paused || !!session.resting), color: settings.glowColor, strength: settings.glowStrength,
+  };
+}
+
+function renderMarks() {
+  if (!overlay || overlay.isDestroyed()) return;
+  const view = overlayView();
+  send(overlay, 'marks', view);
+  followCursor(view.cursor || view.trail);
+  clearTimeout(overlayTimer);
+  if (!view.marks.length && !view.glow && !view.cursor && !view.trail) {
+    // Long enough for the glow to fade.
+    if (overlay.isVisible()) overlayTimer = setTimeout(() => overlay.hide(), 350);
+    return;
+  }
+  placeWindow(overlay, selectedElectronDisplay().bounds);
+  if (!overlay.isVisible()) overlay.showInactive();
+  if (hud.isVisible()) hud.moveTop();
+}
+
+function followCursor(on) {
+  if (!on) { clearInterval(cursorTimer); cursorTimer = null; return; }
+  let last = '';
+  const look = () => {
+    const { x, y } = screen.getCursorScreenPoint(), area = overlay.getBounds();
+    const place = { x: x - area.x, y: y - area.y };
+    if (last === (last = place.x + ' ' + place.y)) return;
+    send(overlay, 'cursor', place);
+  };
+  clearInterval(cursorTimer);
+  cursorTimer = setInterval(look, 8);
+  look();
+}
+
+// Shows a changed look for a moment, so nobody has to start a task to see it.
+function previewGlow() {
+  clearTimeout(glowPreview);
+  glowPreview = setTimeout(() => { glowPreview = null; renderMarks(); }, 3000);
+  renderMarks();
+}
+
+function sharedState() {
+  return {
+    bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
+    handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+  };
+}
+
+// What the bubble shows. Its first load asks for the same view that later updates send.
+function bubbleView(state) {
+  const attention = state.review || state.waiting;
+  // An error is shown like a reply. The input box must never disappear because of one.
+  const showing = showingReply || (!!state.error && !composing);
+  return {
+    composing: composing && !attention, showingReply: showing && !attention,
+    followUp: !!(!attention && !composing && state.session),
+  };
+}
+
+// Where the reply bubble goes: under the bar, or a bottom corner when the work or a mark is in the way.
+function replyBounds(desktop, bar, wanted) {
+  const width = Math.min(400, desktop.width - 24), height = Math.min(replyHeight, Math.floor(desktop.height / 2));
+  const bottom = desktop.y + desktop.height - height - 12;
+  const spots = {
+    top: { x: bar.x + Math.floor((bar.width - width) / 2), y: bar.y + bar.height + 6 },
+    'bottom-right': { x: desktop.x + desktop.width - width - 12, y: bottom },
+    'bottom-left': { x: desktop.x + 12, y: bottom },
+  };
+  const screenArea = selectedElectronDisplay().bounds;
+  const busy = [controller.lastPoint, ...controller.markings.flatMap((mark) => [mark, ...(mark.points ?? []), ...(mark.toX === undefined ? [] : [{ x: mark.toX, y: mark.toY }])])]
+    .filter(Boolean).map(({ x, y }) => ({ x: screenArea.x + screenArea.width * x / 1000, y: screenArea.y + screenArea.height * y / 1000 }));
+  const free = (name) => !busy.some(({ x, y }) => x > spots[name].x - 50 && x < spots[name].x + width + 50 && y > spots[name].y - 50 && y < spots[name].y + height + 50);
+  // Stay put while the current place is free, so the bubble does not jump around.
+  replySpot = [wanted, 'top', replySpot, 'bottom-right', 'bottom-left'].filter((name) => spots[name]).find(free) ?? 'top';
+  return { ...spots[replySpot], width, height };
+}
+
+function renderReply(state, desktop, bar) {
+  const { showingReply: showing } = bubbleView(state);
+  const said = controller.session?.said;
+  const visible = !state.review && !state.waiting && !composing && (showing || !!state.session);
+  if (!visible) {
+    reply.hide();
+    return;
+  }
+  const working = !!state.session;
+  letClicksThrough(reply, working);
+  const last = (role) => state.messages.findLast((entry) => entry.role === role)?.text ?? '';
+  const bounds = replyBounds(desktop, bar, working ? said?.place : undefined);
+  const key = JSON.stringify(bounds);
+  if (key !== reply.placed) { placeWindow(reply, bounds); reply.placed = key; }
+  send(reply, 'state', {
+    working, spot: replySpot, error: !!state.error,
+    text: working ? said?.text ?? '' : state.error || last('model'), status: working ? state.status : '', ...settings.replyColors,
+  });
+  if (!reply.isVisible()) reply.showInactive();
+}
+
+function say({ text, place, color, background }) {
+  if (controller.session) controller.session.said = { text, place };
+  if (color || background) persistSettings({ ...settings, replyColors: { ...settings.replyColors, ...(color && { color }), ...(background && { background }) } });
+  if (speaksFor(controller.session)) send(hud, 'speak', text);
+  renderState(controller.snapshot());
+}
+
+// Full-screen apps, "show desktop", and other windows that stay on top must not cover or hide the bubble.
+function keepOnTop() {
+  if (!hud.isVisible()) hud.showInactive();
+  if (!hud.isAlwaysOnTop()) hud.setAlwaysOnTop(true, 'screen-saver');
+  hud.moveTop();
+}
+
+function renderState(state) {
+  const shared = { ...state, ...sharedState() };
+  send(panel, 'state', shared);
+  const attention = state.review || state.waiting;
+  tray?.setToolTip(handsFree ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive');
+  if (!bubbleVisible && !state.session && !attention && state.voicePhase === 'idle') {
+    hud.hide();
+    reply.hide();
+    hudState = null;
+    return;
+  }
+  const desktop = selectedElectronDisplay().workArea;
+  const meter = state.microphone || handsFree;
+  // Keep an input box in reach while a task runs and after it finishes.
+  const { followUp } = bubbleView(state);
+  const width = Math.min(520, desktop.width - 24);
+  const composerHeight = state.error ? 232 : 190;
+  const height = (attention ? 175 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
+  const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
+    settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
+      desktop.x + Math.floor((desktop.width - width) / 2);
+  const bounds = { x, y: desktop.y + 12, width, height };
+  if (hudState !== JSON.stringify(bounds)) {
+    placeWindow(hud, bounds);
+    hudState = JSON.stringify(bounds);
+  }
+  send(hud, 'state', { ...shared, ...bubbleView(state) });
+  keepOnTop();
+  renderReply(state, desktop, bounds);
+}
+
+function renewControl(session) {
+  session.frame = null;
+  session.observeAfter = Date.now();
+  session.generation = ++controller.generation;
+  native.arm(session.generation, session.mode === 'control', true);
+}
+
+// Run a plain command with the tools on this PC. Returns null when the model should take over.
+async function runLocally(steps, session, attempt, signal, already) {
+  // Without a model to check the choice, only a close match may be used.
+  const { text } = !steps.length ? { text: { completed: [] } } : await controller.runTool(session, 'run_plan', { steps }, signal, true);
+  if (text.declined) return 'Stopped, because you declined that step.';
+  if (text.stopped) {
+    attempt.progress.effects.push(...text.completed.map((done) => 'WormDive already ' + done + '.'),
+      'WormDive could not finish on its own. ' + text.stopped);
+    attempt.stuck = text.stopped;
+    return null;
+  }
+  return describe([already, ...text.completed].filter(Boolean));
+}
+
+async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
+  const existing = controller.session;
+  const generation = controller.generation;
+  const isMcp = existing?.source === 'MCP client';
+  const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
+  const local = !existing && mode === 'control' && settings.localFirst ? parseCommand(text) : null;
+  // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
+  if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
+  // Text must not go into a window that was open before.
+  if (early && local && (early.fresh || local[0].new === false || local[1]?.do !== 'type' || local[1].target)) local.shift();
+  if (!existing && mode === 'guide' && settings.localFirst && parseCommand(text))
+    throw new Error('Guide mode only shows you how. Choose Control to let WormDive do it.');
+  if (!existing && !local) {
+    const problems = pool.accounts.map((account) => { try { pool.resolve(account); } catch (error) { return error; } });
+    if (problems.every(Boolean)) throw problems[0];
+  }
+  if (controller.waiting) throw new Error('Respond to the pending desktop session request first.');
+  showingReply = false;
+  // Keep the foreground right from Send through the handoff. Input elsewhere revokes it.
+  const ownsForeground = mode === 'control' && ownHandles().includes(String(getForegroundWindow()));
+  if (ownsForeground) allowSetForegroundWindow(process.pid);
+  const hold = ownsForeground && !existing ? await prepareTaskFocus() : null;
+  if (!hold) await closeComposer({ hideDashboard: true });
+  if (controller.generation !== generation || controller.session !== existing) {
+    await releaseTaskFocus(hold);
+    throw new Error('The desktop session changed before this request started. Review the draft and send again.');
+  }
+  const instruction = spoken ? [
+    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for.',
+    'When the user dictates a short phrase to type, use lowercase without that final period. Write full sentences, messages, and documents with normal capitals and punctuation. Keep proper names, and follow any case, spelling, or punctuation the user asks for.',
+    text,
+  ].join('\n') : text;
+  if (isMcp) {
+    renewControl(existing);
+    existing.steering.push(instruction);
+    controller.message('user', text);
+    onAccepted();
+    return;
+  }
+  let session;
+  try {
+    session = existing ?? controller.start(pool.label, text.slice(0, 145), mode,
+      hold ? () => releaseTaskFocus(hold) : undefined);
+  } catch (error) {
+    await releaseTaskFocus(hold);
+    throw error;
+  }
+  if (existing?.paused) controller.resumeTask();
+  // People repeat themselves when nothing seems to happen yet. That is not a second task.
+  const same = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  if (existing && same(existing.request.split('\n').at(-1)) === same(text)) {
+    onAccepted();
+    onDone({});
+    return;
+  }
+  // "Also do this" joins a simple task that is running. It finishes what it was doing first.
+  const more = existing && run.local && !/\b(?:instead|actually|rather|no|don.?t|stop|not)\b/i.test(text) ? parseCommand(text.replace(/^(?:(?:and|also|then|oh|plus)[\s,.]+)+/i, '')) : null;
+  if (more && existing.working?.plan.length) {
+    (existing.added ??= []).push(...more);
+    existing.request += '\n' + text;
+    controller.message('user', text);
+    onAccepted();
+    onDone({});
+    return;
+  }
+  // Preserve the instructions from a running turn when the user steers it.
+  const prior = existing ? run.prompts : [];
+  const context = controller.messages.filter((entry) => entry.role !== 'event').slice(-8)
+    .map(({ role, text }) => role + ': ' + text).join('\n').slice(-7000);
+  if (existing) {
+    run.abort.abort();
+    renewControl(session);
+  }
+  const attempt = {
+    pool, abort: new AbortController(), prompts: [...prior.slice(-5), instruction],
+    account: existing ? run.account : undefined,
+    progress: existing ? { ...run.progress, remaining: 48 } : { remaining: 48, effects: early ? ['WormDive already ' + early.done + ' while the user was speaking.'] : [] },
+  };
+  if (existing?.working && run.local) {
+    const { completed, plan } = existing.working;
+    attempt.progress.effects.push(...completed.map((done) => 'WormDive already ' + done + '.'),
+      ...(plan.length ? ['Still to do from the first instruction, unless the user replaced it: ' + JSON.stringify(plan.map(({ step: { known, launched, fresh, ...step } }) => step)) + '.'] : []));
+  }
+  attempt.local = !!local;
+  run = attempt;
+  bubbleVisible = true;
+  session.request = [session.request, text].filter(Boolean).join('\n');
+  session.spoken = spoken;
+  session.progress = attempt.progress;
+  controller.message('user', text);
+  if (speaksFor(session)) replyVoice.prepare();
+  if (spoken) listenForFollowUp();
+  controller.status = 'Working with ' + pool.label;
+  controller.update();
+  const signal = AbortSignal.any([session.abort.signal, attempt.abort.signal]);
+  (async () => {
+    try {
+      await delay(720, undefined, { signal });
+      while (session.acting) await delay(40, undefined, { signal });
+      if (local) {
+        const answer = await runLocally(local, session, attempt, signal, early?.done);
+        if (run !== attempt || signal.aborted) return;
+        attempt.local = false;
+        if (answer) {
+          attempt.answer = answer;
+          onAccepted();
+          controller.message('model', answer);
+          controller.message('event', 'Done on this PC. No model calls.');
+          showReply();
+          controller.end(session, 'Finished', true);
+          return;
+        }
+      }
+      const prompt = attempt.prompts.length > 1
+        ? 'Continue from the current desktop state. A newer instruction adds to the earlier ones unless it changes or replaces them, so finish everything still open. The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')
+        : instruction;
+      const extra = await abilities.forTask(session, signal);
+      const answer = await router.run({
+        extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
+        context: context ? 'Prior conversation:\n' + context : '',
+        custom: settings.custom, signal, onResponse: onAccepted,
+        onAccount(account, previous) {
+          attempt.account = account.id;
+          attempt.provider = account.provider;
+          const called = ({ provider, name }) => providers[provider].label + (name === 'Default' ? '' : ' (' + name + ')');
+          if (previous) controller.message('event', 'Switched from ' + called(previous.account) + ' to ' + called(account) +
+            (previous.limit === 'unavailable' ? ', because the first one is not available.' : ' after a ' + previous.limit + ' limit.'));
+          controller.status = 'Working with ' + called(account);
+          controller.update();
+        },
+      });
+      if (run !== attempt || signal.aborted) return;
+      attempt.answer = answer;
+      controller.message('model', answer);
+      reportUsage(attempt.progress);
+      showReply();
+      controller.end(session, 'Finished', true);
+    } catch (error) {
+      if (signal.aborted || run !== attempt) return;
+      reportUsage(attempt.progress);
+      // When the AI cannot take over either, what stopped the simple command is the useful part.
+      session.failure = [attempt.stuck, error.message].filter(Boolean).map((message) => explain(message, providers[attempt.provider ?? settings.provider].label)).join(' ');
+      controller.end(session, 'Needs attention', true);
+      controller.reportError(session.failure);
+      showReply();
+      renderState(controller.snapshot());
+    } finally {
+      await releaseTaskFocus(hold).catch(() => {});
+      if (run === attempt) run = null;
+      onDone({ answer: attempt.answer, failure: session.failure });
+    }
+  })();
+}
+
+const speaksFor = (session) => !!session && session.source !== 'MCP client' && (session.spoken ? settings.speakReplies : settings.speakTyped);
+
+function finished(session, status) {
+  if (session.early) return;
+  listenForFollowUp();
+  const answer = status === 'Finished' ? controller.messages.findLast(({ role }) => role === 'model')?.text : session.failure;
+  if (speaksFor(session) && answer) send(hud, 'speak', answer);
+  if (!settings.saveHistory) return;
+  const { calls = 0, input = 0, output = 0, searches = 0 } = session.progress ?? {};
+  history.add({
+    time: new Date(session.began).toISOString(), seconds: Math.round((Date.now() - session.began) / 1000),
+    source: session.source, mode: session.mode, request: (session.request ?? session.title).slice(0, 2000), status,
+    ...(answer && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
+  }).catch(() => {});
+}
+
+function reportUsage({ calls, input, output, cached, searches }) {
+  if (!calls) return;
+  const count = (value) => value.toLocaleString('en-US');
+  controller.message('event', 'Used ' + calls + (calls === 1 ? ' model call' : ' model calls') +
+    (input ? ' · ' + count(input) + ' tokens in' + (cached ? ' (' + count(cached) + ' cached)' : '') + ' · ' + count(output) + ' out' : '') +
+    (searches ? ' · ' + searches + (searches === 1 ? ' web search' : ' web searches') : ''));
+}
+
+// Run one macro step like a typed request and report how it ended.
+async function runMacroStep(text, { signal }) {
+  if (controller.session || submitting) return { ok: false, message: 'Another task was running.' };
+  let session;
+  const stop = () => { if (session && controller.session === session) controller.stop('Macro stopped'); };
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const { answer, failure } = await new Promise((resolve, reject) => {
+      turn({ text, mode: 'control', spoken: false }, { onAccepted() {}, onDone: resolve }).then(() => { session = controller.session; }, reject);
+    });
+    return answer ? { ok: true, message: answer } : { ok: false, message: failure || 'It was stopped.' };
+  } catch (error) {
+    return { ok: false, message: explain(error.message, providers[settings.provider].label) };
+  } finally { signal.removeEventListener('abort', stop); }
+}
+
+// Pause, continue, and the like. Returns false when the words are an ordinary request.
+function obey(signal) {
+  const { session } = controller;
+  if (signal === 'pause') { if (!session) return false; controller.pauseTask(); return true; }
+  if (signal === 'resume') return controller.resumeTask();
+  if (signal === 'quiet') { send(hud, 'speak', ''); return true; }
+  if (signal === 'repeat') {
+    const last = session?.said?.text ?? controller.messages.findLast(({ role }) => role === 'model')?.text;
+    if (!last) return false;
+    send(hud, 'speak', last);
+    if (!session) { showReply(); renderState(controller.snapshot()); }
+    return true;
+  }
+  const speeds = ['deliberate', 'balanced', 'fast'];
+  const speed = speeds[Math.max(0, Math.min(2, speeds.indexOf(settings.speed) + (signal === 'faster' ? 1 : -1)))];
+  // Without a task, "faster" may be about something else, such as a video.
+  if (!session) return false;
+  persistSettings({ ...settings, speed });
+  return true;
+}
+
+async function answerFromMemory({ what, text }, request, spoken) {
+  let answer;
+  if (what === 'add') {
+    await memory.add(text);
+    answer = 'Okay, I’ll remember that.';
+  } else {
+    const items = await memory.list();
+    answer = items.length ? 'I remember this:\n' + items.map((item) => item.text + '.').join('\n') : 'I don’t remember anything yet. Say “remember that…” to change that.';
+  }
+  bubbleVisible = true;
+  controller.message('user', request);
+  controller.message('model', answer);
+  if (spoken ? settings.speakReplies : settings.speakTyped) send(hud, 'speak', answer);
+  if (spoken) listenForFollowUp();
+  showReply();
+  controller.update();
+}
+
+async function manageMemory(raw) {
+  const { what, text, id } = z.strictObject({ what: z.enum(['list', 'add', 'remove', 'clear']), text: z.string().max(1000).optional(), id: z.number().int().optional() }).parse(raw);
+  if (what === 'add') await memory.add(text ?? '');
+  if (what === 'remove') await memory.remove(id);
+  if (what === 'clear') await memory.clear();
+  return memory.list();
+}
+
+async function submitPrompt(raw, spokenDirectly = false, early = null) {
+  if (submitting) throw new Error('A request is already starting.');
+  submitting = true;
+  let draft;
+  const settle = (accepted) => {
+    if (!draft || voiceDraft.current !== draft) return;
+    voiceDraft.settle(draft, accepted);
+    controller.update();
+  };
+  try {
+    const prompt = z.strictObject({
+      text: z.string().trim().min(1).max(6000),
+      mode: z.enum(['guide', 'control']),
+      draftId: z.uuid().optional(),
+    }).parse(raw);
+    if (prompt.draftId) draft = voiceDraft.claim(prompt.draftId, prompt.text);
+    const signal = parseSignal(prompt.text);
+    if (signal && obey(signal)) {
+      settle(true);
+      return { accepted: true };
+    }
+    controller.reportError('');
+    if (!controller.session && abilities.startSpoken(prompt.text)) {
+      settle(true);
+      return { accepted: true };
+    }
+    const spoken = spokenDirectly || (!!draft && !draft.edited);
+    const asked = settings.useMemory && !controller.session && parseMemory(prompt.text);
+    if (asked) {
+      await answerFromMemory(asked, prompt.text, spoken);
+      settle(true);
+      return { accepted: true };
+    }
+    await turn({ ...prompt, spoken, early }, {
+      onAccepted: () => settle(true), onDone: () => settle(false),
+    });
+    return { accepted: true };
+  } catch (error) {
+    settle(false);
+    if (!composing) showReply();
+    error.message = explain(error.message, providers[settings.provider].label);
+    controller.reportError(error.message);
+    throw error;
+  } finally {
+    submitting = false;
+  }
+}
+
+async function respond(action, value) {
+  if (!value || typeof value.id !== 'string' || typeof value.approved !== 'boolean')
+    throw new Error('Invalid response.');
+  if (action === 'session') {
+    await closeComposer({ hideDashboard: true });
+    controller.answerSession(value.id, value.approved);
+  } else {
+    if (value.approved) await closeComposer({ hideDashboard: true });
+    controller.answerReview(value.id, value.approved);
+  }
+}
+
+function mcpOptions() {
+  return {
+    command: process.execPath,
+    args: [path.join(__dirname, 'mcp.cjs')],
+    env: { ELECTRON_RUN_AS_NODE: '1', WORMDIVE_HOME: home },
+  };
+}
+
+async function finishVoice(id, message) {
+  const text = await voiceInput.finish(id, message?.id, message?.audio);
+  if (text === null) return;
+  if (!text) {
+    showReply();
+    controller.reportError('No clear speech was captured. Hold Talk while you say the command.');
+    return;
+  }
+  const prefix = typeof message.prefix === 'string' ? message.prefix.slice(0, 6000).trim() : '';
+  voiceDraft.publish([prefix, text].filter(Boolean).join(' '), Boolean(prefix));
+  if (settings.autoSend && !prefix) {
+    const draft = voiceDraft.current;
+    try {
+      await submitPrompt({ text: draft.text, mode: controller.session?.mode ?? voiceMode, draftId: draft.id });
+      return;
+    } catch { /* The error is shown and the draft stays available below. */ }
+  }
+  if (id !== panel.webContents.id || !panel.isVisible()) await openComposer();
+  else controller.update();
+}
+
+// After a spoken request, keep the microphone open so a change needs no button. It closes shortly after the task.
+function listenForFollowUp() {
+  if (!settings.followUps) return;
+  if (!handsFree && controller.session?.spoken) setHandsFree(true, true);
+  if (!handsFree) return;
+  clearTimeout(handsFree.closing);
+  handsFree.followUntil = controller.session ? Infinity : Date.now() + FOLLOW_UP_TIME;
+  if (controller.session || !handsFree.temporary) return;
+  const listening = handsFree;
+  const close = () => {
+    if (handsFree !== listening || controller.session) return;
+    if (listening.pending || voiceInput.phase !== 'idle') listening.closing = setTimeout(close, 1000);
+    else setHandsFree(false);
+  };
+  listening.closing = setTimeout(close, FOLLOW_UP_TIME);
+}
+
+function setHandsFree(on, temporary = false) {
+  if (on && handsFree?.temporary && !temporary) {
+    clearTimeout(handsFree.closing);
+    handsFree.temporary = false;
+    return renderState(controller.snapshot());
+  }
+  if (on === !!handsFree) return;
+  if (on && !temporary) voiceInput.cancel();
+  clearTimeout(handsFree?.timer);
+  clearTimeout(handsFree?.closing);
+  // Pressing Hands-free means a command is coming, so the first minute does not need the name.
+  handsFree = on ? { awakeUntil: 0, followUntil: temporary ? 0 : Date.now() + OPENING_TIME, pending: 0, temporary } : null;
+  if (on && !temporary) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), OPENING_TIME + 50);
+  if (on) {
+    bubbleVisible = true;
+    if (temporary) renderState(controller.snapshot());
+    else controller.reportError('');
+  } else renderState(controller.snapshot());
+}
+
+// Everything here stays on the PC until a phrase addressed to WormDive is found.
+function understand(text, began, listening) {
+  return began < listening.awakeUntil ? parseWake(text, true, settings.wakeWord) :
+    began < listening.followUntil ? parseFollowUp(text, settings.wakeWord) : parseWake(text, false, settings.wakeWord);
+}
+
+// Open the app or site a sentence starts with while the rest is still being said.
+// Nothing else starts early: a click, typing, or anything lasting waits for the whole sentence.
+async function startEarly(text, began, listening) {
+  if (controller.session || controller.waiting || submitting || composing || voiceMode !== 'control' || settings.reviewEach || !settings.localFirst) return null;
+  const heard = understand(text, began, listening);
+  const step = heard.kind === 'command' ? openingStep(heard.text) : null;
+  if (!step) return null;
+  const windows = await controller.plan.allWindows();
+  if (controller.session || handsFree !== listening) return null;
+  const session = controller.start('This PC', heard.text.slice(0, 145), 'control');
+  session.early = true;
+  try {
+    const { text: result } = await controller.runTool(session, 'run_plan', { steps: [step] }, session.abort.signal, true);
+    if (result.stopped || result.declined) return null;
+    const { foreground } = await controller.plan.state();
+    return { step, done: result.completed[0], fresh: !windows.some(({ handle }) => handle === foreground) };
+  } catch { return null; } finally { controller.end(session, 'Finished', true); }
+}
+
+async function hearPart(audio, began, listening) {
+  // The words of an earlier pause must not stand in for the whole sentence later.
+  listening.part = null;
+  if (listening.pending || controller.session) return;
+  const part = { text: localSpeech.transcribe(audio, AbortSignal.timeout(30_000)).catch(() => null) };
+  listening.part = part;
+  // Later parts of the same sentence keep what the first one already opened.
+  listening.early = Promise.all([listening.early, part.text])
+    .then(([early, text]) => early ?? (text ? startEarly(text, began, listening) : null)).catch(() => null);
+}
+
+async function hear({ audio, part = false, same = false } = {}) {
+  const listening = handsFree;
+  if (!listening || voiceInput.phase !== 'idle' || listening.pending >= 3) return;
+  if (!(audio instanceof ArrayBuffer) || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * MAX_SECONDS * 4)
+    throw new Error('Invalid local voice clip.');
+  const began = Date.now() - audio.byteLength / 4 / SAMPLE_RATE * 1000;
+  if (part) return hearPart(audio, began, listening);
+  listening.pending++;
+  const { part: latest, early: opening } = listening;
+  listening.part = listening.early = null;
+  let text, early = null;
+  try {
+    // Nothing was said after the last pause, so its words are already the whole sentence.
+    text = (same && await latest?.text) || await localSpeech.transcribe(audio, AbortSignal.timeout(30_000));
+    early = await opening ?? null;
+  }
+  catch (error) {
+    if (handsFree === listening && !/interrupted/.test(error.message)) controller.reportError(error.message);
+    return;
+  } finally { listening.pending--; }
+  if (handsFree !== listening) return;
+  const heard = understand(text, began, listening);
+  // A paused or running task hears "hold on" and "continue" without the name.
+  const plain = heard.text ?? text;
+  const signal = heard.kind === 'command' || began < listening.followUntil ? parseSignal(plain) : null;
+  if (signal && !controller.review && obey(signal)) return;
+  // While paused, the user may be talking to someone else. Only the name or "continue" counts.
+  if (controller.session?.paused && heard.kind === 'command' && parseWake(text, false, settings.wakeWord).kind === 'ignore') return;
+  if (heard.kind === 'ignore') {
+    // Never leave a likely command unanswered without saying why.
+    if (parseFollowUp(text, settings.wakeWord).kind !== 'command') return;
+    listening.missedUntil = Date.now() + 6000;
+    renderState(controller.snapshot());
+    setTimeout(() => renderState(controller.snapshot()), 6050);
+    return;
+  }
+  if (controller.review && parseWake(text, false, settings.wakeWord).kind !== 'ignore') {
+    // Only an answer that says the name counts, so nobody else in the room can approve something.
+    const approved = parseAnswer(heard.text ?? (heard.kind === 'stop' ? 'stop' : ''));
+    if (approved !== null) return respond('review', { id: controller.review.id, approved });
+  }
+  clearTimeout(listening.timer);
+  listening.awakeUntil = 0;
+  if (heard.kind === 'wake') {
+    listening.awakeUntil = Date.now() + 8000;
+    listening.timer = setTimeout(() => renderState(controller.snapshot()), 8050);
+    renderState(controller.snapshot());
+    return;
+  }
+  if (heard.kind === 'stop') {
+    controller.stop('Stopped by voice');
+    return;
+  }
+  await submitPrompt({ text: heard.text, mode: controller.session?.mode ?? voiceMode }, true, early).catch(() => {});
+}
+
+async function writeUserFile({ name, folder = 'documents', content, open }) {
+  const { directories, stem, ext } = safeName(name);
+  const directory = path.join(app.getPath(folder), ...directories);
+  await fs.mkdir(directory, { recursive: true });
+  for (let i = 1; i < 100; i++) {
+    const target = path.join(directory, stem + (i > 1 ? ' (' + i + ')' : '') + ext);
+    try {
+      await fs.writeFile(target, content, { flag: 'wx' });
+      if (open && !runs(target)) await shell.openPath(target);
+      return target;
+    } catch (error) { if (error.code !== 'EEXIST') throw error; }
+  }
+  throw new Error('Too many files already have that name.');
+}
+
+async function updateApp(action) {
+  if (action === 'check') return updater.check();
+  if (action === 'page') await shell.openExternal(updater.release?.page ?? 'https://github.com/WormDive/WormDive/releases');
+  if (action === 'install') {
+    if (updater.view.phase !== 'ready') await updater.prepare();
+    // The download can take a while, so a task may have started since.
+    if (controller.session || submitting) throw new Error('The update is ready, but a task is running. Finish or stop it, then restart.');
+    await restartForUpdate();
+  }
+  return updater.view;
+}
+
+async function restartForUpdate() {
+  await updater.apply();
+  app.quit();
+}
+
+// Looks for a new version shortly after WormDive starts and then a few times a day. Installing is always the user's choice.
+async function watchForUpdates() {
+  const result = await updater.finish().catch(() => null);
+  if (result?.ok) { controller.message('model', 'WormDive is now version ' + app.getVersion() + '.'); showReply(); }
+  else if (result) controller.reportError('The update could not be put in place, so WormDive is still version ' + app.getVersion() + '. ' + result.error);
+  const look = () => { if (settings.checkUpdates && !quitting) updater.check(); };
+  setTimeout(look, 5000);
+  setInterval(look, 6 * 60 * 60_000);
+}
+
+function initializeIpc() {
+  ipcMain.handle('wormdive', async (event, action, value) => {
+    const id = event.sender.id;
+    if (![panel, hud, reply, overlay].some((window) => window.webContents.id === id) ||
+        event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
+    if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
+    if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
+    if (id === hud.webContents.id && ![
+      'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'report',
+    ].includes(action))
+      throw new Error('Controller request denied.');
+    switch (action) {
+      case 'state': return {
+        ...controller.snapshot(), ...bubbleView(controller.snapshot()), ...sharedState(),
+      };
+      case 'marks': return overlayView();
+      case 'settings': return settingsView();
+      case 'save': return saveSettings(value);
+      case 'remove-account': return deleteAccount(value);
+      case 'show': return showPanel();
+      case 'hide': return closeComposer({ hideDashboard: true });
+      case 'compose': return openComposer();
+      case 'report': return controller.reportError(z.string().max(1000).parse(value));
+      case 'close-compose': return closeComposer();
+      case 'dismiss-reply':
+        showingReply = false;
+        send(hud, 'speak', '');
+        controller.reportError('');
+        return;
+      // The current keys must not act while new ones are being chosen.
+      case 'choosing-keys': return native.request('bind', { bindings: z.boolean().parse(value) ? [] : checkBindings(settings.bindings) });
+      case 'try-voice': return send(hud, 'speak', { text: 'Hi, this is how I sound.', voice: z.enum(VOICES).parse(value) });
+      case 'voice-audio': {
+        const { text, voice } = z.strictObject({ text: z.string().min(1).max(400), voice: z.enum(VOICES).optional() }).parse(value);
+        return replyVoice.say(text, voice ?? settings.replyVoice);
+      }
+      case 'reply-size': {
+        const height = Math.max(40, Math.min(420, z.number().int().parse(value)));
+        if (height === replyHeight) return;
+        replyHeight = height;
+        return renderState(controller.snapshot());
+      }
+      case 'history': return history.list();
+      case 'clear-history': return history.clear();
+      case 'memory': return manageMemory(value);
+      case 'hide-bubble':
+        return hideBubble();
+      case 'pause': if (!controller.resumeTask()) controller.pauseTask(); return;
+      case 'stop': controller.emergencyStop('Stopped'); return;
+      case 'prompt': return submitPrompt(value);
+      case 'preview': return controller.setPreview(z.boolean().parse(value));
+      case 'voice-start': {
+        if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
+        const capture = voiceInput.begin(id);
+        controller.reportError('');
+        return capture;
+      }
+      case 'voice-ready': return voiceInput.ready(id, value);
+      case 'voice-cancel': return typeof value === 'string' ? voiceInput.cancel(id, value) : voiceInput.cancel();
+      case 'voice-finish': return finishVoice(id, value);
+      case 'hands-free': return setHandsFree(z.boolean().parse(value));
+      case 'utterance':
+        if (id !== hud.webContents.id) throw new Error('Unrecognized voice source.');
+        return hear(value);
+      case 'voice-discard': voiceDraft.discard(value); controller.update(); return;
+      case 'display': return controller.selectDisplay(z.string().parse(value));
+      case 'session': case 'review': return respond(action, value);
+      case 'clear': return controller.clearMarks(z.string().optional().parse(value));
+      case 'mcp': clipboard.writeText(JSON.stringify({ mcpServers: { wormdive: mcpOptions() } }, null, 2)); return;
+      case 'models': {
+        const input = z.strictObject({ provider: providerId, accountId: z.string().max(60).nullable(), key: z.string().trim().max(2048), base: z.string().trim().max(400) }).parse(value);
+        const info = providers[input.provider];
+        const saved = providerProfiles(input.provider, settings.profiles).accounts.find(({ id }) => id === input.accountId);
+        const base = input.provider === 'compatible' || info.client ? input.base : info.base;
+        // A saved key only ever goes to the address it was saved for.
+        const account = { ...(saved && (input.provider !== 'compatible' || saved.base === base) ? saved : { id: input.accountId }), model: 'list', base };
+        account.listing = true;
+        const config = input.key ? configFor(input.provider, account, input.key) : providerConfig(input.provider, account);
+        // Ratings are a bonus, so a slow connection does not hold the list back.
+        const [found] = await Promise.all([
+          listModels(config, AbortSignal.timeout(info.client ? 45_000 : 15_000)),
+          Promise.race([guide.load().catch(() => {}), new Promise((done) => setTimeout(done, 3000))]),
+        ]);
+        return { ...found, models: guide.sort(found.models, info.family) };
+      }
+      case 'servers': return findServers();
+      case 'update': return updateApp(z.enum(['view', 'check', 'install', 'page']).parse(value));
+      case 'compare': return guide.load();
+      case 'plugins': return managePlugins(value);
+      case 'open-client': return openClient(providers[providerId.parse(value.provider)].client, z.string().max(400).parse(value.base));
+      case 'choose-client': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(panel, { title: 'Choose the client program', properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe', 'cmd'] }] });
+        return canceled ? '' : filePaths[0];
+      }
+      case 'test': {
+        const id = providerId.parse(value);
+        const account = activeAccount(id, settings.profiles);
+        const config = providerConfig(id, account);
+        providerCheck?.abort();
+        const check = new AbortController();
+        providerCheck = check;
+        const pixels = Buffer.alloc(64 * 64 * 4);
+        for (let i = 0; i < pixels.length; i += 4) {
+          pixels[i] = 255;
+          pixels[i + 3] = 255;
+        }
+        const image = nativeImage.createFromBitmap(pixels, { width: 64, height: 64 }).toPNG().toString('base64');
+        try {
+          const used = await testProvider(config, image, check.signal);
+          return config.label + ' · ' + account.name + (used.blind ? ' works, but this model cannot see the screen. It can use apps by the names of their controls, not games or drawings.'
+            : ' works and can see the screen.');
+        } finally {
+          if (providerCheck === check) providerCheck = null;
+        }
+      }
+      default: throw new Error('Unknown panel command.');
+    }
+  });
+}
+
+
+async function started() {
+  loadSettings();
+  const helper = app.isPackaged ? path.join(process.resourcesPath, 'WormDiveNative.exe') :
+    path.join(__dirname, '..', 'build', 'WormDiveNative.exe');
+  native = new NativeDesktop(helper);
+  controller = new Controller(native, settings);
+  const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
+    path.join(__dirname, '..', 'build', 'voice-model');
+  localSpeech = new LocalSpeech(modelDir);
+  replyVoice = new ReplyVoice(app.isPackaged ? path.join(process.resourcesPath, 'reply-voice') : path.join(__dirname, '..', 'build', 'reply-voice'));
+  voiceInput = new VoiceInput((audio, signal) => localSpeech.transcribe(audio, signal));
+  voiceInput.on('change', () => controller.setVoicePhase(voiceInput.phase));
+  controller.on('mute', () => {
+    voiceInput.cancel();
+    setHandsFree(false);
+  });
+  // Small or enlarged laptop screens have less room than the usual size.
+  const room = screen.getPrimaryDisplay().workAreaSize;
+  panel = windowFor('index.html', {
+    title: 'WormDive', width: Math.min(1100, room.width - 20), height: Math.min(740, room.height - 20),
+    minWidth: Math.min(690, room.width - 20), minHeight: Math.min(440, room.height - 20),
+  });
+  hud = windowFor('hud.html', {
+    title: 'WormDive controls', width: 484, height: 56, focusable: false, transparent: true,
+    frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+    backgroundColor: '#00000000',
+  });
+  reply = windowFor('reply.html', {
+    title: 'WormDive reply', width: 400, height: 80, focusable: false, transparent: true, frame: false,
+    resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000',
+  });
+  overlay = windowFor('overlay.html', {
+    title: 'WormDive annotation', frame: false, transparent: true, focusable: false, alwaysOnTop: true,
+    resizable: false, skipTaskbar: true, backgroundColor: '#00000000',
+  });
+  letClicksThrough(overlay, true);
+  for (const window of [overlay, reply, hud]) window.setAlwaysOnTop(true, 'screen-saver');
+  setInterval(() => { if (hudState && !hud.isDestroyed()) keepOnTop(); }, 1000);
+  controller.protectedWindows = ownHandles;
+  controller.on('ended', finished);
+  controller.writeFile = writeUserFile;
+  controller.say = say;
+  controller.files = new UserFiles({
+    home: app.getPath('home'), places: Object.fromEntries(PLACES.map((name) => [name, app.getPath(name)])),
+    native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
+  });
+  controller.plan.openAddress = (url) => shell.openExternal(url);
+  controller.plan.beforeLaunch = () => native.request('allowForeground', { any: true }).catch(() => {});
+  controller.plan.apps().catch(() => {});
+  controller.activateWindow = activateWindow;
+  controller.clearPath = clearPath;
+  controller.userBusy = (looking) => composing || (keysHeld && !looking);
+  const permitsMicrophone = (contents) => contents && [panel.webContents, hud.webContents].includes(contents) &&
+    (voiceInput.canRecord(contents.id) || (handsFree && contents === hud.webContents));
+  electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    permission === 'media' && details.isMainFrame && details.mediaType === 'audio' && Boolean(permitsMicrophone(contents)));
+  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) =>
+    respond(permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
+      details.mediaTypes[0] === 'audio' && Boolean(permitsMicrophone(contents))));
+  for (const window of [panel, hud]) {
+    const id = window.webContents.id;
+    window.on('hide', () => voiceInput.cancel(id));
+    window.webContents.on('render-process-gone', () => voiceInput.cancel(id));
+  }
+  initializeIpc();
+
+  for (const window of [panel, hud, reply, overlay]) window.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    if (window === hud) hideBubble();
+    else window.hide();
+  });
+  for (const window of [panel, hud, reply]) window.webContents.on('did-finish-load', () => renderState(controller.snapshot()));
+  overlay.webContents.on('did-finish-load', renderMarks);
+  controller.on('state', renderState);
+  controller.on('marks', renderMarks);
+  controller.on('frame', (data) => {
+    if (controller.preview || panel.isVisible()) send(panel, 'frame', data);
+  });
+  tray = new Tray(ICON);
+  tray.setToolTip('WormDive');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open WormDive', click: showPanel },
+    { label: 'Show the bar', click: showBubble },
+    { label: 'Stop and mute', click: () => controller.emergencyStop() },
+    { label: 'Clear annotations', click: () => controller.clearMarks() },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+  tray.on('click', showBubble);
+  native.on('binding', onBinding);
+  try { await native.request('bind', { bindings: checkBindings(settings.bindings, [settings.shortcut]) }); } catch (error) { bootError = error.message; }
+  watchForUpdates();
+  if (settings.listenAtStart) hud.webContents.once('did-finish-load', () => setHandsFree(true));
+  try { panelShortcut(settings.shortcut); } catch (error) { bootError = error.message; }
+  if (!globalShortcut.register('Control+Alt+Escape', () => controller.emergencyStop('Stopped with shortcut.')))
+    bootError = 'The emergency shortcut is in use. Use Stop or press Escape twice.';
+  const refresh = () => controller.refreshDisplays().then(renderMarks).catch((error) => controller.reportError(error.message));
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
+  await refresh();
+  abilities = new Abilities({
+    controller, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
+    bundled: app.isPackaged ? path.join(process.resourcesPath, 'plugins') : path.join(__dirname, '..', 'plugins'),
+    // A scheduled macro waits until nobody is using the PC.
+    isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle') > 15_000,
+    runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),
+  });
+  await abilities.refresh().catch((error) => { bootError ||= error.message; });
+  try { closeBridge = await startBridge(controller); } catch (error) { bootError = error.message; }
+  if (bootError) controller.reportError(bootError);
+  // A separate profile is for testing and must not pick up the user's own accounts.
+  if (!process.env.WORMDIVE_HOME) chooseFirstProvider();
+}
+
+let voiceMode = 'control';
+ipcMain.on('voice-mode', (event, value) => {
+  if ([panel?.webContents, hud?.webContents].includes(event.sender) && ['guide', 'control'].includes(value)) {
+    voiceMode = value;
+    if (settings.mode !== value) {
+      try { persistSettings({ ...settings, mode: value }); } catch (error) { controller.reportError(error.message); }
+    }
+    renderState(controller.snapshot());
+  }
+});
+ipcMain.on('voice-level', (event, id, level) => {
+  if (![panel?.webContents, hud?.webContents].includes(event.sender) || event.senderFrame !== event.sender.mainFrame ||
+      !voiceInput?.canRecord(event.sender.id) || !voiceInput.matches(event.sender.id, id) ||
+      !Number.isInteger(level) || level < 0 || level > 100) return;
+  send(event.sender === panel.webContents ? hud : panel, 'voice-level', level);
+});
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => {
+    if (controller) showBubble();
+  });
+  app.whenReady().then(started).catch((error) => {
+    if (controller && panel) controller.reportError(error.message);
+    else { console.error(error); app.exit(1); }
+  });
+  app.on('before-quit', () => {
+    quitting = true;
+    globalShortcut.unregisterAll();
+    controller?.emergencyStop();
+    clearInterval(cursorTimer);
+    clearTimeout(overlayTimer);
+    clearTimeout(glowPreview);
+    abilities?.dispose().catch(() => {});
+    localSpeech?.close();
+    replyVoice?.close();
+    providerCheck?.abort();
+    native?.close();
+    closeBridge?.().catch(() => {});
+  });
+}
+

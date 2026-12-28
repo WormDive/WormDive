@@ -1,0 +1,1633 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+using System.Windows.Forms;
+
+internal static class Desktop
+{
+    private const uint Marker = 0x57445256;
+    private static readonly object Output = new object();
+    private static readonly object Queue = new object();
+    private static readonly Hook MouseHook = OnMouse;
+    private static readonly Hook KeyboardHook = OnKeyboard;
+    private static readonly ForegroundHook ForegroundChanged = OnForeground;
+    private static long lastHumanInput = long.MinValue;
+    private static long lastEscape;
+    private static volatile int generation;
+    private static volatile bool armed, sessionActive;
+    private static IntPtr mouse, keyboard, foregroundHook;
+    private static uint appProcess;
+    private static long lastExternalWindow;
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        appProcess = UInt32.Parse(args[0]);
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        SetProcessDpiAwarenessContext(new IntPtr(-4));
+        IntPtr module = GetModuleHandle(null);
+        mouse = SetWindowsHookEx(14, MouseHook, module, 0);
+        keyboard = SetWindowsHookEx(13, KeyboardHook, module, 0);
+        if (mouse == IntPtr.Zero || keyboard == IntPtr.Zero)
+        {
+            Emit(new { @event = "fatal", text = "Windows input hooks could not be installed." });
+            return 1;
+        }
+        RememberForeground(GetForegroundWindow());
+        foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, ForegroundChanged, 0, 0, 0);
+
+        var reader = new Thread(ReadRequests) { IsBackground = true };
+        reader.Start();
+        Emit(new { @event = "ready" });
+        Application.Run();
+        UnhookWindowsHookEx(mouse);
+        UnhookWindowsHookEx(keyboard);
+        if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
+        return 0;
+    }
+
+    private static void ReadRequests()
+    {
+        try
+        {
+            string line;
+            while ((line = Console.ReadLine()) != null)
+            {
+                var request = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line);
+                string method = (string)request["method"];
+                if (method == "arm")
+                {
+                    generation = Int(request, "generation");
+                    armed = (bool)request["enabled"];
+                    sessionActive = (bool)request["active"];
+                    continue;
+                }
+
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    object id = request["id"];
+                    try
+                    {
+                        object result;
+                        if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state")
+                            result = Run(method, request);
+                        else lock (Queue) { result = Run(method, request); }
+                        Emit(new { id = id, result = result });
+                    }
+                    catch (Exception error) { Emit(new { id = id, error = error.Message }); }
+                });
+            }
+        }
+        finally { Environment.Exit(0); }
+    }
+
+    private static object Run(string method, Dictionary<string, object> request)
+    {
+        switch (method)
+        {
+            case "displays":
+                var displays = new List<object>();
+                foreach (DisplayArea screen in DisplayAreas())
+                    displays.Add(new { id = screen.Id, primary = screen.Primary, bounds = Bounds(screen.Bounds) });
+                return displays;
+            case "capture": return Capture(request);
+            case "findWindows": return FindWindows(request);
+            case "checkWindow":
+                CheckControl(Int(request, "generation"));
+                IntPtr target = new IntPtr(Int64.Parse((string)request["window"]));
+                uint process;
+                if (!Controllable(target, out process) || process != Convert.ToUInt32(request["process"]))
+                    throw new InvalidOperationException("The selected window closed. Find it again.");
+                return true;
+            case "activate":
+                CheckControl(Int(request, "generation"));
+                return Activate(new IntPtr(Int64.Parse((string)request["window"])), Int(request, "generation"));
+            case "allowForeground":
+                ReleaseForegroundLock();
+                // An app that is about to open needs the right too, and its process does not exist yet.
+                return AllowSetForegroundWindow(request.ContainsKey("any") ? 0xFFFFFFFF : appProcess);
+            case "state": return ForegroundState((string)request["display"]);
+            case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
+            case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
+            case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
+            case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
+            case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
+            case "apps": return Timed(delegate { return Apps(); }, 10000, true);
+            case "launch":
+                CheckControl(Int(request, "generation"));
+                return Launch((string)request["app"]);
+            case "idle":
+                long last = Interlocked.Read(ref lastHumanInput);
+                return last == long.MinValue ? 3600000 : (int)Math.Min(3600000, (DateTime.UtcNow.Ticks - last) / TimeSpan.TicksPerMillisecond);
+            case "foreground":
+                RememberForeground(GetForegroundWindow());
+                return Interlocked.Read(ref lastExternalWindow).ToString();
+            case "action": Act(request); return true;
+            case "react": return React(request);
+            case "colors": return Colors(request);
+            case "unpainted": return Unpainted(request);
+            case "swatches": return Swatches(request);
+            case "window":
+                CheckControl(Int(request, "generation"));
+                IntPtr changed = new IntPtr(Int64.Parse((string)request["window"]));
+                if ((string)request["change"] == "move") return MoveToDisplay(changed, Display((string)request["display"]));
+                return ChangeWindow(changed, (string)request["change"]);
+            case "setValue":
+                CheckControl(Int(request, "generation"));
+                return Timed(delegate { return SetValue(request); }, 4000, false);
+            case "burst": return Burst(request);
+            case "bind":
+                var next = new List<Binding>();
+                foreach (object item in (System.Collections.IEnumerable)request["bindings"])
+                {
+                    var source = (Dictionary<string, object>)item;
+                    next.Add(new Binding { Name = (string)source["name"], Key = (uint)Int(source, "key"), Control = (bool)source["control"],
+                        Alt = (bool)source["alt"], Shift = (bool)source["shift"], Windows = (bool)source["windows"] });
+                }
+                bindings = next.ToArray();
+                return true;
+            case "findFiles": return Timed(delegate { return FindFiles(request); }, 12000, false);
+            default: throw new InvalidOperationException("Unknown Windows command.");
+        }
+    }
+
+    private static object Bounds(Rectangle bounds)
+    {
+        return new { x = bounds.X, y = bounds.Y, width = bounds.Width, height = bounds.Height };
+    }
+
+    private sealed class DisplayArea
+    {
+        public IntPtr Handle;
+        public string Id;
+        public bool Primary;
+        public Rectangle Bounds, Work;
+    }
+
+    private static DisplayArea AreaOfMonitor(IntPtr handle)
+    {
+        var info = new MonitorInfo { size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (handle == IntPtr.Zero || !GetMonitorInfo(handle, ref info)) return null;
+        return new DisplayArea { Handle = handle, Id = info.device, Primary = (info.flags & 1) != 0,
+            Bounds = Rectangle.FromLTRB(info.bounds.left, info.bounds.top, info.bounds.right, info.bounds.bottom),
+            Work = Rectangle.FromLTRB(info.work.left, info.work.top, info.work.right, info.work.bottom) };
+    }
+
+    // Asked fresh each time, because a display can be unplugged or rearranged between two steps.
+    private static List<DisplayArea> DisplayAreas()
+    {
+        var found = new List<DisplayArea>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr handle, IntPtr context, IntPtr area, IntPtr data)
+        {
+            DisplayArea display = AreaOfMonitor(handle);
+            if (display != null) found.Add(display);
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private static DisplayArea Display(string id)
+    {
+        foreach (DisplayArea display in DisplayAreas())
+            if (display.Id == id) return display;
+        throw new InvalidOperationException("The selected display is unavailable.");
+    }
+
+    // The display that shows most of the window, or the one a minimized window returns to.
+    private static string DisplayOf(IntPtr window)
+    {
+        DisplayArea display = AreaOfMonitor(MonitorFromWindow(window, 0));
+        return display == null ? null : display.Id;
+    }
+
+    private static void CheckLayout(Dictionary<string, object> request, Rectangle bounds)
+    {
+        var expected = (Dictionary<string, object>)request["bounds"];
+        if (bounds.X != Int(expected, "x") || bounds.Y != Int(expected, "y") ||
+            bounds.Width != Int(expected, "width") || bounds.Height != Int(expected, "height"))
+            throw new InvalidOperationException("The display layout changed. Observe again.");
+    }
+
+    private static bool Controllable(IntPtr window, out uint process)
+    {
+        process = 0;
+        if (!IsWindowVisible(window) || MonitorFromWindow(window, 0) == IntPtr.Zero ||
+            GetWindowThreadProcessId(window, out process) == 0 || process == appProcess) return false;
+        uint cloaked;
+        return DwmGetWindowAttribute(window, 14, out cloaked, sizeof(uint)) != 0 || cloaked == 0;
+    }
+
+    private static readonly HashSet<string> installed = new HashSet<string>();
+    private static readonly Dictionary<ControlType, string> Kinds = new Dictionary<ControlType, string> {
+        { ControlType.Button, "button" }, { ControlType.SplitButton, "button" }, { ControlType.Hyperlink, "link" },
+        { ControlType.MenuItem, "menu item" }, { ControlType.TabItem, "tab" }, { ControlType.CheckBox, "checkbox" },
+        { ControlType.RadioButton, "option" }, { ControlType.ListItem, "item" }, { ControlType.TreeItem, "item" },
+        { ControlType.DataItem, "item" }, { ControlType.Edit, "field" }, { ControlType.ComboBox, "dropdown" },
+        { ControlType.Slider, "slider" }, { ControlType.Document, "document" }, { ControlType.Image, "image" },
+    };
+
+    // Accessibility calls run inside the other app. A frozen app must not freeze WormDive.
+    private static object Timed(Func<object> work, int limit, bool shell)
+    {
+        object result = null;
+        Exception problem = null;
+        var thread = new Thread(delegate() { try { result = work(); } catch (Exception error) { problem = error; } }) { IsBackground = true };
+        thread.SetApartmentState(shell ? ApartmentState.STA : ApartmentState.MTA);
+        thread.Start();
+        if (!thread.Join(limit)) throw new InvalidOperationException("The app did not describe its controls in time.");
+        if (problem != null) throw new InvalidOperationException(problem.Message);
+        return result;
+    }
+
+    private static string AppName(uint process)
+    {
+        try { using (Process owner = Process.GetProcessById((int)process)) return owner.ProcessName; }
+        catch (Exception) { return ""; }
+    }
+
+    private static string Title(IntPtr window)
+    {
+        var caption = new StringBuilder(256);
+        GetWindowText(window, caption, caption.Capacity);
+        return caption.ToString();
+    }
+
+    private static object ForegroundState(string display)
+    {
+        IntPtr window = GetForegroundWindow();
+        uint process = 0;
+        string shown = DisplayOf(window);
+        bool here = window != IntPtr.Zero && Controllable(window, out process) && shown == display;
+        if (process == 0) GetWindowThreadProcessId(window, out process);
+        return new { foreground = window.ToInt64().ToString(), process = process, own = process == appProcess, here = here, display = shown,
+            title = Title(window), app = AppName(process), bounds = Bounds(Display(display).Bounds) };
+    }
+
+    private static object Apps()
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+        var apps = new List<object>();
+        lock (installed)
+        {
+            installed.Clear();
+            foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
+            {
+                string id = item.Path, name = item.Name;
+                installed.Add(id);
+                apps.Add(new { id = id, name = name });
+            }
+        }
+        return apps;
+    }
+
+    // Only an entry from the Start menu's own app list can be started.
+    private static bool Launch(string id)
+    {
+        lock (installed)
+            if (!installed.Contains(id) || id.IndexOf('"') >= 0) throw new InvalidOperationException("That app is not installed.");
+        ReleaseForegroundLock();
+        AllowSetForegroundWindow(0xFFFFFFFF);
+        using (Process.Start(new ProcessStartInfo("explorer.exe", "\"shell:AppsFolder\\" + id + "\"") { UseShellExecute = false })) { }
+        return true;
+    }
+
+    private static IntPtr ReadableWindow()
+    {
+        IntPtr window = GetForegroundWindow();
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        return process == appProcess ? new IntPtr(Interlocked.Read(ref lastExternalWindow)) : window;
+    }
+
+    // Menus and dropdowns are separate windows stacked above the one that opened them.
+    private static List<IntPtr> WithPopups(IntPtr window)
+    {
+        uint owner;
+        GetWindowThreadProcessId(window, out owner);
+        var roots = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr candidate, IntPtr data)
+        {
+            if (candidate == window) return false;
+            uint process, cloaked;
+            GetWindowThreadProcessId(candidate, out process);
+            Rect area;
+            if (process == owner && IsWindowVisible(candidate) && GetWindowRect(candidate, out area) &&
+                area.right - area.left > 8 && area.bottom - area.top > 8 &&
+                (DwmGetWindowAttribute(candidate, 14, out cloaked, sizeof(uint)) != 0 || cloaked == 0)) roots.Add(candidate);
+            return roots.Count < 6;
+        }, IntPtr.Zero);
+        roots.Add(window);
+        return roots;
+    }
+
+    private static AndCondition Usable(bool includeText)
+    {
+        var types = new List<Condition>();
+        foreach (ControlType type in Kinds.Keys) types.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, type));
+        if (includeText) types.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+        return new AndCondition(new PropertyCondition(AutomationElement.IsEnabledProperty, true), new OrCondition(types.ToArray()));
+    }
+
+    private static object Controls(Dictionary<string, object> request)
+    {
+        IntPtr window = ReadableWindow();
+        bool wantText = request.ContainsKey("text") && (bool)request["text"];
+        string shown = (string)request["display"];
+        Rectangle screen = Display(shown).Bounds;
+        List<DisplayArea> displays = DisplayAreas();
+        var found = new List<object>();
+        var words = new StringBuilder();
+        var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+        foreach (AutomationProperty property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty,
+            AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HelpTextProperty,
+            AutomationElement.AutomationIdProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty })
+            cache.Add(property);
+        foreach (IntPtr root in WithPopups(window))
+        {
+            AutomationElementCollection elements;
+            try
+            {
+                AutomationElement source = AutomationElement.FromHandle(root);
+                using (cache.Activate()) elements = source.FindAll(TreeScope.Descendants, Usable(wantText));
+            }
+            catch (ElementNotAvailableException) { continue; }
+            foreach (AutomationElement element in elements)
+            {
+                if (found.Count >= 1500) break;
+                AutomationElement.AutomationElementInformation info = element.Cached;
+                string name = (info.Name ?? "").Trim();
+                if (info.ControlType == ControlType.Text)
+                {
+                    if (!info.IsOffscreen && name.Length > 0 && words.Length < 7000) words.Append(name).Append('\n');
+                    continue;
+                }
+                System.Windows.Rect area = info.BoundingRectangle;
+                if (area.IsEmpty || Double.IsInfinity(area.Width)) continue;
+                var whole = new Rectangle((int)area.X, (int)area.Y, (int)area.Width, (int)area.Height);
+                var visible = Rectangle.Intersect(screen, whole);
+                // A window can lie across two displays, with this control on the other one.
+                string elsewhere = null;
+                if (displays.Count > 1 && !info.IsOffscreen && (visible.Width < 3 || visible.Height < 3))
+                    foreach (DisplayArea display in displays)
+                    {
+                        Rectangle part = Rectangle.Intersect(display.Bounds, whole);
+                        if (display.Id != shown && part.Width >= 3 && part.Height >= 3) { elsewhere = display.Id; break; }
+                    }
+                string kind = Kinds[info.ControlType];
+                bool field = kind == "field" || kind == "document" || kind == "dropdown";
+                if (name.Length == 0) name = (info.HelpText ?? "").Trim();
+                if (name.Length == 0 && !field) continue;
+                object value = field && !info.IsPassword ? element.GetCachedPropertyValue(ValuePattern.ValueProperty, true) : null;
+                string text = value as string;
+                found.Add(new { name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId,
+                    x = visible.X, y = visible.Y, width = visible.Width, height = visible.Height,
+                    hidden = info.IsOffscreen || visible.Width < 3 || visible.Height < 3, elsewhere = elsewhere,
+                    value = text == null ? null : text.Length > 100 ? text.Substring(0, 100) : text });
+            }
+        }
+        if (wantText) words.Append(DocumentText(window, 7000 - Math.Min(6000, words.Length)));
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        return new { foreground = window.ToInt64().ToString(), display = DisplayOf(window), title = Title(window), app = AppName(process),
+            bounds = Bounds(screen), controls = found, text = words.ToString() };
+    }
+
+    // Editors keep their text in a document control instead of separate labels.
+    private static string DocumentText(IntPtr window, int limit)
+    {
+        try
+        {
+            foreach (AutomationElement element in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants,
+                new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))))
+            {
+                object pattern;
+                if (element.Current.IsPassword || element.Current.IsOffscreen || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) continue;
+                string text = ((TextPattern)pattern).DocumentRange.GetText(limit);
+                if (text.Trim().Length > 0) return text;
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+        return "";
+    }
+
+    private static string Caret(string foreground)
+    {
+        IntPtr window = GetForegroundWindow();
+        if (window.ToInt64().ToString() != foreground) return null;
+        // A command line is not prose.
+        var name = new StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString() == "ConsoleWindowClass" ? null : BeforeCaret(AutomationElement.FocusedElement);
+    }
+
+    // The character before the caret in an editor for longer text. Null means unknown or not such an editor.
+    private static string BeforeCaret(AutomationElement element)
+    {
+        if (element == null) return null;
+        AutomationElement.AutomationElementInformation info = element.Current;
+        object pattern;
+        if (info.IsPassword || info.ProcessId == appProcess || info.ControlType != ControlType.Document && info.ControlType != ControlType.Edit ||
+            !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return null;
+        var editor = (TextPattern)pattern;
+        System.Windows.Automation.Text.TextPatternRange[] selection = editor.GetSelection();
+        if (selection.Length != 1) return null;
+        System.Windows.Automation.Text.TextPatternRange caret = selection[0].Clone();
+        var start = System.Windows.Automation.Text.TextPatternRangeEndpoint.Start;
+        var end = System.Windows.Automation.Text.TextPatternRangeEndpoint.End;
+        if (caret.CompareEndpoints(start, caret, end) != 0) return null;
+        // A page that can only be read is a document too.
+        object fixedText = caret.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+        bool editable = fixedText is bool && !(bool)fixedText;
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
+        {
+            if (((ValuePattern)pattern).Current.IsReadOnly) return null;
+            editable = true;
+        }
+        if (!editable || fixedText is bool && (bool)fixedText) return null;
+        if (info.ControlType == ControlType.Edit)
+        {
+            bool lines = info.NativeWindowHandle != 0 && info.ClassName.IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                (GetWindowLong(new IntPtr(info.NativeWindowHandle), -16) & 4) != 0;
+            // Only a field with several lines can hold a line break.
+            if (!lines && editor.DocumentRange.GetText(20000).IndexOfAny(new[] { '\r', '\n' }) < 0) return null;
+        }
+        if (caret.MoveEndpointByUnit(start, System.Windows.Automation.Text.TextUnit.Character, -1) == 0) return "";
+        return caret.GetText(8);
+    }
+
+    private static object Reveal(Dictionary<string, object> request)
+    {
+        string name = (string)request["name"];
+        foreach (IntPtr root in WithPopups(ReadableWindow()))
+            foreach (AutomationElement element in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants,
+                new AndCondition(Usable(false), new PropertyCondition(AutomationElement.NameProperty, name))))
+            {
+                object pattern;
+                if (!element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out pattern)) continue;
+                ((ScrollItemPattern)pattern).ScrollIntoView();
+                return true;
+            }
+        return false;
+    }
+
+    // Closing asks the app to close, so it can still offer to save.
+    private static bool ChangeWindow(IntPtr window, string change)
+    {
+        if (change == "close") return PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return ShowWindowAsync(window, change == "minimize" ? 6 : change == "maximize" ? 3 : 9);
+    }
+
+    // Keep the window's relative place, and never let it be larger than the display it goes to.
+    private static Rectangle PlaceIn(Rectangle window, Rectangle from, Rectangle to)
+    {
+        int width = Math.Min(window.Width, to.Width), height = Math.Min(window.Height, to.Height);
+        double across = Math.Max(0, Math.Min(1, (window.X - from.X) / (double)Math.Max(1, from.Width - window.Width)));
+        double down = Math.Max(0, Math.Min(1, (window.Y - from.Y) / (double)Math.Max(1, from.Height - window.Height)));
+        return new Rectangle(to.X + (int)Math.Round((to.Width - width) * across), to.Y + (int)Math.Round((to.Height - height) * down), width, height);
+    }
+
+    private static Rectangle WindowArea(IntPtr window)
+    {
+        Rect area;
+        if (!GetWindowRect(window, out area)) throw new InvalidOperationException("The window closed.");
+        return Rectangle.FromLTRB(area.left, area.top, area.right, area.bottom);
+    }
+
+    private static bool MoveToDisplay(IntPtr window, DisplayArea to)
+    {
+        uint process;
+        if (!Controllable(window, out process)) throw new InvalidOperationException("The window closed.");
+        DisplayArea from = AreaOfMonitor(MonitorFromWindow(window, 0));
+        if (from == null) throw new InvalidOperationException("The window is not on a display.");
+        if (from.Id == to.Id) return true;
+        bool filled = IsZoomed(window);
+        if (filled || IsIconic(window))
+        {
+            ShowWindowAsync(window, 9);
+            for (int i = 0; i < 40 && IsIconic(window); i++) Thread.Sleep(25);
+            // A window minimized from full size comes back at full size first.
+            if (IsZoomed(window)) { filled = true; ShowWindowAsync(window, 9); }
+            for (int i = 0; i < 40 && IsZoomed(window); i++) Thread.Sleep(25);
+        }
+        const uint Quiet = 0x4014; // Keep the order and the focus, and do not wait for a frozen app.
+        // Its size stays as it is here: Windows or the app rescales it for the other display.
+        Rectangle place = PlaceIn(WindowArea(window), from.Work, to.Work);
+        if (!SetWindowPos(window, IntPtr.Zero, place.X, place.Y, 0, 0, Quiet | 1))
+            throw new InvalidOperationException("Windows did not allow that window to be moved.");
+        for (int i = 0; i < 40 && MonitorFromWindow(window, 0) != to.Handle; i++) Thread.Sleep(25);
+        Thread.Sleep(150);
+        Rectangle now = WindowArea(window), fitted = PlaceIn(now, to.Work, to.Work);
+        if (fitted != now)
+        {
+            bool resizable = (GetWindowLong(window, -16) & 0x40000) != 0;
+            SetWindowPos(window, IntPtr.Zero, fitted.X, fitted.Y, fitted.Width, fitted.Height, Quiet | (resizable && fitted.Size != now.Size ? 0u : 1u));
+        }
+        if (filled) ShowWindowAsync(window, 3);
+        for (int i = 0; i < 20 && MonitorFromWindow(window, 0) != to.Handle; i++) Thread.Sleep(25);
+        if (MonitorFromWindow(window, 0) != to.Handle) throw new InvalidOperationException("The window did not move to that display.");
+        return true;
+    }
+
+    private static object SetValue(Dictionary<string, object> request)
+    {
+        string name = (string)request["name"];
+        double percent = Convert.ToDouble(request["percent"]);
+        foreach (IntPtr root in WithPopups(ReadableWindow()))
+            foreach (AutomationElement element in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, name)))
+            {
+                object pattern;
+                if (!element.TryGetCurrentPattern(RangeValuePattern.Pattern, out pattern)) continue;
+                var range = (RangeValuePattern)pattern;
+                if (range.Current.IsReadOnly) continue;
+                range.SetValue(range.Current.Minimum + (range.Current.Maximum - range.Current.Minimum) * percent / 100);
+                return true;
+            }
+        return false;
+    }
+
+    private static object Describe(AutomationElement element)
+    {
+        // Text and icons sit inside the button that a click actually presses.
+        for (int depth = 0; element != null && depth < 4; depth++)
+        {
+            AutomationElement.AutomationElementInformation info = element.Current;
+            string kind;
+            if (Kinds.TryGetValue(info.ControlType, out kind) && kind != "image")
+                return new { name = (info.Name ?? "").Trim(), hint = info.HelpText ?? "", kind = kind, app = AppName((uint)info.ProcessId) };
+            element = TreeWalker.ControlViewWalker.GetParent(element);
+        }
+        return null;
+    }
+
+    private static object ElementAt(int x, int y)
+    {
+        return Describe(AutomationElement.FromPoint(new System.Windows.Point(x, y)));
+    }
+
+    // Windows only lets the process behind the latest input change the foreground window.
+    // An empty, marked mouse event gives this helper that right without moving or clicking anything.
+    private static void ReleaseForegroundLock()
+    {
+        Send(Mouse(0, 0, 0, 0));
+    }
+
+    private static bool Activate(IntPtr window, int version)
+    {
+        if (IsIconic(window))
+        {
+            ShowWindowAsync(window, 9);
+            for (int i = 0; i < 20 && IsIconic(window); i++) Thread.Sleep(25);
+        }
+        for (int attempt = 0; attempt < 3 && GetForegroundWindow() != window; attempt++)
+        {
+            CheckControl(version);
+            ReleaseForegroundLock();
+            SetForegroundWindow(window);
+            for (int i = 0; i < 12 && GetForegroundWindow() != window; i++) Thread.Sleep(25);
+        }
+        return GetForegroundWindow() == window;
+    }
+
+    private static object AreaOf(IntPtr window)
+    {
+        Rect area;
+        return GetWindowRect(window, out area) ? new { x = area.left, y = area.top, width = area.right - area.left, height = area.bottom - area.top } : null;
+    }
+
+    private static object FindWindows(Dictionary<string, object> request)
+    {
+        // Without a display, windows on every display are listed.
+        string only = request.ContainsKey("display") ? (string)request["display"] : null;
+        if (only != null) Display(only);
+        int limit = 20 * (only == null ? Math.Max(1, DisplayAreas().Count) : 1);
+        string[] terms = ((string)request["query"]).Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        IntPtr foreground = GetForegroundWindow();
+        var matches = new List<object>();
+        EnumWindows(delegate(IntPtr window, IntPtr data)
+        {
+            uint process;
+            if (!Controllable(window, out process)) return true;
+            string display = DisplayOf(window);
+            if (only != null && display != only) return true;
+            var caption = new StringBuilder(256);
+            if (GetWindowText(window, caption, caption.Capacity) == 0) return true;
+            string title = caption.ToString(), app = "";
+            try { using (Process owner = Process.GetProcessById((int)process)) app = owner.ProcessName; }
+            catch (ArgumentException) { return true; }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { }
+            string searchable = title + " " + app;
+            foreach (string term in terms)
+                if (searchable.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0) return true;
+            matches.Add(new {
+                handle = window.ToInt64().ToString(), process = process, title = title, app = app,
+                minimized = IsIconic(window), focused = window == foreground, area = AreaOf(window), display = display,
+            });
+            return matches.Count < limit;
+        }, IntPtr.Zero);
+        return matches;
+    }
+
+    private static object Capture(Dictionary<string, object> request)
+    {
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        IntPtr active = GetForegroundWindow();
+        string foreground = active.ToInt64().ToString();
+        int limit = Int(request, "maxWidth");
+        // The same number of pixels for every screen shape, so text on an ultrawide screen stays as sharp as on any other.
+        double scale = Math.Min(1.0, Math.Min((double)limit / Math.Max(bounds.Width, bounds.Height), Math.Sqrt((double)Int(request, "pixels") / ((double)bounds.Width * bounds.Height))));
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        using (var source = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
+        using (var image = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+        using (var memory = new MemoryStream())
+        {
+            using (Graphics graphics = Graphics.FromImage(source))
+                graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+            using (Graphics graphics = Graphics.FromImage(image))
+            {
+                graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                graphics.DrawImage(source, new Rectangle(0, 0, width, height));
+            }
+            image.Save(memory, ImageFormat.Jpeg);
+            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), data = Convert.ToBase64String(memory.ToArray()) };
+        }
+    }
+
+    private static readonly Stopwatch Clock = Stopwatch.StartNew();
+
+    // Several moments in one picture, so movement is visible for the price of one image.
+    private static object Burst(Dictionary<string, object> request)
+    {
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        int gap = Int(request, "gap"), width = 800, height = Math.Max(1, bounds.Height * width / bounds.Width);
+        using (var source = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
+        using (var sheet = new Bitmap(width * 2, height * 2, PixelFormat.Format24bppRgb))
+        using (var memory = new MemoryStream())
+        using (Graphics input = Graphics.FromImage(source))
+        using (Graphics output = Graphics.FromImage(sheet))
+        using (var font = new Font("Segoe UI", 15f, FontStyle.Bold))
+        {
+            long began = Clock.ElapsedMilliseconds;
+            for (int i = 0; i < 4; i++)
+            {
+                long wait = began + i * gap - Clock.ElapsedMilliseconds;
+                if (wait > 0) Thread.Sleep((int)wait);
+                long at = Clock.ElapsedMilliseconds - began;
+                input.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+                int x = i % 2 * width, y = i / 2 * height;
+                output.DrawImage(source, new Rectangle(x, y, width, height));
+                output.FillRectangle(Brushes.Black, x, y, 92, 30);
+                output.DrawString(at + " ms", font, Brushes.Yellow, x + 3, y + 1);
+            }
+            sheet.Save(memory, ImageFormat.Jpeg);
+            return new { width = sheet.Width, height = sheet.Height, data = Convert.ToBase64String(memory.ToArray()) };
+        }
+    }
+
+    private sealed class Rule
+    {
+        public string When, Do;
+        public Rectangle Area;
+        public Color Wanted;
+        public int Tolerance, Cooldown, Hold, Fired;
+        public double Share;
+        public bool AtMatch, Down;
+        public Point Target;
+        public List<ushort> Keys = new List<ushort>();
+        public long Next, Release;
+        public int[] Before;
+        public Bitmap Image;
+        public Graphics Reader;
+        public Small Look;
+        public int Step;
+    }
+
+    private sealed class Small { public int Width, Height; public byte[] Data; }
+
+    // Average blocks of pixels, so a small shift or a different animation frame still looks alike.
+    private static Small Shrink(Bitmap image, int step)
+    {
+        int width = image.Width / step, height = image.Height / step;
+        var small = new Small { Width = width, Height = height, Data = new byte[width * height * 3] };
+        BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            System.Threading.Tasks.Parallel.For(0, height, delegate(int y)
+            {
+                var row = new int[width * step];
+                var sums = new int[width * 3];
+                for (int inner = 0; inner < step; inner++)
+                {
+                    Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)(y * step + inner) * data.Stride), row, 0, row.Length);
+                    for (int x = 0, at = 0; x < width; x++)
+                        for (int i = 0; i < step; i++, at++)
+                        {
+                            int value = row[at];
+                            sums[x * 3] += value >> 16 & 255; sums[x * 3 + 1] += value >> 8 & 255; sums[x * 3 + 2] += value & 255;
+                        }
+                }
+                for (int i = 0; i < sums.Length; i++) small.Data[y * width * 3 + i] = (byte)(sums[i] / (step * step));
+            });
+        }
+        finally { image.UnlockBits(data); }
+        return small;
+    }
+
+    private static void LearnLook(Rule rule, Rectangle box)
+    {
+        if (box.Width < 8 || box.Height < 8) throw new InvalidOperationException("Draw a larger box around the picture to find.");
+        if (box.Width > rule.Area.Width || box.Height > rule.Area.Height) throw new InvalidOperationException("The area to search is smaller than the picture.");
+        rule.Step = Math.Max(1, Math.Max(Math.Min(box.Width, box.Height) / 12, (int)Math.Sqrt(rule.Area.Width * (double)rule.Area.Height / 90000)));
+        rule.Step = Math.Min(rule.Step, Math.Max(1, Math.Min(box.Width, box.Height) / 4));
+        using (var image = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppRgb))
+        using (Graphics reader = Graphics.FromImage(image))
+        {
+            reader.CopyFromScreen(box.Location, Point.Empty, box.Size, CopyPixelOperation.SourceCopy);
+            rule.Look = Shrink(image, rule.Step);
+        }
+        int low = 255, high = 0;
+        for (int i = 1; i < rule.Look.Data.Length; i += 3) { low = Math.Min(low, rule.Look.Data[i]); high = Math.Max(high, rule.Look.Data[i]); }
+        if (high - low < 24) throw new InvalidOperationException("That picture is one plain color. Use a color rule or a box with more detail.");
+    }
+
+    private static bool FindLook(Rule rule, out Point match)
+    {
+        Small area = Shrink(rule.Image, rule.Step), look = rule.Look;
+        int count = look.Width * look.Height;
+        long best = (long)rule.Tolerance * count * 3 + 1;
+        int bestX = -1, bestY = -1;
+        object guard = new object();
+        System.Threading.Tasks.Parallel.For(0, area.Height - look.Height + 1, delegate(int y)
+        {
+            for (int x = 0; x <= area.Width - look.Width; x++)
+            {
+                long limit = Interlocked.Read(ref best), sum = 0;
+                // Rows far apart first: a wrong place is usually rejected after one or two.
+                for (int i = 0; i < look.Height && sum < limit; i++)
+                {
+                    int line = (i * 7 + look.Height / 2) % look.Height;
+                    if (look.Height % 7 == 0) line = i;
+                    int a = ((y + line) * area.Width + x) * 3, b = line * look.Width * 3;
+                    for (int end = b + look.Width * 3; b < end; a++, b++) { int d = area.Data[a] - look.Data[b]; sum += d < 0 ? -d : d; }
+                }
+                if (sum >= limit) continue;
+                lock (guard) if (sum < best) { best = sum; bestX = x; bestY = y; }
+            }
+        });
+        match = new Point(rule.Area.X + (bestX * rule.Step) + look.Width * rule.Step / 2, rule.Area.Y + (bestY * rule.Step) + look.Height * rule.Step / 2);
+        return bestX >= 0;
+    }
+
+    // Watch small parts of the screen many times a second and answer at once, without the model.
+    private static object React(Dictionary<string, object> request)
+    {
+        int version = Int(request, "generation");
+        CheckControl(version);
+        IntPtr window = GetForegroundWindow();
+        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
+        if (Protected(request, window)) throw new InvalidOperationException("Focus the app you want to control, then observe again.");
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        CheckLayout(request, bounds);
+        var rules = new List<Rule>();
+        var cleared = new HashSet<long>();
+        string ended = "time";
+        long checks = 0, began = 0;
+        timeBeginPeriod(1);
+        try
+        {
+            foreach (object item in (System.Collections.IEnumerable)request["rules"])
+            {
+                var source = (Dictionary<string, object>)item;
+                Point first = PointAt(bounds, source, "x", "y"), last = PointAt(bounds, source, "toX", "toY");
+                var rule = new Rule {
+                    When = (string)source["when"], Do = (string)source["do"],
+                    Area = Rectangle.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y), Math.Max(first.X, last.X) + 1, Math.Max(first.Y, last.Y) + 1),
+                    Tolerance = Int(source, "tolerance"), Cooldown = Int(source, "cooldownMs"), Hold = Int(source, "holdMs"),
+                    Share = Convert.ToDouble(source["share"]) / 100, AtMatch = !source.ContainsKey("atX"),
+                };
+                if (!rule.AtMatch) rule.Target = PointAt(bounds, source, "atX", "atY");
+                if (source.ContainsKey("color")) rule.Wanted = ColorTranslator.FromHtml((string)source["color"]);
+                else if (source.ContainsKey("colorX")) rule.Wanted = ColorAt(PointAt(bounds, source, "colorX", "colorY"));
+                if (source.ContainsKey("keys")) foreach (object value in (System.Collections.IEnumerable)source["keys"])
+                    rule.Keys.Add((ushort)(Keys)Enum.Parse(typeof(Keys), (string)value, true));
+                rule.Image = new Bitmap(rule.Area.Width, rule.Area.Height, PixelFormat.Format32bppRgb);
+                rule.Reader = Graphics.FromImage(rule.Image);
+                rules.Add(rule);
+                if (rule.When.StartsWith("image", StringComparison.Ordinal))
+                {
+                    Point from = PointAt(bounds, source, "imageX", "imageY"), to = PointAt(bounds, source, "imageToX", "imageToY");
+                    LearnLook(rule, Rectangle.FromLTRB(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y)));
+                }
+            }
+            int limit = Int(request, "limit");
+            began = Clock.ElapsedMilliseconds;
+            long until = began + Int(request, "duration");
+            int total = 0;
+            while (Clock.ElapsedMilliseconds < until && ended == "time")
+            {
+                CheckControl(version);
+                if (GetForegroundWindow() != window) { ended = "another window came forward"; break; }
+                long tick = Clock.ElapsedMilliseconds;
+                foreach (Rule rule in rules)
+                {
+                    if (rule.Down && rule.Do == "press" && Clock.ElapsedMilliseconds >= rule.Release) Press(rule, false);
+                    Point match;
+                    bool met = Met(rule, out match);
+                    if (rule.Do == "hold") { if (met != rule.Down) { Press(rule, met); if (met) { rule.Fired++; total++; } } continue; }
+                    if (!met || rule.Down || Clock.ElapsedMilliseconds < rule.Next) continue;
+                    if (rule.Do == "press") { Press(rule, true); rule.Release = Clock.ElapsedMilliseconds + rule.Hold; }
+                    else
+                    {
+                        Point target = rule.AtMatch ? match : rule.Target;
+                        if (rule.Do == "click")
+                        {
+                            IntPtr under = GetAncestor(WindowFromPoint(target), 2);
+                            if (under != window || Protected(request, under)) { ended = "another window covers the target"; break; }
+                            // A named button needs the ordinary click, which can ask the user first.
+                            long cell = ((long)(target.X / 40) << 32) | (uint)(target.Y / 40);
+                            if (!cleared.Contains(cell))
+                            {
+                                string named = Pressable(target);
+                                if (named != null) { ended = "the target is the control “" + named + "”. Use an ordinary click"; break; }
+                                cleared.Add(cell);
+                            }
+                        }
+                        CheckControl(version);
+                        Move(target, 0, version);
+                        if (rule.Do == "click") Send(Mouse(0, 0, 0, 2), Mouse(0, 0, 0, 4));
+                    }
+                    rule.Next = Clock.ElapsedMilliseconds + rule.Cooldown;
+                    rule.Before = null;
+                    if (rule.Do != "follow") { rule.Fired++; total++; }
+                    if (limit > 0 && total >= limit) { ended = "the limit was reached"; break; }
+                }
+                checks++;
+                int spare = 8 - (int)(Clock.ElapsedMilliseconds - tick);
+                if (spare > 0) Thread.Sleep(spare);
+            }
+            long finish = Clock.ElapsedMilliseconds;
+            foreach (Rule rule in rules) if (rule.Down && rule.Do == "press" && rule.Release > finish) Thread.Sleep((int)Math.Min(1000, rule.Release - finish));
+        }
+        finally
+        {
+            foreach (Rule rule in rules)
+            {
+                if (rule.Down) Press(rule, false);
+                rule.Reader.Dispose();
+                rule.Image.Dispose();
+            }
+            timeEndPeriod(1);
+        }
+        var counts = new List<int>();
+        foreach (Rule rule in rules) counts.Add(rule.Fired);
+        double seconds = Math.Max(1, Clock.ElapsedMilliseconds - began) / 1000.0;
+        return new { reactions = counts, checksPerSecond = (int)Math.Round(checks / seconds), seconds = Math.Round(seconds, 1), ended = ended };
+    }
+
+    private static string Pressable(Point point)
+    {
+        try
+        {
+            return (string)Timed(delegate {
+                AutomationElement element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+                for (int depth = 0; element != null && depth < 4; depth++)
+                {
+                    ControlType type = element.Current.ControlType;
+                    if (type == ControlType.Button || type == ControlType.Hyperlink || type == ControlType.MenuItem || type == ControlType.SplitButton)
+                        return element.Current.Name.Length > 0 ? element.Current.Name : null;
+                    if (type == ControlType.Document || type == ControlType.Window) return null;
+                    element = TreeWalker.ControlViewWalker.GetParent(element);
+                }
+                return null;
+            }, 700, false);
+        }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static Color ColorAt(Point point)
+    {
+        using (var pixel = new Bitmap(1, 1, PixelFormat.Format32bppRgb))
+        using (Graphics reader = Graphics.FromImage(pixel))
+        {
+            reader.CopyFromScreen(point, Point.Empty, new Size(1, 1), CopyPixelOperation.SourceCopy);
+            return pixel.GetPixel(0, 0);
+        }
+    }
+
+    private static void Press(Rule rule, bool down)
+    {
+        rule.Down = down;
+        var inputs = new List<Input>();
+        foreach (ushort key in rule.Keys) inputs.Add(Key(key, 0, Extended(key) | (down ? 0u : 2u)));
+        if (!down) inputs.Reverse();
+        Send(inputs.ToArray());
+    }
+
+    private static bool Met(Rule rule, out Point match)
+    {
+        match = new Point(rule.Area.X + rule.Area.Width / 2, rule.Area.Y + rule.Area.Height / 2);
+        if (rule.When == "always") return true;
+        rule.Reader.CopyFromScreen(rule.Area.Location, Point.Empty, rule.Area.Size, CopyPixelOperation.SourceCopy);
+        if (rule.Look != null) return FindLook(rule, out match) == (rule.When == "image_appears");
+        BitmapData data = rule.Image.LockBits(new Rectangle(Point.Empty, rule.Area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            int step = Math.Max(1, (int)Math.Sqrt(rule.Area.Width * (double)rule.Area.Height / 20000));
+            var row = new int[rule.Area.Width];
+            long sumX = 0, sumY = 0;
+            int hits = 0, seen = 0;
+            bool changes = rule.When == "changes";
+            var now = changes ? new int[(rule.Area.Width / step + 1) * (rule.Area.Height / step + 1)] : null;
+            for (int y = 0; y < rule.Area.Height; y += step)
+            {
+                Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), row, 0, row.Length);
+                for (int x = 0; x < row.Length; x += step)
+                {
+                    int wanted;
+                    if (changes)
+                    {
+                        now[seen] = row[x];
+                        wanted = rule.Before == null ? row[x] : rule.Before[seen];
+                    }
+                    else wanted = rule.Wanted.ToArgb();
+                    seen++;
+                    bool near = Math.Abs((row[x] >> 16 & 255) - (wanted >> 16 & 255)) <= rule.Tolerance &&
+                        Math.Abs((row[x] >> 8 & 255) - (wanted >> 8 & 255)) <= rule.Tolerance && Math.Abs((row[x] & 255) - (wanted & 255)) <= rule.Tolerance;
+                    if (near == changes) continue;
+                    hits++; sumX += x; sumY += y;
+                }
+            }
+            if (changes && rule.Before == null) { rule.Before = now; return false; }
+            if (hits > 0) match = new Point(rule.Area.X + (int)(sumX / hits), rule.Area.Y + (int)(sumY / hits));
+            bool enough = hits > 0 && hits >= rule.Share * seen;
+            return rule.When == "color_gone" ? !enough : enough;
+        }
+        finally { rule.Image.UnlockBits(data); }
+    }
+
+    private static int typed;
+    private static bool acted;
+
+    // Say how far an interrupted input got, so it can continue instead of starting over.
+    private static void Act(Dictionary<string, object> request)
+    {
+        typed = 0;
+        acted = false;
+        try { ActNow(request); }
+        catch (InvalidOperationException error)
+        {
+            bool typing = (string)((Dictionary<string, object>)request["action"])["type"] == "type";
+            throw new InvalidOperationException(error.Message + (typing ? " Characters typed: " + typed + "." : acted ? "" : " Nothing was sent."));
+        }
+    }
+
+    private static void ActNow(Dictionary<string, object> request)
+    {
+        int version = Int(request, "generation");
+        CheckControl(version);
+        var action = (Dictionary<string, object>)request["action"];
+        string kind = (string)action["type"];
+        string speed = (string)request["speed"];
+        if ((string)request["foreground"] != GetForegroundWindow().ToInt64().ToString())
+            throw new InvalidOperationException("The focused window changed. Observe again.");
+        if (Protected(request, GetForegroundWindow()))
+            throw new InvalidOperationException("Focus the app you want to control, then observe again.");
+        if (kind == "press")
+        {
+            var keys = new List<ushort>();
+            foreach (object value in (System.Collections.IEnumerable)action["keys"])
+            {
+                Keys key;
+                if (!Enum.TryParse<Keys>((string)value, true, out key) || !Enum.IsDefined(typeof(Keys), key)
+                    || key < (Keys)1 || key > (Keys)254)
+                    throw new InvalidOperationException("Unknown Windows key: " + value);
+                keys.Add((ushort)key);
+            }
+            var inputs = new List<Input>();
+            foreach (ushort key in keys) inputs.Add(Key(key, 0, Extended(key)));
+            for (int i = keys.Count - 1; i >= 0; i--) inputs.Add(Key(keys[i], 0, Extended(keys[i]) | 2));
+            CheckControl(version);
+            int hold = action.ContainsKey("holdMs") ? Int(action, "holdMs") : 0;
+            if (hold <= 0) { Send(inputs.ToArray()); return; }
+            // Games read the keyboard once per frame and miss a press that ends at once.
+            Send(inputs.GetRange(0, keys.Count).ToArray());
+            try
+            {
+                for (long until = Clock.ElapsedMilliseconds + hold; Clock.ElapsedMilliseconds < until; Thread.Sleep(5)) CheckControl(version);
+            }
+            finally { Send(inputs.GetRange(keys.Count, keys.Count).ToArray()); }
+            return;
+        }
+        if (kind == "turn")
+        {
+            int dx = Int(action, "dx"), dy = Int(action, "dy"), parts = Math.Max(1, Math.Max(Math.Abs(dx), Math.Abs(dy)) / 25), doneX = 0, doneY = 0;
+            for (int i = 1; i <= parts; i++)
+            {
+                CheckControl(version);
+                int nextX = dx * i / parts, nextY = dy * i / parts;
+                Send(Mouse(nextX - doneX, nextY - doneY, 0, 1));
+                doneX = nextX; doneY = nextY;
+                Thread.Sleep(4);
+            }
+            return;
+        }
+        if (kind == "type")
+        {
+            string text = (string)action["text"];
+            int chunk = speed == "fast" ? 64 : speed == "deliberate" ? 3 : 12;
+            string foreground = (string)request["foreground"];
+            for (int offset = 0; offset < text.Length; )
+            {
+                CheckControl(version);
+                if (foreground != GetForegroundWindow().ToInt64().ToString())
+                    throw new InvalidOperationException("Typing paused because the focused window changed.");
+                var inputs = new List<Input>();
+                int end = Math.Min(text.Length, offset + chunk);
+                if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end++;
+                while (offset < end)
+                {
+                    char value = text[offset++];
+                    if (value == '\r' && offset < text.Length && text[offset] == '\n') continue;
+                    if (value == '\n' || value == '\r' || value == '\t')
+                    {
+                        ushort key = value == '\t' ? (ushort)Keys.Tab : (ushort)Keys.Return;
+                        inputs.Add(Key(key, 0, 0));
+                        inputs.Add(Key(key, 0, 2));
+                    }
+                    else
+                    {
+                        inputs.Add(Key(0, value, 4));
+                        inputs.Add(Key(0, value, 6));
+                    }
+                }
+                Send(inputs.ToArray());
+                typed = offset;
+                if (speed != "fast" && offset < text.Length) Thread.Sleep(speed == "deliberate" ? 32 : 16);
+            }
+            return;
+        }
+
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        CheckLayout(request, bounds);
+        if (kind == "draw") { Draw(request, action, bounds, version); return; }
+        Point target = PointAt(bounds, action, "x", "y");
+        if (kind != "move" && Protected(request, GetAncestor(WindowFromPoint(target), 2)))
+            throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
+        if (action.ContainsKey("named"))
+        {
+            uint covering, wanted;
+            GetWindowThreadProcessId(GetAncestor(WindowFromPoint(target), 2), out covering);
+            GetWindowThreadProcessId(GetForegroundWindow(), out wanted);
+            if (covering != wanted) throw new InvalidOperationException("Another window covers that control.");
+        }
+        Move(target, Glide(target, speed), version);
+        CheckControl(version);
+        if (kind == "move") return;
+        if (kind == "scroll")
+        {
+            int vertical = Int(action, "vertical"), horizontal = Int(action, "horizontal");
+            var scroll = new List<Input>();
+            if (vertical != 0) scroll.Add(Mouse(0, 0, vertical * 120, 0x800));
+            if (horizontal != 0) scroll.Add(Mouse(0, 0, horizontal * 120, 0x1000));
+            Send(scroll.ToArray());
+            return;
+        }
+        string button = action.ContainsKey("button") ? (string)action["button"] : "left";
+        uint down = button == "right" ? 8u : button == "middle" ? 32u : 2u;
+        if (kind == "click")
+        {
+            int count = action.ContainsKey("count") ? Int(action, "count") : 1;
+            Send(Mouse(0, 0, 0, down), Mouse(0, 0, 0, down << 1));
+            if (count == 2)
+            {
+                Thread.Sleep(55);
+                CheckControl(version);
+                Send(Mouse(0, 0, 0, down), Mouse(0, 0, 0, down << 1));
+            }
+            return;
+        }
+        if (kind == "drag")
+        {
+            Send(Mouse(0, 0, 0, down));
+            try
+            {
+                // Drag and drop needs a moment to pick the item up and to notice where it is dropped.
+                Thread.Sleep(60);
+                Point end = PointAt(bounds, action, "toX", "toY");
+                Move(end, Math.Max(240, Glide(end, speed)), version);
+                Thread.Sleep(120);
+                CheckControl(version);
+            }
+            finally { Send(Mouse(0, 0, 0, down << 1)); }
+            return;
+        }
+        throw new InvalidOperationException("Unknown desktop action.");
+    }
+
+    // Freehand lines: the button stays down along each stroke.
+    private static void Draw(Dictionary<string, object> request, Dictionary<string, object> action, Rectangle bounds, int version)
+    {
+        string foreground = (string)request["foreground"];
+        uint down = action.ContainsKey("button") && (string)action["button"] == "right" ? 8u : 2u;
+        timeBeginPeriod(1);
+        try
+        {
+            foreach (object item in (System.Collections.IEnumerable)action["strokes"])
+            {
+                var points = new List<Point>();
+                foreach (object entry in (System.Collections.IEnumerable)item)
+                {
+                    var point = (Dictionary<string, object>)entry;
+                    points.Add(new Point(bounds.X + (int)Math.Round((bounds.Width - 1) * Convert.ToDouble(point["x"]) / 1000),
+                                         bounds.Y + (int)Math.Round((bounds.Height - 1) * Convert.ToDouble(point["y"]) / 1000)));
+                }
+                if (foreground != GetForegroundWindow().ToInt64().ToString())
+                    throw new InvalidOperationException("Drawing stopped because the focused window changed.");
+                if (Protected(request, GetAncestor(WindowFromPoint(points[0]), 2)))
+                    throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
+                Move(points[0], 24, version);
+                Send(Mouse(0, 0, 0, down));
+                try
+                {
+                    Thread.Sleep(16);
+                    Point last = points[0];
+                    foreach (Point next in points)
+                    {
+                        double far = Math.Sqrt(Math.Pow(next.X - last.X, 2) + Math.Pow(next.Y - last.Y, 2));
+                        Move(next, (int)Math.Min(240, far / 3), version, true);
+                        Thread.Sleep(6);
+                        last = next;
+                    }
+                    Thread.Sleep(12);
+                }
+                finally { Send(Mouse(0, 0, 0, down << 1)); }
+                Thread.Sleep(16);
+            }
+        }
+        finally { timeEndPeriod(1); }
+    }
+
+    private static string Hex(int color) { return "#" + (color & 0xFFFFFF).ToString("x6"); }
+
+    private static int[] Pixels(Rectangle area)
+    {
+        var pixels = new int[area.Width * area.Height];
+        using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
+        {
+            using (var reader = Graphics.FromImage(image)) reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            BitmapData data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
+            finally { image.UnlockBits(data); }
+        }
+        for (int i = 0; i < pixels.Length; i++) pixels[i] &= 0xFFFFFF;
+        return pixels;
+    }
+
+    private static object Colors(Dictionary<string, object> request)
+    {
+        Rectangle screen = Display((string)request["display"]).Bounds;
+        int[] pixels = Pixels(screen);
+        var colors = new List<string>();
+        foreach (object item in (System.Collections.IEnumerable)request["points"])
+        {
+            var point = (Dictionary<string, object>)item;
+            int x = Math.Max(0, Math.Min(screen.Width - 1, (int)Math.Round(Convert.ToDouble(point["x"]))));
+            int y = Math.Max(0, Math.Min(screen.Height - 1, (int)Math.Round(Convert.ToDouble(point["y"]))));
+            colors.Add(Hex(pixels[y * screen.Width + x]));
+        }
+        return colors;
+    }
+
+    // The parts of level lines that do not have the given color yet.
+    private static object Unpainted(Dictionary<string, object> request)
+    {
+        Rectangle screen = Display((string)request["display"]).Bounds;
+        int[] pixels = Pixels(screen);
+        int color = Convert.ToInt32(((string)request["color"]).Substring(1), 16);
+        var left = new List<object>();
+        foreach (object item in (System.Collections.IEnumerable)request["rows"])
+        {
+            var row = (Dictionary<string, object>)item;
+            int y = Int(row, "y"), to = Math.Min(screen.Width - 1, Int(row, "to")), start = -1, last = -1;
+            if (y < 0 || y >= screen.Height) continue;
+            for (int x = Math.Max(0, Int(row, "from")); x <= to; x++)
+            {
+                if (pixels[y * screen.Width + x] == color) continue;
+                // Specks close together are one line.
+                if (start >= 0 && x - last > 6) { left.Add(new { y = y, from = start, to = last }); start = -1; }
+                if (start < 0) start = x;
+                last = x;
+            }
+            if (start >= 0) left.Add(new { y = y, from = start, to = last });
+        }
+        return left;
+    }
+
+    // Many paint programs do not name their color buttons. They are the small plain boxes in the palette.
+    private static object Swatches(Dictionary<string, object> request)
+    {
+        Rectangle screen = Display((string)request["display"]).Bounds;
+        var area = Rectangle.Intersect(screen, new Rectangle(screen.X + Int(request, "x"), screen.Y + Int(request, "y"), Int(request, "width"), Int(request, "height")));
+        var found = new List<object>();
+        if (area.Width < 8 || area.Height < 8) return found;
+        int[] pixels = Pixels(area);
+        var counts = new Dictionary<int, int>();
+        foreach (int color in pixels) { int count; counts.TryGetValue(color, out count); counts[color] = count + 1; }
+        int background = 0, most = 0;
+        foreach (KeyValuePair<int, int> entry in counts) if (entry.Value > most) { background = entry.Key; most = entry.Value; }
+        var seen = new bool[pixels.Length];
+        var open = new Stack<int>();
+        for (int start = 0; start < pixels.Length; start++)
+        {
+            if (seen[start] || pixels[start] == background) continue;
+            int color = pixels[start], count = 0, left = area.Width, right = 0, top = area.Height, bottom = 0;
+            seen[start] = true;
+            open.Push(start);
+            while (open.Count > 0)
+            {
+                int at = open.Pop(), x = at % area.Width, y = at / area.Width;
+                count++;
+                left = Math.Min(left, x); right = Math.Max(right, x); top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+                foreach (int next in new[] { x > 0 ? at - 1 : -1, x < area.Width - 1 ? at + 1 : -1, at - area.Width, at + area.Width })
+                {
+                    if (next < 0 || next >= pixels.Length || seen[next] || pixels[next] != color) continue;
+                    seen[next] = true;
+                    open.Push(next);
+                }
+            }
+            int width = right - left + 1, height = bottom - top + 1;
+            // Round buttons fill about three quarters of their box.
+            if (Math.Min(width, height) < 7 || Math.Max(width, height) > 90 || count < width * height * 0.7) continue;
+            found.Add(new { name = Hex(color), kind = "button", x = area.X + left, y = area.Y + top, width = width, height = height });
+        }
+        return found;
+    }
+
+    // Windows already keeps an index of the user's files. Folders outside it are searched directly.
+    private static object FindFiles(Dictionary<string, object> request)
+    {
+        var words = new List<string>();
+        foreach (object word in (System.Collections.IEnumerable)request["words"]) words.Add(((string)word).ToLowerInvariant());
+        var roots = new List<string>();
+        foreach (object root in (System.Collections.IEnumerable)request["roots"]) if (Directory.Exists((string)root)) roots.Add((string)root);
+        string kind = (string)request["kind"];
+        bool contents = (bool)request["contents"];
+        int days = Int(request, "days");
+        DateTime since = days > 0 ? DateTime.UtcNow.AddDays(-days) : DateTime.MinValue;
+        var found = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        Action<string, bool, long, DateTime> add = delegate(string path, bool folder, long size, DateTime changed)
+        {
+            if (!found.ContainsKey(path)) found[path] = new { path = path, folder = folder, size = size, changed = changed.ToString("s") + "Z" };
+        };
+        try
+        {
+            using (var index = new System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';"))
+            {
+                index.Open();
+                foreach (string root in roots)
+                {
+                    var query = new StringBuilder("SELECT TOP 200 System.ItemPathDisplay, System.ItemType, System.Size, System.DateModified FROM SystemIndex WHERE SCOPE='file:" + root.Replace("'", "''") + "'");
+                    foreach (string word in words)
+                    {
+                        string plain = word.Replace("'", "''").Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+                        query.Append(contents ? " AND CONTAINS(*, '\"" + word.Replace("'", "''").Replace("\"", "") + "*\"')" : " AND System.FileName LIKE '%" + plain + "%'");
+                    }
+                    if (days > 0) query.Append(" AND System.DateModified >= '" + since.ToString("yyyy-MM-dd HH:mm:ss") + "'");
+                    query.Append(" ORDER BY System.DateModified DESC");
+                    using (var command = new System.Data.OleDb.OleDbCommand(query.ToString(), index))
+                    using (var rows = command.ExecuteReader())
+                        while (rows.Read())
+                        {
+                            if (rows.IsDBNull(0)) continue;
+                            string path = rows.GetString(0);
+                            bool folder = Directory.Exists(path);
+                            if (!folder && !File.Exists(path) || kind == "folder" && !folder || kind == "file" && folder) continue;
+                            add(path, folder, folder || rows.IsDBNull(2) ? 0 : Convert.ToInt64(rows.GetValue(2)), rows.IsDBNull(3) ? DateTime.MinValue : rows.GetDateTime(3));
+                        }
+                }
+            }
+        }
+        catch (System.Data.OleDb.OleDbException) { }
+        catch (InvalidOperationException) { }
+
+        bool complete = true;
+        if (!contents)
+        {
+            var clock = Stopwatch.StartNew();
+            long firstMatch = -1;
+            var pending = new Queue<string>(roots);
+            while (pending.Count > 0 && found.Count < 400)
+            {
+                // Nearest folders come first, so once something matched only a short look further is worthwhile.
+                if (found.Count > 0 && firstMatch < 0) firstMatch = clock.ElapsedMilliseconds;
+                if (clock.ElapsedMilliseconds > 5000 || firstMatch >= 0 && clock.ElapsedMilliseconds > firstMatch + 600) { complete = false; break; }
+                try
+                {
+                    foreach (FileSystemInfo item in new DirectoryInfo(pending.Dequeue()).EnumerateFileSystemInfos())
+                    {
+                        bool folder = (item.Attributes & FileAttributes.Directory) != 0;
+                        if ((item.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) != 0 && !(item.Attributes.HasFlag(FileAttributes.ReparsePoint) && !folder)) continue;
+                        if (folder && item.Name != "node_modules") pending.Enqueue(item.FullName);
+                        if (kind == "folder" && !folder || kind == "file" && folder || item.LastWriteTimeUtc < since) continue;
+                        string name = item.Name.ToLowerInvariant();
+                        if (words.TrueForAll(delegate(string word) { return name.Contains(word); }))
+                            add(item.FullName, folder, folder ? 0 : ((FileInfo)item).Length, item.LastWriteTimeUtc);
+                    }
+                }
+                catch (UnauthorizedAccessException) { }
+                catch (IOException) { }
+            }
+        }
+        return new { files = found.Values, complete = complete };
+    }
+
+    private static Point PointAt(Rectangle bounds, Dictionary<string, object> action, string x, string y)
+    {
+        return new Point(bounds.X + (int)Math.Round((bounds.Width - 1) * Int(action, x) / 1000.0),
+                         bounds.Y + (int)Math.Round((bounds.Height - 1) * Int(action, y) / 1000.0));
+    }
+
+    private static bool Protected(Dictionary<string, object> request, IntPtr window)
+    {
+        if (window == IntPtr.Zero) return false;
+        string handle = window.ToInt64().ToString();
+        foreach (object item in (System.Collections.IEnumerable)request["protectedWindows"])
+            if (handle == (string)item) return true;
+        return false;
+    }
+
+    private static void OnForeground(IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time)
+    {
+        RememberForeground(window);
+    }
+
+    private static void RememberForeground(IntPtr window)
+    {
+        uint process;
+        if (window != IntPtr.Zero && GetWindowThreadProcessId(window, out process) != 0 && process != appProcess)
+            Interlocked.Exchange(ref lastExternalWindow, window.ToInt64());
+    }
+
+    // Windows takes 0 to 65535 across all displays together. Displays left of or above the main one start below zero.
+    private static Point Absolute(double x, double y, Rectangle all)
+    {
+        return new Point((int)((x - all.X + 0.5) * 65536 / all.Width), (int)((y - all.Y + 0.5) * 65536 / all.Height));
+    }
+
+    // How long a move takes. Longer moves take a little longer, so the cursor glides instead of jumping.
+    private static int Glide(Point target, string speed)
+    {
+        Point start;
+        if (!GetCursorPos(out start)) return 0;
+        double far = Math.Sqrt(Math.Pow(target.X - start.X, 2) + Math.Pow(target.Y - start.Y, 2));
+        if (far < 3) return 0;
+        double time = 60 + 3.2 * Math.Sqrt(far);
+        return (int)Math.Min(speed == "fast" ? 70 : speed == "deliberate" ? 420 : 210, time * (speed == "fast" ? 0.4 : speed == "deliberate" ? 2 : 1));
+    }
+
+    // Follows the clock, so a late step never makes the whole move slower. Strokes keep one pace. Other moves start and stop gently.
+    private static void Move(Point target, int duration, int version, bool even = false)
+    {
+        Point start;
+        if (!GetCursorPos(out start)) throw new InvalidOperationException("The desktop cursor is unavailable.");
+        if (duration > 0) timeBeginPeriod(1);
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            for (long next = 8; ; next += 8)
+            {
+                CheckControl(version);
+                double time = duration <= 0 ? 1 : Math.Min(1, (double)Math.Min(next, clock.ElapsedMilliseconds + 8) / duration);
+                double fraction = even ? time : time * time * (3 - 2 * time);
+                var all = new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
+                Point place = Absolute(start.X + (target.X - start.X) * fraction, start.Y + (target.Y - start.Y) * fraction, all);
+                Send(Mouse(place.X, place.Y, 0, 0xc001));
+                if (time >= 1) return;
+                next = Math.Max(next, clock.ElapsedMilliseconds / 8 * 8);
+                int rest = (int)(next - clock.ElapsedMilliseconds);
+                if (rest > 0) Thread.Sleep(rest);
+            }
+        }
+        finally { if (duration > 0) timeEndPeriod(1); }
+    }
+
+    private static void CheckControl(int version)
+    {
+        if (!armed || version != generation) throw new InvalidOperationException("Desktop control was stopped.");
+        long recent = Interlocked.Read(ref lastHumanInput);
+        if (recent != long.MinValue && DateTime.UtcNow.Ticks - recent < TimeSpan.FromMilliseconds(650).Ticks)
+            throw new InvalidOperationException("Paused for user input. Wait for the user, then observe again.");
+    }
+
+    private sealed class Binding
+    {
+        public string Name;
+        public uint Key;
+        public bool Control, Alt, Shift, Windows, Down;
+    }
+    private static volatile Binding[] bindings = new Binding[0];
+
+    private static bool Held(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+
+    // The user's own keys for WormDive. Returns true when the app in front should not get the key too.
+    private static bool OnBinding(uint key, bool down)
+    {
+        bool take = false;
+        foreach (Binding binding in bindings)
+        {
+            bool modifier = binding.Key >= 160 && binding.Key <= 165;
+            if (binding.Down && !down)
+            {
+                bool part = key == binding.Key || binding.Control && (key == 162 || key == 163) || binding.Alt && (key == 164 || key == 165) ||
+                    binding.Shift && (key == 160 || key == 161) || binding.Windows && (key == 91 || key == 92);
+                if (!part) continue;
+                binding.Down = false;
+                Tell(binding.Name, false);
+                take |= key == binding.Key && !modifier;
+            }
+            else if (key == binding.Key && down)
+            {
+                if (!binding.Down)
+                {
+                    if (!modifier && (binding.Control != Held(17) || binding.Alt != Held(18) || binding.Shift != Held(16) || binding.Windows != (Held(91) || Held(92)))) continue;
+                    binding.Down = true;
+                    Tell(binding.Name, true);
+                }
+                take |= !modifier;
+            }
+        }
+        return take;
+    }
+
+    private static void Tell(string name, bool down)
+    {
+        ThreadPool.QueueUserWorkItem(delegate { Emit(new { @event = "binding", name = name, down = down }); });
+    }
+
+    private static IntPtr OnMouse(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0)
+        {
+            var input = (MouseHookData)Marshal.PtrToStructure(data, typeof(MouseHookData));
+            if (input.extra.ToUInt64() != Marker)
+            {
+                int kind = message.ToInt32();
+                if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
+                Interlocked.Exchange(ref lastHumanInput, DateTime.UtcNow.Ticks);
+            }
+        }
+        return CallNextHookEx(mouse, code, message, data);
+    }
+
+    private static IntPtr OnKeyboard(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0)
+        {
+            var input = (KeyboardHookData)Marshal.PtrToStructure(data, typeof(KeyboardHookData));
+            if (input.extra.ToUInt64() != Marker)
+            {
+                if (OnBinding(input.key, (input.flags & 0x80) == 0)) return new IntPtr(1);
+                long now = DateTime.UtcNow.Ticks;
+                Interlocked.Exchange(ref lastHumanInput, now);
+                if (sessionActive && input.key == 27 && (input.flags & 0x80) != 0)
+                {
+                    if (now - lastEscape < TimeSpan.FromSeconds(1).Ticks)
+                    {
+                        armed = false;
+                        sessionActive = false;
+                        lastEscape = 0;
+                        ThreadPool.QueueUserWorkItem(delegate { Emit(new { @event = "stop" }); });
+                    }
+                    else lastEscape = now;
+                }
+            }
+        }
+        return CallNextHookEx(keyboard, code, message, data);
+    }
+
+    private static int Int(Dictionary<string, object> value, string key)
+    {
+        return Convert.ToInt32(value[key]);
+    }
+
+    private static void Emit(object value)
+    {
+        lock (Output) Console.WriteLine(Json.Serialize(value));
+    }
+
+    private static uint Extended(ushort key)
+    {
+        return (key >= 33 && key <= 46) || key == 91 || key == 92 || key == 111 || key == 163 || key == 165 ? 1u : 0u;
+    }
+
+    private static Input Key(ushort key, ushort scan, uint flags)
+    {
+        return new Input { type = 1, data = new InputData { keyboard = new KeyInput {
+            key = key, scan = scan, flags = flags, extra = new UIntPtr(Marker) } } };
+    }
+
+    private static Input Mouse(int x, int y, int data, uint flags)
+    {
+        return new Input { data = new InputData { mouse = new MouseInput {
+            x = x, y = y, data = data, flags = flags, extra = new UIntPtr(Marker) } } };
+    }
+
+    private static void Send(params Input[] input)
+    {
+        if (input.Length == 0) return;
+        foreach (Input item in input) if (item.type == 1 || (item.data.mouse.flags & 1) == 0) acted = true;
+        uint sent = SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input)));
+        if (sent != input.Length)
+        {
+            var releases = new List<Input>();
+            for (int index = (int)sent - 1; index >= 0; index--)
+            {
+                Input item = input[index];
+                if (item.type == 1 && (item.data.keyboard.flags & 2) == 0)
+                {
+                    item.data.keyboard.flags |= 2;
+                    releases.Add(item);
+                }
+                if (item.type == 0 && (item.data.mouse.flags == 2 || item.data.mouse.flags == 8 || item.data.mouse.flags == 32))
+                {
+                    item.data.mouse.flags <<= 1;
+                    releases.Add(item);
+                }
+            }
+            if (releases.Count > 0) SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf(typeof(Input)));
+            throw new InvalidOperationException("Windows rejected the input. Check which window has focus and whether it is elevated.");
+        }
+    }
+
+    private delegate IntPtr Hook(int code, IntPtr message, IntPtr data);
+    private delegate bool MonitorCallback(IntPtr handle, IntPtr context, IntPtr area, IntPtr data);
+    private delegate bool WindowCallback(IntPtr window, IntPtr data);
+    private delegate void ForegroundHook(IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time);
+
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
+    { public int size; public Rect bounds, work; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string device; }
+    [StructLayout(LayoutKind.Sequential)] private struct MouseHookData
+    { public Point point; public uint data, flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] private struct KeyboardHookData
+    { public uint key, scan, flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] private struct Input
+    { public uint type; public InputData data; }
+    [StructLayout(LayoutKind.Explicit)] private struct InputData
+    { [FieldOffset(0)] public MouseInput mouse; [FieldOffset(0)] public KeyInput keyboard; }
+    [StructLayout(LayoutKind.Sequential)] private struct MouseInput
+    { public int x, y, data; public uint flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] private struct KeyInput
+    { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
+
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint process);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect area);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr context, IntPtr clip, MonitorCallback callback, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out uint value, int size);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] data, int size);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int type, Hook hook, IntPtr module, uint thread);
+    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, ForegroundHook hook, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string moduleName);
+}

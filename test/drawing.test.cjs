@@ -1,0 +1,145 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { EventEmitter } = require('node:events');
+const { Controller } = require('../src/controller.cjs');
+const { flatten, inside, outside, rows, shade, colorControl } = require('../src/drawing.cjs');
+
+const near = (a, b, slack = 0.6) => assert.ok(Math.abs(a - b) <= slack, a + ' is not ' + b);
+
+test('SVG paths become points on the true curve', () => {
+  assert.deepEqual(flatten('M0 0h10v10H0z'), [[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }]]);
+  assert.deepEqual(flatten('m1,1 2-2 3.5.5')[0], [{ x: 1, y: 1 }, { x: 3, y: -1 }, { x: 6.5, y: -0.5 }]);
+  const circles = ['M100 0A100 100 0 1 1 -100 0A100 100 0 1 1 100 0Z', 'M100 0a100 100 0 11-200 0a100 100 0 11200 0'];
+  for (const path of circles) {
+    const [circle] = flatten(path);
+    for (const { x, y } of circle) near(Math.hypot(x, y), 100, 1e-6);
+    assert.ok(circle.length > 15 && circle.length < 60, String(circle.length));
+  }
+  const [wave] = flatten('M0 0C0 50 100 50 100 0S200 -50 200 0');
+  near(Math.max(...wave.map(({ y }) => y)), 37.5);
+  near(Math.min(...wave.map(({ y }) => y)), -37.5);
+  near(Math.max(...flatten('M0 0Q50 100 100 0T200 0')[0].map(({ y }) => y)), 50);
+  assert.equal(flatten('M0 0L5 5M20 20L30 30').length, 2);
+  for (const bad of ['L0 0', 'M0', 'M0 0C1 2 3', 'M0 0 hello', '']) assert.throws(() => flatten(bad), undefined, bad);
+});
+
+test('Paint is poured inside a shape, never in its hole', () => {
+  const ring = flatten('M100 0A100 100 0 1 1 -100 0A100 100 0 1 1 100 0ZM60 0A60 60 0 1 1 -60 0A60 60 0 1 1 60 0Z');
+  const [spot] = inside(ring), far = Math.hypot(spot.x, spot.y);
+  assert.ok(far > 65 && far < 95 && spot.room > 12, JSON.stringify(spot));
+  for (const { x, y } of shade(rows(ring, 4), 8).flat()) assert.ok(Math.hypot(x, y) > 58 && Math.hypot(x, y) < 102);
+  const around = outside(ring, { x: -200, y: -200, width: 400, height: 400 }, true);
+  assert.ok(around.some(({ x, y }) => Math.hypot(x, y) < 50) && around.every(({ x, y }) => Math.hypot(x, y) < 53 || Math.hypot(x, y) > 107));
+  assert.equal(shade(rows(flatten('M0 0H50V50H0Z'), 5), 10).length, 1, 'A plain shape is one stroke');
+});
+
+test('Colors are found by name or by the nearest shade', () => {
+  const controls = ['Black', 'Red', 'Dark red', 'Gray-50%', 'Light turquoise', 'Gold', 'Save'].map((name) => ({ name, kind: 'button' }));
+  for (const [wanted, name] of [['red', 'Red'], ['dark red', 'Dark red'], ['#f01010', 'Red'], ['#111111', 'Black'], ['#808080', 'Gray-50%'], ['#a0e0f0', 'Light turquoise'], ['#ffcc00', 'Gold']])
+    assert.equal(colorControl(wanted, controls)?.name, name, wanted);
+  assert.equal(colorControl('red', [{ name: '#ee2020', kind: 'button' }, { name: '#2020ee', kind: 'button' }]).name, '#ee2020');
+  assert.equal(colorControl('#ff0000', [{ name: 'Save', kind: 'button' }]), null);
+});
+
+// A small paint program: a pencil that covers 1 pixel, a brush that covers 3, and a fill that spreads like the real one.
+function paintProgram({ lose = () => false } = {}) {
+  const size = 240, white = '#ffffff';
+  const bounds = { x: 0, y: 0, width: size, height: size };
+  const names = ['Pencil', 'Brush', 'Fill', '#24407a', '#f2b84b', '#aa2222'];
+  const controls = names.map((name, index) => ({ name, kind: 'button', x: index * 20, y: 0, width: 16, height: 16 }));
+  let pixels = Array(size * size).fill(white), tool = 'Pencil', color = '#000000', count = 0;
+  const undo = [], used = { undone: 0, poured: 0 };
+  const dot = (x, y, reach) => {
+    for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++)
+      if (x + dx >= 0 && x + dx < size && y + dy >= 20 && y + dy < size) pixels[(y + dy) * size + x + dx] = color;
+  };
+  const at = ({ x, y }) => ({ x: Math.round(x * (size - 1) / 1000), y: Math.round(y * (size - 1) / 1000) });
+  const act = (action) => {
+    if (action.type === 'press') { used.undone++; pixels = undo.pop() ?? pixels; return; }
+    if (action.type === 'click') {
+      const { x, y } = at(action);
+      if (y < 20) {
+        const { name } = controls.find((control) => x >= control.x && x <= control.x + control.width);
+        if (name.startsWith('#')) color = name; else tool = name;
+        return;
+      }
+      used.poured++;
+      undo.push([...pixels]);
+      const from = pixels[y * size + x], open = [[x, y]];
+      while (from !== color && open.length) {
+        const [px, py] = open.pop();
+        if (px < 0 || py < 20 || px >= size || py >= size || pixels[py * size + px] !== from) continue;
+        pixels[py * size + px] = color;
+        open.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+      }
+      return;
+    }
+    for (const stroke of action.strokes) {
+      if (tool === 'Pencil' && lose(++count)) continue;
+      undo.push([...pixels]);
+      stroke.map(at).forEach((point, index, line) => {
+        const before = line[Math.max(0, index - 1)], steps = Math.max(1, Math.abs(point.x - before.x), Math.abs(point.y - before.y));
+        for (let step = 0; step <= steps; step++)
+          dot(Math.round(before.x + (point.x - before.x) * step / steps), Math.round(before.y + (point.y - before.y) * step / steps), tool === 'Brush' ? 1 : 0);
+      });
+    }
+  };
+  const native = Object.assign(new EventEmitter(), {
+    arm() {},
+    async request(method, fields) {
+      if (method === 'displays') return [{ id: '1', name: 'Test', primary: true, bounds, scale: 1 }];
+      if (method === 'state') return { foreground: '7', process: 70, title: 'Paint', app: 'paint', bounds, display: '1' };
+      if (method === 'controls') return { foreground: '7', title: 'Paint', app: 'paint', bounds, controls, display: '1', text: '' };
+      if (method === 'colors') return fields.points.map(({ x, y }) => pixels[Math.round(y) * size + Math.round(x)]);
+      if (method === 'unpainted') return fields.rows.flatMap(({ y, from, to }) => {
+        const missed = [];
+        for (let x = from; x <= to; x++) if (pixels[y * size + x] !== fields.color) missed.push({ y, from: x, to: x });
+        return missed;
+      });
+      if (method === 'action') act(fields.action);
+      return method === 'idle' ? 60_000 : true;
+    },
+  });
+  return { native, bounds, used, color: (x, y) => pixels[y * size + x] };
+}
+
+async function paint(program, shapes) {
+  const controller = new Controller(program.native, { speed: 'fast' });
+  await controller.refreshDisplays();
+  const session = controller.start('Test', 'Test', 'control');
+  const frame = { id: 'x', bounds: program.bounds, foreground: '7', process: 70, display: '1' };
+  try {
+    return await controller.drawPicture(session, frame, {
+      area: { x: 0, y: 100, toX: 1000, toY: 1000 }, width: 240, height: 216, pencil: 'Pencil', brush: 'Brush', bucket: 'Fill', shapes,
+    });
+  } finally { controller.stop('Done'); }
+}
+
+const PICTURE = [
+  { path: 'M20 20H220V120H20Z', color: '#24407a', fill: true },
+  { path: 'M20 110C90 90 150 140 220 110V200H20Z', color: '#aa2222', fill: true },
+  // Lies over both, so its fill has to cross the edge between them.
+  { path: 'M170 110A50 50 0 1 1 70 110A50 50 0 1 1 170 110Z', color: '#f2b84b', fill: true },
+];
+
+function checkPicture(program) {
+  for (let y = -46; y <= 46; y++) for (let x = -46; x <= 46; x++)
+    if (Math.hypot(x, y) < 46) assert.equal(program.color(120 + x, 134 + y), '#f2b84b', 'Nothing inside the circle is missed: ' + x + ',' + y);
+  assert.equal(program.color(40, 60), '#24407a');
+  assert.equal(program.color(40, 200), '#aa2222');
+  assert.equal(program.color(8, 230), '#ffffff');
+}
+
+test('A filled shape covers everything behind it', async () => {
+  const program = paintProgram();
+  assert.deepEqual(await paint(program, PICTURE), { performed: true, shapes: 3 });
+  checkPicture(program);
+  assert.equal(program.used.undone, 0);
+});
+
+test('Paint that spills out of a shape is taken back, and the shape is drawn again', async () => {
+  const program = paintProgram({ lose: (stroke) => stroke === 3 });
+  assert.deepEqual(await paint(program, PICTURE), { performed: true, shapes: 3 });
+  assert.ok(program.used.undone > 0);
+  checkPicture(program);
+});

@@ -1,0 +1,55 @@
+{
+  "id": "macros",
+  "name": "Macros",
+  "version": "1.0.0",
+  "description": "Save tasks as macros, repeat them, and run them at set times. Comes with a few to start from. None of them runs by itself.",
+  "features": [
+    "macros"
+  ],
+  "macros": [
+    {
+      "name": "Clear my desktop",
+      "steps": [
+        "Minimize every open window on the shared display. Do not close anything."
+      ]
+    },
+    {
+      "name": "Morning catch-up",
+      "steps": [
+        "Open the default web browser and search the web for today's weather where I am.",
+        "Search the web for today's top news headlines and tell me the three biggest in one sentence each."
+      ]
+    },
+    {
+      "name": "Quick note",
+      "steps": [
+        "Open Notepad with a new, empty document and type today's date on the first line, then start a new line."
+      ]
+    },
+    {
+      "name": "Summarize this page",
+      "steps": [
+        "Read the page or document in the active window and tell me its main points in three short sentences. Do not change anything."
+      ]
+    },
+    {
+      "name": "Find recent downloads",
+      "steps": [
+        "Find the files added to my downloads folder in the last 7 days and tell me the newest five. Do not open, move, or delete anything."
+      ]
+    },
+    {
+      "name": "Save my work",
+      "steps": [
+        "Save the document in the active window. If it has never been saved, stop and ask me what to call it."
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "name": "Writing macro steps",
+      "description": "How to word the steps of a macro so that they work every time. Read this before you create or change a macro.",
+      "file": "skills/writing-steps.md"
+    }
+  ]
+}

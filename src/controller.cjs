@@ -1,0 +1,905 @@
+const { EventEmitter } = require('node:events');
+const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const { desktopTools } = require('./protocol.cjs');
+const { flatten, inside, outside, rows, shade, colorControl, hexOf } = require('./drawing.cjs');
+const { DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
+const { controlRisk, keyRisk, covers } = require('./risk.cjs');
+const { keyLabel, rank } = require('./match.cjs');
+
+function inputStep({ action, ...fields }, index) {
+  const missing = { click: ['x', 'y'], scroll: ['x', 'y'], type: ['text'], press: ['keys'] }[action]
+    .filter((name) => fields[name] === undefined);
+  if (missing.length) throw new Error('Step ' + (index + 1) + ' (' + action + ') needs ' + missing.join(' and ') + '. No step was performed.');
+  return { ...fields, type: action, ...(action === 'scroll' && { vertical: fields.vertical ?? 0, horizontal: fields.horizontal ?? 0 }) };
+}
+
+function checkRules(rules) {
+  for (const [index, rule] of rules.entries()) {
+    const problem = rule.when.startsWith('color') && !rule.color && (rule.colorX === undefined || rule.colorY === undefined) ? 'needs color, or colorX and colorY' :
+      rule.when.startsWith('image') && [rule.imageX, rule.imageY, rule.imageToX, rule.imageToY].includes(undefined) ? 'needs imageX, imageY, imageToX, and imageToY' :
+      ['press', 'hold'].includes(rule.do) && !rule.keys ? 'needs keys' :
+        rule.keys?.some((key) => ['LWin', 'Menu', 'Delete'].includes(key)) ? 'cannot use the Windows, Alt, or Delete key' :
+          (rule.atX === undefined) !== (rule.atY === undefined) ? 'needs both atX and atY' : null;
+    if (problem) throw new Error('Rule ' + (index + 1) + ' ' + problem + '. Nothing was performed.');
+  }
+}
+
+// Turn the model's few points into the full line the mouse follows.
+function strokePath({ points, smooth, closed }) {
+  if (!smooth || points.length < 3) return closed ? [...points, points[0]] : points;
+  const at = (i) => closed ? points[(i + points.length) % points.length] : points[Math.max(0, Math.min(points.length - 1, i))];
+  const path = [];
+  for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
+    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    const parts = Math.max(2, Math.min(24, Math.ceil(Math.hypot(c.x - b.x, c.y - b.y) / 8)));
+    for (let part = 0; part < parts; part++) {
+      const t = part / parts;
+      const curve = (axis) => Math.max(0, Math.min(1000, 0.5 * (2 * b[axis] + (c[axis] - a[axis]) * t +
+        (2 * a[axis] - 5 * b[axis] + 4 * c[axis] - d[axis]) * t * t + (3 * b[axis] - a[axis] - 3 * c[axis] + d[axis]) * t ** 3)));
+      path.push({ x: curve('x'), y: curve('y') });
+    }
+  }
+  return [...path, closed ? path[0] : points.at(-1)];
+}
+
+class Controller extends EventEmitter {
+  constructor(native, settings) {
+    super();
+    this.native = native;
+    this.settings = settings;
+    this.generation = 0;
+    this.markings = [];
+    this.messages = [];
+    this.displays = [];
+    this.session = null;
+    this.preview = false;
+    this.voicePhase = 'idle';
+    this.error = '';
+    this.status = 'Ready';
+    this.plan = new DesktopPlan(this);
+    native.on('stop', () => this.emergencyStop('Stopped with Escape.'));
+    native.on('fatal', ({ text }) => this.unavailable(text));
+    native.on('unavailable', (error) => this.unavailable(error.message));
+  }
+
+  snapshot() {
+    const { session, review, waiting } = this;
+    return {
+      displays: this.displays, display: this.display, preview: this.preview,
+      voicePhase: this.voicePhase, microphone: this.voicePhase === 'arming' || this.voicePhase === 'recording',
+      session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
+      review: review && { id: review.id, reason: review.reason },
+      waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
+      status: this.status, error: this.error, messages: this.messages, marks: this.markings,
+      lastCapture: this.latest?.started,
+    };
+  }
+
+  update() { this.emit('state', this.snapshot()); }
+
+  message(role, text) {
+    if (!text) return;
+    this.messages = [...this.messages.slice(-79), { role, text }];
+    this.update();
+  }
+
+  reportError(text) {
+    this.error = text;
+    this.update();
+  }
+
+  unavailable(text) {
+    this.emergencyStop();
+    this.preview = false;
+    this.reportError(text);
+  }
+
+  async refreshDisplays() {
+    const displays = placeDisplays(await this.native.request('displays'));
+    const current = () => this.displays.find(({ id }) => id === this.display);
+    const before = current();
+    this.displays = displays;
+    const now = current();
+    if (!now) {
+      const next = displays.find(({ primary }) => primary) ?? displays[0];
+      // A running task goes on with its window, which Windows moves to a remaining display.
+      if (this.display && (!this.session || !next)) this.stop('Display changed.');
+      this.display = next?.id;
+      this.latest = null;
+      this.lastPoint = null;
+      if (this.session) {
+        const { session } = this;
+        this.layoutChanged(session);
+        this.clearMarks();
+        const state = await this.native.request('state', { display: this.display }).catch(() => null);
+        if (this.session === session && state?.foreground === session.focusedWindow) await this.followDisplay(session, state.display);
+      }
+    } else if (before && !sameBounds(before.bounds, now.bounds)) {
+      this.latest = null;
+      if (this.session) this.layoutChanged(this.session);
+    }
+    this.update();
+    return this.displays;
+  }
+
+  // Positions from the old layout are wrong now. An input that is still running stops.
+  layoutChanged(session) {
+    session.layoutAt = Date.now();
+    session.observeAfter = Date.now();
+    session.frame = null;
+    if (!session.acting) return;
+    session.generation = ++this.generation;
+    this.native.arm(session.generation, session.mode === 'control', true);
+  }
+
+  layoutChangedDuring(began) { return (this.session?.layoutAt ?? 0) >= began; }
+
+  // Look at and work on the display that holds the window of the task.
+  async followDisplay(session, id) {
+    if (!session || !id || id === this.display) return false;
+    if (!this.displays.some((display) => display.id === id)) await this.refreshDisplays();
+    this.require(session);
+    if (id === this.display || !this.displays.some((display) => display.id === id)) return false;
+    this.display = id;
+    this.latest = null;
+    this.lastPoint = null;
+    session.frame = null;
+    session.observeAfter = Date.now();
+    this.clearMarks();
+    return true;
+  }
+
+  selectDisplay(id) {
+    if (this.session || this.waiting) throw new Error('Stop the session before switching displays.');
+    if (!this.displays.some((display) => display.id === id)) throw new Error('Display unavailable.');
+    this.display = id;
+    this.latest = null;
+    this.markings = [];
+    this.emit('marks');
+    this.update();
+  }
+
+  setPreview(value) {
+    this.preview = value;
+    if (!value && !this.session) this.latest = null;
+    this.update();
+    if (value) this.pump();
+  }
+
+  setVoicePhase(phase) {
+    this.voicePhase = phase;
+    this.update();
+  }
+
+  start(source, title, mode, beforeObserve) {
+    if (!this.display) throw new Error('Choose a desktop display first.');
+    if (this.session) throw new Error('A WormDive session is already running.');
+    if (this.waiting) throw new Error('Respond to the pending session request first.');
+    const session = { source, title, mode, beforeObserve, generation: ++this.generation, abort: new AbortController(), log: [], began: Date.now() };
+    this.session = session;
+    this.error = '';
+    this.status = mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control';
+    this.markings = [];
+    this.emit('marks');
+    this.native.arm(session.generation, mode === 'control', true);
+    this.message('event', mode === 'guide' ? 'Screen sharing started' : 'Desktop control started');
+    if (!beforeObserve) this.pump();
+    return session;
+  }
+
+  end(session, status, preserveMarks) {
+    if (session !== this.session) return;
+    this.native.arm(++this.generation, false);
+    this.session = null;
+    if (session) session.abort.abort();
+    if (this.review) this.answerReview(this.review.id, false);
+    if (!this.preview) this.latest = null;
+    if (!preserveMarks) this.clearMarks();
+    // The glow belongs to the task, so it goes even when marks stay.
+    else this.emit('marks');
+    this.status = status;
+    this.update();
+    if (session) this.emit('ended', session, status);
+  }
+
+  stop(status = 'Stopped') {
+    if (this.waiting) this.answerSession(this.waiting.id, false);
+    this.end(this.session, status, false);
+  }
+
+  emergencyStop(status) {
+    this.emit('mute');
+    this.stop(status);
+  }
+
+  requestedSession(source, title, mode, signal) {
+    if (this.session || this.waiting) throw new Error('WormDive is already handling a session.');
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => this.answerSession(id, false), 55_000);
+      signal?.addEventListener('abort', () => this.answerSession(id, false), { once: true });
+      this.waiting = { id, source, title, mode, resolve, reject, timeout };
+      this.update();
+      this.emit('attention');
+      if (signal?.aborted) this.answerSession(id, false);
+    });
+  }
+
+  answerSession(id, approved) {
+    const request = this.waiting;
+    if (request?.id !== id) return;
+    this.waiting = null;
+    clearTimeout(request.timeout);
+    if (approved) {
+      try { request.resolve(this.start(request.source, request.title, request.mode)); }
+      catch (error) { request.reject(error); }
+    } else {
+      request.reject(new Error('Desktop session declined or expired.'));
+    }
+    this.update();
+  }
+
+  askReview(session, reason, signal) {
+    this.require(session);
+    if (this.review) throw new Error('Another approval is still pending.');
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
+      signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
+      this.review = { id, reason, resolve, timeout };
+      this.update();
+      this.emit('attention');
+      if (signal?.aborted) this.answerReview(id, false);
+    });
+  }
+
+  answerReview(id, approved) {
+    const review = this.review;
+    if (review?.id !== id) return;
+    this.review = null;
+    clearTimeout(review.timeout);
+    review.resolve(approved);
+    this.update();
+  }
+
+  async pump() {
+    if (this.pumping || !this.display) return;
+    this.pumping = true;
+    try {
+      while (this.session || this.preview) {
+        const display = this.display;
+        const session = this.session;
+        try {
+          const started = Date.now();
+          const result = await this.native.request('capture', { display, maxWidth: 2400, pixels: 1600 * 900 });
+          if (display === this.display && (this.preview || (session && session === this.session))) {
+            this.latest = { ...result, display, started, session };
+            if (session) this.see(session);
+            this.emit('frame', result.data);
+          }
+        } catch (error) {
+          // The display may have been unplugged or changed while it was read.
+          const before = this.displays;
+          const layout = (displays) => JSON.stringify(displays.map(({ id, bounds }) => [id, bounds]));
+          const changed = display !== this.display || await this.refreshDisplays().then(
+            (now) => !!now.length && (display !== this.display || layout(now) !== layout(before)), () => false);
+          if (!changed && (this.session || this.preview)) {
+            this.preview = false;
+            this.stop('Screen capture ended');
+            this.reportError(error.message);
+          }
+        }
+        // About ten looks a second, so the model never waits for a fresh picture.
+        await delay(40);
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  require(session, signal) {
+    signal?.throwIfAborted();
+    if (!session || this.session !== session) throw new Error('Start an approved desktop session first.');
+    session.abort.signal.throwIfAborted();
+  }
+
+  async observe(session, signal) {
+    this.require(session, signal);
+    if (session.acting) throw new Error('Wait for the current input to finish.');
+    if (session.beforeObserve) {
+      const beforeObserve = session.beforeObserve;
+      session.beforeObserve = null;
+      await beforeObserve();
+      this.require(session, signal);
+      session.observeAfter = Date.now();
+      this.pump();
+    }
+    const observeAfter = session.observeAfter ?? 0;
+    const until = Date.now() + 5000;
+    while (!this.latest || this.latest.session !== session || this.latest.started < observeAfter ||
+      Date.now() - this.latest.started > 450) {
+      this.require(session, signal);
+      if (Date.now() >= until) throw new Error('A fresh desktop frame was unavailable.');
+      await delay(45, undefined, { signal: session.abort.signal });
+    }
+    this.require(session, signal);
+    if (session.acting) throw new Error('Wait for the current input to finish, then observe again.');
+    const { data, width, height, foreground, bounds, active } = this.latest;
+    const frameId = randomUUID();
+    session.frame = { foreground, bounds, id: frameId, time: this.latest.started };
+    return {
+      text: {
+        frameId, width, height, mode: session.mode,
+        ...(session.focusedWindow ? { targetWindowFocused: foreground === session.focusedWindow } : {}),
+        ...(this.displays.length > 1 && { displays: this.displays.map(({ id, position, bounds: { width, height } }) => ({
+          id, position, size: width + 'x' + height, ...(id === this.display && { shown: true }), ...(id === active && { activeWindow: true }),
+        })) }),
+      },
+      image: data,
+    };
+  }
+
+  // Hold here while the person uses the PC, so a model call is not spent on each blocked attempt.
+  async waitForUser(session, signal, limit = 45_000, quiet = 1200) {
+    const until = Date.now() + limit;
+    try {
+      while (Date.now() < until) {
+        this.require(session, signal);
+        const idle = await this.native.request('idle');
+        if (typeof idle !== 'number' || idle >= quiet) return;
+        this.rest(session, true);
+        await delay(Math.max(100, quiet - idle), undefined, { signal: session.abort.signal });
+      }
+    } finally { this.rest(session, false); }
+  }
+
+  // Whether the person has the mouse and keyboard back for a moment.
+  rest(session, resting) {
+    if (!!session.resting === resting) return;
+    session.resting = resting;
+    this.emit('marks');
+  }
+
+  // From here on this task has looked at the screen, which the person should be able to see.
+  see(session) {
+    if (session.seen) return;
+    session.seen = true;
+    this.emit('marks');
+  }
+
+  // While the person writes a follow-up or holds keys to talk, any input would go wrong. Looking may go on while they talk.
+  async waitForFollowUp(session, signal, { limit = 45_000, looking = false } = {}) {
+    const busy = () => !!this.userBusy?.(looking);
+    if (!session.paused && !busy()) return;
+    const status = session.paused ? session.doing : this.status;
+    this.status = session.paused ? 'Paused. Say “continue” when ready' : 'Waiting for you';
+    this.update();
+    // A pause the user asked for lasts until they end it.
+    for (const until = Date.now() + limit; session.paused || (busy() && Date.now() < until);) {
+      this.require(session, signal);
+      await delay(120, undefined, { signal: session.abort.signal });
+    }
+    this.require(session, signal);
+    this.status = status;
+    this.update();
+  }
+
+  // "Hold on": let go of the mouse and keyboard at once, even in the middle of a word.
+  pauseTask() {
+    const { session } = this;
+    if (!session || session.paused) return false;
+    session.paused = true;
+    session.pausedAt = Date.now();
+    session.doing = this.status;
+    session.generation = ++this.generation;
+    session.frame = null;
+    this.native.arm(session.generation, session.mode === 'control', true);
+    this.status = 'Paused. Say “continue” when ready';
+    this.emit('marks');
+    this.update();
+    return true;
+  }
+
+  resumeTask() {
+    if (!this.session?.paused) return false;
+    this.session.paused = false;
+    this.emit('marks');
+    this.status = this.session.doing;
+    this.update();
+    return true;
+  }
+
+  pausedDuring(began) { return (this.session?.pausedAt ?? 0) >= began; }
+
+  validateFrame(session, id) {
+    if (!session.frame || session.frame.id !== id || Date.now() - session.frame.time > 180_000) {
+      throw new Error('The frame is stale. Call observe again.');
+    }
+    return session.frame;
+  }
+
+  // Ask before a risky press, whatever the model did or did not say. One approval covers one press.
+  async guard(session, frame, action, signal) {
+    let risk = null;
+    try {
+      if (action.type === 'click' && (action.button ?? 'left') === 'left') {
+        let control = action.control;
+        if (!control) {
+          const restorePath = this.clearPath?.(action, frame.bounds);
+          try {
+            control = await this.native.request('elementAt', {
+              x: Math.round(frame.bounds.x + (frame.bounds.width - 1) * action.x / 1000),
+              y: Math.round(frame.bounds.y + (frame.bounds.height - 1) * action.y / 1000),
+            });
+          } finally { restorePath?.(); }
+        }
+        risk = controlRisk(control);
+      } else if (action.type === 'press' && action.keys.some((key) => ['Return', 'Space', 'Delete'].includes(key))) {
+        risk = keyRisk(action.keys, await this.native.request('focused'));
+      } else if (action.type === 'type' && /[\r\n]/.test(action.text)) {
+        risk = keyRisk(['Return'], await this.native.request('focused'));
+      }
+    } catch { /* Some apps do not describe their controls. The model's own approval rule still applies. */ }
+    this.require(session, signal);
+    if (!risk) return true;
+    const given = session.approval;
+    session.approval = null;
+    if (given && given.until > Date.now() && covers(given.reason, risk)) return true;
+    const approved = await this.askReview(session, 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + '. Allow it?', signal);
+    this.require(session, signal);
+    if (approved) await delay(680, undefined, { signal: session.abort.signal });
+    return approved;
+  }
+
+  // Most apps need a moment to react before the next input.
+  async input(session, frame, { control, ...action }, signal, settle = 130) {
+    const generation = session.generation;
+    if (!await this.guard(session, frame, { control, ...action }, signal)) return false;
+    if (action.x !== undefined) {
+      this.lastPoint = { x: action.x, y: action.y };
+      this.update();
+    }
+    const restorePath = this.clearPath?.(action, frame.bounds);
+    try {
+      await this.native.request('action', {
+        display: this.display, bounds: frame.bounds, foreground: frame.foreground,
+        generation, speed: this.settings.speed,
+        protectedWindows: this.protectedWindows?.() ?? [], action,
+      });
+    } finally {
+      restorePath?.();
+    }
+    await delay(settle, undefined, { signal: session.abort.signal });
+    this.require(session, signal);
+    return true;
+  }
+
+  async react(session, frame, { rules, seconds, limit }, signal) {
+    for (const { do: kind, keys } of rules) if (kind === 'press' || kind === 'hold') {
+      if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
+    }
+    const result = await this.native.request('react', {
+      display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation,
+      protectedWindows: this.protectedWindows?.() ?? [], duration: seconds * 1000, limit: limit ?? 0,
+      rules: rules.map((rule) => ({ tolerance: 40, share: 2, holdMs: 60, cooldownMs: 250, ...rule })),
+    });
+    this.require(session, signal);
+    session.log?.push('reacted ' + result.reactions.reduce((sum, count) => sum + count, 0) + ' times in ' + result.seconds + ' s');
+    return { performed: true, ...result };
+  }
+
+  async focusWindow(session, target, signal) {
+    const generation = session.generation;
+    const check = async () => {
+      this.require(session, signal);
+      await this.native.request('checkWindow', {
+        display: this.display, window: target.handle, process: target.process, generation,
+      });
+      this.require(session, signal);
+    };
+    const activate = () => this.native.request('activate', { window: target.handle, generation });
+    await this.activateWindow(target, check, activate);
+    session.focusedWindow = target.handle;
+    session.focusedProcess = target.process;
+    if (this.displays.length < 2) return;
+    const now = await this.native.request('state', { display: this.display }).catch(() => null);
+    await this.followDisplay(session, now?.foreground === target.handle ? now.display : target.display);
+  }
+
+  async drawPicture(session, frame, { area, width, height, shapes, palette, mixer, pencil, brush, bucket }, signal) {
+    const { bounds } = frame;
+    const across = bounds.width - 1, down = bounds.height - 1;
+    const room = { x: area.x * across / 1000, y: area.y * down / 1000, width: (area.toX - area.x) * across / 1000, height: (area.toY - area.y) * down / 1000 };
+    if (room.width < 20 || room.height < 20) throw new Error('The drawing area is too small. toX and toY are its lower right corner.');
+    // The picture keeps its shape and sits in the middle of the area.
+    const scale = Math.min(room.width / width, room.height / height);
+    const left = room.x + (room.width - width * scale) / 2, top = room.y + (room.height - height * scale) / 2;
+    const pictures = shapes.map(({ path }, index) => {
+      try {
+        const lines = flatten(path, scale).map((line) => line.map(({ x, y }) => ({
+          x: Math.max(room.x, Math.min(room.x + room.width, left + x * scale)), y: Math.max(room.y, Math.min(room.y + room.height, top + y * scale)),
+        })));
+        if (!lines.length) throw new Error('It draws nothing.');
+        return lines;
+      } catch (error) { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); }
+    });
+    // The color and tool buttons stay where they are, so they are looked up once.
+    const { controls } = await this.native.request('controls', { display: this.display, text: false });
+    this.require(session, signal);
+    const buttons = controls.filter(({ kind, hidden, elsewhere }) => kind !== 'document' && !hidden && !elsewhere);
+    const named = (name) => {
+      const control = name && rank(name, buttons)[0]?.item;
+      if (name && !control) throw new Error('No visible button matches “' + name + '”. Use read_controls for the names. Nothing was drawn.');
+      return control || null;
+    };
+    const tools = { pencil: named(pencil), brush: named(brush), bucket: named(bucket) };
+    named(mixer);
+    const swatches = async () => palette ? this.native.request('swatches', {
+      display: this.display, x: Math.round(palette.x * across / 1000), y: Math.round(palette.y * down / 1000),
+      width: Math.round((palette.toX - palette.x) * across / 1000), height: Math.round((palette.toY - palette.y) * down / 1000),
+    }) : [];
+    const boxes = await swatches();
+    for (const { color } of shapes) {
+      if (color && !(mixer && hexOf(color)) && !colorControl(color, [...buttons, ...boxes]))
+        throw new Error('No color matches “' + color + '”. Use #rrggbb, and set palette to where the color boxes are on the screen. Nothing was drawn.');
+    }
+    if (bucket && !pencil) throw new Error('Name the pencil too, so it can be picked again after filling. Nothing was drawn.');
+    const place = ({ x, y }) => ({ x: x * 1000 / across, y: y * 1000 / down });
+    const act = async (action, settle = 30) => {
+      if (!await this.input(session, frame, action, signal, settle)) throw new Error('The user declined.');
+    };
+    const press = (control) => act({
+      type: 'click', count: 1, named: true, control,
+      ...place({ x: control.x + control.width / 2 - bounds.x, y: control.y + control.height / 2 - bounds.y }),
+      // A tool or color that is not picked yet would ruin the next stroke.
+    }, 150);
+    const stroke = async (lines) => {
+      const strokes = lines.map((line) => line.map(place));
+      // Short calls keep Stop and "hold on" quick.
+      for (let index = 0; index < strokes.length; index += 12) await act({ type: 'draw', strokes: strokes.slice(index, index + 12), ...strokes[index][0] });
+    };
+    let color = null, holding = null, mixes = mixer ? 3 : 0;
+    // The box for colors takes a moment to go away, and the first click after it would be lost.
+    const back = async (limit = 0) => {
+      for (const until = Date.now() + limit; ;) {
+        const active = (await this.native.request('state', { display: this.display })).foreground === frame.foreground;
+        if (active || Date.now() >= until) return active;
+        await delay(80, undefined, { signal: session.abort.signal });
+      }
+    };
+    // Types an exact color into the app's own box for it.
+    const mix = async (hex) => {
+      const { bounds } = frame;
+      let seen = { ...frame, controls: [] };
+      const send = async (action) => { if (!await this.input(session, seen, action, signal, 40)) throw new Error('The user declined.'); };
+      const click = (control) => send({
+        type: 'click', count: 1, named: true, control,
+        ...place({ x: control.x + control.width / 2 - bounds.x, y: control.y + control.height / 2 - bounds.y }),
+      });
+      try {
+        await click(named(mixer));
+        let whole, parts = [];
+        const found = () => whole || (parts.length === 3 && !parts.includes(undefined));
+        for (const until = Date.now() + 4000; Date.now() < until && !found();) {
+          await delay(80, undefined, { signal: session.abort.signal });
+          seen = await this.native.request('controls', { display: this.display, text: false });
+          const fields = seen.controls.filter(({ kind, hidden }) => kind === 'field' && !hidden);
+          parts = ['red', 'green', 'blue'].map((name) => fields.find((entry) => entry.name.toLowerCase().startsWith(name)));
+          whole = fields.find(({ name }) => /^hex/i.test(name));
+        }
+        if (!found()) throw new Error('It has no fields for exact colors.');
+        const confirm = seen.controls.find(({ kind, name, hidden }) => kind === 'button' && !hidden && /^ok$/i.test(name));
+        if (!confirm) throw new Error('It has no OK button.');
+        const values = parts.includes(undefined) ? [[whole, '#' + hex]] : parts.map((part, index) => [part, String(parseInt(hex.slice(index * 2, index * 2 + 2), 16))]);
+        for (const [field, text] of values) {
+          await click(field);
+          await send({ type: 'press', keys: ['ControlKey', 'A'] });
+          await send({ type: 'type', text });
+        }
+        await click(confirm);
+        if (!await back(3000)) throw new Error('The box for colors stayed open.');
+        await delay(200, undefined, { signal: session.abort.signal });
+        return true;
+      } catch (error) {
+        this.require(session, signal);
+        // The palette still has a color close to it.
+        if (!await back()) await send({ type: 'press', keys: ['Escape'] }).catch(() => {});
+        await back(1000);
+        mixes--;
+        return false;
+      }
+    };
+    const pick = async (wanted) => {
+      const hex = hexOf(wanted), choices = [...buttons, ...await swatches()];
+      const exact = hex && choices.find(({ name }) => name === '#' + hex);
+      if (!exact && hex && mixes && await mix(hex)) return;
+      const control = exact || colorControl(wanted, choices);
+      if (!control) throw new Error('No color matches “' + wanted + '”.');
+      await press(control);
+    };
+    const colorsAt = (points) => points.length ? this.native.request('colors', { display: this.display, points }) : [];
+    // Whether the last shape stayed inside its outline. If not, it is undone step by step.
+    const contained = async (points, before) => {
+      const spilled = async () => (await colorsAt(points)).some((shade, index) => shade !== before[index]);
+      if (!await spilled()) return true;
+      for (let undone = 0; undone < 40; undone++) {
+        await act({ type: 'press', keys: ['ControlKey', 'Z'] }, 60);
+        if (!await spilled()) return false;
+      }
+      throw new Error('The last shape spilled over the picture and could not be undone.');
+    };
+    // Paint stops at whatever was drawn before, so it is poured again wherever the shape still has another color.
+    const pour = async (spots) => {
+      await hold(tools.bucket);
+      let left = spots, goal = null;
+      for (let pours = 0; left.length && pours < 25; pours++) {
+        await act({ type: 'click', count: 1, named: true, control: { name: 'canvas', kind: 'document' }, ...place(left[0]) });
+        await delay(40, undefined, { signal: session.abort.signal });
+        const now = await colorsAt(spots);
+        goal ??= now[0];
+        const next = spots.filter((_, index) => now[index] !== goal);
+        // A place that does not take the color must not be tried forever.
+        left = next.filter((spot) => spot !== left[0]);
+      }
+      return goal;
+    };
+    // The brush covers what the fill could not reach, and its soft rim hides the hard steps of pencil and fill.
+    const smooth = async (shape, lines, color) => {
+      await hold(tools.brush);
+      if (color) {
+        const missed = await this.native.request('unpainted', {
+          display: this.display, color, rows: rows(shape, 1).map(({ y, from, to }) => ({ y: Math.round(y), from: Math.ceil(from), to: Math.floor(to) })),
+        });
+        const patches = shade(missed.map(({ y, from, to }) => ({ y, from, to: Math.max(to, from + 1) })), 4);
+        if (patches.length) await stroke(patches);
+      }
+      await stroke(lines);
+    };
+    const hold = async (tool) => {
+      if (!tool || holding === tool) return;
+      await press(tool);
+      holding = tool;
+    };
+    // Shapes that spilled when they were poured are filled with the brush or pencil instead.
+    const careful = new Set();
+    for (let index = 0, tries = 0; index < shapes.length;) {
+      const lines = pictures[index], began = Date.now();
+      const wanted = shapes.slice(0, index + 1).findLast((shape) => shape.color)?.color ?? null;
+      try {
+        await this.waitForFollowUp(session, signal);
+        this.status = 'Drawing, ' + Math.round(index / shapes.length * 100) + '%';
+        this.update();
+        if (wanted && color !== wanted) { await pick(wanted); color = wanted; }
+        const spots = shapes[index].fill ? inside(lines) : [];
+        const outline = lines.map((line) => shapes[index].fill ? [...line, line[0]] : line);
+        const pours = tools.bucket && !careful.has(index) && spots[0]?.room >= 4;
+        const around = outside(lines, room, shapes[index].fill), before = await colorsAt(around);
+        if (pours || !tools.brush) {
+          await hold(tools.pencil);
+          await stroke(outline);
+        }
+        const poured = pours && await pour(spots.filter(({ room }) => room >= 2.5));
+        if (tools.brush) await hold(tools.brush);
+        if (!pours && spots[0]?.room >= 1) {
+          const gap = tools.brush ? 2 : tools.bucket ? 1 : 3;
+          await stroke(shade(rows(lines, gap), gap * 2));
+        }
+        if (tools.brush) await smooth(lines, outline, poured);
+        if (careful.has(index) || await contained(around, before)) index++;
+        else {
+          careful.add(index);
+          color = holding = null;
+        }
+      } catch (error) {
+        const problem = index + ' of ' + shapes.length + ' shapes are finished. ' + error.message;
+        this.require(session, signal);
+        if (this.layoutChangedDuring(began) || !await this.plan.remaining({ do: 'wait' }, error, began) || ++tries > 20) throw new Error(problem);
+        // The same shape is drawn again after a pause, with its color and tool picked again.
+        await this.plan.resume(session, { handle: frame.foreground }, signal);
+        color = holding = null;
+      }
+    }
+    session.log?.push('drew a picture of ' + shapes.length + ' shapes');
+    return { performed: true, shapes: shapes.length };
+  }
+
+  // Its own dialogs and menus still count as the app that was focused.
+  async sameApp(session, frame) {
+    if (!session.focusedWindow || frame.foreground === session.focusedWindow) return true;
+    const now = await this.native.request('state', { display: this.display });
+    return now?.foreground === frame.foreground && now.process === session.focusedProcess;
+  }
+
+  clearMarks(id) {
+    this.markings = id ? this.markings.filter((mark) => mark.id !== id) : [];
+    this.emit('marks');
+    this.update();
+  }
+
+  async runTool(session, name, raw, signal, sure = false) {
+    this.require(session, signal);
+    const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
+    if (!tool) throw new Error('Unknown desktop tool.');
+    const input = tool.schema.parse(raw ?? {});
+    if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
+    if (!['say', 'write_file'].includes(name)) this.see(session);
+    if (name === 'observe') {
+      if (input.display) {
+        if (session.acting) throw new Error('Wait for the current input to finish.');
+        await this.refreshDisplays();
+        this.require(session, signal);
+        await this.followDisplay(session, chooseDisplay(this.displays, input.display, this.display).id);
+      }
+      if (input.waitSeconds) {
+        this.status = 'Waiting for the screen';
+        this.update();
+        await delay(input.waitSeconds * 1000, undefined, {
+          signal: AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]),
+        });
+      }
+      const result = await this.observe(session, signal);
+      this.status = 'Observing the screen';
+      this.update();
+      return result;
+    }
+    if (name === 'find_windows') {
+      const matches = await this.native.request('findWindows', { query: input.query });
+      this.require(session, signal);
+      session.windowTargets = new Map(matches.map((window) => [randomUUID(), window]));
+      return { text: { windows: [...session.windowTargets].map(([windowId, window]) => ({
+        windowId, title: window.title, app: window.app, focused: window.focused, minimized: window.minimized,
+        ...(this.displays.length > 1 && { display: this.displays.find(({ id }) => id === window.display)?.position }),
+      })) } };
+    }
+    if (name === 'watch_motion') {
+      const { data, width, height } = await this.native.request('burst', { display: this.display, gap: input.gapMs ?? 150 });
+      this.require(session, signal);
+      return { text: { width, height, note: 'Four moments, left to right and top to bottom. Positions here are not click positions.' }, image: data };
+    }
+    if (name === 'write_file') {
+      if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+      if (!this.writeFile) throw new Error('Saving files is unavailable.');
+      if (this.settings.reviewEach && !await this.askReview(session, 'Save a new file named “' + input.name + '”?', signal))
+        return { text: { saved: false, reason: 'User declined. Do not retry the same action.' } };
+      this.require(session, signal);
+      const path = await this.writeFile(input);
+      session.log?.push('saved ' + path);
+      return { text: { saved: true, path } };
+    }
+    if (name === 'say') {
+      this.say?.(input);
+      return { text: { shown: true } };
+    }
+    if (name === 'find_files') {
+      const result = await this.files.find(input);
+      this.require(session, signal);
+      return { text: result };
+    }
+    if (name === 'open_item') {
+      if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+      const item = await this.files.check(input);
+      // Opening a program or script runs it.
+      if ((item.runs && !input.show || this.settings.reviewEach) &&
+        !await this.askReview(session, (item.runs && !input.show ? 'Run' : 'Open') + ' “' + item.path + '”?', signal))
+        return { text: { opened: false, reason: 'User declined. Do not retry the same action.' } };
+      this.require(session, signal);
+      await this.native.request('allowForeground', { any: true });
+      await this.files.open(item, input.show);
+      session.frame = null;
+      session.log?.push('opened ' + item.path);
+      return { text: { opened: true, path: item.path } };
+    }
+    if (name === 'read_controls') return { text: await this.plan.read(input) };
+    if (name === 'confirm') {
+      const approved = await this.askReview(session, input.reason, signal);
+      this.require(session, signal);
+      session.approval = approved ? { reason: input.reason, until: Date.now() + 120_000 } : null;
+      return { text: { approved } };
+    }
+    if (name === 'clear_annotations') {
+      this.clearMarks(input.id);
+      return { text: { cleared: true } };
+    }
+
+    const steps = tool.type === 'steps' ? input.steps.map(inputStep) : null;
+    const target = tool.type === 'focus' ? session.windowTargets?.get(input.windowId) : undefined;
+    if (tool.type === 'focus' && !target) throw new Error('Find the target window again before focusing it.');
+    const frame = target || tool.type === 'plan' ? null : this.validateFrame(session, input.frameId);
+    if (name === 'annotate') {
+      if (input.shape === 'stroke' && !input.points) throw new Error('A stroke needs at least two points.');
+      if (input.shape === 'note' && !input.text) throw new Error('A note needs text.');
+      const id = randomUUID();
+      this.markings = [...this.markings.slice(-23), { ...input, id }];
+      this.emit('marks');
+      this.update();
+      return { text: { id } };
+    }
+    if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+    if (session.acting) throw new Error('A desktop input is already running.');
+    if (name === 'react') checkRules(input.rules);
+    const usesKeys = ({ type }) => type === 'type' || type === 'press';
+    if ((steps ?? [tool]).some(usesKeys) && !await this.sameApp(session, frame))
+      throw new Error('The requested app lost focus. Find and focus the intended window before sending keys.');
+    if (session.acting) throw new Error('A desktop input is already running.');
+    session.acting = true;
+    const began = Date.now();
+    session.frame = null;
+    const generation = session.generation;
+    const cancelInput = () => {
+      if (this.session !== session || session.generation !== generation) return;
+      session.generation = ++this.generation;
+      this.native.arm(session.generation, session.mode === 'control', true);
+    };
+    signal?.addEventListener('abort', cancelInput, { once: true });
+    const label = {
+      move: 'Moving cursor', click: 'Clicking', drag: 'Dragging', draw: 'Drawing', scroll: 'Scrolling',
+      type: 'Typing', press: 'Pressing keys', steps: 'Working on it', plan: 'Working on it', react: 'Reacting to the screen', turn: 'Turning the view', focus: 'Focusing ' + target?.title,
+    }[tool.type];
+    try {
+      if (this.settings.reviewEach && tool.type !== 'move') {
+        const approved = await this.askReview(session, label + ' in the shared display', signal);
+        this.require(session, signal);
+        if (!approved) return { text: { performed: false, reason: 'User declined. Do not retry the same action.' } };
+        await delay(680, undefined, { signal: session.abort.signal });
+      }
+      this.require(session, signal);
+      this.status = label;
+      this.update();
+      if (tool.type === 'plan') {
+        const beforeObserve = session.beforeObserve;
+        if (beforeObserve) {
+          session.beforeObserve = null;
+          await beforeObserve();
+          this.require(session, signal);
+          this.pump();
+        }
+        return { text: await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal) };
+      }
+      if (target) {
+        await this.focusWindow(session, target, signal);
+        session.log?.push('switched to “' + target.title.slice(0, 80) + '”');
+        return { text: { performed: true, title: target.title } };
+      }
+      if (tool.type === 'react') return { text: await this.react(session, frame, input, signal) };
+      if (name === 'draw_picture') return { text: await this.drawPicture(session, frame, input, signal) };
+      const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...input, type: tool.type }];
+      for (const [index, action] of actions.entries()) {
+        try {
+          if (!await this.input(session, frame, action, signal))
+            return { text: { performed: index > 0, declined: true, reason: 'User declined' + (steps ? ' step ' + (index + 1) : '') + '. Do not retry the same action.' } };
+          session.log?.push({
+            type: 'typed ' + action.text?.length + ' characters', press: 'pressed ' + keyLabel(action.keys),
+          }[action.type] ?? { move: 'moved the cursor', click: 'clicked', drag: 'dragged', draw: 'drew', scroll: 'scrolled' }[action.type]);
+        } catch (error) {
+          if (!steps) throw error;
+          throw new Error('Step ' + (index + 1) + ' of ' + steps.length + ' stopped. ' +
+            (index ? 'Steps before it were performed. ' : 'No earlier step ran. ') + error.message);
+        }
+      }
+      return { text: { performed: true } };
+    } catch (error) {
+      if (this.session !== session) throw error;
+      if (this.layoutChangedDuring(began)) throw new Error('A display was connected, removed, or changed, so this was interrupted. Look again before you continue. ' + error.message);
+      const asked = this.pausedDuring(began);
+      if (asked) await this.waitForFollowUp(session, signal);
+      else if (error.message.includes('Paused for user input')) {
+        this.status = 'Paused while you use the PC';
+        this.update();
+        await this.waitForUser(session, signal);
+      } else throw error;
+      // Tell the model what it was in the middle of, so it finishes that instead of losing its place.
+      const { frameId, ...unfinished } = input;
+      throw new Error((asked ? 'The user paused you and has now said to continue. ' : '') + error.message +
+        ' This was interrupted: ' + name + ' ' + JSON.stringify(unfinished).slice(0, 400) +
+        '. Look again, because the window, mouse, or position may have changed. Then finish it and the rest of the task.');
+    } finally {
+      signal?.removeEventListener('abort', cancelInput);
+      session.observeAfter = Date.now();
+      session.acting = false;
+    }
+  }
+}
+
+module.exports = { Controller };
+

@@ -1,0 +1,82 @@
+{
+  "name": "wormdive",
+  "version": "0.1.0",
+  "description": "A Windows desktop controller for your AI models",
+  "author": "WormDive",
+  "license": "BUSL-1.1",
+  "homepage": "https://wormdive.github.io/",
+  "repository": "github:WormDive/WormDive",
+  "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
+  "updates": "https://api.github.com/repos/WormDive/WormDive/releases/latest",
+  "main": "src/main.cjs",
+  "scripts": {
+    "postinstall": "node scripts/build-native.cjs",
+    "setup:voice": "node scripts/setup-voice.cjs",
+    "prepackage": "npm run setup:voice",
+    "prestart": "npm run setup:voice",
+    "start": "electron .",
+    "test": "node --test \"test/*.test.cjs\"",
+    "verify:desktop": "node scripts/verify-desktop.cjs",
+    "package": "electron-builder --win dir",
+    "prerelease": "npm run setup:voice",
+    "release": "electron-builder --win zip"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "chart.js": "^4.6.4",
+    "koffi": "3.5.1",
+    "sherpa-onnx-node": "2.0.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "asar": false,
+    "appId": "local.wormdive.desktop",
+    "productName": "WormDive",
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!node_modules/chart.js/**",
+      "node_modules/chart.js/dist/chart.umd.min.js",
+      "node_modules/chart.js/LICENSE.md",
+      "!node_modules/@kurkle/**",
+      "!node_modules/**/*.{map,ts,cts,mts}",
+      "!node_modules/zod/src/**",
+      "!node_modules/koffi/{doc,lib}/**",
+      "!node_modules/@modelcontextprotocol/sdk/dist/esm/**",
+      "!node_modules/@modelcontextprotocol/sdk/dist/cjs/examples/**"
+    ],
+    "extraFiles": [
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md"
+    ],
+    "extraResources": [
+      {
+        "from": "build/WormDiveNative.exe",
+        "to": "WormDiveNative.exe"
+      },
+      {
+        "from": "build/voice-model",
+        "to": "voice-model"
+      },
+      {
+        "from": "build/reply-voice",
+        "to": "reply-voice"
+      },
+      {
+        "from": "plugins",
+        "to": "plugins"
+      }
+    ],
+    "win": {
+      "artifactName": "WormDive-${version}-win.${ext}",
+      "icon": "src/wormdive.ico"
+    }
+  }
+}

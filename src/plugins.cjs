@@ -1,0 +1,635 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const { z } = require('zod');
+const { safeName } = require('./files.cjs');
+const { macroFields, scheduleText, plain } = require('./macros.cjs');
+
+const MB = 1024 * 1024;
+const LIMITS = { archive: 20 * MB, total: 50 * MB, files: 2000, manifest: 256 * 1024, skill: 200 * 1024, tools: 100, schema: 30_000, text: 50_000, images: 5 * MB };
+const TIMEOUTS = { connect: 30_000, call: 60_000, tools: 10_000, retry: 30_000 };
+const ID = /^(?!(?:con|prn|aux|nul|com\d|lpt\d)$)[a-z0-9][a-z0-9-]{0,39}$/;
+const MANIFEST = 'plugin.json';
+const STATE = 'approved.json';
+const GUIDE = 'README.md';
+const FEATURES = { macros: 'Turns on macros: tasks you save, repeat, and can have WormDive start by itself at times you choose.' };
+
+// Hidden and direction-changing characters could make the approval screen say something else than what runs.
+const HIDDEN = [/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'Hidden characters are not allowed.'];
+const visible = (limit) => z.string().trim().min(1).max(limit).regex(...HIDDEN);
+const loopback = (host) => host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+const address = visible(500).refine((text) => {
+  if (!URL.canParse(text)) return false;
+  const url = new URL(text);
+  return !url.username && !url.password && (url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url.hostname)));
+}, 'Use an https address without a password in it, or http on this PC.');
+const unique = (items) => new Set(items.map(({ name }) => name.toLowerCase())).size === items.length;
+
+const manifest = z.strictObject({
+  id: z.string().regex(ID, 'Use lowercase letters, numbers, and hyphens.'),
+  name: visible(60),
+  version: visible(30),
+  description: visible(500),
+  features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
+  macros: z.array(z.strictObject({ ...macroFields, name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
+  skills: z.array(z.strictObject({ name: visible(60), description: visible(500), file: visible(200) })).max(50).refine(unique, 'Two skills have the same name.').default([]),
+  mcpServers: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,30}$/), z.union([
+    z.strictObject({
+      command: visible(400).refine((text) => !/^[\\/]{2}/.test(text), 'Programs on other computers are not allowed.'),
+      args: z.array(z.string().max(1000).regex(...HIDDEN)).max(50).default([]),
+      env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), z.string().max(4000).refine((text) => !text.includes('\0'))).refine((env) => Object.keys(env).length <= 50).default({}),
+    }),
+    z.strictObject({ url: address }),
+  ])).refine((servers) => Object.keys(servers).length <= 10, 'Use at most 10 servers.').default({}),
+});
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+function parseJson(source) {
+  return JSON.parse(source.toString('utf8').replace(/^\ufeff/, ''), (key, value) => {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('The name ' + key + ' is not allowed.');
+    return value;
+  });
+}
+
+// Collects files by their relative path, whatever they came from, and enforces the same limits for all.
+class Files extends Map {
+  total = 0;
+  seen = new Set();
+
+  check(name, size) {
+    let safe;
+    try {
+      const { directories, stem, ext } = safeName(name);
+      safe = [...directories, stem + ext].join('/');
+    } catch {}
+    if (safe !== name || name.length > 200) throw new Error('This plugin has a file name that is not allowed: ' + name.slice(0, 100));
+    if (this.seen.has(name.toLowerCase())) throw new Error('This plugin has the same file twice: ' + name);
+    if (this.size >= LIMITS.files) throw new Error('This plugin has more than ' + LIMITS.files + ' files.');
+    if (this.total + size > LIMITS.total) throw new Error('This plugin is larger than ' + LIMITS.total / MB + ' MB.');
+  }
+
+  add(name, data) {
+    this.check(name, data.length);
+    this.seen.add(name.toLowerCase());
+    this.total += data.length;
+    this.set(name, data);
+  }
+}
+
+async function readFolder(root) {
+  const files = new Files();
+  const visit = async (folder) => {
+    for (const entry of await fs.readdir(path.join(root, folder), { withFileTypes: true })) {
+      const name = folder ? folder + '/' + entry.name : entry.name;
+      if (entry.isSymbolicLink()) throw new Error('Plugins cannot contain links to other places: ' + name);
+      if (entry.isDirectory()) { if (entry.name !== '.git') await visit(name); continue; }
+      if (!entry.isFile()) throw new Error('This plugin has something that is not a file: ' + name);
+      files.check(name, (await fs.stat(path.join(root, name))).size);
+      files.add(name, await fs.readFile(path.join(root, name)));
+    }
+  };
+  await visit('');
+  return files;
+}
+
+function readZip(data) {
+  const damaged = () => new Error('This zip file is damaged or uses a feature WormDive does not support.');
+  let end = data.length - 22;
+  while (end >= 0 && end >= data.length - 22 - 0xffff && data.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0 || data.readUInt32LE(end) !== 0x06054b50) throw damaged();
+  const count = data.readUInt16LE(end + 10);
+  let at = data.readUInt32LE(end + 16);
+  if (data.readUInt32LE(end + 4) || count !== data.readUInt16LE(end + 8) || count === 0xffff || at === 0xffffffff) throw damaged();
+  if (count > LIMITS.files * 2) throw new Error('This plugin has more than ' + LIMITS.files + ' files.');
+  const files = new Files();
+  try {
+    for (let i = 0; i < count; i++) {
+      if (data.readUInt32LE(at) !== 0x02014b50) throw damaged();
+      const flags = data.readUInt16LE(at + 8), method = data.readUInt16LE(at + 10), crc = data.readUInt32LE(at + 16);
+      const packed = data.readUInt32LE(at + 20), size = data.readUInt32LE(at + 24), length = data.readUInt16LE(at + 28);
+      const kind = (data.readUInt32LE(at + 38) >>> 16) & 0xf000, local = data.readUInt32LE(at + 42);
+      const name = data.toString('utf8', at + 46, at + 46 + length).replaceAll('\\', '/');
+      at += 46 + length + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+      if (kind === 0xa000) throw new Error('Plugins cannot contain links to other places: ' + name);
+      if (name.endsWith('/')) { new Files().check(name.slice(0, -1), 0); continue; }
+      if (flags & 1 || ![0, 8].includes(method) || data.readUInt32LE(local) !== 0x04034b50) throw damaged();
+      files.check(name, size);
+      const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
+      if (start + packed > data.length) throw damaged();
+      const body = data.subarray(start, start + packed);
+      // The size in the zip can lie, so unpacking stops at the size it promised.
+      const content = method ? zlib.inflateRawSync(body, { maxOutputLength: Math.max(1, size) }) : body;
+      if (content.length !== size || zlib.crc32(content) !== crc) throw damaged();
+      files.add(name, content);
+    }
+  } catch (error) {
+    throw error.code ? damaged() : error;
+  }
+  return files;
+}
+
+async function readSource(source) {
+  const info = await fs.stat(source).catch(() => { throw new Error('Nothing exists at ' + source + '.'); });
+  if (info.isDirectory()) return readFolder(await fs.realpath(source));
+  const type = path.extname(source).toLowerCase();
+  if (type === '.json') {
+    if (info.size > LIMITS.manifest) throw new Error('This plugin file is too large.');
+    const files = new Files();
+    files.add(MANIFEST, await fs.readFile(source));
+    return files;
+  }
+  if (type !== '.zip') throw new Error('Choose a plugin folder, a .json file, or a .zip file.');
+  if (info.size > LIMITS.archive) throw new Error('This zip file is larger than ' + LIMITS.archive / MB + ' MB.');
+  const files = readZip(await fs.readFile(source));
+  if (files.has(MANIFEST)) return files;
+  // Windows often zips the folder itself instead of what is in it.
+  const tops = new Set([...files.keys()].map((name) => name.split('/')[0]));
+  const [top] = tops;
+  if (tops.size !== 1 || !files.has(top + '/' + MANIFEST)) return files;
+  const inner = new Files();
+  for (const [name, data] of files) inner.add(name.slice(top.length + 1), data);
+  return inner;
+}
+
+function readManifest(files) {
+  const source = files.get(MANIFEST);
+  if (!source) throw new Error('There is no plugin.json here, so this is not a WormDive plugin.');
+  if (source.length > LIMITS.manifest) throw new Error('This plugin file is too large.');
+  let info;
+  try { info = manifest.parse(parseJson(source)); }
+  catch (error) { throw new Error('This plugin.json is not valid. ' + plain(error).message); }
+  for (const { name, file } of info.skills) {
+    const data = files.get(file.replaceAll('\\', '/'));
+    if (!data) throw new Error('The file for the skill ' + name + ' is missing or outside the plugin: ' + file);
+    if (!/\.(?:md|txt)$/i.test(file) || data.length > LIMITS.skill) throw new Error('A skill must be a .md or .txt file under ' + LIMITS.skill / 1024 + ' KB: ' + file);
+  }
+  return info;
+}
+
+// 1.10.0 is newer than 1.9.2.
+function newer(a, b) {
+  const [left, right] = [a, b].map((text) => (text.match(/\d+/g) ?? []).map(Number));
+  for (let i = 0; i < Math.max(left.length, right.length); i++)
+    if ((left[i] ?? 0) !== (right[i] ?? 0)) return (left[i] ?? 0) > (right[i] ?? 0);
+  return false;
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const hashes = (files) => [...files].map(([name, data]) => [name, sha256(data)]).sort(([a], [b]) => a < b ? -1 : 1);
+const place = (url) => { const { origin, pathname, search } = new URL(url); return origin + pathname + (search && '?…'); };
+const commandLine = ({ command, args }) => [command, ...args].map((part) => !part || /[\s"]/.test(part) ? JSON.stringify(part) : part).join(' ');
+
+// What the user agrees to by turning the plugin on.
+function access({ features, macros, skills, mcpServers }) {
+  const lines = features.map((name) => FEATURES[name]);
+  for (const [name, server] of Object.entries(mcpServers)) {
+    if (server.url) { lines.push('Connects to ' + place(server.url) + ' (' + name + ') and sends it what the AI asks it to do.'); continue; }
+    const names = Object.keys(server.env);
+    lines.push('Runs a program on this PC (' + name + '): ' + commandLine(server) + '. It can do anything you can do, including reading and changing your files and using the internet.' +
+      (names.length ? ' It is given these settings: ' + names.join(', ') + '.' : ''));
+  }
+  if (macros.length) lines.push('Adds macros that can control this PC: ' + macros.map(({ name, schedule }) => name + ' (' + scheduleText(schedule) + ')').join(', ') + '.');
+  if (skills.length) lines.push('Adds instructions the AI can read and follow: ' + skills.map(({ name }) => name).join(', ') + '.');
+  return lines.length ? lines : ['Nothing.'];
+}
+
+// Closing returns early when a start fails, so wait until Windows has really ended the program.
+async function ended(pid) {
+  for (let i = 0; pid && i < 100; i++) {
+    try { process.kill(pid, 0); } catch { return; }
+    await delay(50);
+  }
+}
+
+async function connectServer({ server, cwd, signal, timeout }) {
+  const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+  const client = new Client({ name: 'wormdive', version: '1.0.0' });
+  let transport, pid;
+  if (server.url) {
+    const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    transport = new StreamableHTTPClientTransport(new URL(server.url));
+  } else {
+    const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+    transport = new StdioClientTransport({ command: server.command, args: server.args, env: server.env, cwd, stderr: 'ignore' });
+    const start = transport.start.bind(transport);
+    transport.start = async () => { await start(); pid = transport.pid; };
+  }
+  try { await client.connect(transport, { signal, timeout }); }
+  catch (error) { await client.close().catch(() => {}); await transport.close().catch(() => {}); await ended(pid); throw error; }
+  return client;
+}
+
+// AI providers accept only short, plain tool names.
+function toolName(id, server, tool) {
+  const full = [id, server, tool].join('__');
+  const safe = full.replace(/[^A-Za-z0-9_-]/g, '_');
+  return safe === full && full.length <= 64 ? full : safe.slice(0, 55) + '_' + sha256(full).slice(0, 8);
+}
+
+function readResult({ content = [], structuredContent, isError }) {
+  const text = [], images = [];
+  let size = 0;
+  for (const part of content) {
+    if (part.type === 'text') text.push(part.text);
+    else if (part.type === 'resource' && typeof part.resource.text === 'string') text.push(part.resource.text);
+    else if (part.type === 'resource_link') text.push(part.name + ': ' + part.uri);
+    else if (part.type === 'image' && /^image\/(?:png|jpeg|webp|gif)$/.test(part.mimeType) && (size += part.data.length) <= LIMITS.images) images.push({ mimeType: part.mimeType, data: part.data });
+    else text.push('[A result of type ' + part.type + ' was left out.]');
+  }
+  if (!text.length && structuredContent) text.push(JSON.stringify(structuredContent));
+  const joined = text.join('\n');
+  return { ok: !isError, text: joined.length > LIMITS.text ? joined.slice(0, LIMITS.text) + '\n[The rest was left out.]' : joined, images };
+}
+
+const abortable = (promise, signal) => !signal ? promise : new Promise((resolve, reject) => {
+  const stop = () => reject(signal.reason);
+  if (signal.aborted) stop();
+  signal.addEventListener('abort', stop, { once: true });
+  promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+});
+
+// Windows keeps a folder busy for a moment after a program in it ends.
+async function patiently(work) {
+  for (let i = 0; ; i++) {
+    try { return await work(); } catch (error) {
+      if (!['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(error.code)) throw error;
+      if (i >= 10) throw new Error('Windows says the plugin folder is still in use. Try again in a moment.');
+      await delay(100 * (i + 1));
+    }
+  }
+}
+
+class Plugins {
+  constructor({ folder, bundled, connect = connectServer, onChange = () => {}, timeouts }) {
+    Object.assign(this, { folder: path.resolve(folder), bundled, connect, onChange, timeouts: { ...TIMEOUTS, ...timeouts } });
+    this.problem = '';
+    this.plugins = new Map();
+    this.connections = new Map();
+    this.closing = new Set();
+    this.failures = new Map();
+    this.names = new Map();
+    this.queue = Promise.resolve();
+  }
+
+  serial(work) {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  // approved: the fingerprint of every file in each plugin the user turned on. No match means no approval.
+  // bundled: the same for the version of each bundled plugin that WormDive installed. It stays after removal, so the plugin stays away.
+  async readState() {
+    let source;
+    try { source = await fs.readFile(path.join(this.folder, STATE), 'utf8'); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return { approved: new Map(), bundled: new Map() };
+    }
+    try {
+      const pairs = z.array(z.tuple([z.string(), z.string()]));
+      const saved = z.object({ approved: z.record(z.string(), pairs), bundled: z.record(z.string(), z.object({ version: z.string(), files: pairs })) }).parse(JSON.parse(source));
+      return { approved: new Map(Object.entries(saved.approved)), bundled: new Map(Object.entries(saved.bundled)) };
+    } catch { return { approved: new Map(), bundled: new Map(), damaged: true }; }
+  }
+
+  async writeState({ approved, bundled }) {
+    const target = path.join(this.folder, STATE), temporary = target + '.tmp';
+    await fs.writeFile(temporary, JSON.stringify({ approved: Object.fromEntries(approved), bundled: Object.fromEntries(bundled) }), { mode: 0o600 });
+    await patiently(() => fs.rename(temporary, target));
+  }
+
+  async approve(id, files) {
+    const state = await this.readState();
+    if (files) state.approved.set(id, files);
+    else if (!state.approved.delete(id)) return;
+    await this.writeState(state);
+  }
+
+  // Puts files in place as a whole: a problem leaves what was there before.
+  async install(id, files) {
+    const fresh = path.join(this.folder, '.new-' + id), old = path.join(this.folder, '.old-' + id), target = path.join(this.folder, id);
+    try {
+      for (const [name, data] of files) {
+        await fs.mkdir(path.dirname(path.join(fresh, name)), { recursive: true });
+        await fs.writeFile(path.join(fresh, name), data, { flag: 'wx' });
+      }
+      const existing = await fs.stat(target).then(() => true, () => false);
+      if (existing) await patiently(() => fs.rename(target, old));
+      await patiently(() => fs.rename(fresh, target)).catch(async (error) => {
+        if (existing) await fs.rename(old, target);
+        throw error;
+      });
+      await fs.rm(old, { recursive: true, force: true }).catch(() => {});
+    } catch (error) {
+      await fs.rm(fresh, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  // Runs once per start. New bundled plugins start turned on. What the user turned off, removed, or edited is left alone.
+  async installBundled(present) {
+    this.shipped = new Map();
+    if (!this.bundled) return;
+    const guide = await fs.readFile(path.join(this.bundled, GUIDE)).catch(() => null);
+    const copy = path.join(this.folder, GUIDE);
+    if (guide && !(await fs.readFile(copy).catch(() => null))?.equals(guide)) await fs.writeFile(copy, guide).catch(() => {});
+    const state = await this.readState();
+    for (const entry of await fs.readdir(this.bundled, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const files = await readFolder(path.join(this.bundled, entry.name));
+      const { id, version } = readManifest(files);
+      this.shipped.set(id, hashes(files));
+      const known = state.bundled.get(id), record = { version, files: hashes(files) };
+      // Without a readable record there is no telling what the user turned off, so nothing is turned on.
+      const trusted = !known && !state.damaged;
+      if (known && (!present.includes(id) || !newer(version, known.version))) continue;
+      if (present.includes(id)) {
+        const current = await readFolder(path.join(this.folder, id)).then(hashes, () => null);
+        if (!same(current, record.files)) {
+          if (!known || !same(current, known.files)) continue;
+          await this.install(id, files);
+        }
+      } else if (!state.damaged) await this.install(id, files);
+      if (trusted || state.approved.has(id)) state.approved.set(id, record.files);
+      state.bundled.set(id, record);
+      await this.writeState(state);
+    }
+  }
+
+  // The approved files, or null when any of them changed. New files, such as a log the plugin writes, do not matter.
+  async approvedFiles(id, expected) {
+    const files = new Files();
+    try {
+      for (const [name, hash] of expected) {
+        files.check(name, 0);
+        const data = await fs.readFile(path.join(this.folder, id, name));
+        if (sha256(data) !== hash) return null;
+        files.add(name, data);
+      }
+    } catch { return null; }
+    return files;
+  }
+
+  async folders() { return (await fs.readdir(this.folder, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map(({ name }) => name); }
+
+  async scan() {
+    await fs.mkdir(this.folder, { recursive: true });
+    let folders = await this.folders();
+    // Finish or undo an import that was cut off.
+    for (const name of folders.filter((name) => /^\.(?:new|old)-/.test(name))) {
+      const id = name.slice(5), full = path.join(this.folder, name);
+      if (name.startsWith('.old-') && ID.test(id) && !folders.includes(id)) { await fs.rename(full, path.join(this.folder, id)); folders.push(id); }
+      else await fs.rm(full, { recursive: true, force: true });
+    }
+    if (!this.shipped) {
+      await this.installBundled(folders).catch((error) => { this.problem = 'The plugins that come with WormDive could not be set up: ' + error.message; });
+      folders = await this.folders();
+    }
+    const state = await this.readState();
+    // A plugin that was deleted by hand needs approval if it ever comes back.
+    const gone = [...state.approved.keys()].filter((id) => !folders.includes(id));
+    if (gone.length) { for (const id of gone) state.approved.delete(id); await this.writeState(state); }
+    const next = new Map();
+    for (const id of folders.filter((name) => ID.test(name)).sort()) {
+      try {
+        const expected = state.approved.get(id);
+        const known = expected && await this.approvedFiles(id, expected);
+        const files = known || await readFolder(path.join(this.folder, id));
+        const info = readManifest(files);
+        if (info.id !== id) throw new Error('This plugin is in a folder with another name: ' + id);
+        next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files),
+          // An edited copy is the user's own, so it no longer counts as bundled.
+          bundled: same(known ? expected : hashes(files), state.bundled.get(id)?.files) });
+      } catch (error) {
+        next.set(id, { id, name: id, version: '', description: '', features: [], macros: [], skills: [], mcpServers: {}, enabled: false, changed: false, bundled: false, files: [], problem: error.message });
+      }
+    }
+    const lost = [...this.plugins.values()].filter(({ id, enabled }) => enabled && !next.get(id)?.enabled);
+    this.plugins = next;
+    this.loaded = true;
+    for (const { id } of lost) await this.shut(id);
+  }
+
+  load() { return this.serial(async () => { if (!this.loaded) await this.scan(); }); }
+
+  view({ id, name, version, description, enabled, changed, bundled, problem = '', files, features, macros, skills, mcpServers }) {
+    return {
+      id, name, version, description, enabled, changed, bundled, problem, fingerprint: sha256(JSON.stringify(files)),
+      access: access({ features, macros, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
+      skills: skills.map(({ name, description }) => ({ name, description })),
+      servers: Object.entries(mcpServers).map(([server, spec]) => ({
+        name: server, ...(spec.url ? { url: place(spec.url) } : { command: commandLine(spec), settings: Object.keys(spec.env) }),
+        connected: !!this.connections.get(id + '/' + server)?.client, problem: this.failures.get(id + '/' + server)?.message ?? '',
+      })),
+    };
+  }
+
+  list() { return this.serial(async () => { await this.scan(); return [...this.plugins.values()].map((plugin) => this.view(plugin)); }); }
+
+  async importFrom(source) {
+    const files = await readSource(source);
+    const { id, version } = readManifest(files);
+    const view = await this.serial(async () => {
+      await this.scan();
+      const wanted = hashes(files), shipped = this.shipped.get(id);
+      if (shipped && !same(shipped, wanted)) throw new Error('The id ' + id + ' belongs to a plugin that comes with WormDive. Give this plugin another id.');
+      const existing = this.plugins.get(id);
+      try {
+        if (!same((await this.readState()).approved.get(id), wanted)) await this.approve(id, null);
+        if (existing) {
+          existing.enabled = false;
+          await this.shut(id);
+        }
+        await this.install(id, files);
+        if (shipped) {
+          const state = await this.readState();
+          state.bundled.set(id, { version, files: wanted });
+          await this.writeState(state);
+        }
+      } finally { await this.scan(); }
+      return this.view(this.plugins.get(id));
+    });
+    this.onChange();
+    return view;
+  }
+
+  // Pass the fingerprint the user was shown, so that nothing newer is approved by accident.
+  async setEnabled(id, enabled, fingerprint) {
+    const view = await this.serial(async () => {
+      await this.scan();
+      const plugin = this.plugins.get(id);
+      if (!plugin) throw new Error('That plugin is no longer installed.');
+      if (enabled) {
+        if (plugin.problem) throw new Error(plugin.problem);
+        if (fingerprint && fingerprint !== this.view(plugin).fingerprint) throw new Error('This plugin changed since you looked at it. Check what it can do again.');
+        await this.approve(id, plugin.files);
+      } else {
+        plugin.enabled = false;
+        await this.shut(id);
+        await this.approve(id, null);
+      }
+      Object.assign(plugin, { enabled: !!enabled, changed: false });
+      return this.view(plugin);
+    });
+    this.onChange();
+    return view;
+  }
+
+  async remove(id) {
+    const removed = await this.serial(async () => {
+      await this.scan();
+      const plugin = this.plugins.get(id);
+      if (!plugin) return false;
+      plugin.enabled = false;
+      await this.shut(id);
+      await this.approve(id, null);
+      await patiently(() => fs.rm(path.join(this.folder, id), { recursive: true, force: true }));
+      this.plugins.delete(id);
+      return true;
+    });
+    if (removed) this.onChange();
+    return removed;
+  }
+
+  async enabled() {
+    await this.load();
+    return [...this.plugins.values()].filter(({ enabled }) => enabled);
+  }
+
+  async features() { return [...new Set((await this.enabled()).flatMap(({ features }) => features))]; }
+
+  async macros() { return (await this.enabled()).flatMap(({ id, macros }) => structuredClone(macros).map((macro) => ({ plugin: id, ...macro }))); }
+
+  async skills() {
+    return (await this.enabled()).flatMap(({ id, skills }) => skills.map(({ name, description }) => ({ id: id + '/' + name, plugin: id, name, description })));
+  }
+
+  async readSkill(skill) {
+    for (const { id, skills, files } of await this.enabled()) {
+      const found = skills.find(({ name }) => id + '/' + name === skill);
+      if (!found) continue;
+      const file = found.file.replaceAll('\\', '/');
+      const data = await fs.readFile(path.join(this.folder, id, file)).catch(() => null);
+      if (!data || !files.some(([name, hash]) => name === file && hash === sha256(data)))
+        throw new Error('This skill changed after you approved the plugin. Turn the plugin on again to use it.');
+      return data.toString('utf8').replace(/^\ufeff/, '');
+    }
+    throw new Error('No enabled plugin has the skill ' + skill + '.');
+  }
+
+  // Connects on first use and shares that connection.
+  open(plugin, server) {
+    const key = plugin.id + '/' + server;
+    const current = this.connections.get(key);
+    if (current) return current.ready;
+    const abort = new AbortController();
+    const entry = { abort };
+    this.connections.set(key, entry);
+    const drop = () => { if (this.connections.get(key) === entry) this.connections.delete(key); };
+    entry.ready = (async () => {
+      if (this.closed || !plugin.enabled) throw new Error(plugin.name + ' is turned off.');
+      if (!await this.approvedFiles(plugin.id, plugin.files)) {
+        plugin.enabled = false;
+        plugin.changed = true;
+        this.onChange();
+        throw new Error(plugin.name + ' changed after you approved it. Turn it on again to use it.');
+      }
+      abort.signal.throwIfAborted();
+      const timeout = this.timeouts.connect;
+      const client = await this.connect({ plugin: plugin.id, name: server, server: plugin.mcpServers[server], cwd: path.join(this.folder, plugin.id), signal: abort.signal, timeout });
+      client.onclose = drop;
+      try {
+        abort.signal.throwIfAborted();
+        const tools = [];
+        let cursor;
+        for (let page = 0; page < 10 && tools.length < LIMITS.tools; page++) {
+          const result = await client.listTools(cursor ? { cursor } : {}, { signal: abort.signal, timeout });
+          tools.push(...result.tools);
+          if (!(cursor = result.nextCursor)) break;
+        }
+        entry.tools = tools.slice(0, LIMITS.tools).filter(({ name, inputSchema }) => name.length <= 200 && JSON.stringify(inputSchema).length <= LIMITS.schema);
+        abort.signal.throwIfAborted();
+      } catch (error) { await client.close().catch(() => {}); throw error; }
+      entry.client = client;
+      this.failures.delete(key);
+      for (const { name } of entry.tools) this.names.set(toolName(plugin.id, server, name), { id: plugin.id, server, tool: name });
+      return entry;
+    })();
+    entry.ready.catch((error) => {
+      drop();
+      if (!abort.signal.aborted) this.failures.set(key, { message: this.explain(error, plugin.name, this.timeouts.connect, true), time: Date.now() });
+    });
+    return entry.ready;
+  }
+
+  explain(error, name, timeout, starting) {
+    if (error?.code === -32001) return name + ' did not answer within ' + Math.round(timeout / 1000) + ' seconds.';
+    if (starting && (error?.code === -32000 || error?.code === 'ENOENT')) return name + ' could not start. The program it needs may not be installed on this PC.';
+    if (error?.code === -32000) return name + ' stopped unexpectedly. What it was doing may be partly done.';
+    return (error?.message || name + ' did not work.').slice(0, 1000);
+  }
+
+  // Tools from every enabled plugin. A server that fails is reported in list(). A slow one keeps starting and joins a later call.
+  async tools({ signal } = {}) {
+    const jobs = (await this.enabled()).flatMap((plugin) => Object.keys(plugin.mcpServers).map(async (server) => {
+      const key = plugin.id + '/' + server;
+      if (Date.now() - (this.failures.get(key)?.time ?? -Infinity) < this.timeouts.retry) return [];
+      const entry = await Promise.race([this.open(plugin, server).catch(() => null), delay(this.timeouts.tools, null, { ref: false })]);
+      if (!entry || !plugin.enabled) return [];
+      return entry.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+        name: toolName(plugin.id, server, name), description: (description || title || name).slice(0, 2000),
+        schema: inputSchema, readOnly: annotations?.readOnlyHint === true,
+      }));
+    }));
+    return (await abortable(Promise.all(jobs), signal)).flat();
+  }
+
+  async call(name, args = {}, signal) {
+    signal?.throwIfAborted();
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Plugin tools need named values.');
+    const known = this.names.get(name);
+    const plugin = known && (await this.enabled()).find(({ id }) => id === known.id);
+    if (!plugin?.mcpServers[known.server]) throw new Error('No enabled plugin has the tool ' + name + '.');
+    const key = known.id + '/' + known.server;
+    let entry;
+    try { entry = await abortable(this.open(plugin, known.server), signal); }
+    catch (error) { signal?.throwIfAborted(); throw new Error(this.explain(error, plugin.name, this.timeouts.connect, true)); }
+    try {
+      return readResult(await entry.client.callTool({ name: known.tool, arguments: args }, undefined, { signal, timeout: this.timeouts.call }));
+    } catch (error) {
+      signal?.throwIfAborted();
+      // A server that hangs or loses its session gets a new start next time. The call itself is not repeated, because it may have worked.
+      if (!(error?.code < 0) || error.code === -32001) {
+        if (this.connections.get(key) === entry) this.connections.delete(key);
+        const closing = entry.client.close().catch(() => {}).finally(() => this.closing.delete(closing));
+        this.closing.add(closing);
+      }
+      throw new Error(this.explain(error, plugin.name, this.timeouts.call));
+    }
+  }
+
+  // Closes the servers of one plugin, or all of them, and waits until they are gone.
+  async shut(id) {
+    const keys = [...this.connections.keys()].filter((key) => !id || key.startsWith(id + '/'));
+    await Promise.all(keys.map(async (key) => {
+      const entry = this.connections.get(key);
+      this.connections.delete(key);
+      entry.abort.abort();
+      const open = await entry.ready.catch(() => null);
+      await open?.client.close().catch(() => {});
+    }));
+    await Promise.all(this.closing);
+    for (const key of this.failures.keys()) if (!id || key.startsWith(id + '/')) this.failures.delete(key);
+  }
+
+  async dispose() {
+    this.closed = true;
+    await this.shut();
+  }
+}
+
+module.exports = { Plugins };

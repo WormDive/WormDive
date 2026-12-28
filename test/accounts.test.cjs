@@ -1,0 +1,134 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { providerProfiles, savedAccount, removeAccount, accountPlan } = require('../src/accounts.cjs');
+const { ProviderRouter } = require('../src/provider-router.cjs');
+const { accountLimit, configFor, retryTime } = require('../src/providers.cjs');
+
+test('legacy profiles keep their model, encrypted key, and provider', () => {
+  const group = providerProfiles('openai', { openai: { model: 'saved-model', secret: 'saved-encrypted-data' } });
+  assert.equal(group.active, 'default');
+  assert.equal(group.accounts[0].model, 'saved-model');
+  assert.equal(group.accounts[0].secret, 'saved-encrypted-data');
+  assert.equal(providerProfiles('anthropic', {}).accounts[0].name, 'Default');
+});
+
+test('accounts are independent, can be selected, and have a priority and eligibility for fallback', () => {
+  const encrypt = (key) => 'encrypted:' + key;
+  let group = providerProfiles('openai', {});
+  const put = (input) => {
+    group = savedAccount('openai', group, {
+      model: 'model', base: '', key: '', removeKey: false, priority: 10,
+      accountId: null, fallbackEnabled: true, includeInFallback: true,
+      ...input,
+    }, encrypt);
+    return group.active;
+  };
+  const primary = put({ accountId: 'default', accountName: 'Primary', key: 'one' });
+  const tertiary = put({ accountName: 'Tertiary', priority: 30, key: 'three' });
+  const blocked = put({ accountName: 'Manual only', priority: 1, key: 'manual', includeInFallback: false });
+  const secondary = put({ accountName: 'Secondary', priority: 20, key: 'two' });
+  assert.deepEqual(group.accounts.map(({ secret }) => secret), ['encrypted:one', 'encrypted:three', 'encrypted:manual', 'encrypted:two']);
+  put({ accountId: primary, accountName: 'Primary' });
+  assert.deepEqual(accountPlan(group, () => true).accounts.map(({ id }) => id), [primary, secondary, tertiary]);
+  assert.deepEqual(accountPlan({ ...group, fallbackEnabled: false }, () => true).accounts.map(({ id }) => id), [primary]);
+  const removed = removeAccount('openai', { ...group, active: blocked }, blocked);
+  assert.equal(removed.active, primary);
+  assert.equal(removed.accounts.length, 3);
+  assert.throws(() => put({ accountName: 'primary' }), /unique/);
+});
+
+test('rate and billing responses qualify for fallback, invalid credentials and unrelated 404s do not', () => {
+  assert.equal(accountLimit(429, { error: { code: 'insufficient_quota' } }), 'quota');
+  assert.equal(accountLimit(429, { error: { type: 'rate_limit_error' } }), 'rate');
+  assert.equal(accountLimit(402, {}), 'quota');
+  assert.equal(accountLimit(400, { error: { message: 'Your credit balance is too low to access the Anthropic API.' } }), 'quota');
+  assert.equal(accountLimit(404, { code: 'insufficient_credits_for_paid_model' }), 'quota');
+  for (const status of [401, 404, 500, 503]) assert.equal(accountLimit(status, { error: { code: 'invalid_api_key' } }), null);
+  assert.equal(retryTime('25', 'rate', 1000), 26000);
+  assert.equal(retryTime(null, 'rate', 1000), 61000);
+});
+
+function makePool(fallbackEnabled = true) {
+  return {
+    provider: 'openai', label: 'OpenAI', fallbackEnabled,
+    accounts: [{ id: 'primary', name: 'Primary' }, { id: 'backup', name: 'Backup' }],
+    resolve: (account) => configFor('openai', { model: 'test' }, 'key-' + account.id),
+  };
+}
+
+function openAIAction(name, id, args) {
+  return Response.json({ output: [{ type: 'function_call', name, call_id: id, arguments: JSON.stringify(args) }] });
+}
+
+const completed = () => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done' }] }] });
+
+test('a mid-task limit switches accounts from a fresh frame without replaying a completed click', async () => {
+  const router = new ProviderRouter();
+  const path = [];
+  const events = [];
+  const actions = [];
+  let frames = 0;
+  const session = { mode: 'control' };
+  const controller = {
+    observe: async (current) => {
+      assert.equal(current, session);
+      frames++;
+      return { text: { frameId: 'frame-' + frames }, image: 'image-' + frames };
+    },
+    runTool: async (_current, name, args) => {
+      actions.push([name, args.frameId]);
+      return { text: { performed: true } };
+    },
+  };
+  const options = {
+    pool: makePool(), controller, session, prompt: 'Click, then type in the test window.',
+    context: '', custom: '', signal: new AbortController().signal,
+    progress: { remaining: 48, effects: [] },
+    onAccount: (account, previous) => events.push([account.id, previous?.limit]),
+    fetcher: async (_url, { headers, body }) => {
+      path.push(headers.authorization);
+      const request = JSON.parse(body);
+      if (path.length === 1) return openAIAction('click', 'click1', { frameId: 'frame-1', x: 20, y: 40 });
+      if (path.length === 2) {
+        assert.equal(request.input.at(-1).call_id, 'click1');
+        return Response.json({ error: { code: 'insufficient_quota' } }, { status: 429 });
+      }
+      if (path.length === 3) {
+        assert.equal(request.input.length, 1);
+        assert.match(request.input[0].content[0].text, /click was performed/);
+        assert.match(request.input[0].content[1].image_url, /image-3$/);
+        return openAIAction('type_text', 'type1', { frameId: 'frame-3', text: 'test' });
+      }
+      return completed();
+    },
+  };
+  assert.equal(await router.run(options), 'Done');
+  assert.deepEqual(path, ['Bearer key-primary', 'Bearer key-primary', 'Bearer key-backup', 'Bearer key-backup']);
+  assert.deepEqual(events, [['primary', undefined], ['backup', 'quota']]);
+  assert.deepEqual(actions, [['click', 'frame-1'], ['type_text', 'frame-3']]);
+
+  const nextTask = { ...options, progress: { remaining: 48, effects: [] } };
+  let selected;
+  const checkRoute = async (expected) => {
+    await router.run({ ...nextTask, onAccount: (account) => { selected = account.id; }, fetcher: async () => completed() });
+    assert.equal(selected, expected);
+  };
+  await checkRoute('backup');
+  router.reset('openai', 'primary');
+  await checkRoute('primary');
+});
+
+test('disabling fallback and ordinary provider errors keep execution on the selected account', async () => {
+  for (const [status, fallbackEnabled] of [[429, false], [401, true], [500, true]]) {
+    const seen = [];
+    const router = new ProviderRouter();
+    await assert.rejects(router.run({
+      pool: makePool(fallbackEnabled), controller: { observe: async () => ({ text: {}, image: 'frame' }) },
+      session: { mode: 'guide' }, prompt: 'Guide', signal: new AbortController().signal,
+      progress: { remaining: 48, effects: [] },
+      onAccount: (account) => seen.push(account.id),
+      fetcher: async () => Response.json({ error: { message: 'test response' } }, { status }),
+    }), new RegExp('API ' + status));
+    assert.deepEqual(seen, ['primary']);
+  }
+});

@@ -1,0 +1,1238 @@
+const assert = require('node:assert/strict');
+const { spawn, execFileSync } = require('node:child_process');
+const { mkdtemp, rm, readFile, readdir, stat, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { dirname, join, resolve } = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { createServer } = require('node:http');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+
+const real = require('./real-apps.cjs');
+
+const root = resolve(__dirname, '..');
+const csc = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+const children = [];
+const endpoints = [];
+const tools = new Client({ name: 'wormdive-verification', version: '1.0.0' });
+
+async function eventually(label, check, timeout = 10_000) {
+  const until = Date.now() + timeout;
+  let failure;
+  while (Date.now() < until) {
+    try {
+      const result = await check();
+      if (result) return result;
+    } catch (error) { failure = error; }
+    await delay(100);
+  }
+  throw new Error(label + ' timed out' + (failure ? ': ' + failure.message : ''));
+}
+
+async function listen(handler) {
+  const server = createServer((request, response) => {
+    if (request.method !== 'GET' || !request.url.endsWith('/models')) return handler(request, response);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ data: [{ id: 'fixture', reasoning_efforts: ['low', 'high'] }] }));
+  });
+  endpoints.push(server);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return server;
+}
+
+function start(command, args, env, stdio = 'ignore') {
+  const child = spawn(command, args, { cwd: root, env, windowsHide: true, stdio });
+  children.push(child);
+  return child;
+}
+
+let replyPage;
+const replyText = () => replyPage.evaluate('document.querySelector("#text").textContent');
+const replyPlace = () => replyPage.evaluate('({ spot: document.querySelector("#reply").dataset.spot, x: screenX, y: screenY, width: innerWidth, height: innerHeight, needed: document.querySelector("#reply").scrollHeight })');
+
+async function inspect(base, name) {
+  const target = await eventually('Electron target ' + name, async () => {
+    const entries = await fetch(base + '/json/list').then((response) => response.json());
+    return entries.find((entry) => entry.url.endsWith('/' + name));
+  });
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  let id = 0;
+  const pending = new Map();
+  socket.addEventListener('message', (event) => {
+    const reply = JSON.parse(event.data);
+    const handle = pending.get(reply.id);
+    if (handle) { pending.delete(reply.id); handle(reply); }
+  });
+  async function send(method, params = {}) {
+    const request = ++id;
+    const message = await new Promise((resolve) => {
+      pending.set(request, resolve);
+      socket.send(JSON.stringify({ id: request, method, params }));
+    });
+    if (message.error) throw new Error(message.error.message);
+    return message.result;
+  }
+  return {
+    close: () => socket.close(),
+    send,
+    async evaluate(expression) {
+      const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? expression);
+      return result.result.value;
+    },
+  };
+}
+
+async function mcp(name, args = {}, mustPass = true) {
+  const result = await tools.callTool({ name, arguments: args }, undefined, { timeout: 65_000 });
+  if (mustPass && result.isError) throw new Error(name + ': ' + result.content[0].text);
+  if (result.isError) return result.content[0].text;
+  return { ...JSON.parse(result.content[0].text), image: result.content.find((part) => part.type === 'image') };
+}
+
+function imageCheck(request, response, body) {
+  assert.equal(request.headers.authorization, 'Bearer wormdive-qa-key');
+  assert.match(body.messages[1].content[1].image_url.url, /^data:image\/png;base64,/);
+  response.writeHead(200, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify({ choices: [{ message: { tool_calls: [{
+    id: 'check-1', type: 'function', function: { name: 'check_image', arguments: '{"color":"blue"}' },
+  }] } }] }));
+}
+
+async function verifyAccountSetup(panel, home, base) {
+  const saved = {
+    provider: 'compatible', model: 'fixture', base,
+    accountId: 'default', accountName: 'Primary', priority: 10, includeInFallback: true, fallbackEnabled: true,
+    key: 'wormdive-qa-key', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '',
+    reviewEach: false, localFirst: false, autoSend: false, followUps: false, speakReplies: false,
+  };
+  await eventually('The page is ready', () => panel.evaluate('document.readyState === "complete"'));
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(saved) + ')');
+  await panel.evaluate('document.querySelector("#settings").click(); true');
+  await eventually('Settings opens with primary account', () => panel.evaluate('document.querySelector("#preferences").open && document.querySelector("#account-name").value === "Primary"'));
+  await panel.evaluate(`(() => {
+    document.querySelector("#add-account").click();
+    document.querySelector("#account-name").value = "Backup";
+    document.querySelector("#base").value = ${JSON.stringify(saved.base)};
+    document.querySelector("#key").value = "wormdive-backup-qa-key";
+    document.querySelector("#key").dispatchEvent(new Event("change"));
+    return true;
+  })()`);
+  await eventually('The models of the account appear', () => panel.evaluate('document.querySelector("#model").value === "fixture" && document.querySelector("#model-note").textContent === ""'));
+  assert.deepEqual(await panel.evaluate('[...document.querySelector("#effort").options].map((o) => o.value)'), ['', 'low', 'high']);
+  await panel.evaluate(`(() => {
+    document.querySelector("#effort").value = "low";
+    document.querySelector("#preferences-form").requestSubmit();
+    return true;
+  })()`);
+  await eventually('Backup account is saved and selected', () => panel.evaluate(`window.wormdive.call("settings").then((v) => {
+    const profile = v.profiles.compatible;
+    return profile.accounts.find((a) => a.id === profile.active && a.effort === "low" && a.model === "fixture")?.name === "Backup" && profile.accounts.length === 2;
+  })`));
+  await panel.evaluate('document.querySelector("#settings").click(); true');
+  await eventually('Settings opens with backup account', () => panel.evaluate('document.querySelector("#preferences").open && document.querySelector("#account-name").value === "Backup"'));
+  await panel.evaluate(`(() => {
+    const account = document.querySelector("#account");
+    account.value = "default";
+    account.dispatchEvent(new Event("change"));
+    document.querySelector("#preferences-form").requestSubmit();
+    return true;
+  })()`);
+  await eventually('Primary is active after manual switch', () => panel.evaluate('window.wormdive.call("settings").then((v) => v.profiles.compatible.active === "default")'));
+  const preferences = await readFile(join(home, 'preferences.json'), 'utf8');
+  assert.ok(!preferences.includes(saved.key) && !preferences.includes('wormdive-backup-qa-key') &&
+    JSON.parse(preferences).profiles.compatible.accounts.every(({ secret }) => secret));
+  assert.match(await panel.evaluate('window.wormdive.call("test", "compatible")'), /can see the screen/);
+  console.log('Named accounts, manual switching, encrypted API key storage, and Settings image/tool checks passed.');
+}
+
+async function createSpeechSample(folder, phrases = []) {
+  const assemblyRoot = join(process.env.SystemRoot, 'Microsoft.NET', 'assembly', 'GAC_MSIL', 'System.Speech');
+  const [version] = await readdir(assemblyRoot);
+  const assembly = join(assemblyRoot, version, 'System.Speech.dll');
+  const executable = join(folder, 'SpeechSample.exe');
+  execFileSync(csc, ['/nologo', '/target:exe', '/r:' + assembly, '/out:' + executable,
+    join(root, 'test', 'fixtures', 'SpeechSample.cs')]);
+  const audio = join(folder, 'speech.wav');
+  execFileSync(executable, [audio, ...phrases], { windowsHide: true });
+  return { audio, duration: (await stat(audio)).size / 32 };
+}
+
+const unique = (folder) => folder.split(/[\\/]/).at(-1).split('-').at(-1);
+const SPOKEN_TASK = 'Switch to Voice Verification and type voice test complete.';
+
+async function verifyVoice(hud, sample) {
+  const readState = () => hud.evaluate('window.wormdive.call("state")');
+  await delay(650);
+  const initial = await readState();
+  assert.equal(initial.voicePhase, 'idle');
+  const point = await hud.evaluate(`(() => {
+    const r = document.querySelector("#hud-mic").getBoundingClientRect();
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  })()`);
+  await hud.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+  await eventually('Push-to-talk is recording', async () => (await readState()).voicePhase === 'recording');
+  await eventually('The live mic meter sees the speech sample', () => hud.evaluate(
+    'Number(document.querySelector(".mic-monitor canvas").getAttribute("aria-valuenow")) > 2',
+  ));
+  await delay(sample.duration);
+  const held = await readState();
+  assert.equal(held.session, null);
+  assert.equal(held.voicePhase, 'recording');
+  await hud.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+  const draft = await eventually('Released speech becomes a local transcript', async () => {
+    const current = await readState();
+    if (current.error && current.voicePhase === 'idle') throw new Error(current.error);
+    return hud.evaluate('document.querySelector("#hud-prompt").value || null');
+  }, 35_000);
+  assert.match(draft, /voice verification.*type voice test complete/i);
+  const released = await readState();
+  assert.equal(released.voicePhase, 'idle');
+  assert.equal(released.session, null);
+  assert.equal(released.messages.filter(({ role }) => role === 'user').length,
+    initial.messages.filter(({ role }) => role === 'user').length);
+  console.log('Push-to-talk, live mic levels, local Whisper transcription, and no task on release passed.');
+  return draft;
+}
+
+async function click(view, selector) {
+  const point = await view.evaluate(`(() => {
+    const target = document.querySelector(${JSON.stringify(selector)});
+    if (!target || target.disabled || !target.getClientRects().length) return null;
+    const box = target.getBoundingClientRect();
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  })()`);
+  assert.ok(point, 'Expected a visible, enabled control ' + selector);
+  await view.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+  await view.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  // A new Notepad is the target. A second one covers it, so WormDive has to find the right window itself.
+  const target = await real.openNotepad(folder, 'Voice Verification ' + unique(folder));
+  const cover = await real.openNotepad(folder, 'Cover ' + unique(folder), 'Leave this text alone.');
+  const title = target.title;
+  await cover.focus();
+  assert.equal(target.focused, false);
+
+  let calls = 0;
+  let focusChecked = false;
+  const fake = await listen(async (request, response) => {
+    try {
+      let source = '';
+      for await (const chunk of request) source += chunk;
+      const body = JSON.parse(source);
+      assert.equal(request.url, '/v1/chat/completions');
+      calls++;
+      if (calls === 1) {
+        response.writeHead(401, { 'Content-Type': 'application/json' });
+        return response.end(JSON.stringify({ error: { message: 'QA preflight rejection' } }));
+      }
+      const content = body.messages.filter((message) => message.role === 'tool').at(-1)?.content;
+      const result = content ? JSON.parse(content) : null;
+      let name, parameters, reply;
+      switch (calls) {
+        case 2: {
+          const intent = body.messages.find((message) => message.role === 'user').content;
+          assert.equal(typeof intent, 'string', 'A named-window task starts with the text while the bubble still owns focus');
+          assert.match(intent, /voice verification.*type voice test complete/i);
+          assert.match(intent, /transcribed from speech/);
+          assert.ok(body.tools.some((tool) => tool.function.name === 'focus_window'));
+          assert.equal(real.foregroundProcess(), appPid, 'WormDive kept foreground until the named-window handoff');
+          name = 'find_windows';
+          parameters = { query: title };
+          break;
+        }
+        case 3:
+          assert.equal(result.windows.length, 1);
+          assert.equal(result.windows[0].focused, false);
+          name = 'focus_window';
+          parameters = { windowId: result.windows[0].windowId };
+          break;
+        case 4:
+          assert.equal(result.performed, true, JSON.stringify(result));
+          await eventually('The named target became foreground', () => target.focused);
+          focusChecked = true;
+          name = 'observe';
+          parameters = {};
+          break;
+        case 5: {
+          assert.equal(result.targetWindowFocused, true);
+          const box = target.area;
+          const state = await readState();
+          const display = state.displays.find(({ id }) => id === state.display).bounds;
+          name = 'click';
+          parameters = {
+            frameId: result.frameId,
+            x: Math.round((box.x + box.width / 2 - display.x) * 1000 / (display.width - 1)),
+            y: Math.round((box.y + box.height / 2 - display.y) * 1000 / (display.height - 1)),
+          };
+          break;
+        }
+        case 6:
+          assert.equal(result.performed, true, JSON.stringify(result));
+          assert.ok(Math.abs(real.cursor().x - target.area.x - target.area.width / 2) < 4, 'The click landed in the text box');
+          name = 'observe';
+          parameters = {};
+          break;
+        case 7:
+          assert.equal(result.targetWindowFocused, true);
+          name = 'type_text';
+          parameters = { frameId: result.frameId, text: 'voice test complete' };
+          break;
+        case 8:
+          assert.equal(result.performed, true, JSON.stringify(result));
+          await eventually('The target contains the exact text', () => target.text === 'voice test complete');
+          reply = { content: 'Voice command verified.' };
+          break;
+        default:
+          throw new Error('Unexpected duplicate provider request.');
+      }
+      reply ??= { tool_calls: [{ id: 'qa-' + calls, type: 'function', function: { name, arguments: JSON.stringify(parameters) } }] };
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: reply }] }));
+    } catch (error) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: error.message } }));
+    }
+  });
+  const preferences = {
+    provider: 'compatible', model: 'voice-task-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
+    accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+    localFirst: false, autoSend: false, followUps: false, speakReplies: false,
+  };
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(preferences) + ')');
+  assert.equal(await hud.evaluate('document.querySelector("#hud-composer button[type=submit]").disabled'), true);
+  const transcript = await verifyVoice(hud, voice);
+  assert.equal(calls, 0, 'Releasing the microphone must not call the provider');
+  assert.equal(await panel.evaluate('document.querySelector("#prompt").value'), transcript);
+
+  await hud.evaluate('window.wormdive.call("close-compose")');
+  await eventually('The bubble collapsed', () => hud.evaluate('document.querySelector("#hud-composer").classList.contains("compact")'));
+  await click(hud, '#hud-prompt');
+  await eventually('The collapsed draft is recoverable', () => hud.evaluate('!document.querySelector("#hud-composer").classList.contains("compact")'));
+  assert.equal(await hud.evaluate('document.querySelector("#hud-prompt").value'), transcript);
+  await click(hud, '#hud-control');
+  await click(hud, '#hud-composer button[type=submit]');
+  await eventually('The provider rejection is visible', async () => /did not accept your API key/.test((await readState()).error));
+  assert.equal(calls, 1);
+  assert.equal((await readState()).voiceDraft.text, transcript);
+  await eventually('The draft can be sent again', async () => (await readState()).voiceDraft.sending === false, 1500);
+  assert.equal(target.text, '', 'Nothing was typed before the task ran');
+
+  await panel.evaluate('window.wormdive.call("show")');
+  await eventually('The dashboard can retry the same voice draft', () => panel.evaluate('document.querySelector("#prompt").value && !document.querySelector("#send").disabled'));
+  assert.equal(await panel.evaluate('document.querySelector("#prompt").value'), transcript);
+  assert.equal(await panel.evaluate('document.querySelector("#control").getAttribute("aria-pressed")'), 'true');
+  await panel.evaluate('window.wormdive.call("hide")');
+  await click(hud, '#hud-prompt');
+  await eventually('The bubble can retry the draft after switching windows', () => hud.evaluate(
+    '!document.querySelector("#hud-composer").classList.contains("compact") && !document.querySelector("#hud-composer button[type=submit]").disabled',
+  ));
+  await cover.focus();
+  const spot = await hudSpot(hud);
+  assert.ok(real.clickOn(appPid, ...spot), 'The bubble is where the mouse clicks');
+  await eventually('The control bubble owns Windows focus before Send', () => real.foregroundProcess() === appPid);
+  await delay(750);
+  await click(hud, '#hud-composer button[type=submit]');
+  await eventually('The spoken task finished', async () => {
+    const current = await readState();
+    if (current.error) throw new Error(current.error);
+    return current.status === 'Finished' && current.messages.some(({ text }) => text === 'Voice command verified.');
+  }, 30_000);
+  assert.equal(focusChecked, true);
+  assert.equal(calls, 8);
+  assert.equal((await readState()).voiceDraft, null);
+  assert.equal(target.text, 'voice test complete');
+  assert.equal(cover.text, 'Leave this text alone.');
+  console.log('Shared draft, Control Send, provider error, retry, named-window focus, one mouse click, and exact typing passed.');
+}
+
+// The middle of the input box of the bubble, in screen pixels.
+const hudSpot = (hud) => hud.evaluate(`(() => {
+  const rect = document.querySelector("#hud-prompt").getBoundingClientRect();
+  return [Math.round((screenX + rect.x + rect.width / 2) * devicePixelRatio),
+    Math.round((screenY + rect.y + rect.height / 2) * devicePixelRatio)];
+})()`);
+
+async function verifyHandsFree({ folder, panel, hud, appPid }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const target = await real.openNotepad(folder, 'Voice Verification ' + unique(folder));
+  const title = target.title;
+  const inputBox = () => hud.evaluate('document.querySelector("#hud-composer").hidden ? null : document.querySelector("#hud-prompt").placeholder');
+  const prompts = [];
+  const names = [];
+  let problem;
+  const fake = await listen(async (request, response) => {
+    try {
+      let source = '';
+      for await (const chunk of request) source += chunk;
+      const body = JSON.parse(source);
+      const content = body.messages.findLast(({ role }) => role === 'tool')?.content;
+      const result = content && JSON.parse(content);
+      let name, parameters;
+      if (!result && prompts.length) {
+        prompts.push(JSON.stringify(body.messages.find(({ role }) => role === 'user').content));
+        if (prompts.length === 2) await delay(4000);
+      } else if (!result) {
+        prompts.push(JSON.stringify(body.messages.find(({ role }) => role === 'user').content));
+        name = 'find_windows';
+        parameters = { query: title };
+      } else if (result.windows) {
+        assert.equal(result.windows.length, 1);
+        name = 'focus_window';
+        parameters = { windowId: result.windows[0].windowId };
+      } else if (names.at(-1) === 'focus_window') {
+        assert.equal(result.performed, true, content);
+        assert.equal(result.screen.targetWindowFocused, true, 'The result of an input carries the next screen');
+        assert.equal(await inputBox(), 'Add to or change this task…', 'The input box stays open during a task');
+        assert.equal(target.focused, true);
+        const box = target.area;
+        const state = await readState();
+        const display = state.displays.find(({ id }) => id === state.display).bounds;
+        name = 'perform_steps';
+        parameters = { frameId: result.screen.frameId, steps: [
+          { action: 'click', x: Math.round((box.x + box.width / 2 - display.x) * 1000 / (display.width - 1)),
+            y: Math.round((box.y + box.height / 2 - display.y) * 1000 / (display.height - 1)) },
+          { action: 'type', text: 'hands free' },
+          { action: 'type', text: ' works' },
+        ] };
+      } else assert.equal(result.performed, true, content);
+      names.push(name ?? 'reply');
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        choices: [{ message: name ? { tool_calls: [{ id: 'qa-' + names.length, type: 'function', function: { name, arguments: JSON.stringify(parameters) } }] }
+          : { content: prompts.length > 1 ? 'Follow-up ' + prompts.length + ' done.' : 'Hands-free command verified.' } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 20 },
+      }));
+    } catch (error) {
+      problem = error;
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: error.message } }));
+    }
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'hands-free-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
+    accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+    localFirst: false, autoSend: false, followUps: false, speakReplies: false,
+  }) + ')');
+  assert.equal((await readState()).handsFree, false, 'Listening is off until the user turns it on');
+  await hud.evaluate('window.wormdive.voiceMode("control")');
+  await click(hud, '#hud-listen');
+  await eventually('The bubble shows that it is listening', () => hud.evaluate(
+    'document.querySelector("#hud-listen").getAttribute("aria-pressed") === "true" && !document.querySelector(".mic-monitor").hidden'));
+  const bubble = real.windowOf(appPid, 'WormDive controls');
+  assert.ok(bubble && real.isVisible(bubble));
+  let hidden = 0;
+  const watch = setInterval(() => { if (!real.isVisible(bubble)) hidden++; }, 5);
+  await eventually('The spoken task finished', async () => {
+    const current = await readState();
+    if (problem) throw problem;
+    return !current.session && current.messages.some(({ text }) => text === 'Hands-free command verified.');
+  }, 40_000);
+  assert.equal(prompts.length, 1, 'Only the phrase addressed to WormDive starts a task');
+  assert.match(prompts[0], /type hands.free works/i);
+  assert.doesNotMatch(prompts[0], /weather/i);
+  assert.deepEqual(names, ['find_windows', 'focus_window', 'perform_steps', 'reply']);
+  assert.equal(target.text, 'hands free works');
+  assert.ok((await readState()).messages.some(({ text }) => /Used 4 model calls/.test(text)));
+  assert.equal((await readState()).handsFree, true, 'Listening continues for the next command');
+  assert.equal(await inputBox(), 'What next?', 'The input box stays open after a task');
+  const write = async (text) => {
+    await click(hud, '#hud-prompt');
+    await eventually('The input box is ready to type in', () => hud.evaluate(
+      '!document.querySelector("#hud-composer").classList.contains("compact") && document.activeElement.id === "hud-prompt"'));
+    await hud.send('Input.insertText', { text });
+    await click(hud, '#hud-composer button[type=submit]');
+  };
+  await write('Now do a second thing');
+  await eventually('The follow-up started', () => prompts.length === 2);
+  await write('Actually make it blue');
+  await eventually('The adjusted task finished', async () => {
+    if (problem) throw problem;
+    return (await readState()).messages.some(({ text }) => text === 'Follow-up 3 done.');
+  });
+  clearInterval(watch);
+  assert.match(prompts[1], /type hands.free works/i, 'A new task knows about the previous one');
+  assert.match(prompts[2], /second thing[^]*make it blue/, 'An adjustment keeps the original instruction');
+  assert.equal(hidden, 0, 'The bubble never disappears');
+  if (process.env.WORMDIVE_QA_CAPTURE) {
+    const { data } = await hud.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(process.env.WORMDIVE_QA_CAPTURE, Buffer.from(data, 'base64'));
+  }
+  await click(hud, '.mic-stop');
+  await eventually('Stop mic ends listening', async () => !(await readState()).handsFree);
+  console.log('Hands-free: background speech ignored, wake phrase, window focus, and click plus typing in one step list passed.\nThe bubble stayed visible with its input box open, and took a follow-up and a mid-task change.');
+}
+
+// The app opens at the first pause, while the sentence is still being spoken.
+async function verifyEarlyStart({ hud, voice }) {
+  const { NativeDesktop } = require('../src/native.cjs');
+  const readState = () => hud.evaluate('window.wormdive.call("state")');
+  const native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+  await new Promise((done) => native.once('ready', done));
+  const display = (await native.request('displays')).find(({ primary }) => primary).id;
+  const windows = () => native.request('findWindows', { display, query: 'mspaint' });
+  const before = new Set((await windows()).map(({ handle }) => handle));
+  const mine = async () => (await windows()).filter(({ handle }) => !before.has(handle));
+  try {
+    await click(hud, '#hud-listen');
+    await eventually('Listening', async () => (await readState()).handsFree);
+    const began = Date.now();
+    await eventually('Paint opened', async () => (await mine()).length, 15_000).catch(async (error) => {
+      const { messages, error: shown, status, handsFree } = await readState();
+      throw new Error(error.message + JSON.stringify({ messages, shown, status, handsFree }));
+    });
+    const opened = Date.now() - began;
+    await eventually('The rest of the sentence ran', async () => {
+      const current = await readState();
+      if (current.error) throw new Error(current.error);
+      return !current.session && current.messages.some(({ role }) => role === 'model');
+    }, 25_000);
+    const finished = Date.now() - began;
+    const { messages } = await readState();
+    assert.equal(messages.filter(({ role }) => role === 'user').length, 1, JSON.stringify(messages));
+    assert.equal((await mine()).length, 1, 'Only one window was opened');
+    assert.match(messages.findLast(({ role }) => role === 'model').text, /opened Paint.*maximized/i, JSON.stringify(messages));
+    // The sample ends with 2.2 s of silence.
+    const spoken = voice.duration - 2200;
+    assert.ok(opened < spoken, 'Opened at ' + opened + ' ms, speech ended at ' + spoken + ' ms');
+    console.log('Early start: Paint opened ' + ((spoken - opened) / 1000).toFixed(1) + ' s before the sentence ended, and everything was done ' + ((finished - spoken) / 1000).toFixed(1) + ' s after it. ' + messages.at(-2).text);
+  } finally {
+    for (const { process: id } of await mine()) execFileSync('taskkill', ['/f', '/pid', String(id)]);
+    native.close();
+  }
+}
+
+// The AI must never see WormDive's own bar, replies, and glow in its pictures.
+function checkUnseen() {
+  const user32 = require('koffi').load('user32.dll');
+  const find = user32.func('uintptr_t __stdcall FindWindowW(const char16_t *type, const char16_t *title)');
+  const visible = user32.func('int __stdcall IsWindowVisible(uintptr_t window)');
+  const affinity = user32.func('int __stdcall GetWindowDisplayAffinity(uintptr_t window, _Out_ uint32_t *affinity)');
+  let checked = 0;
+  for (const title of ['WormDive', 'WormDive controls', 'WormDive reply', 'WormDive annotation']) {
+    const window = find(null, title), value = [0];
+    if (!window || !visible(window)) continue;
+    affinity(window, value);
+    assert.equal(value[0], 0x11, title + ' can be seen in pictures of the screen');
+    checked++;
+  }
+  assert.ok(checked >= 2, 'The bar and the glow are shown while a task works');
+  console.log(checked + ' windows of WormDive are shown, and none is in its pictures.');
+}
+
+// The same basic tools in real Windows apps: files, folders, drag and drop, and drawing.
+async function verifyGeneral(approve) {
+  const { access, mkdir } = require('node:fs/promises');
+  const { homedir } = require('node:os');
+  const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
+    .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
+  const before = new Set(paints());
+  const work = await mkdtemp(join(homedir(), 'wormdive-qa-'));
+  const label = work.split(/[\\/]/).at(-1);
+  let explorer = false;
+  const step = async (steps) => {
+    const result = await mcp('run_plan', { steps });
+    assert.ok(!result.stopped && !result.declined, JSON.stringify(result));
+    return result;
+  };
+  try {
+    await mkdir(join(work, 'Archive box'));
+    await writeFile(join(work, 'quarterly zebra.txt'), 'A note about marmalade.');
+    await approve('control', false);
+    await delay(700);
+    const started = Date.now();
+    const search = await mcp('find_files', { query: 'zebra quarterly', kind: 'file' });
+    assert.equal(search.files[0]?.path, join(work, 'quarterly zebra.txt'), JSON.stringify(search));
+    console.log('Found a new file by two words in ' + (Date.now() - started) + ' ms.');
+    await mcp('open_item', { path: work });
+    explorer = true;
+    await step([{ do: 'wait', target: 'quarterly zebra' }, { do: 'drag', target: 'quarterly zebra', onto: 'Archive box' }]);
+    try { await eventually('The file was dropped into the folder', () => access(join(work, 'Archive box', 'quarterly zebra.txt')).then(() => true, () => false), 5000); } catch (error) {
+      await writeFile(join(root, 'build', 'drag-check.jpg'), Buffer.from((await mcp('observe')).image.data, 'base64'));
+      console.log(JSON.stringify((await mcp('read_controls', {})).controls?.filter((item) => /zebra|archive/i.test(JSON.stringify(item)))));
+      throw error;
+    }
+    console.log('Dragged a file onto a folder in File Explorer.');
+    await step([{ do: 'window', change: 'close', target: label }]);
+    explorer = false;
+    await step([{ do: 'open_app', target: 'Paint', new: true }, { do: 'window', change: 'maximize' }]);
+    await delay(500);
+    const blank = await mcp('observe');
+    checkUnseen();
+    const circle = (x, y, r) => ({ smooth: true, closed: true, points: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
+      x: Math.round(x + r * 0.5625 * Math.cos(i * Math.PI / 4)), y: Math.round(y + r * Math.sin(i * Math.PI / 4)) })) });
+    const drawing = Date.now();
+    await mcp('draw', { frameId: blank.frameId, strokes: [
+      circle(250, 420, 150), circle(222, 380, 18), circle(278, 380, 18),
+      { smooth: true, points: [{ x: 205, y: 470 }, { x: 250, y: 515 }, { x: 295, y: 470 }] },
+      { points: [{ x: 190, y: 290 }, { x: 180, y: 200 }, { x: 220, y: 275 }] }, { points: [{ x: 310, y: 290 }, { x: 320, y: 200 }, { x: 280, y: 275 }] },
+    ] });
+    const took = Date.now() - drawing;
+    const picture = await mcp('observe');
+    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-paint.jpg', Buffer.from(picture.image.data, 'base64'));
+    console.log('Drew six strokes in Paint in ' + took + ' ms.');
+    // A picture with exact colors and fills. The names are those of Paint in English on Windows 10 and 11.
+    const { controls } = await mcp('read_controls', {});
+    const button = (...names) => names.find((name) => controls.some((line) => line.toLowerCase().includes('“' + name.toLowerCase() + '”')));
+    const painting = Date.now();
+    const painted = await mcp('draw_picture', {
+      frameId: picture.frameId, area: { x: 380, y: 300, toX: 480, toY: 478 }, width: 100, height: 100,
+      pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
+      shapes: [{ path: 'M0 0H100V100H0Z', color: '#24407a', fill: true }, { path: 'M85 50A35 35 0 1 1 15 50A35 35 0 1 1 85 50Z', color: '#f2b84b', fill: true }],
+    });
+    assert.equal(painted.shapes, 2);
+    checkUnseen();
+    console.log('Painted two filled shapes in exact colors in ' + (Date.now() - painting) + ' ms.');
+    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-picture.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
+    await mcp('finish_session', { summary: 'General tools verified.' });
+  } finally {
+    if (explorer) await mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: label }] }, false).catch(() => {});
+    for (const id of paints()) if (!before.has(id)) execFileSync('taskkill', ['/f', '/pid', id]);
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+// A new user: no settings saved, no switches changed, a spoken sentence, and the real Notepad.
+async function verifyFirstUse({ hud, voice, folder }) {
+  const { NativeDesktop } = require('../src/native.cjs');
+  const readState = () => hud.evaluate('window.wormdive.call("state")');
+  const notepads = () => execFileSync('tasklist', ['/fi', 'imagename eq notepad.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
+    .split('\n').filter((line) => /^"notepad/i.test(line)).map((line) => line.split('","')[1]);
+  const before = new Set(notepads());
+  const mine = () => notepads().filter((id) => !before.has(id));
+  const native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+  await new Promise((done) => native.once('ready', done));
+  const display = (await native.request('displays')).find(({ primary }) => primary).id;
+  const written = async () => (await native.request('controls', { display, text: true })).text;
+  const answer = (count) => eventually('Reply ' + count, async () => {
+    const current = await readState();
+    if (current.error) throw new Error(current.error + ' ' + JSON.stringify(current.messages));
+    const replies = current.messages.filter(({ role }) => role === 'model');
+    return !current.session && replies.length === count && replies.at(-1).text;
+  }, 25_000);
+  try {
+    await delay(650);
+    // Real key presses, as from the keyboard.
+    const user32 = require('koffi').load('user32.dll');
+    const keybd = user32.func('void __stdcall keybd_event(uint8_t key, uint8_t scan, uint32_t flags, uintptr_t extra)');
+    const own = () => readState().then(({ bubbleShown }) => bubbleShown);
+    const down = (...keys) => { for (const key of keys) keybd(key, 0, 0, 0); };
+    const up = (...keys) => { for (const key of keys.reverse()) keybd(key, 0, 2, 0); };
+    down(17, 18, 87); up(17, 18, 87);
+    await eventually('The key hides the bubble', async () => !await own(), 3000);
+    down(17, 18, 87); up(17, 18, 87);
+    await eventually('The key shows the bubble again', own, 3000);
+    down(17, 18, 32);
+    await eventually('Recording', async () => (await readState()).voicePhase === 'recording');
+    await delay(voice.duration);
+    up(17, 18, 32);
+    const released = Date.now();
+    console.log('Hide, show, and hold to talk worked from the keyboard. Reply: ' + await answer(1) + ' (' + ((Date.now() - released) / 1000).toFixed(1) + ' s after release)');
+    assert.equal(mine().length, 1, 'A new Notepad opened');
+    assert.equal((await written())?.trim().toLowerCase(), 'hi');
+    let count = 1;
+    const say = async (text) => {
+      await delay(700);
+      await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+      const reply = answer(++count);
+      if (/don't save/.test(text)) {
+        await eventually('Asks before discarding', async () => (await readState()).review, 12_000);
+        await click(hud, '#hud-allow');
+      }
+      console.log(text + ' -> ' + await reply);
+    };
+    await say('maximize it');
+    await say('scroll to the bottom');
+    await say('select all and copy it');
+    // The user moves the mouse and switches to another window while WormDive is typing.
+    const other = await real.openCharacterMap();
+    await say('press backspace');
+    const long = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike '.repeat(5).trim();
+    const typing = say('type ' + long);
+    await eventually('Typing began', async () => (await written())?.includes('bravo charlie'), 6000);
+    for (let i = 0; i < 4; i++) { real.nudge(); await delay(60); }
+    await other.focus();
+    for (let i = 0; i < 6; i++) { real.nudge(); await delay(120); }
+    assert.equal(other.focused, true, 'WormDive does not take the screen back while the mouse is in use');
+    await eventually('It shows that it is paused', async () => (await readState()).status === 'Paused while you use the PC', 3000);
+    await typing;
+    const after = (await written()).trim().toLowerCase();
+    assert.equal(after, long, 'Every character once: ' + after);
+    assert.equal(other.text, '', 'Nothing was typed into the window the user opened');
+    other.close();
+    // "Hold on" stops in the middle of the text until "continue", however long that takes.
+    await say('select all');
+    const slow = say('type ' + long);
+    await eventually('Typing began again', async () => { const text = await written(); return text?.length > 30 && text.length < 200; }, 6000);
+    const tell = (text) => hud.evaluate('window.wormdive.call("prompt", ' + JSON.stringify({ text, mode: 'control' }) + ')');
+    await tell('hold on a second');
+    await delay(250);
+    const held = await written();
+    await delay(2500);
+    assert.equal(await written(), held, 'Nothing is typed while paused');
+    assert.match((await readState()).status, /^Paused/);
+    await tell('okay, continue');
+    await slow;
+    assert.equal((await written()).trim().toLowerCase(), long);
+    console.log('Pause and continue: stopped after ' + held.length + ' characters, then finished the rest.');
+    await say('select all');
+    await say('type hi');
+    const note = join(folder, 'worm notes.txt');
+    await say('save it as ' + note);
+    assert.equal((await readFile(note, 'utf8')).trim().toLowerCase(), 'hi');
+    await say('type again and save it');
+    // Separate commands read like normal writing.
+    assert.equal((await readFile(note, 'utf8')).trim().toLowerCase(), 'hi again');
+    await say('type unsaved');
+    await say("close this window and click don't save");
+    assert.equal(mine().length, 0, 'The new Notepad closed');
+    assert.deepEqual(notepads().filter((id) => before.has(id)).length, before.size, 'Notepad windows the user already had are untouched');
+    console.log('First use: a spoken sentence with default settings opened the real Notepad and typed into it.');
+  } finally {
+    for (const id of mine()) execFileSync('taskkill', ['/f', '/pid', id]);
+    native.close();
+  }
+}
+
+// One command with the name, ordinary talk, then a change without the name. A plain command needs no provider.
+async function verifyFollowUp({ folder, panel, hud }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const target = await real.openNotepad(folder, 'Voice Verification');
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1',
+    accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+  }) + ')');
+  // Record the natural voice instead of playing it. The Windows voice must not be needed.
+  await hud.evaluate(`window.said = []; window.basicVoice = 0; window.speechSynthesis.speak = () => { window.basicVoice++; };
+    AudioBufferSourceNode.prototype.start = function () {
+      const samples = this.buffer.getChannelData(0);
+      window.said.push({ seconds: this.buffer.duration, peak: samples.reduce((top, value) => Math.max(top, Math.abs(value)), 0), at: Date.now() });
+      setTimeout(() => this.dispatchEvent(new Event('ended')), 50);
+    }; true`);
+  await hud.evaluate('window.wormdive.voiceMode("control")');
+  await click(hud, '#hud-listen');
+  await eventually('The first command and the unnamed change both ran', async () => {
+    const current = await readState();
+    if (current.error) throw new Error(current.error + ' ' + JSON.stringify(current.messages));
+    return !current.session && current.messages.filter(({ role }) => role === 'model').length === 2;
+  }, 35_000);
+  const { messages } = await readState();
+  const asked = messages.filter(({ role }) => role === 'user').map(({ text }) => text);
+  assert.equal(asked.length, 2, asked.join(' | '));
+  assert.doesNotMatch(asked.join(' '), /weather/i);
+  assert.match(target.text, /^hands.free works\.?$/i);
+  assert.equal(target.selection.text, target.text, 'The spoken change selected everything');
+  await eventually('Both replies were spoken', () => hud.evaluate('window.said.length >= 2'), 8000);
+  const said = await hud.evaluate('window.said');
+  assert.ok(said.every(({ seconds, peak }) => seconds > 0.5 && peak > 0.05), JSON.stringify(said));
+  assert.equal(await hud.evaluate('window.basicVoice'), 0);
+  await delay(400);
+  assert.equal(await replyPage.evaluate('getComputedStyle(document.querySelector("#reply")).opacity'), '1');
+  if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE, Buffer.from((await replyPage.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click(hud, '.mic-stop');
+  console.log('A change spoken without the name ran after ordinary talk was ignored, both replies were spoken by the natural voice, and no provider was called.');
+}
+
+// Real apps and a real page in the default browser. Plain commands must not reach the provider at all.
+async function verifyLocalTools({ folder, panel, hud }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const target = await real.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
+  let calls = 0, problem, plan, results = [];
+  const fake = await listen(async (request, response) => {
+    try {
+      let source = '';
+      for await (const chunk of request) source += chunk;
+      const body = JSON.parse(source);
+      calls++;
+      const last = body.messages.at(-1).role === 'user' && calls % 2 === 1 ? null : body.messages.findLast(({ role }) => role === 'tool')?.content;
+      if (last) results.push(JSON.parse(last));
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: last ? { content: 'Plan finished.' }
+        : { tool_calls: [{ id: 'p' + calls, type: 'function', function: { name: 'run_plan', arguments: JSON.stringify({ steps: plan }) } }] } }] }));
+    } catch (error) {
+      problem = error;
+      response.writeHead(400);
+      response.end('{}');
+    }
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'local-tools-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
+    accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false, speakReplies: false,
+  }) + ')');
+  async function ask(text, during) {
+    await delay(700);
+    const seen = (await readState()).messages.length;
+    await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+    await during?.();
+    return eventually('Finished: ' + text, async () => {
+      const current = await readState();
+      if (problem) throw problem;
+      if (current.error) throw new Error(current.error);
+      const replies = current.messages.slice(seen).filter(({ role }) => role === 'model');
+      return !current.session && replies.length && replies.at(-1).text;
+    }, 45_000);
+  }
+
+  let began = Date.now();
+  let reply = await ask('In ' + target.title.replace(/\.txt.*/, '') + ', click Edit, click Select All and type local tools work.');
+  assert.match(reply, /switched to .*clicked “Edit”.*clicked “Select All.*typed/i, reply);
+  assert.equal(target.text.replace(/\.$/, ''), 'local tools work', 'The menu selected the old text and typing replaced it');
+  assert.equal(calls, 0);
+  console.log('A spoken-style command in a named window ran in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s with no model call.');
+
+  // Use an app the user does not have open, because this check closes it again.
+  const choices = [['Calculator', 'Seven', 'Calculator'], ['Character Map', 'Select', 'charmap']];
+  const processes = (name) => execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8' }).split('\n')
+    .filter((line) => line.toLowerCase().startsWith('"' + name.toLowerCase())).map((line) => line.split('","')[1]);
+  const choice = choices.find(([, , name]) => !processes(name).length);
+  if (!choice) console.log('Skipped opening an installed app, because each sample app is already running.');
+  else {
+    const [name, control, process] = choice;
+    const running = () => processes(process);
+    began = Date.now();
+    try {
+      reply = await ask('Open the ' + name.toLowerCase() + ' and click ' + control.toLowerCase());
+      assert.ok(reply.startsWith('Done. I opened ' + name) && reply.includes('clicked “' + control), reply);
+    } finally { for (const id of running()) execFileSync('taskkill', ['/f', '/pid', id]); }
+    assert.equal(calls, 0);
+    console.log('An installed app was opened and used in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s with no model call.');
+  }
+
+  // A public page in a new tab of the default browser. Only that tab is closed, and only while its page is in front.
+  began = Date.now();
+  plan = [{ do: 'open_site', target: 'https://en.wikipedia.org/wiki/Main_Page' }, { do: 'type', target: 'Search Wikipedia', text: 'Lumbricus terrestris' },
+    { do: 'press', keys: ['Return'] }, { do: 'wait', target: 'Lumbricus terrestris - Wikipedia' }];
+  // The front window shows a Wikipedia page only when it is the tab opened here, because it was opened last.
+  const closePage = async () => {
+    await delay(700);
+    if (/ - Wikipedia\b|^Wikipedia, the free/.test(real.titleOf(real.front()))) real.press(17, 87);
+  };
+  assert.doesNotMatch(real.titleOf(real.front()), /Wikipedia/);
+  try {
+    await ask('Look that up for me');
+    assert.ok(results[0].performed && !results[0].stopped, JSON.stringify(results[0]).slice(0, 600));
+    assert.equal(calls, 2);
+    assert.match(real.titleOf(real.front()), /^Lumbricus terrestris - Wikipedia/);
+    console.log('A whole browser task ran from one plan in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s: open a site, fill a field, press Enter, and wait for the result.');
+  } finally { await closePage(); }
+  await delay(900);
+
+  // The model asks for nothing. WormDive itself stops before unsaved work is thrown away.
+  await target.focus();
+  await delay(700);
+  plan = [{ do: 'type', text: 'Sam Worm' }, { do: 'window', change: 'close' }, { do: 'click', target: "Don't Save" }];
+  await ask('Finish up here', async () => {
+    const review = await eventually('The PC asks before discarding', async () => (await readState()).review, 15_000);
+    assert.match(review.reason, /Don.t Save/);
+    assert.match(target.text, /Sam Worm/, 'Nothing is lost before the user allows it');
+    assert.equal(target.open, true);
+    await click(hud, '#hud-allow');
+  });
+  assert.ok(results[1].performed && !results[1].stopped, JSON.stringify(results[1]).slice(0, 600));
+  await eventually('The Notepad closed', () => !target.open);
+  assert.equal(await readFile(target.file, 'utf8'), 'Old words that go away.');
+  console.log('Discarding unsaved text waited for approval although the model never asked for it.');
+
+  if (process.env.WORMDIVE_QA_CAPTURE) {
+    const shot = async (suffix) => {
+      const { data } = await hud.send('Page.captureScreenshot', { format: 'png' });
+      await writeFile(process.env.WORMDIVE_QA_CAPTURE.replace(/\.png$/, suffix + '.png'), Buffer.from(data, 'base64'));
+    };
+    await shot('-reply');
+    await replyPage.evaluate('document.querySelector("#dismiss").click(); true');
+    await delay(400);
+    await shot('-rest');
+  }
+  const history = await panel.evaluate('window.wormdive.call("history")');
+  assert.ok(history.length >= 3 && history.at(-1).calls === 0 && history.at(-1).steps.length === 4, JSON.stringify(history.at(-1)));
+  assert.ok(!/Sam Worm/.test(JSON.stringify(history)), 'Typed text is not saved');
+  console.log('Task history was saved without the typed text.');
+}
+
+async function verify(folder, sockets) {
+  const env = { ...process.env, WORMDIVE_HOME: join(folder, 'app') };
+  const reserve = await listen((_request, response) => response.end());
+  const port = reserve.address().port;
+  await new Promise((done) => reserve.close(done));
+  const packaged = process.argv.includes('--packaged');
+  const executablePath = packaged ? process.env.WORMDIVE_QA_PACKAGE ?? join(root, 'dist', 'win-unpacked', 'WormDive.exe') : require('electron');
+  const handsFree = process.argv.includes('--hands-free');
+  const followUp = process.argv.includes('--follow-up');
+  const voice = followUp ? await createSpeechSample(folder, [
+    'Hey WormDive, switch to Voice Verification and type hands free works.',
+    'The weather is very nice today, and the open door is letting the air in.',
+    'Now press control A.',
+  ]) : process.argv.includes('--early') ? await createSpeechSample(folder, ['Hey WormDive, open Paint | and wait for two seconds and then maximize this window.'])
+    : process.argv.includes('--first-use') ? await createSpeechSample(folder, ['Open Notepad and type hi.']) : handsFree || ['--voice', '--voice-only', '--voice-task'].some((option) => process.argv.includes(option))
+    ? await createSpeechSample(folder, handsFree ? [
+      'The weather is very nice today, and the open door is letting the air in.',
+      'Hey WormDive, switch to Voice Verification and type hands free works.',
+    ] : [SPOKEN_TASK]) : undefined;
+  // Test copies must not talk to whoever is using the PC.
+  const args = ['--remote-debugging-port=' + port, '--mute-audio'];
+  if (voice) args.push('--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + voice.audio + '%noloop');
+  const appProcess = start(executablePath, [...(packaged ? [] : ['.']), ...args], env, ['ignore', 'ignore', 'pipe']);
+  appProcess.stderr.on('data', (data) => {
+    const value = data.toString();
+    if (!value.startsWith('\nDevTools listening')) process.stderr.write(value);
+  });
+  const source = 'http://127.0.0.1:' + port;
+  const panel = await inspect(source, 'index.html');
+  const hud = await inspect(source, 'hud.html');
+  replyPage = await inspect(source, 'reply.html');
+  sockets.push(panel, hud);
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  await eventually('Native display enumeration', async () => (await readState()).display);
+  await eventually('MCP bridge startup', () => readFile(join(env.WORMDIVE_HOME, 'connection.json')));
+  if (handsFree) {
+    await verifyHandsFree({ folder, panel, hud, appPid: appProcess.pid });
+    return;
+  }
+  if (followUp) {
+    await verifyFollowUp({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--local-tools')) {
+    await verifyLocalTools({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--voice-task')) {
+    await verifyVoiceTask({ folder, panel, hud, voice, appPid: appProcess.pid });
+    return;
+  }
+  if (process.argv.includes('--early')) {
+    await verifyEarlyStart({ hud, voice });
+    return;
+  }
+  if (process.argv.includes('--first-use')) {
+    await verifyFirstUse({ hud, voice, folder });
+    return;
+  }
+  if (process.argv.includes('--voice-only')) {
+    await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+      provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
+      includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11',
+      custom: '', reviewEach: false, autoSend: false,
+    }) + ')');
+    await verifyVoice(hud, voice);
+    return;
+  }
+  if (process.argv.includes('--settings-only')) {
+    const fake = await listen(async (request, response) => {
+      try {
+        let text = '';
+        for await (const chunk of request) text += chunk;
+        imageCheck(request, response, JSON.parse(text));
+      } catch (error) {
+        response.writeHead(400, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: error.message } }));
+      }
+    });
+    await verifyAccountSetup(panel, env.WORMDIVE_HOME, 'http://127.0.0.1:' + fake.address().port + '/v1');
+    return;
+  }
+  await panel.evaluate('window.wormdive.call("show")');
+  await delay(900);
+  // Another running copy can hold the shortcut. The warning is shown with the input box still there.
+  if (/shortcut/i.test((await readState()).error)) {
+    await eventually('The warning keeps the input box', () => hud.evaluate('!!document.querySelector("#hud-prompt").getClientRects().length'));
+    await eventually('The warning is in the reply bubble', async () => /shortcut/i.test(await replyText()));
+    await replyPage.evaluate('document.querySelector("#dismiss").click(); true');
+    await delay(300);
+  }
+  const bubble = await hud.evaluate('({ y: screenY, height: innerHeight, width: innerWidth, text: document.body.innerText })');
+  assert.ok(bubble.y < 90 && bubble.height <= 60 && bubble.width >= 300, 'Primary view is a compact top-of-screen bubble: ' + JSON.stringify({ bubble, error: (await readState()).error, showing: (await readState()).showingReply }));
+  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").getAttribute("aria-label")'), 'Hold to talk');
+  assert.equal(await hud.evaluate('document.querySelector("#hud-prompt").getClientRects().length'), 1, 'The input box is part of the resting bubble');
+  if (process.env.WORMDIVE_QA_CAPTURE) {
+    const screenshot = await hud.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(process.env.WORMDIVE_QA_CAPTURE, Buffer.from(screenshot.data, 'base64'));
+  }
+
+  const lines = Array.from({ length: 120 }, (_, i) => 'Line ' + (i + 1) + ' holds several ordinary words for the mouse to find').join('\r\n');
+  const name = 'WormDive verification ' + unique(folder);
+  const target = await real.openNotepad(folder, name, lines);
+  await target.focus();
+  await panel.evaluate('window.frameEvents = 0; window.wormdive.on("frame", () => window.frameEvents++); 1');
+  await panel.evaluate('window.wormdive.call("preview", true)');
+  await eventually('Live preview image', async () => {
+    const state = await readState();
+    if (state.error && !/shortcut is in use/i.test(state.error)) throw new Error(state.error);
+    const preview = await panel.evaluate('({ width: document.querySelector("#frame").naturalWidth, source: document.querySelector("#frame").src.length, events: window.frameEvents, status: document.querySelector("#preview-label").textContent, visibility: document.visibilityState })');
+    if (preview.width > 300) return true;
+    throw new Error(JSON.stringify({ ...preview, preview: state.preview, lastCapture: state.lastCapture, nativeStatus: state.status }));
+  });
+  console.log('Desktop panel rendered a live Windows image.');
+
+  await tools.connect(new StdioClientTransport({
+    command: packaged ? executablePath : process.execPath,
+    args: [packaged ? join(dirname(executablePath), 'resources', 'app', 'src', 'mcp.cjs') : join(root, 'src', 'mcp.cjs')],
+    env: packaged ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env,
+  }));
+  const { tools: discovered } = await tools.listTools();
+  assert.ok(discovered.some((tool) => tool.name === 'begin_session'));
+  assert.match(await mcp('observe', {}, false), /approved desktop session/i);
+
+  async function approve(mode, regain = true) {
+    const pending = mcp('begin_session', { task: 'Verify a harmless desktop control task', mode });
+    await eventually('Approval shown', async () => (await readState()).waiting);
+    await hud.evaluate('document.querySelector("#hud-allow").click(); true');
+    assert.equal((await pending).mode, mode);
+    if (!regain) return;
+    await target.focus();
+    await delay(720);
+  }
+  if (process.argv.includes('--general')) {
+    await verifyGeneral(approve);
+    return;
+  }
+  await approve('guide');
+  const guided = await mcp('observe');
+  assert.ok(Buffer.from(guided.image.data, 'base64').subarray(0, 2).equals(Buffer.from([255, 216])));
+  const mark = await mcp('annotate', { frameId: guided.frameId, shape: 'circle', x: 180, y: 180, text: 'Verify' });
+  assert.ok((await readState()).marks.some(({ id }) => id === mark.id));
+  assert.match(await mcp('click', { frameId: guided.frameId, x: 160, y: 160 }, false), /guidance only/);
+  await mcp('clear_annotations', { id: mark.id });
+  await mcp('say', { text: 'Open the File menu first.' });
+  await eventually('The note drops from the bar', async () => await replyText() === 'Open the File menu first.' && (await replyPlace()).spot === 'top');
+  const covering = await mcp('annotate', { frameId: guided.frameId, shape: 'circle', x: 500, y: 100 });
+  await eventually('The bubble moves away from a mark', async () => (await replyPlace()).spot === 'bottom-right');
+  await mcp('say', { text: 'A longer explanation. '.repeat(20).trim(), background: '#203040', color: '#ffffff' });
+  await eventually('The bubble grows to fit', async () => { const place = await replyPlace(); return place.height >= place.needed && place.height > 120; });
+  assert.equal(await replyPage.evaluate('getComputedStyle(document.querySelector("#reply")).backgroundColor'), 'rgb(32, 48, 64)');
+  if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE, Buffer.from((await replyPage.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await mcp('clear_annotations', { id: covering.id });
+  console.log('Reply bubble: notes, moving out of the way, growing, and colors passed.');
+  const guidanceWindows = await mcp('find_windows', { query: name });
+  assert.match(await mcp('focus_window', { windowId: guidanceWindows.windows[0].windowId }, false), /guidance only/);
+  await mcp('finish_session', { summary: 'Guidance verified.' });
+  console.log('MCP approval, real JPEG capture, guidance overlay, guide-mode input denial, and mark removal passed.');
+
+  await approve('control');
+  const state = await readState();
+  const display = state.displays.find(({ id }) => id === state.display);
+  const point = (target, dx, dy) => ({
+    x: Math.round((target.x + dx - display.bounds.x) * 1000 / (display.bounds.width - 1)),
+    y: Math.round((target.y + dy - display.bounds.y) * 1000 / (display.bounds.height - 1)),
+  });
+  async function input(name, args) {
+    const current = await mcp('observe');
+    const result = await mcp(name, { frameId: current.frameId, ...args });
+    assert.equal(result.performed, true);
+    return current.frameId;
+  }
+
+  const spot = point(target.area, 220, 71);
+  const original = await input('move', spot);
+  assert.ok(Math.abs(real.cursor().x - target.area.x - 220) <= 2 && Math.abs(real.cursor().y - target.area.y - 71) <= 2, 'The mouse moved to the point');
+  assert.match(await mcp('click', { frameId: original, ...spot }, false), /stale/);
+  assert.equal(target.selection.start, 0);
+  await input('click', spot);
+  const caret = target.selection;
+  assert.ok(caret.start > 0 && caret.start === caret.end, 'A left click placed the caret: ' + JSON.stringify(caret));
+  await input('click', { ...spot, button: 'right' });
+  await eventually('A right click opened the menu of Notepad', () => real.contextMenuOf(target.process), 2000);
+  await input('press_keys', { keys: ['Escape'] });
+  await eventually('The menu closed', () => !real.contextMenuOf(target.process), 2000);
+  await delay(550);
+  await input('click', { ...spot, count: 2 });
+  assert.match(target.selection.text, /^\w+ ?$/, 'A double click selected one word');
+  const destination = point(target.area, 420, 130);
+  await input('drag', { ...spot, toX: destination.x, toY: destination.y });
+  assert.match(target.selection.text, /\r\nLine \d+ /, 'A drag selected text across lines');
+  await input('scroll', { ...spot, vertical: -2, horizontal: 0 });
+  await eventually('The wheel scrolled down', () => target.firstLine > 0, 2000);
+  await input('press_keys', { keys: ['ControlKey', 'A'] });
+  assert.equal(target.selection.text, lines, 'Control+A selected everything');
+  await input('type_text', { text: 'WormDive ✓' });
+  assert.equal(target.text, 'WormDive ✓');
+  await input('press_keys', { keys: ['ControlKey', 'A'] });
+  await input('type_text', { text: 'Selected replacement ✓' });
+  assert.equal(target.text, 'Selected replacement ✓');
+
+  const review = mcp('confirm', { reason: 'Test denial' });
+  await eventually('Review shown', async () => (await readState()).review);
+  await hud.evaluate('document.querySelector("#hud-decline").click(); true');
+  assert.equal((await review).approved, false);
+  const freshFrame = await mcp('observe');
+  real.nudge();
+  assert.match(await mcp('click', { frameId: freshFrame.frameId, ...spot }, false), /Paused for user input/);
+  assert.equal(target.focused, true);
+  real.escape();
+  await delay(80);
+  real.escape();
+  await eventually('Escape releases permission', async () => !(await readState()).session);
+  assert.match(await mcp('observe', {}, false), /approved desktop session/i);
+  console.log('Windows cursor movement, left/right/double click, drag, wheel, Unicode typing, hotkeys, takeover, review denial, and double Escape passed.');
+
+  // The one test window left: no real app reports how fast it was answered or how often it was hit.
+  const executable = join(folder, 'Fixture.exe');
+  execFileSync(csc, ['/nologo', '/target:winexe', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
+    '/r:System.Web.Extensions.dll', '/out:' + executable, join(root, 'test', 'fixtures', 'Fixture.cs')]);
+  const gameFolder = join(folder, 'game');
+  await require('node:fs/promises').mkdir(gameFolder);
+  const game = start(executable, [gameFolder, 'game', 'WormDive game QA'], env);
+  const gameState = () => readFile(join(gameFolder, 'fixture.json'), 'utf8').then(JSON.parse);
+  await eventually('Game ready', gameState);
+  await approve('control', false);
+  await delay(700);
+  const [gameWindow] = (await mcp('find_windows', { query: 'WormDive game QA' })).windows;
+  await mcp('focus_window', { windowId: gameWindow.windowId });
+  const motion = await mcp('watch_motion', { gapMs: 100 });
+  assert.ok(motion.image && motion.width === 1600);
+  const gameFrame = await mcp('observe');
+  const pad = (await gameState()).target;
+  const corner = point(pad, 20, 20), opposite = point(pad, 200, 60);
+  const played = await mcp('react', { frameId: gameFrame.frameId, seconds: 8, rules: [{
+    when: 'color_appears', color: '#dc141e', x: corner.x, y: corner.y, toX: opposite.x, toY: opposite.y, share: 50, do: 'press', keys: ['Space'], holdMs: 20, cooldownMs: 60,
+  }] });
+  const { reactions, early } = await gameState();
+  const middle = reactions.toSorted((a, b) => a - b)[reactions.length >> 1];
+  assert.ok(reactions.length >= 6 && early <= 1, JSON.stringify({ played, reactions, early }));
+  assert.ok(middle < 120, 'Reaction time ' + middle);
+  game.kill();
+  const chaseFolder = join(folder, 'chase');
+  await require('node:fs/promises').mkdir(chaseFolder);
+  const chase = start(executable, [chaseFolder, 'chase', 'WormDive chase QA'], env);
+  const chaseState = () => readFile(join(chaseFolder, 'fixture.json'), 'utf8').then(JSON.parse);
+  const field = (await eventually('Chase ready', chaseState)).target;
+  await delay(500);
+  const [chaseWindow] = (await mcp('find_windows', { query: 'WormDive chase QA' })).windows;
+  await mcp('focus_window', { windowId: chaseWindow.windowId });
+  const box = [point(field, 304, 204), point(field, 352, 252)];
+  const whole = [point(field, 0, 0), point(field, field.width - 1, field.height - 1)];
+  const chased = await mcp('react', { frameId: (await mcp('observe')).frameId, seconds: 7, rules: [{
+    when: 'image_appears', imageX: box[0].x, imageY: box[0].y, imageToX: box[1].x, imageToY: box[1].y,
+    x: whole[0].x, y: whole[0].y, toX: whole[1].x, toY: whole[1].y, do: 'click', cooldownMs: 100,
+  }] });
+  await delay(250);
+  const caught = await chaseState();
+  assert.ok(caught.hits >= 25 && caught.misses <= caught.hits * 0.12, JSON.stringify({ chased, caught }));
+  chase.kill();
+  console.log('Picture finding: a target that jumped ' + caught.hops + ' times was clicked ' + caught.hits + ' times with ' + caught.misses + ' misses, at ' + chased.checksPerSecond + ' searches a second.');
+  await mcp('finish_session', { summary: 'Game verified.' });
+  console.log('Fast reactions: ' + played.checksPerSecond + ' screen checks a second, ' + reactions.length + ' answers in 8 s, typical reaction ' + middle + ' ms.');
+  if (process.argv.includes('--games')) return;
+
+  await target.focus();
+  await approve('control');
+  await panel.evaluate('window.wormdive.call("show")');
+  await eventually('Dashboard is in front of fixture', async () =>
+    await panel.evaluate('document.hasFocus()') && !target.focused);
+  const named = await mcp('find_windows', { query: name });
+  assert.equal(named.windows.length, 1);
+  assert.equal(named.windows[0].focused, false);
+  assert.equal((await mcp('focus_window', { windowId: named.windows[0].windowId })).performed, true);
+  await eventually('Named background window is activated', () => target.focused);
+  target.minimize();
+  await eventually('Target minimized', () => target.minimized && !target.focused);
+  await panel.evaluate('window.wormdive.call("show")');
+  await eventually('Dashboard is foreground after minimizing target', () => panel.evaluate('document.hasFocus()'));
+  const minimized = await mcp('find_windows', { query: name });
+  assert.equal(minimized.windows[0].minimized, true);
+  assert.equal((await mcp('focus_window', { windowId: minimized.windows[0].windowId })).performed, true);
+  await eventually('Minimized window is restored and activated', () => target.focused && !target.minimized);
+  assert.equal((await mcp('observe')).targetWindowFocused, true);
+  await mcp('finish_session', { summary: 'Window focus verified.' });
+  console.log('Named background and minimized Windows were both brought to the foreground.');
+
+  let apiCalls = 0;
+  const routedKeys = [];
+  const fake = await listen(async (request, response) => {
+    try {
+      let text = '';
+      for await (const chunk of request) text += chunk;
+      const body = JSON.parse(text);
+      assert.equal(request.url, '/v1/chat/completions');
+      if (body.tool_choice?.function?.name === 'check_image') {
+        imageCheck(request, response, body);
+        return;
+      }
+      apiCalls++;
+      routedKeys.push(request.headers.authorization);
+      if (request.headers.authorization === 'Bearer wormdive-qa-key') {
+        response.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
+        response.end(JSON.stringify({ error: { message: 'Test account quota exceeded', code: 'insufficient_quota' } }));
+        return;
+      }
+      assert.equal(request.headers.authorization, 'Bearer wormdive-backup-qa-key');
+      let message;
+      if (apiCalls === 2) {
+        message = { tool_calls: [{
+          id: 'native-test-observe', type: 'function',
+          function: { name: 'observe', arguments: '{}' },
+        }] };
+      } else if (apiCalls === 3) {
+        assert.ok(target.focused, 'Original desktop focus was not restored');
+        const input = body.messages.findLast((item) => Array.isArray(item.content));
+        assert.match(input.content[1].image_url.url, /^data:image\/jpeg;base64,/);
+        const observation = JSON.parse(body.messages.findLast((item) => item.role === 'tool').content);
+        message = { tool_calls: [{
+          id: 'native-test-1', type: 'function',
+          function: { name: 'type_text', arguments: JSON.stringify({ frameId: observation.frameId, text: ' API path' }) },
+        }] };
+      } else {
+        const result = JSON.parse(body.messages.findLast((item) => item.role === 'tool').content);
+        assert.ok(result.performed, JSON.stringify(result));
+        message = { content: 'Provider tool loop completed.' };
+      }
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message }] }));
+    } catch (error) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: error.message } }));
+    }
+  });
+  await verifyAccountSetup(panel, env.WORMDIVE_HOME, 'http://127.0.0.1:' + fake.address().port + '/v1');
+  await panel.evaluate('window.wormdive.call("hide")');
+  await target.focus();
+  real.press(17, 35);
+  await delay(780);
+  assert.equal(target.focused, true, 'Notepad stays active under the bubble');
+  assert.ok(real.clickOn(appProcess.pid, ...await hudSpot(hud)), 'The bubble is where the mouse clicks');
+  await eventually('Bubble input opens with a Windows click', () => hud.evaluate('!document.querySelector("#hud-composer").classList.contains("compact")'));
+  await hud.evaluate('document.querySelector("#hud-control").click(); true');
+  await eventually('Control mode chosen from bubble', () => hud.evaluate('document.querySelector("#hud-control").getAttribute("aria-pressed") === "true"'));
+  await hud.evaluate('document.querySelector("#hud-prompt").value = "Type the test suffix"; document.querySelector("#hud-composer").requestSubmit(); true');
+  await eventually('Provider result', async () => {
+    const current = await readState();
+    if (current.error) throw new Error(current.error);
+    return current.messages.some(({ text }) => text === 'Provider tool loop completed.');
+  });
+  await eventually('Text typed into the original app', () => target.text === 'Selected replacement ✓ API path');
+  await eventually('Reply is visible in the bubble', (async () => (await readState()).showingReply && (await replyText()).includes('Provider tool loop completed.')));
+  assert.deepEqual(routedKeys, ['Bearer wormdive-qa-key', ...Array(3).fill('Bearer wormdive-backup-qa-key')]);
+  assert.ok((await readState()).messages.some(({ text }) => /Switched from .*Primary.* to .*Backup.* after a quota limit/.test(text)));
+  console.log('Named accounts, manual switching, quota fallback, real Windows typing, and bubble reply passed.');
+
+  if (voice) await verifyVoice(hud, voice);
+}
+
+(async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'wormdive-verify-'));
+  const sockets = [];
+  try { await verify(folder, sockets); }
+  finally {
+    for (const socket of sockets) socket.close();
+    await tools.close().catch(() => {});
+    real.closeAll();
+    for (const child of children.reverse()) child.kill();
+    for (const server of endpoints) server.close();
+    await delay(400);
+    await rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

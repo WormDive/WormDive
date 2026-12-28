@@ -1,0 +1,600 @@
+const { setTimeout: delay } = require('node:timers/promises');
+const { rank, compact, keyLabel } = require('./match.cjs');
+
+const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
+const FIELDS = new Set(['field', 'document', 'dropdown']);
+const quote = (text) => '“' + text + '”';
+const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
+const listNames = (items, count = 8) => items.slice(0, count).map(({ name, kind }) => (kind ? kind + ' ' : '') + quote(name)).join(', ');
+const same = (a, b) => a.name === b.name && Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 14 && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 14;
+
+function visible(controls) {
+  const kept = [];
+  for (const control of controls) if (!control.hidden && !kept.some((other) => same(control, other))) kept.push(control);
+  return kept;
+}
+
+const at = (control, bounds) => ({
+  x: Math.round((control.x + control.width / 2 - bounds.x) * 1000 / (bounds.width - 1)),
+  y: Math.round((control.y + control.height / 2 - bounds.y) * 1000 / (bounds.height - 1)),
+});
+
+const clip = (area, bounds) => {
+  const x = Math.max(area.x, bounds.x), y = Math.max(area.y, bounds.y);
+  return { x, y, width: Math.min(area.x + area.width, bounds.x + bounds.width) - x, height: Math.min(area.y + area.height, bounds.y + bounds.height) - y };
+};
+const sameBounds = (a, b) => ['x', 'y', 'width', 'height'].every((side) => a?.[side] === b?.[side]);
+
+// Name each display by where it is from the main one: main, left, right, above, below.
+function placeDisplays(displays) {
+  const main = displays.find(({ primary }) => primary) ?? displays[0];
+  const groups = {};
+  const placed = displays.map((display) => {
+    const { bounds: b } = display, m = main.bounds;
+    const [side, distance] = display === main ? ['main', 0] :
+      b.x >= m.x + m.width ? ['right', b.x - m.x] : b.x + b.width <= m.x ? ['left', m.x - b.x - b.width] :
+        b.y + b.height <= m.y ? ['above', m.y - b.y - b.height] : ['below', b.y - m.y];
+    const entry = { display, side, distance };
+    (groups[side] ??= []).push(entry);
+    return entry;
+  });
+  for (const [side, group] of Object.entries(groups)) {
+    const [a, b] = group.map(({ display }) => display.bounds);
+    const stacked = group.length === 2 && ['left', 'right'].includes(side) && a.x < b.x + b.width && b.x < a.x + a.width;
+    group.sort((one, two) => stacked ? one.display.bounds.y - two.display.bounds.y : one.distance - two.distance);
+    group.forEach((entry, index) => {
+      entry.position = stacked ? ['upper ', 'lower '][index] + side : index === 0 ? side : index === 1 ? 'far ' + side : side + ' ' + (index + 1);
+    });
+  }
+  return placed.map(({ display, position }) => ({ ...display, position }));
+}
+
+// Find the display a person or the model means. "Left" and "right" also work when that one is the main display.
+function chooseDisplay(displays, wanted, current) {
+  const exact = displays.find(({ id }) => id === wanted);
+  if (exact) return exact;
+  const placed = placeDisplays(displays);
+  const name = String(wanted).toLowerCase().replace(/\b(?:the|my|display|monitor|screen)\b/g, ' ').trim().replace(/\s+/g, ' ')
+    .replace(/^primary$/, 'main').replace(/^(?:top|up|upper)$/, 'above').replace(/^(?:bottom|down|lower)$/, 'below').replace(/^(left|right) ?most$/, '$1');
+  const found = placed.find(({ position }) => position === name);
+  let chosen = found?.id;
+  const number = { first: 1, second: 2, third: 3, fourth: 4 }[name] ?? (/^\d+$/.test(name) ? Number(name) : 0);
+  if (!chosen && number) chosen = displays[number - 1]?.id;
+  if (!chosen && ['other', 'next', 'another'].includes(name) && displays.length > 1 && (name === 'next' || displays.length === 2)) {
+    const order = [...displays].sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+    chosen = order[(order.findIndex(({ id }) => id === current) + 1) % order.length].id;
+  }
+  const axis = { left: ['x', 'width', 1], right: ['x', 'width', -1], above: ['y', 'height', 1], below: ['y', 'height', -1] }[name];
+  if (!chosen && axis) {
+    const [side, size, direction] = axis;
+    const middle = ({ bounds }) => (bounds[side] + bounds[size] / 2) * direction;
+    const order = [...displays].sort((a, b) => middle(a) - middle(b));
+    const [first, second] = order;
+    // Only when it is clearly beside the next one, not a taller display next to a shorter one.
+    if (second) {
+      const a = first.bounds, b = second.bounds;
+      const shared = Math.min(a[side] + a[size], b[side] + b[size]) - Math.max(a[side], b[side]);
+      if (shared < Math.min(a[size], b[size]) / 2) chosen = first.id;
+    }
+  }
+  if (chosen) return displays.find(({ id }) => id === chosen);
+  throw new Error(displays.length < 2 ? 'Only one display is connected.' :
+    'No single display matches ' + quote(String(wanted)) + '. Displays: ' + placed.map(({ position }) => position).join(', ') + '.');
+}
+
+// Scripts such as Chinese, Japanese, and Thai do not put spaces between words.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|py|cs|c|cc|cpp|h|hpp|java|kt|go|rs|rb|php|lua|luau|sh|bash|ps1|psm1|bat|cmd|sql|json|ya?ml|toml|ini|cfg|conf|env|xml|html?|s?css|vue|svelte|swift|r|pl|reg|csv|log)\b/i;
+
+// Separate typing commands should read as separate words.
+function needsSpace(before, text) {
+  const last = [...(before ?? '')].at(-1), [first] = text;
+  if (!last || !first || UNSPACED.test(last) || UNSPACED.test(first) || /^['’](?:s|t|re|ve|ll|d|m)\b/i.test(text)) return false;
+  return /[\p{L}\p{M}\p{N}.,!?;:)\]}”’»…%]/u.test(last) && /[\p{L}\p{N}"'“‘«([{]/u.test(first);
+}
+
+// Everything in this class runs on the PC. It works from the names Windows reports for any app or web page.
+class DesktopPlan {
+  constructor(controller, { openAddress, beforeLaunch } = {}) {
+    this.controller = controller;
+    this.openAddress = openAddress;
+    // Windows WormDive opened itself, in this task or an earlier one. Windows can give an old number to a new window, so the process counts too.
+    this.owned = new Map();
+    this.beforeLaunch = beforeLaunch;
+  }
+
+  get native() { return this.controller.native; }
+  state() { return this.native.request('state', { display: this.controller.display }); }
+
+  // Positions only mean something on the display that shows the window.
+  async controls(text = false, follow = true) {
+    const ask = () => this.native.request('controls', { display: this.controller.display, text });
+    // A page or window that is still being built can fail to answer once.
+    const read = () => ask().catch(() => delay(300).then(ask));
+    const seen = await read();
+    return follow && await this.controller.followDisplay(this.controller.session, seen.display) ? read() : seen;
+  }
+
+  async follow(session, frame) {
+    return !frame.own && await this.controller.followDisplay(session, frame.display) ? this.state() : frame;
+  }
+
+  // The app that keys are about to go to, checked again if the display had to change.
+  async ready(session) {
+    const frame = await this.state();
+    await this.sameApp(session, frame);
+    const now = await this.follow(session, frame);
+    if (now !== frame) await this.sameApp(session, now);
+    return now;
+  }
+
+  // A space before text that continues what is already there. Unknown places are left alone.
+  async spaceBefore(frame, text) {
+    if (!needsSpace('a', text) || CODE_FILE.test(frame.title)) return '';
+    const before = await this.native.request('caret', { foreground: frame.foreground }).catch(() => null);
+    return typeof before === 'string' && needsSpace(before, text) ? ' ' : '';
+  }
+
+  async apps(refresh) {
+    if (!this.installed || refresh || Date.now() - this.listed > 600_000) {
+      this.installed = await this.native.request('apps');
+      this.listed = Date.now();
+    }
+    return this.installed;
+  }
+
+  async resolveApp(name) {
+    const choose = (apps) => rank(name, apps.filter((app) => SETUP.test(name) || !SETUP.test(app.name)));
+    let found = choose(await this.apps());
+    if (!found.length) found = choose(await this.apps(true));
+    const best = found.filter((entry) => entry.score === found[0].score);
+    const names = [...new Set(best.map(({ item }) => compact(item.name)))];
+    return { best: names.length === 1 ? best[0] : null, choices: found.map(({ item }) => item) };
+  }
+
+  async openWindows(name) {
+    const listed = await this.allWindows(), here = (window) => window.display === this.controller.display;
+    const wanted = compact(name);
+    return listed.map((window) => {
+      const process = compact(window.app), title = window.title.trim();
+      const ending = compact(title.split(/\s[-–—|]\s/).at(-1));
+      const score = compact(title) === wanted || ending === wanted ? 3 :
+        process === wanted ? 2 : process.length > 3 && wanted.includes(process) ? 1 : 0;
+      return { window, score };
+    }).filter(({ score }) => score).sort((a, b) => b.score - a.score || b.window.focused - a.window.focused || a.window.minimized - b.window.minimized || here(b.window) - here(a.window))
+      .map(({ window }) => window);
+  }
+
+  allWindows() { return this.native.request('findWindows', { query: '' }); }
+
+  mine(window) { return !!window && this.owned.get(window.handle)?.process === window.process; }
+
+  // Text from an earlier task, or from the user, must not run together with new text.
+  async holdsText(session, window, signal) {
+    await this.controller.focusWindow(session, window, signal);
+    await this.pause(session, signal, 150);
+    const focused = await this.native.request('focused').catch(() => null);
+    return FIELDS.has(focused?.kind) && await this.native.request('caret', { foreground: window.handle }).catch(() => null) !== '';
+  }
+
+  async openApp(session, name, step, signal) {
+    const { sure } = step;
+    const { best: likely, choices } = await this.resolveApp(name);
+    const best = sure && likely?.score < 72 ? null : likely;
+    // "Open" never touches a window the user opened. A window that WormDive opened before is used again.
+    const open = await this.openWindows(best?.item.name ?? name);
+    const current = (window) => this.mine(window) && this.owned.get(window.handle).session === session;
+    const own = open.find(current) ?? open.find((window) => this.mine(window));
+    let window = own ?? open[0];
+    const fresh = step.fresh ??= step.new ?? (!own || (this.typesNext && !current(own) && await this.holdsText(session, own, signal)));
+    if (!window && !best) {
+      // A document or page title is a fair way to name an open window.
+      const titles = rank(name, await this.allWindows(), (entry) => entry.title);
+      if (titles.length && (titles.length === 1 || titles[0].score > titles[1].score)) window = titles[0].item;
+    }
+    // If the user interrupts right after a launch, the same step continues with that window instead of opening another.
+    const again = !!step.known;
+    const known = step.known ??= new Set((await this.allWindows()).map(({ handle }) => handle));
+    if (window && (!fresh || !best)) {
+      await this.controller.focusWindow(session, window, signal);
+      return 'switched to ' + quote(window.title.slice(0, 80));
+    }
+    if (!best) throw new Error(choices.length
+      ? 'Several apps match ' + quote(name) + ': ' + listNames(choices) + '. Name one exactly.'
+      : 'No installed app or open window matches ' + quote(name) + '.');
+    const before = await this.state();
+    await this.beforeLaunch?.();
+    this.controller.require(session, signal);
+    if (!again || !step.launched) await this.native.request('launch', { app: best.item.id, generation: session.generation });
+    step.launched = true;
+    for (const until = Date.now() + 15_000; Date.now() < until;) {
+      await this.pause(session, signal, 200);
+      const now = await this.state();
+      if (fresh && window) {
+        const added = (await this.openWindows(best.item.name)).find(({ handle }) => !known.has(handle));
+        if (added) {
+          if (now.foreground !== added.handle) await this.controller.focusWindow(session, added, signal);
+          return this.opened(session, await this.state(), best.item.name, known, signal);
+        }
+        // Some apps only ever have one window, and bring that one forward when they are started again.
+        const waited = Date.now() - (until - 15_000);
+        const came = now.foreground === window.handle && before.foreground !== window.handle;
+        if (waited < (came && !this.typesNext ? 1000 : 4000)) continue;
+        if (this.typesNext && !this.mine(window)) throw new Error(best.item.name + ' did not open a new window, so nothing was typed into the one that was already open.');
+        await this.controller.focusWindow(session, window, signal);
+        return 'switched to ' + quote(window.title.slice(0, 80));
+      }
+      if (!now.own && now.foreground !== before.foreground && now.foreground !== '0' && now.app !== 'explorer') return this.opened(session, now, best.item.name, known, signal);
+      const [started] = await this.openWindows(best.item.name);
+      if (started) {
+        if (!started.focused) await this.controller.focusWindow(session, started, signal);
+        return this.opened(session, await this.state(), best.item.name, known, signal);
+      }
+    }
+    throw new Error(best.item.name + ' was started, but no window appeared yet.');
+  }
+
+  async opened(session, state, name, known, signal) {
+    session.focusedWindow = state.foreground;
+    session.focusedProcess = state.process;
+    // A window that was there before still belongs to the user.
+    if (!known.has(state.foreground)) this.owned.set(state.foreground, { process: state.process, session });
+    await this.pause(session, signal, 500);
+    await this.followActive(session);
+    return 'opened ' + name;
+  }
+
+  async openSite(session, address, signal) {
+    let url;
+    try { url = new URL(/^[a-z][a-z\d+.-]*:/i.test(address) && !/^[^/]+:\d/.test(address) ? address : 'https://' + address); } catch { throw new Error(quote(address) + ' is not a web address.'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Only plain http and https addresses can be opened.');
+    const before = await this.state();
+    await this.beforeLaunch?.();
+    this.controller.require(session, signal);
+    await this.openAddress(url.href);
+    let after = before;
+    for (const until = Date.now() + 8000; Date.now() < until;) {
+      await this.pause(session, signal, 200);
+      after = await this.state();
+      if (!after.own && after.foreground !== '0' && (after.foreground !== before.foreground || after.title !== before.title)) break;
+    }
+    if (after.own) throw new Error('The browser did not come forward.');
+    session.focusedWindow = after.foreground;
+    session.focusedProcess = after.process;
+    await this.pause(session, signal, 700);
+    await this.followActive(session);
+    return 'opened ' + url.host;
+  }
+
+  async followActive(session) {
+    if (this.controller.displays.length > 1) await this.follow(session, await this.state());
+  }
+
+  async find(session, target, { kind, fields, sure, seconds = 5 }, signal) {
+    let revealed = false, across = false, seen;
+    for (const until = Date.now() + seconds * 1000; ;) {
+      this.controller.require(session, signal);
+      seen = await this.controls(false, !across);
+      const usable = seen.controls.filter((control) => (fields ? FIELDS.has(control.kind) : control.kind !== 'document') && (!kind || control.kind === kind));
+      const shown = visible(usable);
+      const found = rank(target, shown);
+      // A clickable control beats a picture or a field with the same name.
+      const top = found.filter((entry) => entry.score === found[0].score);
+      const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
+      const best = !fields && solid.length ? solid : top;
+      if (best.length === 1 && best[0].score >= (sure ? 84 : 60)) return { control: best[0].item, seen };
+      if (best.length > 1) throw new Error(best.length + ' controls match ' + quote(target) + ': ' + best.slice(0, 6).map(({ item }) => {
+        const { x, y } = at(item, seen.bounds);
+        return item.kind + ' ' + quote(item.name) + ' at ' + x + ',' + y;
+      }).join('; ') + '. Use its exact position instead.');
+      // The window may lie across two displays, with this control on the other one.
+      const [beside] = across ? [] : rank(target, usable.filter((control) => control.elsewhere));
+      if (beside?.score >= (sure ? 84 : 60) && await this.controller.followDisplay(session, beside.item.elsewhere)) { across = true; continue; }
+      const [below] = rank(target, usable.filter((control) => control.hidden && !control.elsewhere));
+      if (below?.score >= 80 && !revealed) {
+        revealed = true;
+        if (await this.native.request('reveal', { name: below.item.name }).catch(() => false)) { await this.pause(session, signal, 350); continue; }
+      }
+      if (Date.now() >= until) {
+        const near = rank(target, shown).map(({ item }) => item);
+        const names = near.length ? near : shown.filter((control) => control.name && (!fields || FIELDS.has(control.kind)));
+        throw new Error('No ' + (fields ? 'field' : 'control') + ' named ' + quote(target) + ' is on screen in ' + quote(seen.title.slice(0, 60)) + '.' +
+          (names.length ? ' Visible: ' + listNames(names, 12) + '.' : ' This app does not describe its controls. Use the screen image.'));
+      }
+      await this.pause(session, signal, 350);
+    }
+  }
+
+  async pause(session, signal, time) {
+    await delay(time, undefined, { signal: AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]) });
+    this.controller.require(session, signal);
+  }
+
+  async press(session, frame, action, signal) {
+    this.work = { handle: frame.foreground };
+    if (!await this.controller.input(session, frame, action, signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+    this.presses++;
+  }
+
+  async step(session, step, signal) {
+    const { target } = step;
+    const need = (...names) => {
+      for (const name of names) if (step[name] === undefined) throw new Error('A ' + step.do + ' step needs ' + name + '.');
+    };
+    switch (step.do) {
+      case 'open_app': need('target'); return this.openApp(session, target, step, signal);
+      case 'open_site': need('target'); return this.openSite(session, target, signal);
+      case 'search_web': need('target');
+        await this.openSite(session, 'https://www.google.com/search?q=' + encodeURIComponent(target), signal);
+        return 'searched the web for ' + quote(target);
+      case 'click': {
+        need('target');
+        const { control, seen } = await this.find(session, target, step, signal);
+        await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: step.count ?? 1, named: true, control }, signal);
+        await this.settled(session, signal);
+        return 'clicked ' + quote(control.name);
+      }
+      case 'type': {
+        need('text');
+        let frame;
+        if (target) {
+          const { control, seen } = await this.find(session, target, { ...step, fields: true }, signal);
+          await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
+          await this.pause(session, signal, 120);
+        }
+        frame = await this.ready(session);
+        if (!target && !step.replace && !step.joined) this.lead = await this.spaceBefore(frame, step.text);
+        if (step.replace) await this.press(session, frame, { type: 'press', keys: ['ControlKey', 'A'] }, signal);
+        await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
+        return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
+      }
+      case 'press': {
+        need('keys');
+        const frame = await this.ready(session);
+        await this.press(session, frame, { type: 'press', keys: step.keys }, signal);
+        await this.settled(session, signal);
+        return 'pressed ' + keyLabel(step.keys);
+      }
+      case 'scroll': {
+        if (step.to) step = { ...step, amount: step.to === 'top' ? 20 : -20 };
+        need('amount');
+        const seen = target ? await this.find(session, target, step, signal) : null;
+        const frame = seen?.seen ?? await this.follow(session, await this.state());
+        const place = seen ? at(seen.control, frame.bounds) : await this.middle(frame);
+        for (let i = 0; i < (step.to ? 8 : 1); i++)
+          await this.press(session, frame, { type: 'scroll', ...place, vertical: Math.min(20, step.amount), horizontal: 0 }, signal);
+        if (step.to) return 'scrolled to the ' + step.to;
+        return 'scrolled ' + (step.amount > 0 ? 'up' : 'down');
+      }
+      case 'drag': {
+        need('target', 'onto');
+        await this.find(session, target, step, signal);
+        const { control: onto, seen } = await this.find(session, step.onto, { sure: step.sure }, signal);
+        // The list may have moved while the second name was found.
+        const { control, seen: again } = await this.find(session, target, step, signal);
+        if (!sameBounds(seen.bounds, again.bounds)) throw new Error('Those two are on different displays. Move them to one display first.');
+        // In a list, only the name at the start of a wide row can be picked up or dropped on.
+        const handle = (item) => item.width > item.height * 6 ? { ...item, width: item.height * 4 } : item;
+        const start = at(handle(control), seen.bounds), end = at(handle(onto), seen.bounds);
+        await this.press(session, seen, { type: 'drag', named: true, ...start, toX: end.x, toY: end.y }, signal);
+        return 'dragged ' + quote(control.name) + ' onto ' + quote(onto.name);
+      }
+      case 'set': {
+        need('target', 'amount');
+        const { control, seen } = await this.find(session, target, { kind: 'slider', sure: step.sure }, signal);
+        if (step.amount < 0) throw new Error('A slider position is 0 to 100 percent.');
+        if (!await this.native.request('setValue', { name: control.name, percent: step.amount, generation: session.generation }).catch(() => false)) {
+          // Drag it along its track when the app does not accept a value.
+          const across = control.width >= control.height;
+          const { x, y } = at(control, seen.bounds);
+          const spot = (share) => at({ ...control, ...(across ? { x: control.x + control.width * share, width: 0 } : { y: control.y + control.height * (1 - share), height: 0 }) }, seen.bounds);
+          const end = spot(Math.min(0.99, Math.max(0.01, step.amount / 100)));
+          await this.press(session, seen, { type: 'drag', named: true, x, y, toX: end.x, toY: end.y }, signal);
+        }
+        return 'set ' + quote(control.name) + ' to ' + step.amount + '%';
+      }
+      case 'window': {
+        const change = step.change ?? (step.display ? 'move' : undefined);
+        if (!change) need('change');
+        let window;
+        if (target) {
+          [window] = await this.openWindows((await this.resolveApp(target)).best?.item.name ?? target);
+          if (!window) {
+            const [first, second] = rank(target, await this.allWindows(), (entry) => entry.title);
+            if (first && !(second?.score === first.score)) window = first.item;
+          }
+          if (!window) throw new Error('No open window matches ' + quote(target) + '.');
+        } else {
+          const now = await this.state();
+          if (now.own || now.foreground === '0') throw new Error('No other window is active.');
+          window = { handle: now.foreground, title: now.title, display: now.display };
+        }
+        if (change === 'move') return this.moveWindow(session, window, step.display ?? 'other', signal);
+        await this.native.request('window', { window: window.handle, change, generation: session.generation });
+        await this.pause(session, signal, 450);
+        if (change === 'close' && (await this.allWindows()).some(({ handle }) => handle === window.handle))
+          return 'asked ' + quote(window.title.slice(0, 60)) + ' to close';
+        return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ', close: 'closed ' }[change] + quote(window.title.slice(0, 60));
+      }
+      case 'save': {
+        const before = await this.state();
+        await this.sameApp(session, before);
+        await this.press(session, before, { type: 'press', keys: ['ControlKey', 'S'] }, signal);
+        // A new document asks for a name in a dialog. An existing one is saved at once.
+        let dialog;
+        for (let i = 0; i < 6 && !dialog; i++) {
+          await this.pause(session, signal, 250);
+          const now = await this.state();
+          if (now.foreground !== before.foreground && now.process === before.process) dialog = now;
+        }
+        if (!dialog) return 'saved ' + quote(before.title.slice(0, 60));
+        await this.settled(session, signal);
+        if (!target) throw new Error('The app asks for a file name. Its save dialog is open.');
+        await this.step(session, { do: 'type', target: 'File name', text: target, replace: true, sure: step.sure }, signal);
+        await this.step(session, { do: 'press', keys: ['Return'] }, signal);
+        await this.pause(session, signal, 500);
+        const after = await this.state();
+        if (after.foreground !== before.foreground) throw new Error('The save dialog is still open or asks a question: ' + quote(after.title.slice(0, 60)) + '.');
+        return 'saved as ' + quote(target);
+      }
+      case 'wait':
+        if (!target) { await this.pause(session, signal, (step.seconds ?? 2) * 1000); return 'waited'; }
+        await this.waitFor(session, target, step.seconds ?? 10, signal);
+        return quote(target) + ' appeared';
+      default: throw new Error('Unknown plan step.');
+    }
+  }
+
+  async moveWindow(session, window, wanted, signal) {
+    const { controller } = this;
+    await controller.refreshDisplays();
+    this.controller.require(session, signal);
+    const to = chooseDisplay(controller.displays, wanted, window.display);
+    const name = quote(window.title.slice(0, 60)), place = 'the ' + to.position + ' display';
+    if (window.display === to.id) return name + ' is already on ' + place;
+    await this.native.request('window', { window: window.handle, change: 'move', display: to.id, generation: session.generation });
+    await this.pause(session, signal, 450);
+    const now = await this.state();
+    if (now.foreground === window.handle) await this.follow(session, now);
+    return 'moved ' + name + ' to ' + place;
+  }
+
+  // Scroll inside the active window, wherever it is, rather than whatever is at the middle of the screen.
+  async middle(frame) {
+    const window = (await this.allWindows()).find(({ handle }) => handle === frame.foreground);
+    const area = window?.area && clip(window.area, frame.bounds);
+    return area?.width > 0 && area.height > 0 ? at(area, frame.bounds) : { x: 500, y: 550 };
+  }
+
+  async waitFor(session, target, seconds, signal) {
+    const wanted = compact(target);
+    for (const until = Date.now() + seconds * 1000; ;) {
+      this.controller.require(session, signal);
+      const seen = await this.controls(true);
+      if (compact(seen.title + ' ' + seen.text).includes(wanted) || visible(seen.controls).some(({ name }) => compact(name).includes(wanted))) return;
+      if (Date.now() >= until) throw new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.');
+      await this.pause(session, signal, 400);
+    }
+  }
+
+  // A click may open a dialog or another window. Keys must still go to the app this plan is using.
+  async settled(session, signal) {
+    await this.pause(session, signal, 250);
+    const now = await this.state();
+    if (now.own || now.foreground === '0') return;
+    session.focusedWindow = now.foreground;
+    session.focusedProcess = now.process;
+    await this.follow(session, now);
+  }
+
+  async sameApp(session, frame) {
+    if (frame.own) throw new Error('No other app is active. Open or focus the intended app first.');
+    if (session.focusedWindow && frame.foreground !== session.focusedWindow && frame.process !== session.focusedProcess)
+      throw new Error('Another window came forward (' + quote(frame.title.slice(0, 60)) + '), so no keys were sent.');
+  }
+
+  // What is left of a step after the user stepped in, or null when repeating it could do something twice.
+  async remaining(step, error, began) {
+    const idle = await this.native.request('idle').catch(() => null);
+    // Windows moves the windows of a display that goes away, so the step can continue where its window is now.
+    const lost = /display (?:layout changed|is unavailable)/i.test(error.message);
+    if (lost) await this.controller.refreshDisplays().catch(() => {});
+    const interrupted = lost || this.controller.layoutChangedDuring(began) || error.message.includes('Paused for user input') || this.controller.pausedDuring(began) ||
+      (/window changed|window came forward|other app is active|other window is active/i.test(error.message) && typeof idle === 'number' && idle < Date.now() - began + 700);
+    if (!interrupted || error.declined) return null;
+    const typed = Number(/Characters typed: (\d+)/.exec(error.message)?.[1] ?? 0);
+    if (typed) return { ...step, text: (this.lead + step.text).slice(typed), target: undefined, replace: false, joined: true };
+    if (['type', 'scroll', 'open_app', 'open_site', 'window', 'wait'].includes(step.do)) return step;
+    return this.presses || !/Nothing was sent|came forward|is active|stopped|display is unavailable/.test(error.message) ? null : step;
+  }
+
+  // Wait until the user is done with the PC, then return to the window the plan was working in.
+  async resume(session, work, signal) {
+    const status = session.paused ? session.doing : this.controller.status;
+    await this.controller.waitForFollowUp(session, signal);
+    this.controller.status = 'Paused while you use the PC';
+    this.controller.update();
+    await this.controller.waitForUser(session, signal, 10 * 60_000, 2000);
+    await this.controller.waitForFollowUp(session, signal);
+    if (work && (await this.state()).foreground !== work.handle) {
+      const window = (await this.allWindows()).find(({ handle }) => handle === work.handle);
+      if (!window) throw new Error('The window I was working in was closed, so I stopped there.');
+      await this.controller.focusWindow(session, window, signal);
+    }
+    this.controller.status = status;
+    this.controller.update();
+  }
+
+  async run(session, steps, signal) {
+    const completed = [];
+    let pauses = 0;
+    // The window being worked in. An interrupted step returns there and never continues in another one.
+    const note = async () => {
+      const now = await this.state().catch(() => null);
+      if (now && !now.own && now.foreground !== '0') this.work = { handle: now.foreground };
+    };
+    this.work = null;
+    if (!['open_app', 'open_site', 'search_web'].includes(steps[0]?.do)) await note();
+    const plan = steps.map((step) => ({ step, whole: step }));
+    session.working = { completed, plan };
+    // Something the user adds while this runs joins the end.
+    const next = () => {
+      plan.push(...(session.added ?? []).splice(0).map((step) => ({ step, whole: step })));
+      return plan.length;
+    };
+    while (next()) {
+      const { step, whole } = plan[0];
+      await this.controller.waitForFollowUp(session, signal, { looking: step.do === 'wait' });
+      this.presses = 0;
+      this.lead = '';
+      this.typesNext = plan[1]?.step.do === 'type' && !plan[1].step.target;
+      const began = Date.now();
+      try {
+        const done = await this.step(session, step, signal);
+        completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
+        // The steps in history never include what was typed into an app. The request itself is kept.
+        session.log?.push(whole.text ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
+        plan.shift();
+        // The step is done. A problem here must not repeat it.
+        await note();
+      } catch (error) {
+        signal?.throwIfAborted();
+        session.abort.signal.throwIfAborted();
+        const rest = await this.remaining(step, error, began);
+        if (rest && ++pauses <= 20) {
+          try { await this.resume(session, this.work, signal); }
+          catch (problem) {
+            signal?.throwIfAborted();
+            session.abort.signal.throwIfAborted();
+            return { performed: completed.length > 0, completed, stopped: problem.message };
+          }
+          if (rest.do === 'type' && !rest.text) {
+            completed.push('typed ' + typedText(whole.text));
+            plan.shift();
+          } else plan[0] = { step: rest, whole };
+          continue;
+        }
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ' of ' + steps.length + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }) };
+      }
+    }
+    return { performed: true, completed };
+  }
+
+  // A text description costs a small fraction of a screenshot.
+  async read({ query, includeText }) {
+    const seen = await this.controls(!!includeText);
+    let shown = visible(seen.controls).filter((control) => control.kind !== 'image' && (control.name || control.value));
+    if (query) shown = rank(query, shown).map(({ item }) => item);
+    return {
+      window: seen.title, app: seen.app,
+      controls: shown.slice(0, 120).map((control) => {
+        const { x, y } = at(control, seen.bounds);
+        return control.kind + ' ' + quote(control.name.slice(0, 80)) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '');
+      }),
+      ...(shown.length > 120 && { more: shown.length - 120 }),
+      ...(includeText && { pageText: seen.text }),
+    };
+  }
+}
+
+module.exports = { DesktopPlan, placeDisplays, chooseDisplay, sameBounds, needsSpace };

@@ -1,0 +1,105 @@
+const api = window.wormdive;
+const byId = (id) => document.getElementById(id);
+const promptBox = byId('hud-prompt');
+const form = byId('hud-composer');
+const head = document.querySelector('.hud-head');
+let state;
+let pendingMode;
+const composer = window.createWormDiveComposer({
+  form: byId('hud-composer'), input: promptBox, onError: showError,
+  getMode: () => state?.session?.mode ?? pendingMode ?? state?.modeChoice ?? 'guide',
+});
+
+function render(value) {
+  const wasComposing = state?.composing;
+  state = value;
+  const request = state.review ?? state.waiting;
+  const active = !!state.session || state.voicePhase !== 'idle' || !!request;
+  const expanded = !!request || state.composing || state.followUp || state.microphone || state.handsFree;
+  composer.render(state);
+  byId('bubble').classList.toggle('expanded', expanded);
+  byId('bubble').classList.toggle('live', active);
+  byId('hud-request').hidden = !request;
+  if (request) byId('hud-request-text').textContent = state.review ? request.reason :
+    'Another program wants to ' + (request.mode === 'guide' ? 'see your screen' : 'control your desktop') + ' for “' + request.title + '”.';
+  // At rest the input box is part of the bubble itself. It gets its own row once there is a task or a reply.
+  const inline = !request && !state.composing && !state.followUp;
+  if (inline !== head.contains(form)) {
+    if (inline) head.insertBefore(form, head.querySelector('.bubble-controls'));
+    else byId('bubble').append(form);
+  }
+  head.classList.toggle('resting', inline);
+  form.hidden = !(inline || state.composing || state.followUp) || !!request;
+  form.classList.toggle('compact', !state.composing);
+  promptBox.placeholder = state.session ? 'Add to or change this task…' : { arming: 'Opening the microphone…', recording: 'Listening…', transcribing: 'Writing that down…' }[state.voicePhase] ??
+    (state.showingReply ? 'What next?' : 'Ask WormDive…');
+  byId('hud-mic').setAttribute('aria-pressed', state.microphone);
+  byId('hud-listen').setAttribute('aria-pressed', !!state.handsFree && !state.temporaryListening);
+  byId('hud-pause').hidden = !state.session || !!request;
+  const paused = !!state.session?.paused, [pause, play] = byId('hud-pause').children;
+  byId('hud-pause').title = paused ? 'Continue' : 'Pause';
+  byId('hud-pause').setAttribute('aria-label', byId('hud-pause').title);
+  pause.toggleAttribute('hidden', paused);
+  play.toggleAttribute('hidden', !paused);
+  byId('hud-stop').hidden = !state.session && state.voicePhase !== 'transcribing' && !request;
+  byId('hide').hidden = active;
+  const open = byId('open');
+  open.querySelector('.badge').hidden = !state.updateReady;
+  open.title = state.updateReady ? 'Open WormDive. A new version is ready.' : 'Open WormDive';
+  open.setAttribute('aria-label', open.title);
+  byId('hud-submit-error').textContent = state.error || '';
+  byId('hud-submit-error').hidden = !state.error || !state.composing;
+  if (state.modeChoice === pendingMode) pendingMode = undefined;
+  const mode = state.session?.mode ?? pendingMode ?? state.modeChoice ?? 'guide';
+  byId('hud-guide').setAttribute('aria-pressed', mode === 'guide');
+  byId('hud-control').setAttribute('aria-pressed', mode === 'control');
+  byId('hud-guide').disabled = byId('hud-control').disabled = !!state.session;
+  if (state.composing && !wasComposing) requestAnimationFrame(() => promptBox.focus());
+}
+
+function showError(error) {
+  // Shown in the reply bubble, or under the text box while it is open.
+  api.call('report', error.message.replace(/^Error invoking remote method 'wormdive': (?:Error: )?/, '').slice(0, 1000)).catch(() => {});
+}
+
+function call(action, args) {
+  api.call(action, args).catch(showError);
+}
+
+function answer(approved) {
+  const request = state?.review ?? state?.waiting;
+  if (request) call(state.review ? 'review' : 'session', { id: request.id, approved });
+}
+
+function selectMode(mode) {
+  pendingMode = mode;
+  if (state) render(state);
+  api.voiceMode(mode);
+}
+
+byId('open').addEventListener('click', () => call('show'));
+byId('hide').addEventListener('click', () => call('hide-bubble'));
+byId('hud-pause').addEventListener('click', () => call('pause'));
+byId('hud-stop').addEventListener('click', () => call('stop'));
+byId('hud-listen').addEventListener('click', () => call('hands-free', !state?.handsFree || !!state.temporaryListening));
+byId('hud-guide').addEventListener('click', () => selectMode('guide'));
+byId('hud-control').addEventListener('click', () => selectMode('control'));
+byId('hud-allow').addEventListener('click', () => answer(true));
+byId('hud-decline').addEventListener('click', () => answer(false));
+// The bubble does not take focus until the user reaches for the input box.
+promptBox.addEventListener('pointerdown', (event) => {
+  if (state?.composing) return;
+  event.preventDefault();
+  call('compose');
+});
+promptBox.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') call('close-compose');
+});
+// Clicking elsewhere puts an empty input box away. Written text stays until it is sent or closed.
+window.addEventListener('blur', () => {
+  if (state?.composing && !promptBox.value.trim()) call('close-compose');
+});
+api.on('state', render);
+window.addEventListener('voice-error', (event) => showError(new Error(event.detail)));
+api.call('state').then((value) => { if (!state) render(value); }).catch(showError);
+

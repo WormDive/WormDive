@@ -1,0 +1,310 @@
+// Uses an AI client the user already has, such as Codex or Claude Code, with the account signed in there.
+// WormDive starts the unmodified program and gives it the desktop tools. It never reads or stores that sign-in.
+const fs = require('node:fs');
+const { version } = require('../package.json');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { createInterface } = require('node:readline');
+
+const env = (name) => process.env[name] ?? '';
+const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+const clients = {
+  codex: {
+    name: 'Codex', program: 'codex', signIn: 'Open Codex and sign in with your ChatGPT account.',
+    places: () => [
+      path.join(env('LOCALAPPDATA'), 'OpenAI', 'Codex', 'bin', '*', 'codex.exe'),
+      path.join(env('LOCALAPPDATA'), 'Packages', 'OpenAI.Codex_*', 'LocalCache', 'Local', 'OpenAI', 'Codex', 'bin', '*', 'codex.exe'),
+      path.join(env('LOCALAPPDATA'), 'Programs', '*', 'codex.exe'),
+    ],
+    hidden: /^(?:OPENAI_API_KEY|CODEX_API_KEY)$/,
+  },
+  claude: {
+    name: 'Claude Code', program: 'claude', signIn: 'Run “claude” in a terminal once and sign in there.',
+    places: () => [
+      path.join(env('USERPROFILE'), '.local', 'bin', 'claude.exe'),
+      path.join(env('LOCALAPPDATA'), 'Claude-Data', '*', 'claude-code', '**', 'claude.exe'),
+      path.join(env('LOCALAPPDATA'), 'Packages', 'Claude_*', 'LocalCache', '*', '{Claude,Claude-Data}', '**', 'claude-code', '**', 'claude.exe'),
+      path.join(env('APPDATA'), 'Claude', 'claude-code', '**', 'claude.exe'),
+    ],
+    // An API key in the environment would be billed instead of the user's plan.
+    hidden: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|MODEL)|CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_.*)$/,
+  },
+};
+
+// npm installs a small .cmd file. Start the program it points to, because a .cmd needs a shell.
+function throughShim(file) {
+  if (/\.[cm]?js$/i.test(file)) return { command: process.execPath, args: [file], node: true };
+  if (!/\.cmd$/i.test(file)) return { command: file, args: [] };
+  const [, target] = /%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|c?js|mjs))"/i.exec(fs.readFileSync(file, 'utf8')) ?? [];
+  if (!target) return null;
+  const full = path.join(path.dirname(file), target);
+  if (!fs.existsSync(full)) return null;
+  return /\.exe$/i.test(full) ? { command: full, args: [] } : { command: process.execPath, args: [full], node: true };
+}
+
+const found = new Map();
+function findClient(kind, chosen) {
+  const { program, name, places } = clients[kind];
+  if (chosen) {
+    if (!fs.existsSync(chosen)) throw new Error('The chosen ' + name + ' program is no longer there. Choose it again in Settings.');
+    return throughShim(chosen) ?? { command: chosen, args: [] };
+  }
+  const known = found.get(kind);
+  if (known && fs.existsSync(known.command)) return known;
+  const onPath = env('PATH').split(path.delimiter).filter(Boolean)
+    .flatMap((folder) => ['.exe', '.cmd'].map((ending) => path.join(folder.replace(/^"|"$/g, ''), program + ending)))
+    .filter((file) => fs.existsSync(file));
+  const installed = () => places().flatMap((pattern) => { try { return fs.globSync(pattern.replaceAll('\\', '/')); } catch { return []; } })
+    .sort((left, right) => fs.statSync(right).mtimeMs - fs.statSync(left).mtimeMs);
+  const start = onPath.map(throughShim).find(Boolean) ?? installed().map(throughShim).find(Boolean);
+  if (!start) throw new Error(name + ' was not found on this PC. Install it, or choose its program file in Settings.');
+  found.set(kind, start);
+  return start;
+}
+
+// One running client that exchanges a JSON message per line.
+class Link {
+  constructor(kind, chosen, args, { folder, extra = {}, onMessage, signal }) {
+    const start = findClient(kind, chosen);
+    const { hidden, name } = clients[kind];
+    fs.mkdirSync(folder, { recursive: true });
+    this.name = name;
+    this.next = 0;
+    this.waiting = new Map();
+    this.child = spawn(start.command, [...start.args, ...args], {
+      cwd: folder, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !hidden.test(key))), ...(start.node && { ELECTRON_RUN_AS_NODE: '1' }), ...extra },
+    });
+    let problem = '';
+    this.child.stderr.setEncoding('utf8').on('data', (text) => { problem = (problem + text).slice(-600); });
+    this.child.stdin.on('error', () => {});
+    this.closed = new Promise((_, reject) => { this.fail = reject; });
+    this.closed.catch(() => {});
+    this.child.once('error', (error) => this.end(new Error(name + ' could not start. ' + error.message)));
+    this.child.once('exit', () => this.end(new Error(name + ' stopped unexpectedly.' + (problem ? ' ' + problem.trim().split('\n').at(-1).slice(0, 300) : ''))));
+    this.abort = () => this.close();
+    signal?.addEventListener('abort', this.abort, { once: true });
+    this.signal = signal;
+    createInterface({ input: this.child.stdout }).on('line', (line) => {
+      let message;
+      try { message = JSON.parse(line); } catch { return; }
+      onMessage(message, this);
+    });
+  }
+
+  send(message) { if (!this.child.stdin.destroyed) this.child.stdin.write(JSON.stringify(message) + '\n'); }
+
+  // Send a request and wait for the reply that carries its number.
+  ask(build, timeout = 20_000) {
+    const id = String(++this.next);
+    const reply = new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+    this.send(build(id));
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(this.name + ' did not answer in time.')), timeout); });
+    return Promise.race([reply, this.closed, late]).finally(() => { clearTimeout(timer); this.waiting.delete(id); });
+  }
+
+  answer(id, error, value) {
+    const waiting = this.waiting.get(String(id));
+    if (error) waiting?.reject(new Error(error));
+    else waiting?.resolve(value);
+  }
+
+  end(error) { this.fail(this.signal?.aborted ? new DOMException('Aborted', 'AbortError') : error); }
+
+  close() {
+    this.signal?.removeEventListener('abort', this.abort);
+    this.end(new Error(this.name + ' was closed.'));
+    this.child.kill();
+  }
+}
+
+const problem = (message, limit) => Object.assign(new Error(message), { limit });
+
+// Codex speaks JSON-RPC and can call tools that this app provides.
+const codex = {
+  open(options, onNotice = () => {}, onTool) {
+    return new Link('codex', options.program, ['app-server'], {
+      ...options,
+      onMessage(message, link) {
+        if (message.id !== undefined && !message.method) return link.answer(message.id, message.error?.message, message.result);
+        if (message.id === undefined) return onNotice(message.method, message.params, link);
+        const reply = (body) => link.send({ id: message.id, ...body });
+        if (message.method === 'item/tool/call' && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => reply({ result: {
+          success: !result.error,
+          contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : [])],
+        } }), (error) => reply({ error: { code: -32000, message: error.message } }));
+        // Only WormDive's own tools may act, so its approvals always apply.
+        reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });
+      },
+    });
+  },
+  async start(link) {
+    const call = (method, params = {}) => link.ask((id) => ({ id, method, params }));
+    await call('initialize', { clientInfo: { name: 'wormdive', title: 'WormDive', version }, capabilities: { experimentalApi: true } });
+    link.send({ method: 'initialized' });
+    const { account, requiresOpenaiAuth } = await call('account/read');
+    return { call, account, signedIn: !!account || !requiresOpenaiAuth };
+  },
+  async inspect(options) {
+    const link = this.open(options);
+    try {
+      const { call, account, signedIn } = await this.start(link);
+      if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn);
+      const { data } = await call('model/list');
+      return {
+        note: 'Using Codex' + (account?.planType ? ' with your ChatGPT ' + account.planType[0].toUpperCase() + account.planType.slice(1) + ' plan.' : ', signed in.'),
+        models: data.filter(({ hidden }) => !hidden).sort((left, right) => right.isDefault - left.isDefault).map((model) => ({
+          id: model.model, name: model.displayName, images: model.inputModalities?.includes('image') ?? null,
+          efforts: LEVELS.filter((level) => model.supportedReasoningEfforts.some(({ reasoningEffort }) => reasoningEffort === level)),
+        })),
+      };
+    } finally { link.close(); }
+  },
+  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+    const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
+    done.catch(() => {});
+    let last = '';
+    const link = this.open(options, (method, params) => {
+      if (method === 'item/completed' && params.item.type === 'agentMessage') { last = params.item.text; onText(last); }
+      if (method === 'thread/tokenUsage/updated') {
+        const total = params.tokenUsage?.total;
+        if (total) onUsage({ input: total.inputTokens, output: total.outputTokens, cached: total.cachedInputTokens });
+      }
+      if (method === 'turn/completed') {
+        const { status, error } = params.turn;
+        if (status === 'completed') return finish(last);
+        const kind = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
+        failTurn(problem(error?.message ?? 'Codex stopped before it finished.',
+          /(?:usage|spend)Limit|SpendLimit|sessionBudget/i.test(kind) ? 'quota' : /rateLimit|serverOverloaded/i.test(kind) ? 'rate' : kind === 'unauthorized' ? 'unavailable' : undefined));
+      }
+    }, onTool);
+    try {
+      const { call, signedIn } = await this.start(link);
+      if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
+      // The user's own Codex setup may connect other tools. They would act without WormDive's approvals.
+      const own = (await call('config/read', { includeLayers: false })).config?.mcp_servers ?? {};
+      const config = { web_search: webSearch ? 'live' : 'disabled' };
+      for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'view_image', 'tool_suggest', 'hooks', 'goals', 'memories'])
+        config['features.' + feature] = false;
+      for (const name of Object.keys(own)) if (/^[\w-]+$/.test(name)) config['mcp_servers.' + name + '.enabled'] = false;
+      const { thread } = await call('thread/start', {
+        cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', baseInstructions: system, config,
+        ...(options.model && { model: options.model }),
+        dynamicTools: tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema })),
+      });
+      await call('turn/start', {
+        threadId: thread.id, ...(options.effort && { effort: options.effort }),
+        input: [{ type: 'text', text }, ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
+      });
+      return await Promise.race([done, link.closed]);
+    } finally { link.close(); }
+  },
+};
+
+// Claude Code's stream format. Its tools are an MCP server answered over the same pipe.
+const claude = {
+  open(options, args, onMessage = () => {}, tools = [], onTool) {
+    const mcp = async ({ id, method, params }) => {
+      if (method === 'initialize') return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'wormdive', version } };
+      if (method === 'tools/list') return { tools: tools.map(({ name, description, schema }) => ({ name, description, inputSchema: schema })) };
+      if (method === 'tools/call') {
+        const result = await onTool(params.name, params.arguments ?? {});
+        return { isError: !!result.error, content: [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', mimeType: result.mime ?? 'image/jpeg', data: result.image }] : [])] };
+      }
+      return {};
+    };
+    return new Link('claude', options.program, [
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+      '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
+    ], {
+      ...options, extra: { ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+      onMessage(message, link) {
+        if (message.type === 'control_response') {
+          const { request_id: id, subtype, error, response } = message.response;
+          return link.answer(id, subtype === 'error' ? error || 'Claude Code refused the request.' : null, response);
+        }
+        if (message.type !== 'control_request') return onMessage(message, link);
+        const reply = (body) => link.send({ type: 'control_response', response: { request_id: message.request_id, ...body } });
+        const { subtype, message: inner } = message.request;
+        if (subtype !== 'mcp_message') return reply({ subtype: 'error', error: 'WormDive does not allow this.' });
+        mcp(inner).then((result) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, result } } }),
+          (error) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, error: { code: -32000, message: error.message } } } }));
+      },
+    });
+  },
+  hello: (link, more = {}) => link.ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'initialize', ...more } }), 40_000),
+  // Asks the program itself, so the saved sign-in is never opened here.
+  signedIn(options) {
+    return new Promise((resolve, reject) => {
+      let start;
+      try { start = findClient('claude', options.program); } catch (error) { return reject(error); }
+      let output = '';
+      const child = spawn(start.command, [...start.args, 'auth', 'status'], {
+        windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000,
+        env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !clients.claude.hidden.test(key))), ...(start.node && { ELECTRON_RUN_AS_NODE: '1' }) },
+      });
+      child.stdout.on('data', (data) => { output += data; });
+      child.once('error', reject);
+      child.once('close', () => { try { resolve(!!JSON.parse(output).loggedIn); } catch { resolve(false); } });
+    });
+  },
+  async inspect(options) {
+    const link = this.open(options, ['--tools', '']);
+    try {
+      const [{ models = [] }, signedIn] = await Promise.all([this.hello(link), this.signedIn(options)]);
+      return {
+        note: signedIn ? 'Using Claude Code with the account signed in there.' : 'Claude Code is installed but not signed in. ' + clients.claude.signIn,
+        models: models.map((model) => ({
+          id: model.value, name: [model.displayName, model.value !== 'default' && model.description?.split(' · ')[0]].filter(Boolean).join(': '), images: true,
+          efforts: LEVELS.filter((level) => model.supportsEffort && model.supportedEffortLevels?.includes(level)),
+        })),
+      };
+    } finally { link.close(); }
+  },
+  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+    const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
+    done.catch(() => {});
+    const link = this.open(options, [
+      '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
+      '--tools', webSearch ? 'WebSearch' : '', '--allowedTools', 'mcp__wormdive' + (webSearch ? ',WebSearch' : ''), '--system-prompt', system,
+      ...(options.model && options.model !== 'default' ? ['--model', options.model] : []), ...(options.effort ? ['--effort', options.effort] : []),
+    ], (message) => {
+      if (message.type === 'assistant') {
+        const said = message.message.content.filter(({ type }) => type === 'text').map((part) => part.text).join('\n').trim();
+        if (said && !message.error) onText(said);
+      }
+      if (message.type === 'result') {
+        const { usage = {} } = message;
+        onUsage({
+          input: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+          output: usage.output_tokens ?? 0, cached: usage.cache_read_input_tokens ?? 0,
+        });
+        if (!message.is_error && message.subtype === 'success') return finish(message.result);
+        const detail = String(message.result || message.errors?.join(' ') || 'Claude Code stopped before it finished.').slice(0, 400);
+        failTurn(problem(detail, /(?:usage|session|weekly|spend\w*) limit|hit your limit|out of (?:extra )?(?:usage|credit)/i.test(detail) ? 'quota'
+          : /rate limit|overloaded|\b(?:429|529)\b/i.test(detail) ? 'rate' : /log ?in|sign ?in|authenticat|\b401\b/i.test(detail) ? 'unavailable' : undefined));
+      }
+    }, tools, onTool);
+    try {
+      await this.hello(link, { sdkMcpServers: ['wormdive'] });
+      link.send({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [
+        { type: 'text', text }, ...(image ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: image } }] : []),
+      ] } });
+      return await Promise.race([done, link.closed]);
+    } finally { link.close(); }
+  },
+};
+
+// The program shows its own sign-in in its own window. WormDive has no part in it.
+function openClient(kind, chosen) {
+  const { command, args } = findClient(kind, chosen);
+  spawn('cmd.exe', ['/d', '/c', 'start', '""', '"' + command + '"', ...args.map((arg) => '"' + arg + '"')], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: env('USERPROFILE') || undefined }).unref();
+}
+
+const drivers = { codex, claude };
+const inspectClient = (kind, options) => drivers[kind].inspect(options);
+const runClient = (kind, options, task) => drivers[kind].run(options, task);
+
+module.exports = { clients, openClient, throughShim, inspectClient, runClient };

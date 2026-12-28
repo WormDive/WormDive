@@ -1,0 +1,37 @@
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { version } = require('../package.json');
+const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+const { z } = require('zod');
+const { PipeClient, sessionRequest, finished } = require('./bridge.cjs');
+const { desktopTools, instructions } = require('./protocol.cjs');
+
+const bridge = new PipeClient();
+const server = new McpServer({ name: 'wormdive', version }, {
+  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + instructions,
+});
+const tools = {
+  begin_session: { description: 'Request user permission for one desktop task. Guide mode observes and annotates. Control mode can also use the mouse and keyboard.', schema: sessionRequest },
+  ...desktopTools,
+  get_updates: { description: 'Read any new instructions submitted by the user from the WormDive panel.', schema: z.strictObject({}) },
+  finish_session: { description: 'Return a short result to the user and release screen and input access.', schema: finished },
+};
+
+for (const [name, { description, schema }] of Object.entries(tools)) {
+  server.registerTool(name, { description, inputSchema: schema }, async (args, context) => {
+    try {
+      const result = await bridge.call(name, args, context.signal);
+      const content = [{ type: 'text', text: JSON.stringify(result.text) }];
+      if (result.image) content.push({ type: 'image', mimeType: 'image/jpeg', data: result.image });
+      return { content };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] };
+    }
+  });
+}
+
+process.stdin.once('end', () => { bridge.close(); server.close(); });
+server.connect(new StdioServerTransport()).catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WormDive</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="microphone.js" defer></script>
+  <script src="composer.js" defer></script>
+  <script src="key-capture.js" defer></script>
+  <script src="../../node_modules/chart.js/dist/chart.umd.min.js" defer></script>
+  <script src="compare.js" defer></script>
+  <script src="plugins.js" defer></script>
+  <script src="updates.js" defer></script>
+  <script src="memory.js" defer></script>
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img class="logo" src="logo.png" alt=""><strong>WormDive</strong></div>
+    <div class="top-actions">
+      <span class="status-pill"><i></i><span id="status">Ready</span></span>
+      <button id="history" class="plain" type="button">History</button>
+      <button id="settings" class="plain" type="button">Settings<span class="badge" data-update-badge aria-label="Update available" hidden>!</span></button>
+    </div>
+  </header>
+  <main>
+    <div class="workspace">
+      <section class="desktop-card" aria-labelledby="desktop-heading">
+        <header class="section-head">
+          <h1 id="desktop-heading">Desktop</h1>
+          <label class="sr-only" for="display">Shared display</label>
+          <select id="display"></select>
+        </header>
+        <div class="preview">
+          <div id="empty-preview" class="preview-empty">
+            <div class="monitor-mark" aria-hidden="true"></div>
+            <p id="preview-label">Screen preview is off</p>
+            <button id="preview" type="button">Show preview</button>
+          </div>
+          <img id="frame" alt="Live preview of the selected desktop" hidden>
+        </div>
+        <footer class="deck">
+          <span><i class="pin"></i><span id="sharing">Screen sharing off</span></span>
+          <button id="preview-off" type="button" class="plain" hidden>Disable preview</button>
+          <button id="clear" type="button" class="plain" hidden>Clear marks</button>
+        </footer>
+      </section>
+
+      <section class="activity" aria-labelledby="activity-heading">
+        <header class="section-head">
+          <h2 id="activity-heading">Activity</h2>
+          <span id="model-label" class="tag">OpenAI</span>
+        </header>
+        <div id="messages" class="messages" role="log" aria-label="Session activity">
+          <p class="muted">Your requests and WormDive’s replies appear here.</p>
+        </div>
+        <div id="pending" hidden>
+          <p id="pending-text"></p>
+          <div class="buttons"><button type="button" id="decline">Decline</button><button type="button" id="allow" class="primary">Allow</button></div>
+        </div>
+      </section>
+    </div>
+
+    <form id="composer" class="composer">
+      <div id="error" class="error" role="alert" hidden></div>
+      <div class="mic-monitor" hidden>
+        <span class="mic-state" role="status">Listening</span>
+        <canvas width="144" height="26" role="meter" aria-label="Microphone input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+        <div class="mic-mode segmented" role="group" aria-label="Voice desktop access"><button type="button" data-voice-mode="guide">Guide</button><button type="button" data-voice-mode="control">Control</button></div>
+        <button type="button" class="mic-stop danger">Stop mic</button>
+      </div>
+      <div class="compose-input">
+        <label for="prompt" class="sr-only">Request or follow-up</label>
+        <textarea id="prompt" maxlength="6000" rows="2" placeholder="Ask to be guided through an app…"></textarea>
+      </div>
+      <div class="compose-actions">
+        <div class="buttons">
+          <div class="segmented" role="group" aria-label="Desktop access">
+            <button id="guide" type="button" aria-pressed="true">Guide</button>
+            <button id="control" type="button" aria-pressed="false">Control</button>
+          </div>
+          <button id="mic" class="push-to-talk" type="button" aria-pressed="false" title="Hold while speaking">Hold to talk</button>
+        </div>
+        <div class="buttons">
+          <button id="stop" type="button" class="danger" hidden>Stop</button>
+          <button type="button" class="plain" data-discard-draft hidden>Discard draft</button>
+          <button id="send" type="submit" class="primary">Send</button>
+        </div>
+      </div>
+    </form>
+  </main>
+
+  <dialog id="history-dialog" aria-labelledby="history-heading">
+    <header class="section-head">
+      <h2 id="history-heading">History</h2>
+      <div class="buttons"><button type="button" id="clear-history" class="plain">Clear history</button><button type="button" id="close-history">Close</button></div>
+    </header>
+    <div id="history-list"></div>
+  </dialog>
+
+  <dialog id="preferences" class="wide" aria-labelledby="preferences-heading">
+    <form id="preferences-form" novalidate>
+      <header class="section-head">
+        <h2 id="preferences-heading">Settings</h2>
+        <button type="button" class="plain" id="close-settings">Close</button>
+      </header>
+      <div class="settings-main">
+        <!-- Icons: Font Awesome Free 7.3.1 by @fontawesome, https://fontawesome.com/license/free (CC BY 4.0) -->
+        <nav class="tabs" role="tablist" aria-label="Settings pages">
+          <button type="button" role="tab" id="open-ai" data-tab="ai" aria-controls="tab-ai" aria-selected="true"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M176 24c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40c-35.3 0-64 28.7-64 64l-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0 0 56-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0 0 56-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0c0 35.3 28.7 64 64 64l0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40 56 0 0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40 56 0 0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40c35.3 0 64-28.7 64-64l40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0 0-56 40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0 0-56 40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0c0-35.3-28.7-64-64-64l0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40-56 0 0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40-56 0 0-40zM160 128l192 0c17.7 0 32 14.3 32 32l0 192c0 17.7-14.3 32-32 32l-192 0c-17.7 0-32-14.3-32-32l0-192c0-17.7 14.3-32 32-32zm16 48l0 160 160 0 0-160-160 0z"/></svg>AI</button>
+          <button type="button" role="tab" id="open-compare" data-tab="compare" aria-controls="tab-compare" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><path fill="currentColor" d="M384 32l128 0c17.7 0 32 14.3 32 32s-14.3 32-32 32L398.4 96c-5.2 25.8-22.9 47.1-46.4 57.3l0 294.7 160 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-384 0c-17.7 0-32-14.3-32-32s14.3-32 32-32l160 0 0-294.7c-23.5-10.3-41.2-31.6-46.4-57.3L128 96c-17.7 0-32-14.3-32-32s14.3-32 32-32l128 0c14.6-19.4 37.8-32 64-32s49.4 12.6 64 32zm55.6 288L584.4 320 512 195.8 439.6 320zM512 416c-62.9 0-115.2-34-126-78.9-2.6-11 1-22.3 6.7-32.1l95.2-163.2c5-8.6 14.2-13.8 24.1-13.8s19.1 5.3 24.1 13.8l95.2 163.2c5.7 9.8 9.3 21.1 6.7 32.1-10.8 44.8-63.1 78.9-126 78.9zM126.8 195.8L54.4 320 199.3 320 126.8 195.8zM.9 337.1c-2.6-11 1-22.3 6.7-32.1l95.2-163.2c5-8.6 14.2-13.8 24.1-13.8s19.1 5.3 24.1 13.8l95.2 163.2c5.7 9.8 9.3 21.1 6.7 32.1-10.8 44.8-63.1 78.9-126 78.9S11.7 382 .9 337.1z"/></svg>Compare models</button>
+          <button type="button" role="tab" id="open-controls" data-tab="controls" aria-controls="tab-controls" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><path fill="currentColor" d="M64 64C28.7 64 0 92.7 0 128L0 384c0 35.3 28.7 64 64 64l448 0c35.3 0 64-28.7 64-64l0-256c0-35.3-28.7-64-64-64L64 64zm16 64l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM176 128l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zM160 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l224 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-224 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-176c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-80c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-80c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z"/></svg>Controls</button>
+          <button type="button" role="tab" id="open-voice" data-tab="voice" aria-controls="tab-voice" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><path fill="currentColor" d="M192 0C139 0 96 43 96 96l0 128c0 53 43 96 96 96s96-43 96-96l0-128c0-53-43-96-96-96zM48 184c0-13.3-10.7-24-24-24S0 170.7 0 184l0 40c0 97.9 73.3 178.7 168 190.5l0 49.5-48 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l144 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-48 0 0-49.5c94.7-11.8 168-92.6 168-190.5l0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40c0 79.5-64.5 144-144 144S48 303.5 48 224l0-40z"/></svg>Voice</button>
+          <button type="button" role="tab" id="open-plugins" data-tab="plugins" aria-controls="tab-plugins" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M224 0c35.3 0 64 21.5 64 48 0 10.4-4.4 20-12 27.9-6.6 6.9-12 15.3-12 24.9 0 15 12.2 27.2 27.2 27.2l44.8 0c26.5 0 48 21.5 48 48l0 44.8c0 15 12.2 27.2 27.2 27.2 9.5 0 18-5.4 24.9-12 7.9-7.5 17.5-12 27.9-12 26.5 0 48 28.7 48 64s-21.5 64-48 64c-10.4 0-20.1-4.4-27.9-12-6.9-6.6-15.3-12-24.9-12-15 0-27.2 12.2-27.2 27.2L384 464c0 26.5-21.5 48-48 48l-56.8 0c-12.8 0-23.2-10.4-23.2-23.2 0-9.2 5.8-17.3 13.2-22.8 11.6-8.7 18.8-20.7 18.8-34 0-26.5-28.7-48-64-48s-64 21.5-64 48c0 13.3 7.2 25.3 18.8 34 7.4 5.5 13.2 13.5 13.2 22.8 0 12.8-10.4 23.2-23.2 23.2L48 512c-26.5 0-48-21.5-48-48L0 343.2c0-12.8 10.4-23.2 23.2-23.2 9.2 0 17.3 5.8 22.8 13.2 8.7 11.6 20.7 18.8 34 18.8 26.5 0 48-28.7 48-64s-21.5-64-48-64c-13.3 0-25.3 7.2-34 18.8-5.5 7.4-13.5 13.2-22.8 13.2-12.8 0-23.2-10.4-23.2-23.2L0 176c0-26.5 21.5-48 48-48l108.8 0c15 0 27.2-12.2 27.2-27.2 0-9.5-5.4-18-12-24.9-7.5-7.9-12-17.5-12-27.9 0-26.5 28.7-48 64-48z"/></svg>Plugins</button>
+          <button type="button" role="tab" id="open-memory" data-tab="memory" aria-controls="tab-memory" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" fill="currentColor" d="M120 56c0-30.9 25.1-56 56-56l24 0c17.7 0 32 14.3 32 32l0 448c0 17.7-14.3 32-32 32l-32 0c-29.8 0-54.9-20.4-62-48-.7 0-1.3 0-2 0-44.2 0-80-35.8-80-80 0-18 6-34.6 16-48-19.4-14.6-32-37.8-32-64 0-30.9 17.6-57.8 43.2-71.1-7.1-12-11.2-26-11.2-40.9 0-44.2 35.8-80 80-80l0-24zm272 0l0 24c44.2 0 80 35.8 80 80 0 15-4.1 29-11.2 40.9 25.7 13.3 43.2 40.1 43.2 71.1 0 26.2-12.6 49.4-32 64 10 13.4 16 30 16 48 0 44.2-35.8 80-80 80-.7 0-1.3 0-2 0-7.1 27.6-32.2 48-62 48l-32 0c-17.7 0-32-14.3-32-32l0-448c0-17.7 14.3-32 32-32l24 0c30.9 0 56 25.1 56 56z"/></svg>Memory</button>
+          <button type="button" role="tab" id="open-updates" data-tab="updates" aria-controls="tab-updates" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" fill="currentColor" d="M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zm11.3-387.3l104 104c4.6 4.6 5.9 11.5 3.5 17.4S366.5 256 360 256l-56 0 0 96c0 17.7-14.3 32-32 32l-32 0c-17.7 0-32-14.3-32-32l0-96-56 0c-6.5 0-12.3-3.9-14.8-9.9s-1.1-12.9 3.5-17.4l104-104c6.2-6.2 16.4-6.2 22.6 0z"/></svg>Updates<span class="badge" data-update-badge aria-label="Update available" hidden>!</span></button>
+        </nav>
+      <div class="preferences-body">
+        <section class="tab" id="tab-ai" role="tabpanel" aria-labelledby="open-ai">
+          <div class="card group">
+            <h3>Connection</h3>
+            <div class="two-columns">
+              <label>AI <select id="family"></select></label>
+              <label>Connect with <select id="provider"></select></label>
+            </div>
+            <div id="client-field" class="account-actions" hidden>
+              <button type="button" id="open-client">Open it to sign in</button>
+              <button type="button" id="choose-client" class="plain">Choose its program file</button>
+            </div>
+            <label id="server-field" hidden>Server <select id="server"></select></label>
+            <label id="base-field" hidden>Address <input type="url" id="base" placeholder="http://127.0.0.1:1234/v1" maxlength="400" spellcheck="false"></label>
+            <label id="key-field">API key <input id="key" type="password" maxlength="2048" autocomplete="off" spellcheck="false"></label>
+            <label id="remove-key-field" class="check"><input id="remove-key" type="checkbox"> Remove saved key</label>
+          </div>
+          <div class="card group">
+            <div class="tab-head"><h3>Model</h3><button type="button" id="see-compare" class="plain">Compare prices and ratings</button></div>
+            <div class="two-columns">
+              <label>Model <select id="model" required></select></label>
+              <label>Reasoning <select id="effort"></select></label>
+            </div>
+            <label id="other-model-field" hidden>Model ID <input id="other-model" maxlength="180" spellcheck="false"></label>
+            <p id="model-about" class="hint"></p>
+            <p id="model-note" class="hint" role="status"></p>
+          </div>
+          <div class="card group">
+            <h3>Backup</h3>
+            <label>If this AI runs out or is unavailable, switch to <select id="backup"></select></label>
+          </div>
+          <details id="accounts" class="card group">
+            <summary>More than one account</summary>
+            <div class="two-columns">
+              <label id="account-field">Account <select id="account"></select></label>
+              <label id="name-field">Account name <input id="account-name" maxlength="50" required></label>
+            </div>
+            <div id="account-actions" class="account-actions">
+              <button type="button" id="add-account">Add account</button>
+              <button type="button" id="remove-account" class="plain">Remove account</button>
+            </div>
+            <label id="fallback-field" class="check"><input id="fallback-enabled" type="checkbox"> Switch to another account when this one reaches a limit</label>
+            <div id="fallback-order" class="two-columns fallback-order">
+              <label class="check"><input id="include-fallback" type="checkbox"> Use this account as a backup</label>
+              <label>Order, lowest first <input id="priority" type="number" min="1" max="1000" step="1" required></label>
+            </div>
+          </details>
+          <div class="card group">
+            <h3>How it works</h3>
+            <label class="check"><input id="local-first" type="checkbox"> Do simple commands on this PC without using the AI</label>
+            <label class="check"><input id="web-search" type="checkbox"> Let OpenAI, Claude, and Grok search the web directly (about 1 cent per search)</label>
+            <label>Always keep in mind <textarea id="custom" rows="3" placeholder="For example: I use metric units. Keep answers short." maxlength="4000"></textarea></label>
+          </div>
+        </section>
+        <section class="tab" id="tab-compare" role="tabpanel" aria-labelledby="open-compare" hidden>
+          <div class="filters">
+            <label>AI <select id="compare-company"></select></label>
+            <label>Show <select id="compare-category"></select></label>
+            <label>Find <input id="compare-find" type="search" placeholder="Model name" spellcheck="false"></label>
+          </div>
+          <div id="compare-card" class="card" hidden>
+            <div class="tab-head"><h3>Rating <small>higher is smarter</small></h3>
+              <p id="compare-legend" class="legend" hidden><i></i>Sees the screen<i class="text-only"></i>Text only</p></div>
+            <div class="plot"><canvas id="compare-rating" role="img" aria-label="Rating of each model. The table below has the same values."></canvas></div>
+            <h3>Price <small>average per million tokens, lower is cheaper</small></h3>
+            <div class="plot named"><canvas id="compare-price" role="img" aria-label="Average price of each model. The table below has input and output prices."></canvas></div>
+            <p id="compare-count" class="hint"></p>
+          </div>
+          <div class="table-wrap">
+            <table id="compare-table">
+              <thead><tr>
+                <th aria-sort="none"><button type="button" data-sort="name">Model</button></th>
+                <th aria-sort="descending"><button type="button" data-sort="rating">Rating</button></th>
+                <th aria-sort="none"><button type="button" data-sort="input">Input</button></th>
+                <th aria-sort="none"><button type="button" data-sort="output">Output</button></th>
+                <th>Sees screen</th><th><span class="sr-only">Choose</span></th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="compare-note" class="hint" role="status"></p>
+        </section>
+        <section class="tab" id="tab-controls" role="tabpanel" aria-labelledby="open-controls" hidden>
+          <div class="card group">
+            <h3>Mouse, keyboard, and bar</h3>
+            <div class="two-columns">
+              <label>Speed
+                <select id="speed"><option value="deliberate">Careful</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select>
+              </label>
+              <label>Place of the bar <select id="bubble-position"><option value="center">Top center</option><option value="left">Top left</option><option value="right">Top right</option></select></label>
+            </div>
+            <label class="check"><input id="review-each" type="checkbox"> Ask me before every click, drag, scroll, or key press</label>
+          </div>
+          <div class="card group">
+            <h3>On your screen</h3>
+            <label class="check"><input id="screen-glow" type="checkbox"> Glow around the screen while a task can see it</label>
+            <label class="check"><input id="cursor-glow" type="checkbox"> Glow around the cursor while a task can move it</label>
+            <label class="check"><input id="cursor-trail" type="checkbox"> Short trail behind the moving cursor</label>
+            <div class="two-columns">
+              <label>Color <input id="glow-color" type="color"></label>
+              <label>Strength <select id="glow-strength"><option value="slight">Slight</option><option value="medium">Medium</option><option value="strong">Strong</option></select></label>
+            </div>
+          </div>
+          <fieldset class="card group keys">
+            <legend class="sr-only">Keys</legend>
+            <div class="tab-head"><h3>Keys</h3><p class="hint">Click a box, then press the keys or a side mouse button. Backspace clears it.</p></div>
+            <label>Open the text box <input id="shortcut" data-binding readonly required></label>
+            <label>Hold to talk <input id="bind-talk" data-binding readonly placeholder="Not set"></label>
+            <label>Hands-free on or off <input id="bind-hands-free" data-binding readonly placeholder="Not set"></label>
+            <label>Show or hide the bar <input id="bind-bubble" data-binding readonly placeholder="Not set"></label>
+          </fieldset>
+          <div class="card group">
+            <h3>This PC</h3>
+            <label class="check"><input id="save-history" type="checkbox"> Keep a history of tasks on this PC</label>
+            <div class="tab-head"><p class="hint">Another AI program can use WormDive’s tools. Paste this into its MCP settings.</p><button type="button" id="copy-mcp">Copy MCP settings</button></div>
+          </div>
+        </section>
+        <section class="tab" id="tab-voice" role="tabpanel" aria-labelledby="open-voice" hidden>
+          <div class="card group">
+            <h3>Listening</h3>
+            <label>Activation term for hands-free <input id="wake-word" minlength="3" maxlength="40" spellcheck="false" required></label>
+            <label class="check"><input id="listen-at-start" type="checkbox"> Turn on hands-free when WormDive starts</label>
+            <label class="check"><input id="follow-ups" type="checkbox"> Listen for changes during a spoken task and for 20 seconds after</label>
+            <label class="check"><input id="auto-send" type="checkbox"> Send as soon as I let go of Hold to talk</label>
+          </div>
+          <div class="card group">
+            <h3>Speaking</h3>
+            <label>Voice <span class="row"><select id="reply-voice"></select><button type="button" id="try-voice">Play a sample</button></span></label>
+            <label class="check"><input id="speak-replies" type="checkbox"> Read replies aloud when I ask by voice</label>
+            <label class="check"><input id="speak-typed" type="checkbox"> Read replies aloud when I type too</label>
+          </div>
+        </section>
+        <section class="tab" id="tab-memory" role="tabpanel" aria-labelledby="open-memory" hidden>
+          <div class="card group">
+            <div class="tab-head"><h3>What WormDive remembers</h3><button type="button" id="clear-memory" class="plain">Clear memory</button></div>
+            <p class="hint">Say “remember that…” or add it here. It stays on this PC and goes to the AI you chose with each task. Do not add passwords.</p>
+            <ul id="memory-list" class="memory"></ul>
+            <p id="memory-empty" class="hint">Nothing yet.</p>
+            <div class="row"><input id="memory-text" maxlength="300" placeholder="My notes are in Documents\Notes" aria-label="Something to remember"><button type="button" id="add-memory">Add</button></div>
+            <p id="memory-note" class="hint" role="status"></p>
+            <label class="check"><input id="use-memory" type="checkbox"> Use memory in tasks</label>
+          </div>
+        </section>
+        <section class="tab" id="tab-updates" role="tabpanel" aria-labelledby="open-updates" hidden>
+          <div class="card group">
+            <h3 id="update-title">Updates</h3>
+            <dl class="versions">
+              <div><dt>Your version</dt><dd id="update-current"></dd></div>
+              <div><dt>Newest version</dt><dd id="update-latest"></dd></div>
+            </dl>
+            <progress id="update-progress" max="100" value="0" aria-label="Download" hidden></progress>
+            <p id="update-note" class="hint" role="status"></p>
+            <div class="account-actions">
+              <button type="button" id="update-install" class="primary" hidden>Download and install</button>
+              <button type="button" id="update-check">Check now</button>
+              <button type="button" id="update-page" class="plain" hidden>Open the release page</button>
+            </div>
+            <label class="check"><input id="check-updates" type="checkbox"> Check GitHub for new versions automatically</label>
+          </div>
+          <div id="update-news" class="card group" hidden><h3>What’s new</h3><p id="update-notes" class="notes"></p></div>
+        </section>
+        <section class="tab" id="tab-plugins" role="tabpanel" aria-labelledby="open-plugins" hidden>
+        <div class="tab-head"><p>Add abilities, or save steps you repeat as a macro.</p><div class="account-actions"><button type="button" id="open-plugin-folder" class="plain">Open plugins folder</button><button type="button" id="import-plugin" class="primary">Add plugin</button></div></div>
+        <div id="plugin-list"></div>
+        <div id="macros" hidden>
+        <div class="tab-head"><h3>Macros</h3><button type="button" id="new-macro">New macro</button></div>
+        <div id="macro-list"></div>
+        <div id="macro-editor" class="card" hidden>
+          <label>Name. Say “run” and this name to start it <input id="macro-name" maxlength="60"></label>
+          <label>Steps, one on each line, in your own words <textarea id="macro-steps" rows="5"></textarea></label>
+          <div class="two-columns">
+            <label>Repeat <input id="macro-repeat" type="number" min="1" max="100" value="1"></label>
+            <label>Run it <select id="macro-when"><option value="">When I ask</option><option value="every">Every so often</option><option value="at">At a set time</option></select></label>
+          </div>
+          <label id="macro-every-field" hidden>Minutes between runs <input id="macro-every" type="number" min="1" max="43200" value="60"></label>
+          <div id="macro-at-field" class="two-columns" hidden>
+            <label>Time <input id="macro-at" type="time" value="09:00"></label>
+            <div id="macro-days" class="days" role="group" aria-label="Days"></div>
+          </div>
+          <div class="account-actions"><button type="button" id="save-macro" class="primary">Save macro</button><button type="button" id="cancel-macro" class="plain">Cancel</button></div>
+        </div>
+        </div>
+        </section>
+      </div>
+      </div>
+      <footer class="settings-actions">
+        <p id="settings-result" role="status"></p>
+        <div class="buttons"><button type="button" id="test-provider">Save and test</button><button type="submit" class="primary">Save</button></div>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>
+
