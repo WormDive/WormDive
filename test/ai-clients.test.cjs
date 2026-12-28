@@ -18,7 +18,7 @@ function task(mode = '') {
     message() {}, observe: async () => ({ text: { frameId: 'next' }, image: 'NEW' }),
     runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; },
   };
-  return { ran, options: { controller, session: { mode: 'control' }, prompt: 'Click it', context: '', custom: '', progress: { remaining: 48, effects: [] }, signal: new AbortController().signal } };
+  return { ran, options: { controller, session: { mode: 'control' }, prompt: 'Click it', context: '', progress: { remaining: 48, effects: [] }, signal: new AbortController().signal } };
 }
 
 for (const kind of ['codex', 'claude']) {

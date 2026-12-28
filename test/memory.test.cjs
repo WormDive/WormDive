@@ -40,7 +40,7 @@ test('The AI gets what is remembered, and nothing while memory is off', () => fo
   const memory = new Memory(place);
   await memory.add('My name is Sam');
   let on = true;
-  const abilities = new Abilities({ controller: {}, memory: () => on ? memory : null, folder: join(place, 'plugins'), bundled: join(place, 'none'), macroFile: join(place, 'macros.json'), isIdle: async () => false, runTask() {}, onChange() {} });
+  const abilities = new Abilities({ controller: { message() {} }, memory: () => on ? memory : null, folder: join(place, 'plugins'), bundled: join(place, 'none'), macroFile: join(place, 'macros.json'), isIdle: async () => false, runTask() {}, onChange() {} });
   const task = await abilities.forTask({}, AbortSignal.timeout(5000));
   assert.match(task.note, /1\. My name is Sam/);
   assert.deepEqual((await task.run('remember', { text: 'I use metric' })).text, { remembered: 'I use metric' });

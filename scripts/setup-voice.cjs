@@ -14,6 +14,8 @@ const files = [
   { name: 'small.en-decoder.int8.onnx', size: 262223042, hash: '710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb' },
   { name: 'small.en-tokens.txt', size: 835554, git: '3480e077d2fc94c521e1cadb2e66cde18138b3ef' },
   { name: 'silero_vad.onnx', url: silero, size: 643854, hash: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6' },
+  // Tells the voices in a meeting apart.
+  { name: 'voices.onnx', url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28281165, hash: '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b' },
   { name: 'WHISPER-LICENSE.txt', url: 'https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE' },
   { name: 'SILERO-LICENSE.txt', url: 'https://raw.githubusercontent.com/snakers4/silero-vad/v4.0/LICENSE' },
 ];

@@ -1,4 +1,4 @@
-const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, clipboard, shell, session: electronSession } = require('electron');
+const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, clipboard, shell, session: electronSession } = require('electron');
 const { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -22,6 +22,11 @@ const { ModelGuide } = require('./model-guide.cjs');
 const { findServers } = require('./local-servers.cjs');
 const { Updater } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
+const { SoundAccess } = require('./sound-access.cjs');
+const { Meetings } = require('./meeting.cjs');
+const { MeetingListener } = require('./meeting-listener.cjs');
+const { VoicePrints } = require('./speakers.cjs');
+const { Personality, parsePersonality } = require('./personality.cjs');
 const { openClient } = require('./ai-clients.cjs');
 const { describe, explain } = require('./reply-text.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
@@ -37,6 +42,8 @@ mkdirSync(home, { recursive: true });
 app.setPath('userData', home);
 
 const providerId = z.enum(Object.keys(providers));
+// An empty id means the Windows default. The name finds the device again if its id changes.
+const audioDevice = z.strictObject({ id: z.string().max(200), label: z.string().max(300) });
 const settingInput = z.strictObject({
   provider: providerId,
   backup: z.enum(['', ...Object.keys(providers)]).optional(),
@@ -52,7 +59,7 @@ const settingInput = z.strictObject({
   removeKey: z.boolean(),
   speed: z.enum(['deliberate', 'balanced', 'fast']),
   shortcut: z.string().trim().min(1).max(64),
-  custom: z.string().max(4000),
+  personality: z.string().max(4000).optional(),
   reviewEach: z.boolean(),
   autoSend: z.boolean().optional(),
   localFirst: z.boolean().optional(),
@@ -61,6 +68,8 @@ const settingInput = z.strictObject({
   speakReplies: z.boolean().optional(),
   speakTyped: z.boolean().optional(),
   replyVoice: z.enum(VOICES).optional(),
+  microphone: audioDevice.optional(),
+  speaker: audioDevice.optional(),
   wakeWord: z.string().trim().max(40).regex(/^[\p{L}\p{N}' -]*$/u, 'Use only letters, numbers, and spaces in the activation term.')
     .refine((text) => text.replace(/[^\p{L}\p{N}]/gu, '').length >= 3, 'Use an activation term with at least 3 letters.').optional(),
   listenAtStart: z.boolean().optional(),
@@ -85,16 +94,24 @@ const updater = new Updater({
   onChange: (view) => { send(panel, 'update', view); if (controller) renderState(controller.snapshot()); },
 });
 let settings = {
-  provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space', custom: '',
+  provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   reviewEach: false, mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
+// The sound test in Settings is running.
+let audioTest = false, testedUntil = 0;
+function testSound(on) {
+  if (audioTest && !on) testedUntil = Date.now();
+  audioTest = on;
+  if (on) send(hud, 'speak', '');
+}
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
 let voiceInput, localSpeech, abilities;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const memory = new Memory(home);
+const personality = new Personality(home);
 const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 const OPENING_TIME = 60_000;
@@ -106,7 +123,9 @@ let providerCheck;
 let bubbleVisible = true;
 let composing = false;
 let showingReply = false;
-let replyVoice;
+let replyVoice, soundAccess, balloonPage = '';
+let theirMouse;
+let meetings, meeting, meetingWindow;
 let reply, replyHeight = 80, replySpot = 'top';
 let priorWindow;
 let taskFocus;
@@ -156,6 +175,9 @@ function loadSettings() {
     if (!Object.hasOwn(providers, saved.provider) || !saved.profiles || typeof saved.profiles !== 'object')
       throw new Error('Invalid settings file.');
     delete saved.autoVoice;
+    // Earlier versions kept standing wishes with the settings.
+    if (saved.custom?.trim() && !personality.read()) personality.write('# WORMDIVE.md\n\n' + saved.custom.trim().slice(0, 3900) + '\n');
+    delete saved.custom;
     settings = { ...settings, ...saved };
     if (settings.mode === 'guide') voiceMode = 'guide';
   } catch (error) {
@@ -165,8 +187,9 @@ function loadSettings() {
 
 function settingsView() {
   return {
-    provider: settings.provider, backup: settings.backup, speed: settings.speed, shortcut: settings.shortcut, custom: settings.custom,
+    provider: settings.provider, backup: settings.backup, speed: settings.speed, shortcut: settings.shortcut, personality: personality.read(),
     glowColor: settings.glowColor, glowStrength: settings.glowStrength, reviewEach: settings.reviewEach, bubblePosition: settings.bubblePosition, replyVoice: settings.replyVoice, voices: VOICES,
+    microphone: settings.microphone, speaker: settings.speaker,
     wakeWord: settings.wakeWord, bindings: settings.bindings,
     ...Object.fromEntries(SWITCHES.map((name) => [name, settings[name]])),
     profiles: Object.fromEntries(Object.entries(providers).map(([id, info]) => {
@@ -207,6 +230,7 @@ async function hideBubble() {
   showingReply = false;
   await closeComposer();
   if (settings.trayHintShown) return;
+  balloonPage = '';
   // Without an icon Windows enlarges the tiny tray picture.
   tray.displayBalloon({ icon: ICON, title: 'WormDive is still running', content: 'Find it by the clock. Right-click it and choose Quit to close it.' });
   persistSettings({ ...settings, trayHintShown: true });
@@ -224,20 +248,23 @@ function panelShortcut(next) {
 function saveSettings(raw) {
   const input = settingInput.parse(raw);
   const look = () => JSON.stringify(['screenGlow', 'cursorGlow', 'cursorTrail', 'glowColor', 'glowStrength'].map((name) => settings[name]));
-  const before = look();
+  const before = look(), microphone = settings.microphone.id;
   const group = savedAccount(input.provider, providerProfiles(input.provider, settings.profiles), input, (key) => {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows credential encryption is unavailable.');
     return safeStorage.encryptString(key).toString('base64');
   });
   persistSettings({
-    ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, shortcut: input.shortcut, custom: input.custom,
+    ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, shortcut: input.shortcut,
     reviewEach: input.reviewEach, ...Object.fromEntries(SWITCHES.map((name) => [name, input[name] ?? settings[name]])),
     glowColor: input.glowColor ?? settings.glowColor, glowStrength: input.glowStrength ?? settings.glowStrength,
     bubblePosition: input.bubblePosition ?? settings.bubblePosition, replyVoice: input.replyVoice ?? settings.replyVoice,
+    microphone: input.microphone ?? settings.microphone, speaker: input.speaker ?? settings.speaker,
     wakeWord: input.wakeWord ?? settings.wakeWord, bindings: input.bindings ?? settings.bindings,
     profiles: { ...settings.profiles, [input.provider]: group },
   });
+  if (input.personality !== undefined) personality.write(input.personality);
   if (look() !== before) previewGlow();
+  if (settings.microphone.id !== microphone) send(hud, 'microphone', null);
   router.reset(input.provider, group.active);
   return settingsView();
 }
@@ -350,6 +377,8 @@ function windowFor(file, options) {
     icon: ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true,
+      // Its dictionaries would be downloaded from the web.
+      spellcheck: false,
       nodeIntegration: false, devTools: !app.isPackaged, backgroundThrottling: false,
     },
     ...options,
@@ -363,7 +392,7 @@ function windowFor(file, options) {
 }
 
 function ownHandles() {
-  return [panel, hud, reply, overlay].filter(Boolean).map((window) => {
+  return [panel, hud, reply, overlay, meetingWindow].filter(Boolean).map((window) => {
     const handle = window.getNativeWindowHandle();
     return handle.length >= 8 ? handle.readBigUInt64LE().toString() : String(handle.readUInt32LE());
   });
@@ -493,7 +522,7 @@ function overlayView() {
   const moves = seen && (session?.mode ?? 'control') === 'control';
   return {
     marks: markings, glow: seen && settings.screenGlow, cursor: moves && settings.cursorGlow, trail: moves && settings.cursorTrail,
-    resting: !!session && (!!session.paused || !!session.resting), color: settings.glowColor, strength: settings.glowStrength,
+    theirs: !!theirMouse || !!session?.resting, color: settings.glowColor, strength: settings.glowStrength,
   };
 }
 
@@ -511,6 +540,27 @@ function renderMarks() {
   placeWindow(overlay, selectedElectronDisplay().bounds);
   if (!overlay.isVisible()) overlay.showInactive();
   if (hud.isVisible()) hud.moveTop();
+}
+
+const Heard = z.strictObject({
+  source: z.enum(['desktop', 'microphone']), began: z.number().finite(), ended: z.number().finite(),
+  audio: z.instanceof(Float32Array).refine((audio) => audio.length <= 16000 * 30),
+});
+
+// One press opens the window and starts. While a meeting is written down, it only opens the window.
+async function openMeeting() {
+  meetingWindow.show();
+  meetingWindow.focus();
+  await meeting.start();
+}
+
+// The person moved or clicked the mouse. It counts as theirs until it has been still for a moment.
+function mouseTaken() {
+  if (!controller.session) return;
+  const before = !!theirMouse;
+  clearTimeout(theirMouse);
+  theirMouse = setTimeout(() => { theirMouse = null; renderMarks(); }, 900);
+  if (!before) renderMarks();
 }
 
 function followCursor(on) {
@@ -537,7 +587,7 @@ function previewGlow() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -654,10 +704,12 @@ async function runLocally(steps, session, attempt, signal, already) {
     attempt.stuck = text.stopped;
     return null;
   }
-  return describe([already, ...text.completed].filter(Boolean));
+  return describe([already, ...text.completed].filter(Boolean), personality.name);
 }
 
 async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
+  // An app that is still being opened for a sentence in progress gives way to a finished request.
+  if (controller.session?.early) controller.end(controller.session, 'Finished', true);
   const existing = controller.session;
   const generation = controller.generation;
   const isMcp = existing?.source === 'MCP client';
@@ -777,7 +829,7 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
       const answer = await router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
         context: context ? 'Prior conversation:\n' + context : '',
-        custom: settings.custom, signal, onResponse: onAccepted,
+        signal, onResponse: onAccepted,
         onAccount(account, previous) {
           attempt.account = account.id;
           attempt.provider = account.provider;
@@ -881,6 +933,21 @@ async function answerFromMemory({ what, text }, request, spoken) {
     const items = await memory.list();
     answer = items.length ? 'I remember this:\n' + items.map((item) => item.text + '.').join('\n') : 'I don’t remember anything yet. Say “remember that…” to change that.';
   }
+  answerHere(answer, request, spoken);
+}
+
+// "Call me Sam" and "talk like a pirate" change WORMDIVE.md.
+function changePersonality({ what, text, name }, request, spoken) {
+  let answer = 'Okay, I’ll do that from now on.';
+  if (what === 'no-name') answer = personality.remove((line) => /^call me\b/i.test(line)) ? 'Okay, I’ll stop calling you that.' : 'I’m not using a name for you.';
+  else if (what === 'no-style') { personality.remove((line) => /^(?:talk|speak|sound|act)\b/i.test(line)); answer = 'Okay, back to normal.'; }
+  else personality.add(text);
+  if (name) answer = 'Okay, ' + name + '.';
+  answerHere(answer, request, spoken);
+}
+
+// An answer that needed neither a task nor the AI.
+function answerHere(answer, request, spoken) {
   bubbleVisible = true;
   controller.message('user', request);
   controller.message('model', answer);
@@ -914,6 +981,11 @@ async function submitPrompt(raw, spokenDirectly = false, early = null) {
       draftId: z.uuid().optional(),
     }).parse(raw);
     if (prompt.draftId) draft = voiceDraft.claim(prompt.draftId, prompt.text);
+    if (controller.session && parseFollowUp(prompt.text, settings.wakeWord).kind === 'stop') {
+      settle(true);
+      controller.stop('Stopped');
+      return { accepted: true };
+    }
     const signal = parseSignal(prompt.text);
     if (signal && obey(signal)) {
       settle(true);
@@ -931,6 +1003,12 @@ async function submitPrompt(raw, spokenDirectly = false, early = null) {
       settle(true);
       return { accepted: true };
     }
+    const wish = !controller.session && parsePersonality(prompt.text);
+    if (wish) {
+      changePersonality(wish, prompt.text, spoken);
+      settle(true);
+      return { accepted: true };
+    }
     await turn({ ...prompt, spoken, early }, {
       onAccepted: () => settle(true), onDone: () => settle(false),
     });
@@ -940,6 +1018,7 @@ async function submitPrompt(raw, spokenDirectly = false, early = null) {
     if (!composing) showReply();
     error.message = explain(error.message, providers[settings.provider].label);
     controller.reportError(error.message);
+    if (spokenDirectly && settings.speakReplies) send(hud, 'speak', error.message);
     throw error;
   } finally {
     submitting = false;
@@ -971,7 +1050,7 @@ async function finishVoice(id, message) {
   if (text === null) return;
   if (!text) {
     showReply();
-    controller.reportError('No clear speech was captured. Hold Talk while you say the command.');
+    controller.reportError('No clear speech was captured. Press Talk and say the command.');
     return;
   }
   const prefix = typeof message.prefix === 'string' ? message.prefix.slice(0, 6000).trim() : '';
@@ -1066,10 +1145,22 @@ async function hear({ audio, part = false, same = false } = {}) {
   if (!(audio instanceof ArrayBuffer) || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * MAX_SECONDS * 4)
     throw new Error('Invalid local voice clip.');
   const began = Date.now() - audio.byteLength / 4 / SAMPLE_RATE * 1000;
+  // Words said during a sound test are not a request, also when they arrive just after it.
+  if (audioTest || began < testedUntil) return;
   if (part) return hearPart(audio, began, listening);
   listening.pending++;
   const { part: latest, early: opening } = listening;
   listening.part = listening.early = null;
+  // Requests are carried out in the order they were said. "Stop" and "hold on" do not wait.
+  const before = listening.last;
+  let finish;
+  listening.last = new Promise((resolve) => { finish = resolve; });
+  const { stops } = controller;
+  try { await answerSpeech({ audio, same, began, listening, latest, opening, before, stops }); }
+  finally { Promise.resolve(before).then(finish); }
+}
+
+async function answerSpeech({ audio, same, began, listening, latest, opening, before, stops }) {
   let text, early = null;
   try {
     // Nothing was said after the last pause, so its words are already the whole sentence.
@@ -1113,6 +1204,10 @@ async function hear({ audio, part = false, same = false } = {}) {
     controller.stop('Stopped by voice');
     return;
   }
+  // A request with the name also continues what "hold on" paused, or it would wait for it forever.
+  if (controller.session?.early && controller.session.paused) controller.resumeTask();
+  await before;
+  if (handsFree !== listening || controller.stops !== stops) return;
   await submitPrompt({ text: heard.text, mode: controller.session?.mode ?? voiceMode }, true, early).catch(() => {});
 }
 
@@ -1161,13 +1256,14 @@ async function watchForUpdates() {
 function initializeIpc() {
   ipcMain.handle('wormdive', async (event, action, value) => {
     const id = event.sender.id;
-    if (![panel, hud, reply, overlay].some((window) => window.webContents.id === id) ||
+    if (![panel, hud, reply, overlay, meetingWindow].some((window) => window.webContents.id === id) ||
         event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
     if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
+    if (id === meetingWindow.webContents.id && action !== 'meeting') throw new Error('Meeting request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1190,7 +1286,22 @@ function initializeIpc() {
         return;
       // The current keys must not act while new ones are being chosen.
       case 'choosing-keys': return native.request('bind', { bindings: z.boolean().parse(value) ? [] : checkBindings(settings.bindings) });
-      case 'try-voice': return send(hud, 'speak', { text: 'Hi, this is how I sound.', voice: z.enum(VOICES).parse(value) });
+      case 'audio-devices': return { microphone: settings.microphone, speaker: settings.speaker };
+      // Blocked, missing, or muted sound is told once, with the Windows settings one click away.
+      case 'microphone-result': return void soundAccess.microphone({ tried: true, ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
+      case 'meeting': return meetings.handle(value, {
+        start: () => meeting.start(), stop: () => meeting.stop(),
+        copy: (text) => clipboard.writeText(text),
+        open: async (file) => { const problem = await shell.openPath(file); if (problem) throw new Error(problem); },
+      });
+      case 'meeting-open': return openMeeting();
+      case 'meeting-ready': return meeting.ready(z.string().max(1000).parse(value));
+      case 'meeting-heard': return void meeting.hear(Heard.parse(value));
+      case 'speaking': return void soundAccess.speakers();
+      // Hands-free must not act on what is said or played during a test.
+      case 'audio-test':
+        testSound(z.boolean().parse(value));
+        return;
       case 'voice-audio': {
         const { text, voice } = z.strictObject({ text: z.string().min(1).max(400), voice: z.enum(VOICES).optional() }).parse(value);
         return replyVoice.say(text, voice ?? settings.replyVoice);
@@ -1204,6 +1315,12 @@ function initializeIpc() {
       case 'history': return history.list();
       case 'clear-history': return history.clear();
       case 'memory': return manageMemory(value);
+      case 'personality': return personality.read();
+      case 'open-personality': {
+        const problem = await shell.openPath(personality.open());
+        if (problem) throw new Error(problem);
+        return;
+      }
       case 'hide-bubble':
         return hideBubble();
       case 'pause': if (!controller.resumeTask()) controller.pauseTask(); return;
@@ -1311,6 +1428,18 @@ async function started() {
     title: 'WormDive reply', width: 400, height: 80, focusable: false, transparent: true, frame: false,
     resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000',
   });
+  meetingWindow = windowFor('meeting.html', {
+    title: 'WormDive meeting', width: Math.min(760, room.width - 20), height: Math.min(680, room.height - 20),
+    minWidth: Math.min(420, room.width - 20), minHeight: Math.min(440, room.height - 20),
+  });
+  meetings = new Meetings(path.join(app.getPath('userData'), 'meetings'));
+  meetings.on('update', (update) => send(meetingWindow, 'meeting', update));
+  meeting = new MeetingListener({
+    meetings, look: (request) => native.request('talking', request), speech: () => new LocalSpeech(modelDir),
+    prints: () => new VoicePrints(path.join(modelDir, 'voices.onnx')), listen: (on) => send(hud, 'listen', on),
+    changed: () => renderState(controller.snapshot()),
+  });
+  meeting.problem = (error) => controller.reportError(error.message);
   overlay = windowFor('overlay.html', {
     title: 'WormDive annotation', frame: false, transparent: true, focusable: false, alwaysOnTop: true,
     resizable: false, skipTaskbar: true, backgroundColor: '#00000000',
@@ -1333,20 +1462,33 @@ async function started() {
   controller.clearPath = clearPath;
   controller.userBusy = (looking) => composing || (keysHeld && !looking);
   const permitsMicrophone = (contents) => contents && [panel.webContents, hud.webContents].includes(contents) &&
-    (voiceInput.canRecord(contents.id) || (handsFree && contents === hud.webContents));
+    (voiceInput.canRecord(contents.id) || ((handsFree || meeting.on) && contents === hud.webContents) || (audioTest && contents === panel.webContents));
+  // Reading the names of microphones and choosing speakers is always allowed for these two windows. Listening is not.
   electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    permission === 'media' && details.isMainFrame && details.mediaType === 'audio' && Boolean(permitsMicrophone(contents)));
+    [panel.webContents, hud.webContents].includes(contents) && details.isMainFrame &&
+    (permission === 'speaker-selection' || (permission === 'media' && details.mediaType === 'audio')));
   electronSession.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
+    respond(permission === 'display-capture' ? Boolean(meeting.on && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
       details.mediaTypes[0] === 'audio' && Boolean(permitsMicrophone(contents))));
+  // Only the sound of the PC, only while a meeting is written down, and never a picture.
+  electronSession.defaultSession.setDisplayMediaRequestHandler((request, respond) =>
+    respond(meeting.on && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
   for (const window of [panel, hud]) {
     const id = window.webContents.id;
-    window.on('hide', () => voiceInput.cancel(id));
-    window.webContents.on('render-process-gone', () => voiceInput.cancel(id));
+    window.on('hide', () => {
+      voiceInput.cancel(id);
+      if (window !== panel) return;
+      testSound(false);
+      send(panel, 'hidden', null);
+    });
+    window.webContents.on('render-process-gone', () => {
+      voiceInput.cancel(id);
+      if (window === panel) testSound(false);
+    });
   }
   initializeIpc();
 
-  for (const window of [panel, hud, reply, overlay]) window.on('close', (event) => {
+  for (const window of [panel, hud, reply, overlay, meetingWindow]) window.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
     if (window === hud) hideBubble();
@@ -1369,7 +1511,14 @@ async function started() {
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
+  tray.on('balloon-click', () => { if (balloonPage) shell.openExternal(balloonPage); });
+  soundAccess = new SoundAccess({
+    mediaStatus: () => systemPreferences.getMediaAccessStatus('microphone'),
+    audio: () => native.request('soundState', { speaker: settings.speaker.label, processes: app.getAppMetrics().map(({ pid }) => pid) }),
+    notify: ({ title, text, page }) => { balloonPage = page; tray.displayBalloon({ icon: ICON, title, content: text }); },
+  });
   tray.on('click', showBubble);
+  native.on('mouse', mouseTaken);
   native.on('binding', onBinding);
   try { await native.request('bind', { bindings: checkBindings(settings.bindings, [settings.shortcut]) }); } catch (error) { bootError = error.message; }
   watchForUpdates();
@@ -1381,7 +1530,7 @@ async function started() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
   await refresh();
   abilities = new Abilities({
-    controller, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
+    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
     bundled: app.isPackaged ? path.join(process.resourcesPath, 'plugins') : path.join(__dirname, '..', 'plugins'),
     // A scheduled macro waits until nobody is using the PC.
     isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle') > 15_000,
@@ -1429,6 +1578,7 @@ else {
     clearTimeout(glowPreview);
     abilities?.dispose().catch(() => {});
     localSpeech?.close();
+    meetings?.stop().catch(() => {});
     replyVoice?.close();
     providerCheck?.abort();
     native?.close();

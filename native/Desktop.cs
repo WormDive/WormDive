@@ -27,6 +27,9 @@ internal static class Desktop
     private static IntPtr mouse, keyboard, foregroundHook;
     private static uint appProcess;
     private static long lastExternalWindow;
+    private static long lastTold;
+    // The desktop checks switch this off to try what happens in the middle of typing.
+    private static readonly bool Pasting = Environment.GetEnvironmentVariable("WORMDIVE_NO_PASTE") == null;
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
 
     [STAThread]
@@ -81,7 +84,7 @@ internal static class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state")
+                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -137,6 +140,11 @@ internal static class Desktop
             case "action": Act(request); return true;
             case "react": return React(request);
             case "colors": return Colors(request);
+            case "talking": return Talking.Look(request, appProcess);
+            case "soundState":
+                var own = new HashSet<uint>();
+                foreach (object item in (System.Collections.IEnumerable)request["processes"]) own.Add(Convert.ToUInt32(item));
+                return SoundState.Read((string)request["speaker"], own);
             case "unpainted": return Unpainted(request);
             case "swatches": return Swatches(request);
             case "window":
@@ -349,6 +357,9 @@ internal static class Desktop
         List<DisplayArea> displays = DisplayAreas();
         var found = new List<object>();
         var words = new StringBuilder();
+        bool wantLinks = request.ContainsKey("links") && (bool)request["links"];
+        // The text of a whole page or document comes from one place, also what is not in view. Labels are for windows without one.
+        string page = wantText ? DocumentText(window, ControlType.Document, 300000) : "";
         var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
         foreach (AutomationProperty property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty,
             AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HelpTextProperty,
@@ -360,7 +371,7 @@ internal static class Desktop
             try
             {
                 AutomationElement source = AutomationElement.FromHandle(root);
-                using (cache.Activate()) elements = source.FindAll(TreeScope.Descendants, Usable(wantText));
+                using (cache.Activate()) elements = source.FindAll(TreeScope.Descendants, Usable(wantText && page.Length == 0));
             }
             catch (ElementNotAvailableException) { continue; }
             foreach (AutomationElement element in elements)
@@ -387,31 +398,32 @@ internal static class Desktop
                     }
                 string kind = Kinds[info.ControlType];
                 bool field = kind == "field" || kind == "document" || kind == "dropdown";
-                if (name.Length == 0) name = (info.HelpText ?? "").Trim();
+                // An icon often has its name only in its tooltip.
+                string tip = (info.HelpText ?? "").Trim();
+                if (tip.Length > 0 && !Array.Exists(name.ToCharArray(), char.IsLetterOrDigit)) name = tip;
                 if (name.Length == 0 && !field) continue;
-                object value = field && !info.IsPassword ? element.GetCachedPropertyValue(ValuePattern.ValueProperty, true) : null;
+                object value = (field || wantLinks && kind == "link") && !info.IsPassword ? element.GetCachedPropertyValue(ValuePattern.ValueProperty, true) : null;
                 string text = value as string;
                 found.Add(new { name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId,
                     x = visible.X, y = visible.Y, width = visible.Width, height = visible.Height,
                     hidden = info.IsOffscreen || visible.Width < 3 || visible.Height < 3, elsewhere = elsewhere,
-                    value = text == null ? null : text.Length > 100 ? text.Substring(0, 100) : text });
+                    link = kind == "link" ? text : null, value = text == null || kind == "link" ? null : text.Length > 100 ? text.Substring(0, 100) : text });
             }
         }
-        if (wantText) words.Append(DocumentText(window, 7000 - Math.Min(6000, words.Length)));
+        if (wantText && page.Length == 0) words.Append(DocumentText(window, ControlType.Edit, 300000));
         uint process;
         GetWindowThreadProcessId(window, out process);
         return new { foreground = window.ToInt64().ToString(), display = DisplayOf(window), title = Title(window), app = AppName(process),
-            bounds = Bounds(screen), controls = found, text = words.ToString() };
+            bounds = Bounds(screen), controls = found, text = page.Length > 0 ? page : words.ToString() };
     }
 
     // Editors keep their text in a document control instead of separate labels.
-    private static string DocumentText(IntPtr window, int limit)
+    private static string DocumentText(IntPtr window, ControlType type, int limit)
     {
         try
         {
             foreach (AutomationElement element in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants,
-                new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))))
+                new PropertyCondition(AutomationElement.ControlTypeProperty, type)))
             {
                 object pattern;
                 if (element.Current.IsPassword || element.Current.IsOffscreen || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) continue;
@@ -997,6 +1009,230 @@ internal static class Desktop
         }
     }
 
+    // Longer text is pasted, as a person would do. Returns how many characters that covered. The rest is typed.
+    private static int Paste(string text, string foreground, int version)
+    {
+        // Enter and Tab at the end are meant as keys.
+        string body = text.TrimEnd('\r', '\n', '\t');
+        bool lines = body.IndexOfAny(new[] { '\r', '\n', '\t' }) >= 0;
+        if (body.Length < 40 || !Pasting) return 0;
+        try { if (!(bool)Timed(delegate { return TakesPaste(AutomationElement.FocusedElement, lines); }, 1500, false)) return 0; }
+        catch (InvalidOperationException) { return 0; }
+        bool pasted = false;
+        Exception problem = null;
+        var thread = new Thread(delegate()
+        {
+            try { using (var board = new PasteBoard(body)) pasted = board.Paste(delegate
+            {
+                CheckControl(version);
+                if (foreground != GetForegroundWindow().ToInt64().ToString())
+                    throw new InvalidOperationException("Typing paused because the focused window changed.");
+                Send(Key((ushort)Keys.ControlKey, 0, 0), Key((ushort)Keys.V, 0, 0), Key((ushort)Keys.V, 0, 2), Key((ushort)Keys.ControlKey, 0, 2));
+            }); }
+            catch (Exception error) { problem = error; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (problem is InvalidOperationException) throw new InvalidOperationException(problem.Message);
+        return pasted ? body.Length : 0;
+    }
+
+    // Only a text field that can be changed. Ctrl+V means something else in a game, a drawing, or a command line.
+    private static bool TakesPaste(AutomationElement element, bool lines)
+    {
+        if (element == null) return false;
+        AutomationElement.AutomationElementInformation info = element.Current;
+        if (info.IsPassword || info.ProcessId == appProcess || info.ControlType != ControlType.Document && info.ControlType != ControlType.Edit) return false;
+        var name = new StringBuilder(64);
+        GetClassName(GetForegroundWindow(), name, name.Capacity);
+        if (name.ToString() == "ConsoleWindowClass") return false;
+        object pattern;
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) { if (((ValuePattern)pattern).Current.IsReadOnly) return false; }
+        else if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern))
+        {
+            object fixedText = ((TextPattern)pattern).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+            if (fixedText is bool && (bool)fixedText) return false;
+        }
+        else return false;
+        // In a field with one line, Enter and Tab are keys and not text.
+        return !lines || info.ControlType == ControlType.Document || info.NativeWindowHandle != 0 &&
+            info.ClassName.IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0 && (GetWindowLong(new IntPtr(info.NativeWindowHandle), -16) & 4) != 0;
+    }
+
+    // Lends the clipboard to one paste, then puts back what the user had there. It stays out of the clipboard history.
+    private sealed class PasteBoard : NativeWindow, IDisposable
+    {
+        private static readonly uint Hidden = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"),
+            History = RegisterClipboardFormat("CanIncludeInClipboardHistory"), Cloud = RegisterClipboardFormat("CanUploadToCloudClipboard"),
+            Returned = RegisterClipboardFormat("WormDive returned this"),
+            Ole = RegisterClipboardFormat("DataObject"), OlePrivate = RegisterClipboardFormat("Ole Private Data");
+        private const int Limit = 64 * 1024 * 1024;
+        private readonly string text;
+        private bool taken, byOther;
+        private IntPtr bitmap;
+
+        public PasteBoard(string text)
+        {
+            this.text = text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+            CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
+        }
+
+        // False means that nothing was pasted.
+        public bool Paste(Action press)
+        {
+            if (!Open(200)) return false;
+            List<KeyValuePair<uint, byte[]>> before;
+            try
+            {
+                before = Copy();
+                if (before == null || !EmptyClipboard()) return false;
+                // Without the data itself, Windows asks for it when the app reads it. That tells when the paste has happened.
+                SetClipboardData(13, IntPtr.Zero);
+                KeepPrivate();
+            }
+            finally { CloseClipboard(); }
+            try
+            {
+                press();
+                Stopwatch clock = Stopwatch.StartNew();
+                long read = -1;
+                bool asked = false;
+                // Another program that watches the clipboard can read it before the app does.
+                while (read < 0 ? clock.ElapsedMilliseconds < 2000 : clock.ElapsedMilliseconds - read < (byOther ? 1200 : 200))
+                {
+                    Application.DoEvents();
+                    if (taken && read < 0) read = clock.ElapsedMilliseconds;
+                    Thread.Sleep(5);
+                }
+                // A busy app would still paste later, so the text must not be typed as well.
+                IntPtr answer;
+                if (!taken) asked = SendMessageTimeout(GetForegroundWindow(), 0, IntPtr.Zero, IntPtr.Zero, 2, 1000, out answer) != IntPtr.Zero;
+                for (clock.Restart(); asked && !taken && clock.ElapsedMilliseconds < 300; Thread.Sleep(5)) Application.DoEvents();
+                if (!taken && !asked) throw new InvalidOperationException("The app does not respond, so the text may appear later. Observe again.");
+                if (taken && !asked) return true;
+                for (clock.Restart(); taken && clock.ElapsedMilliseconds < 200; Thread.Sleep(5)) Application.DoEvents();
+                return taken;
+            }
+            finally { PutBack(before); }
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            // WM_RENDERFORMAT
+            if (message.Msg == 0x305 && message.WParam.ToInt64() == 13)
+            {
+                uint reader, front;
+                IntPtr window = GetOpenClipboardWindow();
+                GetWindowThreadProcessId(window, out reader);
+                GetWindowThreadProcessId(GetForegroundWindow(), out front);
+                byOther = window != IntPtr.Zero && reader != front;
+                taken = true;
+                Put(13, Encoding.Unicode.GetBytes(text + '\0'));
+                return;
+            }
+            base.WndProc(ref message);
+        }
+
+        private bool Open(int limit)
+        {
+            for (Stopwatch clock = Stopwatch.StartNew(); ; Thread.Sleep(10))
+            {
+                if (OpenClipboard(Handle)) return true;
+                if (clock.ElapsedMilliseconds > limit) return false;
+                // The program that has it open may be waiting for the text.
+                Application.DoEvents();
+            }
+        }
+
+        // Null when it cannot be put back exactly, or when a password manager owns it and may want to clear it. Then the text is typed.
+        private List<KeyValuePair<uint, byte[]>> Copy()
+        {
+            var parts = new List<KeyValuePair<uint, byte[]>>();
+            var formats = new List<uint>();
+            for (uint format = 0; (format = EnumClipboardFormats(format)) != 0; ) formats.Add(format);
+            if (!formats.Contains(Returned) && (formats.Contains(Hidden) || formats.Contains(History))) return null;
+            long total = 0;
+            foreach (uint format in formats)
+            {
+                if (format == Hidden || format == History || format == Cloud || format == Returned || format == Ole || format == OlePrivate) continue;
+                // A picture comes in up to three forms. The first is the real one, and Windows makes the others from it.
+                if (format == 2 || format == 8 || format == 17)
+                {
+                    if (format != formats.Find(delegate(uint one) { return one == 2 || one == 8 || one == 17; })) continue;
+                    if (format == 2)
+                    {
+                        if ((bitmap = CopyImage(GetClipboardData(2), 0, 0, 0, 0)) == IntPtr.Zero) return null;
+                        continue;
+                    }
+                }
+                if (format == 3 || format == 9 || format == 14 || format >= 0x80 && format <= 0x8E || format >= 0x200 && format < 0xC000) return null;
+                IntPtr data = GetClipboardData(format);
+                if (data == IntPtr.Zero) return null;
+                long size = GlobalSize(data).ToInt64();
+                if ((total += size) > Limit) return null;
+                IntPtr from = GlobalLock(data);
+                if (from == IntPtr.Zero) return null;
+                var bytes = new byte[size];
+                try { Marshal.Copy(from, bytes, 0, bytes.Length); } finally { GlobalUnlock(data); }
+                parts.Add(new KeyValuePair<uint, byte[]>(format, bytes));
+            }
+            return parts;
+        }
+
+        private void PutBack(List<KeyValuePair<uint, byte[]>> before)
+        {
+            // Something copied in the meantime is newer.
+            if (GetClipboardOwner() != Handle || !Open(5000)) return;
+            try
+            {
+                if (GetClipboardOwner() != Handle) return;
+                EmptyClipboard();
+                if (before.Count == 0 && bitmap == IntPtr.Zero) return;
+                if (bitmap != IntPtr.Zero && SetClipboardData(2, bitmap) != IntPtr.Zero) bitmap = IntPtr.Zero;
+                foreach (KeyValuePair<uint, byte[]> part in before) Put(part.Key, part.Value);
+                Put(Returned, new byte[4]);
+                KeepPrivate();
+            }
+            finally { CloseClipboard(); }
+        }
+
+        private static void KeepPrivate() { foreach (uint format in new[] { Hidden, History, Cloud }) Put(format, new byte[4]); }
+
+        private static void Put(uint format, byte[] bytes)
+        {
+            IntPtr data = GlobalAlloc(2, new UIntPtr((uint)Math.Max(1, bytes.Length)));
+            if (data == IntPtr.Zero) return;
+            Marshal.Copy(bytes, 0, GlobalLock(data), bytes.Length);
+            GlobalUnlock(data);
+            if (SetClipboardData(format, data) == IntPtr.Zero) GlobalFree(data);
+        }
+
+        public void Dispose()
+        {
+            if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+            DestroyHandle();
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr CopyImage(IntPtr image, uint type, int width, int height, uint flags);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr item);
+        [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+        [DllImport("user32.dll")] private static extern bool CloseClipboard();
+        [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+        [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
+        [DllImport("user32.dll")] private static extern IntPtr GetOpenClipboardWindow();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second, uint flags, uint limit, out IntPtr answer);
+        [DllImport("user32.dll")] private static extern uint EnumClipboardFormats(uint format);
+        [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
+        [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormat(string name);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint flags, UIntPtr size);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr data);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr data);
+        [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr data);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalSize(IntPtr data);
+    }
+
     private static void ActNow(Dictionary<string, object> request)
     {
         int version = Int(request, "generation");
@@ -1052,7 +1288,8 @@ internal static class Desktop
             string text = (string)action["text"];
             int chunk = speed == "fast" ? 64 : speed == "deliberate" ? 3 : 12;
             string foreground = (string)request["foreground"];
-            for (int offset = 0; offset < text.Length; )
+            typed = Paste(text, foreground, version);
+            for (int offset = typed; offset < text.Length; )
             {
                 CheckControl(version);
                 if (foreground != GetForegroundWindow().ToInt64().ToString())
@@ -1489,7 +1726,14 @@ internal static class Desktop
             {
                 int kind = message.ToInt32();
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
-                Interlocked.Exchange(ref lastHumanInput, DateTime.UtcNow.Ticks);
+                long now = DateTime.UtcNow.Ticks;
+                Interlocked.Exchange(ref lastHumanInput, now);
+                // The glow at the cursor shows who has the mouse.
+                if (sessionActive && now - lastTold > TimeSpan.FromMilliseconds(200).Ticks)
+                {
+                    lastTold = now;
+                    ThreadPool.QueueUserWorkItem(delegate { Emit(new { @event = "mouse" }); });
+                }
             }
         }
         return CallNextHookEx(mouse, code, message, data);
@@ -1630,4 +1874,100 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, ForegroundHook hook, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string moduleName);
+}
+
+// Reads the state of microphones and speakers through Windows Core Audio. It never changes anything.
+internal static class SoundState
+{
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class DeviceEnumerator { }
+
+    // Methods that are not used keep their place, because COM finds methods by order.
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDevices
+    {
+        IDeviceList List(int flow, int states);
+        [PreserveSig] int Default(int flow, int role, out IDevice device);
+    }
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDeviceList { int Count(); IDevice Item(int index); }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDevice
+    {
+        [return: MarshalAs(UnmanagedType.IUnknown)] object Activate([In] ref Guid type, int context, IntPtr settings);
+        IProperties Open(int access);
+    }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IProperties { int Count(); Key At(int index); Variant Get([In] ref Key key); }
+    [StructLayout(LayoutKind.Sequential)] private struct Key { public Guid Id; public int Number; }
+    [StructLayout(LayoutKind.Sequential)] private struct Variant { public short Type; private short a, b, c; public IntPtr Value; private IntPtr d; }
+    [DllImport("ole32.dll")] private static extern int PropVariantClear(ref Variant value);
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IVolume
+    {
+        void a(); void b(); void c(); void d(); void e(); void f();
+        float Level();
+        void g(); void h(); void i(); void j(); void k();
+        [return: MarshalAs(UnmanagedType.Bool)] bool Muted();
+    }
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISessions { void a(); void b(); ISessionList List(); }
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISessionList { int Count(); [return: MarshalAs(UnmanagedType.IUnknown)] object Item(int index); }
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISession
+    {
+        void a(); void b(); void c(); void d(); void e(); void f(); void g(); void h(); void i(); void j(); void k();
+        [PreserveSig] int Process(out uint process);
+    }
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISessionVolume { void a(); float Level(); void b(); [return: MarshalAs(UnmanagedType.Bool)] bool Muted(); }
+
+    private static object Part(IDevice device, Type type)
+    {
+        Guid id = type.GUID;
+        return device.Activate(ref id, 23, IntPtr.Zero);
+    }
+
+    private static string Name(IDevice device)
+    {
+        var key = new Key { Id = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Number = 14 };
+        Variant value = device.Open(0).Get(ref key);
+        try { return value.Type == 31 ? Marshal.PtrToStringUni(value.Value) : ""; }
+        finally { PropVariantClear(ref value); }
+    }
+
+    // speaker: the name chosen in Settings, or empty for the Windows default. processes: every process of WormDive.
+    public static object Read(string speaker, ICollection<uint> processes)
+    {
+        var devices = (IDevices)new DeviceEnumerator();
+        int microphones = devices.List(1, 1).Count();
+        IDeviceList outputs = devices.List(0, 1);
+        int speakers = outputs.Count();
+        IDevice output = null;
+        for (int index = 0; index < speakers && output == null && !String.IsNullOrEmpty(speaker); index++)
+        {
+            // Chromium can add the USB numbers behind the name.
+            IDevice item = outputs.Item(index);
+            string name = Name(item);
+            if (name.Length > 0 && speaker.StartsWith(name, StringComparison.Ordinal)) output = item;
+        }
+        if (output == null && (speakers == 0 || devices.Default(0, 0, out output) != 0))
+            return new { microphones = microphones, speakers = speakers };
+
+        var volume = (IVolume)Part(output, typeof(IVolume));
+        // Unknown until WormDive has made a sound, because only then does the mixer list it.
+        bool? appMuted = null;
+        ISessionList sessions = ((ISessions)Part(output, typeof(ISessions))).List();
+        for (int index = 0, count = sessions.Count(); index < count; index++)
+        {
+            object session = sessions.Item(index);
+            uint process;
+            if (((ISession)session).Process(out process) < 0 || !processes.Contains(process)) continue;
+            var own = (ISessionVolume)session;
+            bool silent = own.Muted() || own.Level() < 0.005f;
+            appMuted = silent && appMuted != false;
+        }
+        return new { microphones = microphones, speakers = speakers, muted = volume.Muted(), volume = volume.Level(), appMuted = appMuted };
+    }
 }

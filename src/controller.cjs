@@ -49,6 +49,7 @@ class Controller extends EventEmitter {
     this.native = native;
     this.settings = settings;
     this.generation = 0;
+    this.stops = 0;
     this.markings = [];
     this.messages = [];
     this.displays = [];
@@ -204,6 +205,8 @@ class Controller extends EventEmitter {
   }
 
   stop(status = 'Stopped') {
+    // Requests that were still waiting for their turn are dropped too.
+    this.stops++;
     if (this.waiting) this.answerSession(this.waiting.id, false);
     this.end(this.session, status, false);
   }

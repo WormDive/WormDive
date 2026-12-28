@@ -14,6 +14,36 @@ function visible(controls) {
   return kept;
 }
 
+// Long pages are read in parts, so that a look at one does not fill the whole request.
+function textPart(text, offset, size = 6000) {
+  let end = Math.min(text.length, offset + size);
+  // Stop between two lines or words.
+  if (end < text.length) end = Math.max(text.lastIndexOf('\n', end), text.lastIndexOf(' ', end), offset + size / 2);
+  return { pageText: text.slice(offset, end), ...(end < text.length && { nextOffset: end, totalLength: text.length }) };
+}
+
+// The places in a page that mention something, with the lines around them.
+function findText(text, wanted) {
+  const lines = text.split(/\r\n|\r|\n/).map((line) => line.trim()).filter(Boolean);
+  const plain = (value) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+  const whole = plain(wanted), words = whole.split(/\s+/);
+  let hits = lines.flatMap((line, index) => plain(line).includes(whole) ? [index] : []);
+  if (!hits.length) hits = lines.flatMap((line, index) => words.every((word) => plain(line).includes(word)) ? [index] : []);
+  const found = [];
+  let last = -1, size = 0, shown = 0;
+  for (const hit of hits) {
+    if (size > 5000) break;
+    const part = lines.slice(Math.max(last + 1, hit - 1), hit + 3).map((line) => {
+      const place = Math.max(0, plain(line).indexOf(whole));
+      return line.length > 600 ? '…' + line.slice(Math.max(0, place - 250), place + 350) + '…' : line;
+    }).join('\n');
+    last = Math.max(last, hit + 2);
+    shown++;
+    if (part) { found.push(part); size += part.length; }
+  }
+  return { matches: hits.length, found, ...(shown < hits.length && { more: hits.length - shown }) };
+}
+
 const at = (control, bounds) => ({
   x: Math.round((control.x + control.width / 2 - bounds.x) * 1000 / (bounds.width - 1)),
   y: Math.round((control.y + control.height / 2 - bounds.y) * 1000 / (bounds.height - 1)),
@@ -107,8 +137,8 @@ class DesktopPlan {
   state() { return this.native.request('state', { display: this.controller.display }); }
 
   // Positions only mean something on the display that shows the window.
-  async controls(text = false, follow = true) {
-    const ask = () => this.native.request('controls', { display: this.controller.display, text });
+  async controls(text = false, follow = true, links = false) {
+    const ask = () => this.native.request('controls', { display: this.controller.display, text, links });
     // A page or window that is still being built can fail to answer once.
     const read = () => ask().catch(() => delay(300).then(ask));
     const seen = await read();
@@ -363,6 +393,8 @@ class DesktopPlan {
         const place = seen ? at(seen.control, frame.bounds) : await this.middle(frame);
         for (let i = 0; i < (step.to ? 8 : 1); i++)
           await this.press(session, frame, { type: 'scroll', ...place, vertical: Math.min(20, step.amount), horizontal: 0 }, signal);
+        // Pages glide on for a moment.
+        await this.settled(session, signal);
         if (step.to) return 'scrolled to the ' + step.to;
         return 'scrolled ' + (step.amount > 0 ? 'up' : 'down');
       }
@@ -581,20 +613,29 @@ class DesktopPlan {
   }
 
   // A text description costs a small fraction of a screenshot.
-  async read({ query, includeText }) {
-    const seen = await this.controls(!!includeText);
+  async read({ query, includeText, offset = 0, find, links }) {
+    const wantText = !!includeText || !!find || offset > 0;
+    const seen = await this.controls(wantText, true, !!links);
+    const window = { window: seen.title, app: seen.app };
+    if (links) {
+      const all = seen.controls.filter(({ link, name }) => link && name).filter((entry, index, list) => index === list.findIndex(({ link, name }) => link === entry.link && name === entry.name));
+      const chosen = query ? rank(query, all).map(({ item }) => item) : all;
+      return { ...window, links: chosen.slice(offset, offset + 100).map(({ name, link }) => name.slice(0, 120) + ' ' + link.slice(0, 500)), ...(chosen.length > offset + 100 && { nextOffset: offset + 100 }) };
+    }
+    if (find) return { ...window, ...findText(seen.text, find) };
+    if (offset) return { ...window, ...textPart(seen.text, offset) };
     let shown = visible(seen.controls).filter((control) => control.kind !== 'image' && (control.name || control.value));
     if (query) shown = rank(query, shown).map(({ item }) => item);
     return {
-      window: seen.title, app: seen.app,
+      ...window,
       controls: shown.slice(0, 120).map((control) => {
         const { x, y } = at(control, seen.bounds);
         return control.kind + ' ' + quote(control.name.slice(0, 80)) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '');
       }),
       ...(shown.length > 120 && { more: shown.length - 120 }),
-      ...(includeText && { pageText: seen.text }),
+      ...(includeText && textPart(seen.text, 0)),
     };
   }
 }
 
-module.exports = { DesktopPlan, placeDisplays, chooseDisplay, sameBounds, needsSpace };
+module.exports = { DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };

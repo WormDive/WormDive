@@ -37,17 +37,25 @@ class Memory {
 
   list() { return this.serial(() => this.read()); }
 
-  add(raw) {
+  // "learned" marks what WormDive noticed on its own. When there is no room, the oldest of those makes way.
+  add(raw, { learned = false, instead } = {}) {
     return this.serial(async () => {
       const text = String(raw).replace(/\s+/g, ' ').trim();
       if (!text) throw new Error('There is nothing to remember.');
       if (text.length > 300) throw new Error('That is too long to remember. Use one short sentence.');
       if (SECRET.test(text)) throw new Error('WormDive does not remember passwords, codes, keys, or card numbers.');
-      const items = await this.read();
+      let items = await this.read();
+      if (instead !== undefined) items = items.filter(({ id }) => id !== instead);
       const same = items.find((item) => plain(item.text) === plain(text));
-      if (same) return same;
-      if (items.reduce((sum, item) => sum + item.text.length, text.length) > ROOM) throw new Error('Memory is full. Remove something under Settings, Memory first.');
-      const item = { id: Math.max(0, ...items.map(({ id }) => id)) + 1, text, added: new Date().toISOString() };
+      if (same) {
+        // What the user now asks to keep is no longer only noticed.
+        if (same.learned && !learned) { delete same.learned; await this.write(items); }
+        return same;
+      }
+      const full = () => items.reduce((sum, item) => sum + item.text.length, text.length) > ROOM;
+      while (full() && items.some((item) => item.learned)) items.splice(items.findIndex((item) => item.learned), 1);
+      if (full()) throw new Error('Memory is full. Remove something under Settings, Memory first.');
+      const item = { id: Math.max(0, ...items.map(({ id }) => id)) + 1, text, added: new Date().toISOString(), ...(learned && { learned }) };
       await this.write([...items, item]);
       return item;
     });
@@ -74,4 +82,4 @@ function parseMemory(raw) {
   return fact && fact.length <= 300 && !/[?\n]/.test(fact) ? { what: 'add', text: fact.replace(/\.$/, '') } : null;
 }
 
-module.exports = { Memory, parseMemory };
+module.exports = { Memory, parseMemory, SECRET };

@@ -17,6 +17,8 @@ const composer = window.createWormDiveComposer({
   form: byId('composer'), input: promptBox, getMode: () => mode, onError: report,
 });
 
+let savedPersonality = '';
+
 function errorText(error) {
   return error.message.replace(/^Error invoking remote method 'wormdive': (?:Error: )?/, '');
 }
@@ -54,7 +56,7 @@ function render(next) {
   byId('sharing').textContent = next.session
     ? next.session.mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control'
     : next.preview ? 'Local preview on' : 'Screen sharing off';
-  byId('mic').textContent = next.voicePhase === 'arming' ? 'Opening mic' : next.microphone ? 'Recording' : 'Hold to talk';
+  byId('mic').textContent = next.voicePhase === 'arming' ? 'Opening mic' : next.microphone ? 'Recording' : 'Talk';
   byId('mic').setAttribute('aria-pressed', next.microphone);
   byId('stop').hidden = !next.session && next.voicePhase === 'idle' && !next.waiting;
   byId('clear').hidden = !next.marks.length;
@@ -125,7 +127,8 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('glow-strength').value = next.glowStrength;
   byId('reply-voice').replaceChildren(...next.voices.map((name) => new Option(name[0].toUpperCase() + name.slice(1), name)));
   byId('reply-voice').value = next.replyVoice;
-  byId('custom').value = next.custom;
+  audioPage.show(next);
+  byId('personality').value = savedPersonality = next.personality;
   byId('review-each').checked = next.reviewEach;
   for (const [id, name] of Object.entries(switches)) byId(id).checked = !!next[name];
   renderAccounts();
@@ -322,11 +325,16 @@ function openTab(name) {
     byId('tab-' + tab.dataset.tab).hidden = !open;
   }
   byId('test-provider').hidden = name !== 'ai';
+  if (name !== 'voice') audioPage.stop();
   if (name === 'plugins') pluginPage.load();
   if (name === 'compare') comparePage.load();
   if (name === 'updates') updatePage.load();
   if (name === 'memory') memoryPage.load();
+  if (name === 'personality' && byId('personality').value === savedPersonality)
+    call('personality').then((text) => { if (typeof text === 'string') byId('personality').value = savedPersonality = text; });
 }
+
+byId('open-personality-file').addEventListener('click', () => call('open-personality'));
 
 async function save(test) {
   const form = byId('preferences-form');
@@ -350,8 +358,9 @@ async function save(test) {
       fallbackEnabled: byId('fallback-enabled').checked,
       model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, base: byId('base').value, key: byId('key').value,
       removeKey: byId('remove-key').checked, speed: byId('speed').value, shortcut: byId('shortcut').value,
-      custom: byId('custom').value, reviewEach: byId('review-each').checked, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
-      glowColor: byId('glow-color').value, glowStrength: byId('glow-strength').value, bubblePosition: byId('bubble-position').value, replyVoice: byId('reply-voice').value, wakeWord: byId('wake-word').value,
+      // Unchanged text is left out, so it cannot undo what was changed by voice or in the file meanwhile.
+      ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), reviewEach: byId('review-each').checked, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
+      glowColor: byId('glow-color').value, glowStrength: byId('glow-strength').value, bubblePosition: byId('bubble-position').value, replyVoice: byId('reply-voice').value, ...audioPage.chosen, wakeWord: byId('wake-word').value,
       bindings: Object.fromEntries(Object.entries(bindingFields).map(([id, name]) => [name, byId(id).value])),
     });
     renderPrefs(next);
@@ -396,7 +405,6 @@ async function showHistory() {
   if (!byId('history-dialog').open) byId('history-dialog').showModal();
 }
 
-byId('try-voice').addEventListener('click', () => call('try-voice', byId('reply-voice').value));
 byId('history').addEventListener('click', showHistory);
 byId('close-history').addEventListener('click', () => byId('history-dialog').close());
 byId('clear-history').addEventListener('click', async () => {

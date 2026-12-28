@@ -8,7 +8,7 @@ const { createServer } = require('node:http');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const real = require('./real-apps.cjs');
+const testWindows = require('./test-windows.cjs');
 
 const root = resolve(__dirname, '..');
 const csc = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
@@ -107,7 +107,7 @@ async function verifyAccountSetup(panel, home, base) {
   const saved = {
     provider: 'compatible', model: 'fixture', base,
     accountId: 'default', accountName: 'Primary', priority: 10, includeInFallback: true, fallbackEnabled: true,
-    key: 'wormdive-qa-key', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '',
+    key: 'wormdive-qa-key', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', 
     reviewEach: false, localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   };
   await eventually('The page is ready', () => panel.evaluate('document.readyState === "complete"'));
@@ -165,7 +165,8 @@ async function createSpeechSample(folder, phrases = []) {
 const unique = (folder) => folder.split(/[\\/]/).at(-1).split('-').at(-1);
 const SPOKEN_TASK = 'Switch to Voice Verification and type voice test complete.';
 
-async function verifyVoice(hud, sample) {
+// tap: one short press, so the mouse and keyboard stay free, and the end is found by itself.
+async function verifyVoice(hud, sample, tap = false) {
   const readState = () => hud.evaluate('window.wormdive.call("state")');
   await delay(650);
   const initial = await readState();
@@ -174,16 +175,20 @@ async function verifyVoice(hud, sample) {
     const r = document.querySelector("#hud-mic").getBoundingClientRect();
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
   })()`);
+  const release = () => hud.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
   await hud.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+  if (tap) await release();
   await eventually('Push-to-talk is recording', async () => (await readState()).voicePhase === 'recording');
   await eventually('The live mic meter sees the speech sample', () => hud.evaluate(
     'Number(document.querySelector(".mic-monitor canvas").getAttribute("aria-valuenow")) > 2',
   ));
-  await delay(sample.duration);
-  const held = await readState();
-  assert.equal(held.session, null);
-  assert.equal(held.voicePhase, 'recording');
-  await hud.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+  if (!tap) {
+    await delay(sample.duration);
+    const held = await readState();
+    assert.equal(held.session, null);
+    assert.equal(held.voicePhase, 'recording');
+    await release();
+  }
   const draft = await eventually('Released speech becomes a local transcript', async () => {
     const current = await readState();
     if (current.error && current.voicePhase === 'idle') throw new Error(current.error);
@@ -195,7 +200,7 @@ async function verifyVoice(hud, sample) {
   assert.equal(released.session, null);
   assert.equal(released.messages.filter(({ role }) => role === 'user').length,
     initial.messages.filter(({ role }) => role === 'user').length);
-  console.log('Push-to-talk, live mic levels, local Whisper transcription, and no task on release passed.');
+  console.log((tap ? 'One press to talk' : 'Push-to-talk') + ', live mic levels, local Whisper transcription, and no task on release passed.');
   return draft;
 }
 
@@ -214,8 +219,8 @@ async function click(view, selector) {
 async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   // A new Notepad is the target. A second one covers it, so WormDive has to find the right window itself.
-  const target = await real.openNotepad(folder, 'Voice Verification ' + unique(folder));
-  const cover = await real.openNotepad(folder, 'Cover ' + unique(folder), 'Leave this text alone.');
+  const target = await testWindows.openNotepad(folder, 'Voice Verification ' + unique(folder));
+  const cover = await testWindows.openNotepad(folder, 'Cover ' + unique(folder), 'Leave this text alone.');
   const title = target.title;
   await cover.focus();
   assert.equal(target.focused, false);
@@ -243,7 +248,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
           assert.match(intent, /voice verification.*type voice test complete/i);
           assert.match(intent, /transcribed from speech/);
           assert.ok(body.tools.some((tool) => tool.function.name === 'focus_window'));
-          assert.equal(real.foregroundProcess(), appPid, 'WormDive kept foreground until the named-window handoff');
+          assert.equal(testWindows.foregroundProcess(), appPid, 'WormDive kept foreground until the named-window handoff');
           name = 'find_windows';
           parameters = { query: title };
           break;
@@ -276,7 +281,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
         }
         case 6:
           assert.equal(result.performed, true, JSON.stringify(result));
-          assert.ok(Math.abs(real.cursor().x - target.area.x - target.area.width / 2) < 4, 'The click landed in the text box');
+          assert.ok(Math.abs(testWindows.cursor().x - target.area.x - target.area.width / 2) < 4, 'The click landed in the text box');
           name = 'observe';
           parameters = {};
           break;
@@ -304,7 +309,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   const preferences = {
     provider: 'compatible', model: 'voice-task-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
     localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   };
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(preferences) + ')');
@@ -337,8 +342,8 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   ));
   await cover.focus();
   const spot = await hudSpot(hud);
-  assert.ok(real.clickOn(appPid, ...spot), 'The bubble is where the mouse clicks');
-  await eventually('The control bubble owns Windows focus before Send', () => real.foregroundProcess() === appPid);
+  assert.ok(testWindows.clickOn(appPid, ...spot), 'The bubble is where the mouse clicks');
+  await eventually('The control bubble owns Windows focus before Send', () => testWindows.foregroundProcess() === appPid);
   await delay(750);
   await click(hud, '#hud-composer button[type=submit]');
   await eventually('The spoken task finished', async () => {
@@ -363,7 +368,7 @@ const hudSpot = (hud) => hud.evaluate(`(() => {
 
 async function verifyHandsFree({ folder, panel, hud, appPid }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
-  const target = await real.openNotepad(folder, 'Voice Verification ' + unique(folder));
+  const target = await testWindows.openNotepad(folder, 'Voice Verification ' + unique(folder));
   const title = target.title;
   const inputBox = () => hud.evaluate('document.querySelector("#hud-composer").hidden ? null : document.querySelector("#hud-prompt").placeholder');
   const prompts = [];
@@ -420,7 +425,7 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'hands-free-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
     localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   }) + ')');
   assert.equal((await readState()).handsFree, false, 'Listening is off until the user turns it on');
@@ -428,10 +433,10 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
   await click(hud, '#hud-listen');
   await eventually('The bubble shows that it is listening', () => hud.evaluate(
     'document.querySelector("#hud-listen").getAttribute("aria-pressed") === "true" && !document.querySelector(".mic-monitor").hidden'));
-  const bubble = real.windowOf(appPid, 'WormDive controls');
-  assert.ok(bubble && real.isVisible(bubble));
+  const bubble = testWindows.windowOf(appPid, 'WormDive controls');
+  assert.ok(bubble && testWindows.isVisible(bubble));
   let hidden = 0;
-  const watch = setInterval(() => { if (!real.isVisible(bubble)) hidden++; }, 5);
+  const watch = setInterval(() => { if (!testWindows.isVisible(bubble)) hidden++; }, 5);
   await eventually('The spoken task finished', async () => {
     const current = await readState();
     if (problem) throw problem;
@@ -509,6 +514,46 @@ async function verifyEarlyStart({ hud, voice }) {
     for (const { process: id } of await mine()) execFileSync('taskkill', ['/f', '/pid', String(id)]);
     native.close();
   }
+}
+
+// Choosing and testing a microphone and speakers, with stand-in devices from the browser engine.
+async function verifyAudioSettings(panel) {
+  // A covered window draws nothing, so its picture never comes.
+  const picture = async (name) => {
+    if (!process.env.WORMDIVE_QA_CAPTURE) return;
+    const shot = await Promise.race([panel.send('Page.captureScreenshot'), delay(3000)]);
+    if (shot) await writeFile(process.env.WORMDIVE_QA_CAPTURE + name + '.png', Buffer.from(shot.data, 'base64'));
+  };
+  const note = () => panel.evaluate('document.querySelector("#sound-note").textContent');
+  const press = (id) => panel.evaluate('document.querySelector("#' + id + '").click()');
+  await panel.evaluate('document.querySelector("#preferences").open || document.querySelector("#settings").click()');
+  await press('open-voice');
+  const names = (id) => panel.evaluate('[...document.querySelector("#' + id + '").options].map((option) => option.textContent)');
+  await eventually('Microphones and speakers are listed', async () => (await names('microphone-device')).length > 1 && (await names('speaker-device')).length > 1);
+  const listen = 'navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => { stream.getTracks()[0].stop(); return "open"; }, (error) => error.name)';
+  assert.equal(await panel.evaluate(listen), 'NotAllowedError', 'Settings can only listen during a test');
+  await panel.evaluate('document.querySelector("#microphone-device").selectedIndex = 1; document.querySelector("#speaker-device").selectedIndex = 1; true');
+  await press('test-microphone');
+  await eventually('The microphone test hears the stand-in sound', async () => await note() === 'WormDive hears you.', 9000);
+  await picture('-audio');
+  await press('test-microphone');
+  assert.equal(await panel.evaluate(listen), 'NotAllowedError', 'Listening ends with the test');
+  await press('test-speaker');
+  await eventually('The speaker test plays to its end', async () => /^Did you hear it/.test(await note()), 25_000);
+  const chosen = await panel.evaluate('audioPage.chosen');
+  await press('open-personality');
+  await delay(300);
+  await picture('-personality');
+  await panel.evaluate('document.querySelector("#personality").value = "- Call me Sam."; true');
+  assert.ok(chosen.microphone.id && chosen.speaker.id);
+  await panel.evaluate('document.querySelector("#preferences-form").requestSubmit(); true');
+  await eventually('Settings are saved', () => panel.evaluate('!document.querySelector("#preferences").open'));
+  assert.deepEqual(await panel.evaluate('window.wormdive.call("audio-devices")'), chosen);
+  assert.equal(await panel.evaluate('window.wormdive.call("personality")'), '- Call me Sam.');
+  await panel.evaluate('window.wormdive.call("prompt", { text: "From now on, talk like a surfer", mode: "control" })');
+  assert.match(await panel.evaluate('window.wormdive.call("personality")'), /- Call me Sam\.\n- Talk like a surfer\.\n$/);
+  console.log('WORMDIVE.md is saved from Settings and from a plain request.');
+  console.log('Microphone and speaker choice, both sound tests, and saving passed.');
 }
 
 // The AI must never see WormDive's own bar, replies, and glow in its pictures.
@@ -654,14 +699,14 @@ async function verifyFirstUse({ hud, voice, folder }) {
     await say('scroll to the bottom');
     await say('select all and copy it');
     // The user moves the mouse and switches to another window while WormDive is typing.
-    const other = await real.openCharacterMap();
+    const other = await testWindows.openCharacterMap();
     await say('press backspace');
     const long = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike '.repeat(5).trim();
     const typing = say('type ' + long);
     await eventually('Typing began', async () => (await written())?.includes('bravo charlie'), 6000);
-    for (let i = 0; i < 4; i++) { real.nudge(); await delay(60); }
+    for (let i = 0; i < 4; i++) { testWindows.nudge(); await delay(60); }
     await other.focus();
-    for (let i = 0; i < 6; i++) { real.nudge(); await delay(120); }
+    for (let i = 0; i < 6; i++) { testWindows.nudge(); await delay(120); }
     assert.equal(other.focused, true, 'WormDive does not take the screen back while the mouse is in use');
     await eventually('It shows that it is paused', async () => (await readState()).status === 'Paused while you use the PC', 3000);
     await typing;
@@ -684,6 +729,17 @@ async function verifyFirstUse({ hud, voice, folder }) {
     await slow;
     assert.equal((await written()).trim().toLowerCase(), long);
     console.log('Pause and continue: stopped after ' + held.length + ' characters, then finished the rest.');
+    // "Stop" ends the task wherever it was typed or said.
+    await say('select all');
+    const messages = (await readState()).messages.filter(({ role }) => role === 'model').length;
+    await tell('type ' + long);
+    await eventually('Typing began once more', async () => { const text = await written(); return text?.length > 10 && text.length < 200; }, 6000);
+    await tell('stop');
+    await eventually('Stop ended the task', async () => !(await readState()).session, 2000);
+    const left = await written();
+    await delay(700);
+    assert.equal(await written(), left, 'Nothing is typed after "stop"');
+    count += (await readState()).messages.filter(({ role }) => role === 'model').length - messages;
     await say('select all');
     await say('type hi');
     const note = join(folder, 'worm notes.txt');
@@ -706,11 +762,11 @@ async function verifyFirstUse({ hud, voice, folder }) {
 // One command with the name, ordinary talk, then a change without the name. A plain command needs no provider.
 async function verifyFollowUp({ folder, panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
-  const target = await real.openNotepad(folder, 'Voice Verification');
+  const target = await testWindows.openNotepad(folder, 'Voice Verification');
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
   }) + ')');
   // Record the natural voice instead of playing it. The Windows voice must not be needed.
   await hud.evaluate(`window.said = []; window.basicVoice = 0; window.speechSynthesis.speak = () => { window.basicVoice++; };
@@ -746,7 +802,7 @@ async function verifyFollowUp({ folder, panel, hud }) {
 // Real apps and a real page in the default browser. Plain commands must not reach the provider at all.
 async function verifyLocalTools({ folder, panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
-  const target = await real.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
+  const target = await testWindows.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
   let calls = 0, problem, plan, results = [];
   const fake = await listen(async (request, response) => {
     try {
@@ -768,7 +824,7 @@ async function verifyLocalTools({ folder, panel, hud }) {
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'local-tools-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', custom: '', reviewEach: false, speakReplies: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false, speakReplies: false,
   }) + ')');
   async function ask(text, during) {
     await delay(700);
@@ -816,14 +872,14 @@ async function verifyLocalTools({ folder, panel, hud }) {
   // The front window shows a Wikipedia page only when it is the tab opened here, because it was opened last.
   const closePage = async () => {
     await delay(700);
-    if (/ - Wikipedia\b|^Wikipedia, the free/.test(real.titleOf(real.front()))) real.press(17, 87);
+    if (/ - Wikipedia\b|^Wikipedia, the free/.test(testWindows.titleOf(testWindows.front()))) testWindows.press(17, 87);
   };
-  assert.doesNotMatch(real.titleOf(real.front()), /Wikipedia/);
+  assert.doesNotMatch(testWindows.titleOf(testWindows.front()), /Wikipedia/);
   try {
     await ask('Look that up for me');
     assert.ok(results[0].performed && !results[0].stopped, JSON.stringify(results[0]).slice(0, 600));
     assert.equal(calls, 2);
-    assert.match(real.titleOf(real.front()), /^Lumbricus terrestris - Wikipedia/);
+    assert.match(testWindows.titleOf(testWindows.front()), /^Lumbricus terrestris - Wikipedia/);
     console.log('A whole browser task ran from one plan in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s: open a site, fill a field, press Enter, and wait for the result.');
   } finally { await closePage(); }
   await delay(900);
@@ -860,8 +916,67 @@ async function verifyLocalTools({ folder, panel, hud }) {
   console.log('Task history was saved without the typed text.');
 }
 
+// Two people talk. They take the place of the sound of the PC, because whoever uses it may be playing something.
+async function verifyMeeting({ folder, hud, source }) {
+  const { ReplyVoice } = require('../src/reply-voice.cjs');
+  const voices = new ReplyVoice(join(root, 'build', 'reply-voice'));
+  const lines = [
+    ['adam', 'Good morning everybody, we should ship the new version on Friday.', /ship the new version on friday/i],
+    ['emma', 'That sounds good to me, but the budget is still a little tight.', /budget is still a little tight/i],
+    ['adam', 'Then let us look at the numbers again before lunch tomorrow.', /numbers again before lunch/i],
+  ];
+  const parts = [];
+  for (const [voice, text] of lines) {
+    const { samples, rate } = await voices.say(text, voice);
+    parts.push({ rate, audio: Buffer.from(Int16Array.from(samples, (value) => Math.max(-1, Math.min(1, value)) * 32767).buffer).toString('base64') });
+  }
+  voices.close();
+  const page = await inspect(source, 'meeting.html');
+  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").nextElementSibling.id'), 'hud-meeting', 'The meeting button is right of the microphone');
+  await hud.evaluate('window.played = ' + JSON.stringify(parts) + `;
+    const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      const stream = await real(options);
+      window.realSound = { label: stream.getAudioTracks()[0].getSettings().deviceId, pictures: stream.getVideoTracks().length };
+      stream.getTracks().forEach((track) => track.stop());
+      const context = new AudioContext(), out = context.createMediaStreamDestination();
+      window.playAll = () => {
+        let at = context.currentTime + 0.5;
+        for (const { rate, audio } of window.played) {
+          const values = new Int16Array(Uint8Array.from(atob(audio), (letter) => letter.charCodeAt(0)).buffer);
+          const buffer = context.createBuffer(1, values.length, rate);
+          buffer.copyToChannel(Float32Array.from(values, (value) => value / 32768), 0);
+          const source = new AudioBufferSourceNode(context, { buffer });
+          source.connect(out);
+          source.start(at);
+          at += buffer.duration + 1.6;
+        }
+      };
+      return out.stream;
+    };
+    document.querySelector("#hud-meeting").click(); true`);
+  const pressed = () => hud.evaluate('document.querySelector("#hud-meeting").getAttribute("aria-pressed") === "true"');
+  await eventually('The meeting started', pressed, 15_000);
+  assert.deepEqual(await hud.evaluate('window.realSound'), { label: 'loopbackWithoutChrome', pictures: 0 }, 'The sound of the PC can be heard, without WormDive and without pictures');
+  await hud.evaluate('window.playAll(); true');
+  const view = () => page.evaluate('window.wormdive.call("meeting", { what: "state" })');
+  const spokenBy = (meeting, words) => meeting.turns.find(({ text }) => words.test(text))?.speaker;
+  await eventually('All three sentences are written down', async () => { const now = await view(); return lines.every(([, , words]) => spokenBy(now, words)); }, 40_000);
+  if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-meeting.png', Buffer.from((await Promise.race([page.send('Page.captureScreenshot'), delay(3000)]))?.data ?? '', 'base64'));
+  await page.evaluate('document.querySelector("#toggle").click(); true');
+  await eventually('The meeting ended', async () => !await pressed(), 15_000);
+  const [last] = await page.evaluate('window.wormdive.call("meeting", { what: "list" })');
+  const kept = await page.evaluate('window.wormdive.call("meeting", { what: "read", id: ' + JSON.stringify(last.id) + ' })');
+  const [first, second, third] = lines.map(([, , words]) => spokenBy(kept, words));
+  assert.equal(first, third, 'The same voice is the same speaker');
+  assert.notEqual(first, second, 'Two voices are two speakers');
+  console.log('A meeting was written down, with each voice as its own speaker.');
+}
+
 async function verify(folder, sockets) {
   const env = { ...process.env, WORMDIVE_HOME: join(folder, 'app') };
+  // This check interrupts typing halfway, and a paste has no halfway.
+  if (process.argv.includes('--first-use')) env.WORMDIVE_NO_PASTE = '1';
   const reserve = await listen((_request, response) => response.end());
   const port = reserve.address().port;
   await new Promise((done) => reserve.close(done));
@@ -881,6 +996,7 @@ async function verify(folder, sockets) {
     ] : [SPOKEN_TASK]) : undefined;
   // Test copies must not talk to whoever is using the PC.
   const args = ['--remote-debugging-port=' + port, '--mute-audio'];
+  if (['--settings-only', '--meeting'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
   if (voice) args.push('--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + voice.audio + '%noloop');
   const appProcess = start(executablePath, [...(packaged ? [] : ['.']), ...args], env, ['ignore', 'ignore', 'pipe']);
   appProcess.stderr.on('data', (data) => {
@@ -919,13 +1035,19 @@ async function verify(folder, sockets) {
     await verifyFirstUse({ hud, voice, folder });
     return;
   }
+  if (process.argv.includes('--meeting')) {
+    await verifyMeeting({ folder, hud, source });
+    return;
+  }
   if (process.argv.includes('--voice-only')) {
     await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
       provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
       includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11',
-      custom: '', reviewEach: false, autoSend: false,
+      reviewEach: false, autoSend: false,
     }) + ')');
     await verifyVoice(hud, voice);
+    await hud.evaluate('window.wormdive.call("state").then((state) => window.wormdive.call("voice-discard", state.voiceDraft?.id))');
+    await verifyVoice(hud, voice, true);
     return;
   }
   if (process.argv.includes('--settings-only')) {
@@ -940,6 +1062,7 @@ async function verify(folder, sockets) {
       }
     });
     await verifyAccountSetup(panel, env.WORMDIVE_HOME, 'http://127.0.0.1:' + fake.address().port + '/v1');
+    await verifyAudioSettings(panel);
     return;
   }
   await panel.evaluate('window.wormdive.call("show")');
@@ -953,7 +1076,7 @@ async function verify(folder, sockets) {
   }
   const bubble = await hud.evaluate('({ y: screenY, height: innerHeight, width: innerWidth, text: document.body.innerText })');
   assert.ok(bubble.y < 90 && bubble.height <= 60 && bubble.width >= 300, 'Primary view is a compact top-of-screen bubble: ' + JSON.stringify({ bubble, error: (await readState()).error, showing: (await readState()).showingReply }));
-  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").getAttribute("aria-label")'), 'Hold to talk');
+  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").getAttribute("aria-label")'), 'Talk');
   assert.equal(await hud.evaluate('document.querySelector("#hud-prompt").getClientRects().length'), 1, 'The input box is part of the resting bubble');
   if (process.env.WORMDIVE_QA_CAPTURE) {
     const screenshot = await hud.send('Page.captureScreenshot', { format: 'png' });
@@ -962,7 +1085,7 @@ async function verify(folder, sockets) {
 
   const lines = Array.from({ length: 120 }, (_, i) => 'Line ' + (i + 1) + ' holds several ordinary words for the mouse to find').join('\r\n');
   const name = 'WormDive verification ' + unique(folder);
-  const target = await real.openNotepad(folder, name, lines);
+  const target = await testWindows.openNotepad(folder, name, lines);
   await target.focus();
   await panel.evaluate('window.frameEvents = 0; window.wormdive.on("frame", () => window.frameEvents++); 1');
   await panel.evaluate('window.wormdive.call("preview", true)');
@@ -1035,16 +1158,16 @@ async function verify(folder, sockets) {
 
   const spot = point(target.area, 220, 71);
   const original = await input('move', spot);
-  assert.ok(Math.abs(real.cursor().x - target.area.x - 220) <= 2 && Math.abs(real.cursor().y - target.area.y - 71) <= 2, 'The mouse moved to the point');
+  assert.ok(Math.abs(testWindows.cursor().x - target.area.x - 220) <= 2 && Math.abs(testWindows.cursor().y - target.area.y - 71) <= 2, 'The mouse moved to the point');
   assert.match(await mcp('click', { frameId: original, ...spot }, false), /stale/);
   assert.equal(target.selection.start, 0);
   await input('click', spot);
   const caret = target.selection;
   assert.ok(caret.start > 0 && caret.start === caret.end, 'A left click placed the caret: ' + JSON.stringify(caret));
   await input('click', { ...spot, button: 'right' });
-  await eventually('A right click opened the menu of Notepad', () => real.contextMenuOf(target.process), 2000);
+  await eventually('A right click opened the menu of Notepad', () => testWindows.contextMenuOf(target.process), 2000);
   await input('press_keys', { keys: ['Escape'] });
-  await eventually('The menu closed', () => !real.contextMenuOf(target.process), 2000);
+  await eventually('The menu closed', () => !testWindows.contextMenuOf(target.process), 2000);
   await delay(550);
   await input('click', { ...spot, count: 2 });
   assert.match(target.selection.text, /^\w+ ?$/, 'A double click selected one word');
@@ -1060,18 +1183,23 @@ async function verify(folder, sockets) {
   await input('press_keys', { keys: ['ControlKey', 'A'] });
   await input('type_text', { text: 'Selected replacement ✓' });
   assert.equal(target.text, 'Selected replacement ✓');
+  await input('press_keys', { keys: ['ControlKey', 'A'] });
+  const clipboard = testWindows.clipboardChanges();
+  await input('type_text', { text: 'Longer text goes in at once, like a paste ✓\nwith a second line\n' });
+  assert.equal(target.text, 'Longer text goes in at once, like a paste ✓\r\nwith a second line\r\n');
+  if (testWindows.clipboardChanges() === clipboard) console.log('Longer text was typed, because what is on the clipboard could not be put back exactly.');
 
   const review = mcp('confirm', { reason: 'Test denial' });
   await eventually('Review shown', async () => (await readState()).review);
   await hud.evaluate('document.querySelector("#hud-decline").click(); true');
   assert.equal((await review).approved, false);
   const freshFrame = await mcp('observe');
-  real.nudge();
+  testWindows.nudge();
   assert.match(await mcp('click', { frameId: freshFrame.frameId, ...spot }, false), /Paused for user input/);
   assert.equal(target.focused, true);
-  real.escape();
+  testWindows.escape();
   await delay(80);
-  real.escape();
+  testWindows.escape();
   await eventually('Escape releases permission', async () => !(await readState()).session);
   assert.match(await mcp('observe', {}, false), /approved desktop session/i);
   console.log('Windows cursor movement, left/right/double click, drag, wheel, Unicode typing, hotkeys, takeover, review denial, and double Escape passed.');
@@ -1197,10 +1325,10 @@ async function verify(folder, sockets) {
   await verifyAccountSetup(panel, env.WORMDIVE_HOME, 'http://127.0.0.1:' + fake.address().port + '/v1');
   await panel.evaluate('window.wormdive.call("hide")');
   await target.focus();
-  real.press(17, 35);
+  testWindows.press(17, 35);
   await delay(780);
   assert.equal(target.focused, true, 'Notepad stays active under the bubble');
-  assert.ok(real.clickOn(appProcess.pid, ...await hudSpot(hud)), 'The bubble is where the mouse clicks');
+  assert.ok(testWindows.clickOn(appProcess.pid, ...await hudSpot(hud)), 'The bubble is where the mouse clicks');
   await eventually('Bubble input opens with a Windows click', () => hud.evaluate('!document.querySelector("#hud-composer").classList.contains("compact")'));
   await hud.evaluate('document.querySelector("#hud-control").click(); true');
   await eventually('Control mode chosen from bubble', () => hud.evaluate('document.querySelector("#hud-control").getAttribute("aria-pressed") === "true"'));
@@ -1210,7 +1338,7 @@ async function verify(folder, sockets) {
     if (current.error) throw new Error(current.error);
     return current.messages.some(({ text }) => text === 'Provider tool loop completed.');
   });
-  await eventually('Text typed into the original app', () => target.text === 'Selected replacement ✓ API path');
+  await eventually('Text typed into the original app', () => target.text === 'Longer text goes in at once, like a paste ✓\r\nwith a second line\r\n API path');
   await eventually('Reply is visible in the bubble', (async () => (await readState()).showingReply && (await replyText()).includes('Provider tool loop completed.')));
   assert.deepEqual(routedKeys, ['Bearer wormdive-qa-key', ...Array(3).fill('Bearer wormdive-backup-qa-key')]);
   assert.ok((await readState()).messages.some(({ text }) => /Switched from .*Primary.* to .*Backup.* after a quota limit/.test(text)));
@@ -1226,7 +1354,7 @@ async function verify(folder, sockets) {
   finally {
     for (const socket of sockets) socket.close();
     await tools.close().catch(() => {});
-    real.closeAll();
+    testWindows.closeAll();
     for (const child of children.reverse()) child.kill();
     for (const server of endpoints) server.close();
     await delay(400);

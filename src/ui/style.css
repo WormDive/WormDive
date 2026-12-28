@@ -219,12 +219,12 @@ input[type="color"] { width: 100%; height: 37px; padding: 4px; cursor: pointer; 
 .overlay[data-strength="strong"] { --edge: clamp(48px, 11vmin, 150px); --soft: 74%; }
 #glow, #cursor { position: fixed; pointer-events: none; opacity: 0; transition: opacity .3s; }
 #glow { inset: 0; box-shadow: inset 0 0 var(--edge) color-mix(in srgb, var(--glow, red) var(--soft), transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glow, red) var(--soft), transparent); }
-#cursor { left: 0; top: 0; will-change: transform; }
+#cursor { left: 0; top: 0; will-change: transform; color: var(--glow, red); transition: opacity .3s, color .45s ease-in-out; }
+/* Blue while the person moves the mouse, back to the chosen color when WormDive does. */
+.theirs #cursor { color: #2f8dff; }
 #trail { position: fixed; inset: 0; }
-#cursor::before { content: ""; position: absolute; width: 60px; height: 60px; margin: -30px; border-radius: 50%; background: radial-gradient(circle closest-side, color-mix(in srgb, var(--glow, red) calc(var(--soft) + 22%), transparent), color-mix(in srgb, var(--glow, red) var(--soft), transparent) 38%, transparent); }
+#cursor::before { content: ""; position: absolute; width: 60px; height: 60px; margin: -30px; border-radius: 50%; background: radial-gradient(circle closest-side, color-mix(in srgb, currentColor calc(var(--soft) + 22%), transparent), color-mix(in srgb, currentColor var(--soft), transparent) 38%, transparent); }
 #glow.on, #cursor.on { opacity: 1; }
-.resting #glow.on { opacity: .45; }
-.resting #cursor.on { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { #glow, #cursor { transition: none; } }
 dialog.wide { overflow: hidden; }
 dialog.wide form { max-height: calc(100vh - 38px); }
@@ -235,3 +235,7 @@ dialog.wide form { max-height: calc(100vh - 38px); }
 }
 .card .memory { list-style: none; margin: 0; padding: 0; }
 .memory li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.devices label { min-width: 0; }
+.devices select { width: 100%; text-overflow: ellipsis; }
+.sound-meter { display: block; width: 100%; height: 56px; border: 1px solid var(--line); border-radius: 9px; }

@@ -7,6 +7,7 @@ WormDive includes or downloads these parts. Each keeps its own license, which th
 | [Electron](https://github.com/electron/electron), with Chromium, Node.js, and FFmpeg | The app itself | MIT and others | `LICENSE.electron.txt` and `LICENSES.chromium.html` next to `WormDive.exe` |
 | [Whisper small.en](https://github.com/openai/whisper), converted by [k2-fsa](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en) | Speech to text | MIT | `resources/voice-model/WHISPER-LICENSE.txt` |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Noticing speech | MIT | `resources/voice-model/SILERO-LICENSE.txt` |
+| [3D-Speaker CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Telling the voices in a meeting apart | Apache 2.0 | The same text as Kokoro |
 | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | The reply voice | Apache 2.0 | `resources/reply-voice/KOKORO-LICENSE.txt` |
 | [Pronunciation list](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0), made from [Misaki](https://github.com/hexgrad/misaki) | The reply voice | Apache 2.0 | The same text as Kokoro |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Running the speech models | Apache 2.0 | The same text as Kokoro |

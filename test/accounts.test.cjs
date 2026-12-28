@@ -82,7 +82,7 @@ test('a mid-task limit switches accounts from a fresh frame without replaying a 
   };
   const options = {
     pool: makePool(), controller, session, prompt: 'Click, then type in the test window.',
-    context: '', custom: '', signal: new AbortController().signal,
+    context: '', signal: new AbortController().signal,
     progress: { remaining: 48, effects: [] },
     onAccount: (account, previous) => events.push([account.id, previous?.limit]),
     fetcher: async (_url, { headers, body }) => {
@@ -118,8 +118,23 @@ test('a mid-task limit switches accounts from a fresh frame without replaying a 
   await checkRoute('primary');
 });
 
+test('a server that is down or refuses the key gives way to the backup', async () => {
+  // Side by side, since each failure is tried three times first.
+  await Promise.all([401, 503, 'dropped'].map(async (failure) => {
+    const seen = [];
+    await assert.rejects(new ProviderRouter().run({
+      pool: makePool(true), controller: { observe: async () => ({ text: {}, image: 'frame' }) },
+      session: { mode: 'guide' }, prompt: 'Guide', signal: new AbortController().signal,
+      progress: { remaining: 48, effects: [] },
+      onAccount: (account, previous) => seen.push([account.id, previous?.limit]),
+      fetcher: async () => { if (failure === 'dropped') throw new TypeError('fetch failed'); return Response.json({ error: { message: 'test response' } }, { status: failure }); },
+    }), /Nothing else that you set up/);
+    assert.deepEqual(seen, [['primary', undefined], ['backup', 'unavailable']], String(failure));
+  }));
+});
+
 test('disabling fallback and ordinary provider errors keep execution on the selected account', async () => {
-  for (const [status, fallbackEnabled] of [[429, false], [401, true], [500, true]]) {
+  for (const [status, fallbackEnabled] of [[429, false], [401, false], [400, true], [422, true]]) {
     const seen = [];
     const router = new ProviderRouter();
     await assert.rejects(router.run({

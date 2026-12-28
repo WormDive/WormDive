@@ -122,7 +122,7 @@ The AI sees this tool as `dice__roller__roll`. For larger servers, the official 
 2. The plugin is listed but turned off. **What it can do** shows what it adds. None of its programs run yet.
 3. Choose **Allow and turn on** if you trust it. A program in a plugin can do anything you can do on this PC.
 
-WormDive remembers exactly what you approved. If one of those files changes, the plugin turns off and is marked as changed until you approve it again. New files that a plugin writes, such as a log, do not matter. If you add a file, mention it in `plugin.json` or in a file you already approved.
+WormDive remembers exactly what you approved. If one of those files changes, the plugin turns off and is marked as changed until you approve it again. Files that a plugin adds later do not count until your next approval, which includes everything in the folder. A plugin that saves data or a log should therefore keep it somewhere else. If you add a file, mention it in `plugin.json` or in a file you already approved.
 
 Plugins that come with WormDive are turned on the first time. If you turn one off or remove it, it stays that way. App updates also leave it alone once you edit it. To build on one, copy it under a new `id`.
 

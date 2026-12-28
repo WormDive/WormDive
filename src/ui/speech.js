@@ -21,26 +21,26 @@
   function stop() {
     const speech = current;
     current = null;
-    speech?.source?.stop();
+    // It may not have started yet.
+    try { speech?.source?.stop(); } catch { }
     window.speechSynthesis?.cancel();
   }
 
-  function play(speech, { samples, rate }) {
-    if (!samples.length) return Promise.resolve();
+  async function play(speech, { samples, rate }) {
+    if (!samples.length) return;
     context ??= new AudioContext();
+    await window.wormdiveSound.useSpeaker(context);
+    if (current !== speech) return;
     const buffer = context.createBuffer(1, samples.length, rate);
     buffer.copyToChannel(samples, 0);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
     speech.source = source;
-    return new Promise((resolve) => {
-      source.addEventListener('ended', resolve, { once: true });
-      context.resume().then(() => source.start());
-    });
+    await window.wormdiveSound.play(context, source, () => current === speech);
   }
 
-  // Windows' own voice, only when the natural one is missing or fails.
+  // Windows' own voice, only when the natural one is missing or fails. It always uses the Windows default speakers.
   function basic(text) {
     if (!window.speechSynthesis) return Promise.resolve();
     return new Promise((resolve) => {
@@ -53,23 +53,23 @@
     });
   }
 
-  async function say(value) {
+  async function say(text) {
     stop();
-    const { text, voice } = typeof value === 'string' ? { text: value } : value;
     const parts = sentences(spoken(text));
     if (!parts.length) return;
     const speech = {};
     current = speech;
-    const make = (index) => index < parts.length ? api.call('voice-audio', { text: parts[index], ...(voice && { voice }) }).catch(() => null) : null;
+    // Windows only knows whether WormDive is muted once it makes a sound.
+    setTimeout(() => api.call('speaking').catch(() => {}), 1500);
+    const make = (index) => index < parts.length ? api.call('voice-audio', { text: parts[index] }).catch(() => null) : null;
     let next = make(0);
-    for (let i = 0; i < parts.length && current === speech; i++) {
+    try { for (let i = 0; i < parts.length && current === speech; i++) {
       const audio = await next;
       if (current !== speech) return;
       if (!audio) { await basic(parts.slice(i).join(' ')); break; }
       next = make(i + 1);
       await play(speech, audio);
-    }
-    if (current === speech) current = null;
+    } } finally { if (current === speech) current = null; }
   }
 
   window.wormdiveSpeech = { say, stop, get active() { return !!current; } };

@@ -114,7 +114,7 @@ test('free models are marked, models without tools are left out, and the open li
 
 test('Grok lists its models with vision, reasoning levels, and prices', async () => {
   const { models } = await listModels(configFor('grok', { model: 'x' }, 'k'), new AbortController().signal, async (url) => {
-    assert.equal(url, 'https://api.grok.com/v1/language-models');
+    assert.equal(url, 'https://api.x.ai/v1/language-models');
     return Response.json({ models: [{ id: 'grok-a', created: 1, input_modalities: ['text', 'image'], prompt_text_token_price: 12500, completion_text_token_price: 25000, capabilities: { reasoning_effort: ['low', 'high'] } }] });
   });
   assert.deepEqual(models, [{ id: 'grok-a', name: 'grok-a', efforts: ['low', 'high'], images: true, price: { input: 1.25, output: 2.5 }, free: false }]);

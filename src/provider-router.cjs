@@ -1,5 +1,8 @@
 const { ProviderError, runProvider } = require('./providers.cjs');
 
+// A server that is down or refuses the key. A mistake in the request itself would fail everywhere.
+const DOWN = [401, 408, 500, 502, 503, 504, 529];
+
 class ProviderRouter {
   constructor() {
     this.limits = new Map();
@@ -9,7 +12,7 @@ class ProviderRouter {
 
   reset(provider, id) { this.limits.delete(provider + ':' + id); }
 
-  async run({ pool, preferred, onAccount, onResponse, controller, session, prompt, context, custom, signal, progress, fetcher, extra }) {
+  async run({ pool, preferred, onAccount, onResponse, controller, session, prompt, context, signal, progress, fetcher, extra }) {
     const ordered = preferred && pool.accounts.some(({ id }) => id === preferred)
       ? [...pool.accounts.filter(({ id }) => id === preferred), ...pool.accounts.filter(({ id }) => id !== preferred)]
       : pool.accounts;
@@ -46,13 +49,14 @@ class ProviderRouter {
       try {
         return await runProvider({
           config, controller, session, prompt, context: [context, resume].filter(Boolean).join('\n\n'),
-          extra, custom, signal, fetcher, progress, onResponse,
+          extra, signal, fetcher, progress, onResponse,
           // With another account ready, switching beats waiting.
           waitForRate: !pool.fallbackEnabled || ordered.length === 1,
         });
       } catch (error) {
         signal.throwIfAborted();
-        const missing = config.client && /was not found|could not start|no longer there|did not answer/.test(error.message);
+        const missing = config.client ? /was not found|could not start|no longer there|did not answer/.test(error.message)
+          : !error.limit && (DOWN.includes(error.status) || (error instanceof TypeError && error.message === 'fetch failed'));
         if (!pool.fallbackEnabled || !missing && !(error instanceof ProviderError && error.limit)) throw error;
         if (missing) Object.assign(error, { limit: 'unavailable', retryAt: Date.now() + 60_000 });
         this.limits.set(id, { limit: error.limit, retryAt: error.retryAt });
@@ -60,7 +64,7 @@ class ProviderRouter {
         lastError = error;
       }
     }
-    if (lastError) throw new Error(lastError.message + (ordered.length > 1 ? ' The other accounts are limited too.' : ''));
+    if (lastError) throw new Error(lastError.message + (ordered.length > 1 ? ' Nothing else that you set up is available either.' : ''));
     if (limited) throw new Error('Every account is waiting for its limit to reset. Choose a different one in Settings.');
     throw new Error('Choose an account for ' + pool.label + ' in Settings.');
   }

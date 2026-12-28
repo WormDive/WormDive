@@ -11,7 +11,8 @@ WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens
 
 A small dark bar opens at the top of the screen. Its buttons are icons. Point at one to see what it does:
 
-- **Microphone**: hold to talk
+- **Microphone**: click and talk. It ends when you stop talking, and your mouse and keyboard stay free. You can also hold it down while you talk.
+- **People**: write down a meeting
 - **Ear**: turn hands-free on or off
 - **Gear**: open the WormDive window, with your activity, **History**, and **Settings**
 
@@ -19,7 +20,7 @@ To set it up:
 
 1. Open **Settings**. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
 2. Pick a model and a reasoning level. Both lists come from your own account, with free and best value models first. **Save and test** checks that the model can see and use tools.
-3. Hold the microphone and speak, press the ear and say “WormDive, …”, or type in the bar.
+3. Click the microphone and speak, press the ear and say “WormDive, …”, or type in the bar.
 
 ### Ways to connect
 
@@ -32,7 +33,7 @@ To set it up:
 | Nous Portal | API key | API billing, with a free model |
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
-- **Backup** picks what to switch to if this AI runs out or is unavailable, such as an API key after your plan. Leave it on **Nothing, stop and tell me** to use only one.
+- **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. Leave it on **Nothing, stop and tell me** to use only one.
 - **Compare models** in Settings shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
 - A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
@@ -59,18 +60,35 @@ Simple commands run on this PC and use no AI at all. WormDive often opens the ap
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
 - **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it.
-- **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task.
+- **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. While WormDive is speaking, hands-free does not listen, so press the microphone first.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
 
 It asks before anything that sends, publishes, buys, deletes, or accepts terms. This check depends on what an app reports about its controls, so watch sensitive tasks.
 
 ### Keys, voice, and the bar
 
-- **Controls** in Settings sets the keys for the text box, hold to talk, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
-- **Voice** sets the activation term, whether hands-free starts with WormDive, and the reply voice. Voices run on this PC and are free.
+- **Controls** in Settings sets the keys for the text box, talking, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
+- **Voice and audio** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
+- If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so. Click it to open the right page of Windows Settings.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
+### Meetings
+
+Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done.
+
+- **Names** come from the app: WormDive learns what it shows around or next to the person who is talking, such as the ring in Discord. This takes a few changes of speaker, and earlier lines get the name too.
+- Without a name on the screen, voices are told apart by their sound and called Speaker 1, Speaker 2, and so on. Choose a speaker to type a name or to join two that are the same person.
+- Everything happens on this PC, and no sound is kept. The text is saved in the **meetings** folder in your WormDive data folder until you delete it. **Open file** opens it as a markdown file.
+- It understands English. Music and people who talk at the same time make mistakes more likely.
+- Tell the other people that the call is being transcribed. Many places require it.
+
+### Personality
+
+Say “call me Sam”, “talk like a pirate”, or “from now on, keep answers short”. WormDive writes it to **WORMDIVE.md** in its data folder, a plain text file you can also change under **Settings > Personality** or in any editor. “Stop calling me that” and “talk normally” undo it. Simple commands that run without the AI use your name but not the way of talking.
+
 ### Memory
+
+WormDive keeps what you say that will help in later tasks, such as how you like things done, and skips one-time details. Items it noticed by itself are marked, and the oldest of them make way when there is no more room. It learns only from your own words, not from what is on the screen.
 
 Say “remember that my notes are in Documents” and later tasks can use it. Ask “what do you remember?” to hear it. **Settings > Memory** lists everything, removes single items, clears all of it, or turns it off. WormDive refuses to remember passwords, codes, and card numbers.
 
@@ -82,7 +100,7 @@ Say “remember that my notes are in Documents” and later tasks can use it. As
 
 ### On your screen
 
-While a task can see the screen, its edge glows softly. While a task can move the mouse, a glow and a short trail follow the cursor. They disappear and the glow dims when a task is paused or you use the PC. The AI never sees any of this. Change the color and strength, or turn them off, under **Settings > Controls**.
+While a task can see the screen, its edge glows softly. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Settings > Controls**.
 
 Talking to WormDive never pauses it, and moving the mouse only pauses a task that is using the mouse or keyboard itself.
 
@@ -93,9 +111,11 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 ## Privacy
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive.
-- The AI you choose receives your request and the screen images needed for it. Nothing is sent while no task runs.
+- The AI you choose receives your request, recent messages of the same conversation, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
+- WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
+- A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - API keys are encrypted with Windows credential protection.
-- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, the time, and how much the AI was used. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory is a separate unencrypted file in the same folder. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
+- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, the time, and how much the AI was used. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
 
 ## Limits
 
@@ -115,9 +135,9 @@ npm run package
 npm run verify:desktop
 ~~~
 
-**npm start** and **npm run package** download the speech and voice models (about 700 MB) when they are missing.
+**npm start** and **npm run package** download the speech and voice models (about 730 MB) when they are missing.
 
-**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, or `--local-tools` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
+**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, or `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 
 To publish a new version:
 

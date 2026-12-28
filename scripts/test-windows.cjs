@@ -1,4 +1,4 @@
-// Real Windows apps for the desktop checks. Every window is a new copy started here, working on its own files,
+// For the desktop checks only, not part of the app: opens windows to test on. Every window is a new copy started here, working on its own files,
 // so nothing the user has open is touched. State is read from Windows itself and not from WormDive.
 const { spawn } = require('node:child_process');
 const { writeFile } = require('node:fs/promises');
@@ -28,6 +28,7 @@ const windows = {
   setCursor: user32.func('int __stdcall SetCursorPos(int x, int y)'),
   title: user32.func('int __stdcall GetWindowTextW(uintptr_t window, _Out_ uint16_t *text, int size)'),
   mouse: user32.func('void __stdcall mouse_event(uint32_t flags, int32_t x, int32_t y, uint32_t data, uintptr_t extra)'),
+  clipboardChanges: user32.func('uint32_t __stdcall GetClipboardSequenceNumber()'),
   key: user32.func('void __stdcall keybd_event(uint8_t key, uint8_t scan, uint32_t flags, uintptr_t extra)'),
 };
 // Work in real pixels, as WormDive does.
@@ -157,4 +158,6 @@ const titleOf = (window) => { const text = new Uint16Array(400); return String.f
 const isVisible = (window) => !!windows.visible(window);
 const closeAll = () => { for (const app of started) app.close(); };
 
-module.exports = { openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, foregroundProcess, closeAll };
+module.exports = {
+  clipboardChanges: () => windows.clipboardChanges(),
+  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, foregroundProcess, closeAll };

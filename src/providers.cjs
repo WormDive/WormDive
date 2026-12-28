@@ -14,7 +14,7 @@ const providers = {
     label: 'Gemini', family: 'Google', method: 'API key', model: '', base: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'GEMINI_API_KEY', format: 'chat', plainSchema: true, room: 16_000,
     note: 'Google lets you use some models free, within limits. On its free tier, Google may use what you send, including screens, to improve its products.',
   },
-  grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.grok.com/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
+  grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
   nous: { label: 'Nous Portal', family: 'Nous Portal', method: 'API key', model: '', base: 'https://inference-api.nousresearch.com/v1', key: 'NOUS_API_KEY', format: 'chat', openList: true },
   compatible: { label: 'Your AI server', family: 'Local or other server', method: 'Server', model: '', base: '', key: 'WORMDIVE_API_KEY', format: 'chat' },
 };
@@ -457,14 +457,14 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   }
 }
 
-async function runProvider({ extra, config, controller, session, prompt, context, custom, signal, fetcher, progress, onResponse, waitForRate = false }) {
+async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
   const tools = [...definitions, ...(extra?.tools ?? [])].filter(({ control }) => !control || session.mode !== 'guide');
   const initial = session.beforeObserve ? null : await controller.observe(session, signal);
   const observation = initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
     'No screen image has been shared yet. If the task names an app, window, or site, start with run_plan. Otherwise call observe first.';
   const history = [{ text: [context, prompt, observation].filter(Boolean).join('\n\n'), image: initial?.image }];
   const system = instructions + (session.mode === 'control'
-    ? ' The result of each input includes a new screen image and frameId taken just after it. Use that frame directly; call observe only to wait for something to load.' : '') + (extra?.note ?? '') + (custom ? '\nUser preferences: ' + custom : '');
+    ? ' The result of each input includes a new screen image and frameId taken just after it. Use that frame directly; call observe only to wait for something to load.' : '') + (extra?.note ?? '');
   const budget = progress ?? { remaining: 48, effects: [] };
   if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, extra, system, first: history[0], onResponse });
   const perform = toolRunner({ controller, session, signal, budget, tools, extra });

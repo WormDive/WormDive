@@ -5,10 +5,12 @@
   const label = monitor.querySelector('.mic-state');
   const canvas = monitor.querySelector('canvas');
   const modes = monitor.querySelectorAll('[data-voice-mode]');
-  const draw = canvas.getContext('2d');
-  const bars = Array(24).fill(0);
+  const sound = window.wormdiveSound;
+  const bars = sound.meter(canvas);
   const rate = 16000;
   const recordingLimit = 16000;
+  // A short press keeps recording, so the mouse and keyboard are free while talking. It ends with the words or the next press.
+  const TAP = 350, PAUSE = 1400, NOTHING_SAID = 8000;
   let clip;
   let timer;
   let level = 0;
@@ -16,26 +18,15 @@
 
   function render() {
     if (clip?.analyser && clip.id && !clip.releasing) {
-      clip.analyser.getByteTimeDomainData(clip.meter);
-      let squares = 0;
-      for (const value of clip.meter) squares += ((value - 128) / 128) ** 2;
-      level = Math.min(100, Math.round(320 * Math.sqrt(squares / clip.meter.length)));
+      level = sound.levelOf(clip.analyser);
       api.voiceLevel(clip.id, level);
+      const now = performance.now();
+      clip.listening ??= now;
+      if (level > 2) { clip.loud = (clip.loud ?? 0) + 1; clip.last = now; }
+      // One click of the mouse is not speech yet.
+      if (clip.free && clip.loud >= 4 ? now - clip.last > PAUSE : clip.free && now - clip.listening > NOTHING_SAID) finish(clip.loud >= 4);
     }
-    bars.shift();
     bars.push(level);
-    const { width, height } = canvas;
-    draw.clearRect(0, 0, width, height);
-    const step = width / bars.length;
-    for (let i = 0; i < bars.length; i++) {
-      const amplitude = bars[i];
-      const size = 2 + Math.sqrt(amplitude / 100) * (height - 3);
-      draw.fillStyle = amplitude > 1 ? '#ff938b' : '#6f5356';
-      draw.globalAlpha = 0.35 + 0.65 * (i + 1) / bars.length;
-      draw.fillRect(i * step + 1, (height - size) / 2, Math.max(2, step - 2), size);
-    }
-    draw.globalAlpha = 1;
-    canvas.setAttribute('aria-valuenow', String(level));
     monitor.classList.toggle('speaking', level > 2);
     const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? 'Start with “' + state.wakeWord + '”' : state.followListening ? state.temporaryListening || state.session ? 'Listening for changes' : 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : level > 2 ? 'Sound detected' : 'Recording';
     if (label.textContent !== status) label.textContent = status;
@@ -58,7 +49,7 @@
       clearInterval(timer);
       timer = undefined;
       level = 0;
-      bars.fill(0);
+      bars.clear();
     } else if (!timer) {
       render();
       timer = setInterval(render, 65);
@@ -81,9 +72,16 @@
     window.dispatchEvent(new CustomEvent('voice-error', { detail: text }));
   }
 
+  function release() {
+    if (!clip || clip.releasing || clip.free) return;
+    if (performance.now() - clip.pressed < TAP) clip.free = true;
+    else finish(true);
+  }
+
   async function begin(pointer) {
+    if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, releasing: false, chunks: [] };
+    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [] };
     clip = current;
     try {
       current.id = await api.call('voice-start');
@@ -92,16 +90,12 @@
         return;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: false,
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const stream = await sound.openMicrophone();
       if (clip !== current || current.releasing) { closeTracks(stream); return; }
       current.stream = stream;
       current.context = new AudioContext({ sampleRate: rate });
       current.analyser = current.context.createAnalyser();
       current.analyser.fftSize = 256;
-      current.meter = new Uint8Array(current.analyser.fftSize);
       current.context.createMediaStreamSource(stream).connect(current.analyser);
       const recorder = new MediaRecorder(stream);
       current.recorder = recorder;
@@ -120,8 +114,8 @@
       }, { once: true });
       recorder.start();
       current.timeout = setTimeout(() => {
-        finish(false);
-        showError(new Error('The voice clip reached 16 seconds. Hold Talk again for a shorter command.'));
+        // What was said so far still counts.
+        finish(true);
       }, recordingLimit);
       current.context.resume().catch(() => {});
       if (!await api.call('voice-ready', current.id) && !current.releasing) finish(false);
@@ -161,17 +155,17 @@
   }
 
   talk.addEventListener('pointerdown', (event) => {
-    if (!event.isTrusted || event.button !== 0 || clip) return;
+    if (!event.isTrusted || event.button !== 0 || (clip && !clip.free)) return;
     event.preventDefault();
-    talk.setPointerCapture(event.pointerId);
+    if (!clip) talk.setPointerCapture(event.pointerId);
     begin(event.pointerId);
   });
   talk.addEventListener('pointerup', (event) => {
-    if (clip?.pointer === event.pointerId) finish(true);
+    if (clip?.pointer === event.pointerId) release();
   });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     talk.addEventListener(name, (event) => {
-      if (clip?.pointer === event.pointerId) finish(false);
+      if (clip?.pointer === event.pointerId && !clip.free) finish(false);
     });
   }
   talk.addEventListener('keydown', (event) => {
@@ -182,16 +176,16 @@
   talk.addEventListener('keyup', (event) => {
     if (event.isTrusted && clip?.pointer === event.key) {
       event.preventDefault();
-      finish(true);
+      release();
     }
   });
   // The user's own key, held in any app.
   if (document.body.classList.contains('hud')) api.on('talk', (down) => {
     if (down) begin('binding');
-    else if (clip?.pointer === 'binding') finish(true);
+    else if (clip?.pointer === 'binding') release();
   });
   talk.addEventListener('blur', () => {
-    if (clip?.pointer === 'binding') return;
+    if (clip?.pointer === 'binding' || clip?.free) return;
     if (typeof clip?.pointer === 'string') finish(false);
   });
   window.addEventListener('pagehide', () => finish(false));

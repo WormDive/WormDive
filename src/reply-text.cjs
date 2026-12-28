@@ -9,11 +9,12 @@ function natural(done) {
   return done.replace(/“([^”]*)”/g, (_, title) => '“' + short(title) + '”');
 }
 
-function describe(completed) {
+function describe(completed, name = '') {
+  const done = name ? 'Done, ' + name + '.' : 'Done.';
   const parts = completed.filter((done) => done !== 'waited').map(natural);
-  if (!parts.length) return 'Done.';
+  if (!parts.length) return done;
   const last = parts.pop();
-  return 'Done. I ' + (parts.length ? parts.join(', ') + (parts.length > 1 ? ',' : '') + ' and ' : '') + last + '.';
+  return done + ' I ' + (parts.length ? parts.join(', ') + (parts.length > 1 ? ',' : '') + ' and ' : '') + last + '.';
 }
 
 // Technical reports stay in the history. The person hears what it means for them.

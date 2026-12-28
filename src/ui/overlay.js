@@ -59,11 +59,10 @@ function show(view) {
   const { body } = document;
   body.style.setProperty('--glow', view.color);
   body.dataset.strength = view.strength;
-  body.classList.toggle('resting', view.resting);
+  body.classList.toggle('theirs', view.theirs);
   glow.classList.toggle('on', view.glow);
   cursor.classList.toggle('on', view.cursor);
-  trailing = view.trail && !view.resting && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  trailColor = view.color;
+  trailing = view.trail && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   trailStrength = { slight: .38, medium: .55, strong: .8 }[view.strength];
   // Drawing the marks again costs time on large screens, so only when they changed.
   if (JSON.stringify(marks) === JSON.stringify(view.marks)) return;
@@ -75,7 +74,7 @@ window.wormdive.on('marks', show);
 // A short tail behind the moving cursor. It only draws while something moves, and only clears the part it drew on.
 const LIFE = 260;
 const trail = document.querySelector('#trail'), pen = trail.getContext('2d');
-let trailing = false, trailColor, trailStrength, points = [], drawn = null, waiting = false;
+let trailing = false, trailStrength, points = [], drawn = null, waiting = false;
 function drawTrail() {
   waiting = false;
   if (drawn) pen.clearRect(...drawn);
@@ -83,7 +82,8 @@ function drawTrail() {
   const now = performance.now();
   points = trailing ? points.filter(({ at }) => now - at < LIFE) : [];
   if (!points.length) return;
-  pen.strokeStyle = trailColor;
+  // The same color as the glow, also while that fades from one to the other.
+  pen.strokeStyle = getComputedStyle(cursor).color;
   pen.lineCap = 'butt';
   for (let index = 1; index < points.length; index++) {
     const from = points[index - 1], to = points[index], left = 1 - (now - to.at) / LIFE;

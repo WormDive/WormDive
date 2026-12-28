@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WormDive meeting</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="meeting.css">
+  <script src="meeting.js" defer></script>
+</head>
+<body class="meeting">
+  <header class="meeting-top">
+    <div class="meeting-state" id="state" data-state="off">
+      <i aria-hidden="true"></i><span id="state-text" role="status">Not listening</span><span id="elapsed" role="timer" aria-live="off" hidden></span>
+    </div>
+    <div class="buttons">
+      <button type="button" id="show-past" class="plain" aria-expanded="false" aria-controls="past">Past meetings</button>
+      <button type="button" id="toggle" class="primary">Start</button>
+    </div>
+  </header>
+  <p id="error" class="error" role="alert" hidden></p>
+  <div class="meeting-body">
+    <nav id="past" class="past" aria-labelledby="past-heading">
+      <h2 id="past-heading">Meetings</h2>
+      <ul id="past-list"></ul>
+      <p id="past-empty" class="hint">Finished meetings will be listed here.</p>
+    </nav>
+    <main class="shown">
+      <div id="empty" class="meeting-empty">
+        <h1>Write down a meeting</h1>
+        <p>WormDive listens to the sound of this PC and to your microphone, and writes who said what. All of it stays on this PC.</p>
+        <p class="tell">Tell the other people in the call that it is being transcribed, since many places require it.</p>
+      </div>
+      <div id="meeting" class="meeting-shown" hidden>
+        <div class="meeting-head">
+          <div class="meeting-title">
+            <label class="sr-only" for="title">Meeting title</label>
+            <input id="title" maxlength="120" autocomplete="off" spellcheck="false">
+            <p id="about" class="hint"></p>
+          </div>
+          <div class="buttons">
+            <button type="button" id="copy">Copy</button>
+            <button type="button" id="open-file">Open file</button>
+          </div>
+        </div>
+        <div id="speakers" class="speakers" role="group" aria-label="Speakers. Choose one to rename it."></div>
+        <div id="tell" class="strip" hidden>
+          <p>Tell the other people in the call that it is being transcribed, since many places require it.</p>
+          <button type="button" id="told" class="plain">OK</button>
+        </div>
+        <div id="elsewhere" class="strip" hidden>
+          <p>This is a past meeting. The current one is still being transcribed.</p>
+          <button type="button" id="back">Show current</button>
+        </div>
+        <div class="transcript-wrap">
+          <div id="transcript" class="transcript" tabindex="0" role="log" aria-label="Transcript"></div>
+          <p id="waiting" class="waiting">Waiting for someone to speak…</p>
+          <button type="button" id="newest" hidden>Newest ↓</button>
+        </div>
+      </div>
+    </main>
+  </div>
+  <p id="note" class="sr-only" role="status"></p>
+  <dialog id="rename" aria-labelledby="rename-heading">
+    <form method="dialog" id="rename-form">
+      <header class="section-head"><h2 id="rename-heading">Rename speaker</h2></header>
+      <div class="preferences-body">
+        <label for="name">Name<input id="name" maxlength="60" autocomplete="off" spellcheck="false"></label>
+        <label for="same" id="same-label">Or this is the same person as<select id="same"></select></label>
+        <p class="hint">Every line of this speaker changes, earlier ones too.</p>
+        <p id="rename-error" class="error" role="alert" hidden></p>
+      </div>
+      <footer class="settings-actions">
+        <button type="button" id="cancel" class="plain">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

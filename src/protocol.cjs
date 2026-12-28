@@ -38,9 +38,12 @@ const desktopTools = {
       seconds: z.number().int().min(1).max(30).optional(),
     })).min(1).max(20),
   }, 'plan'),
-  read_controls: tool('Read the names and positions of the controls in the active window as text, in any app or web page. Set includeText to also read its text. Much cheaper than an image. Use it to choose names for run_plan or to read a page.', {
-    query: z.string().trim().min(1).max(100).optional(),
+  read_controls: tool('Read the active window as text, in any app or web page. Much cheaper than an image. Alone it lists the names and positions of the controls in view, for run_plan. includeText adds the text of the whole page or document, also what is not in view, including tables. find returns only the places that mention something, like find in page: the cheapest way to look something up on a long page. links lists the links of the page with their addresses. To collect everything from a page, continue with offset until nextOffset is gone, then follow its next page if it has one. If a page loads more while scrolling, scroll and read again.', {
+    query: z.string().trim().min(1).max(100).optional().describe('Only controls or links whose name fits.'),
     includeText: z.boolean().optional(),
+    find: z.string().trim().min(1).max(200).optional(),
+    links: z.boolean().optional(),
+    offset: z.number().int().min(0).max(300_000).optional().describe('The nextOffset of the part before.'),
   }),
   find_windows: tool('Find open Windows apps or windows on any display by their title or app name. It can find minimized windows. Search for the app named by the user.', {
     query: z.string().trim().min(2).max(100),
@@ -179,6 +182,8 @@ const instructions = [
   'When asked to write a document or notes to a file, prepare the full text and use write_file, unless the user wants it typed in an app.',
   'To answer a question from the web, use web_search if you have it and reply in text. Open pages in the browser when the user wants to see or use them.',
   'For keyboard or mouse input, inspect the current frame and use its frameId. Every input invalidates that frame. Combine predictable inputs with perform_steps; otherwise use one input per frame.',
+  'Every app and web page is different and can change, so work from what it shows now and not from what you remember of it. Choose the quickest reliable way a skilled user would for the task at hand: a keyboard shortcut, the search or filter of the page or app itself, find in page, a menu, or reading the text. If one way does not work, try another. For research, open or search the source that fits best and check important facts in a second one.',
+  'To move or repeat text that is already on the screen, select it, copy it, and paste it with the keys instead of typing it again. WormDive pastes longer text for you when you type it, and keeps the user’s clipboard.',
   'After a successful input, inspect its effect and move on to the next requested action. Repeat an input only if fresh evidence shows the action is still needed.',
   'Coordinates are normalized 0 through 1000 across the full screenshot. Verify that the requested result is visible before reporting success.',
   'If a user input pauses you, wait and look again. Reports of failed or interrupted input may have applied partially; inspect before retrying.',
