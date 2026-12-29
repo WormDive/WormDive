@@ -202,4 +202,29 @@ function colorControl(wanted, controls) {
   }).sort((a, b) => a.off - b.off)[0]?.control ?? null;
 }
 
-module.exports = { flatten, inside, outside, rows, shade, colorControl, hexOf };
+// Letters whose outlines belong together, such as the ring and the hole of an "o", in groups small enough to be filled one by one.
+function letterGroups(lines, most = 6) {
+  const letters = [];
+  for (const line of [...lines].sort((a, b) => box([a]).left - box([b]).left)) {
+    const { left, right, top, bottom } = box([line]);
+    // A dot stands above its letter, and a hole lies inside it.
+    const own = letters.find((letter) => left < letter.right && right > letter.left && top < letter.bottom + letter.height && bottom > letter.top - letter.height);
+    if (!own) { letters.push({ lines: [line], left, right, top, bottom, height: (bottom - top) / 2 }); continue; }
+    own.lines.push(line);
+    Object.assign(own, { left: Math.min(left, own.left), right: Math.max(right, own.right), top: Math.min(top, own.top), bottom: Math.max(bottom, own.bottom) });
+  }
+  const groups = [];
+  for (let index = 0; index < letters.length; index += most) groups.push(letters.slice(index, index + most).flatMap((letter) => letter.lines));
+  return groups;
+}
+
+// The button that opens a window for exact colors. A "color picker" is usually the eyedropper, so it does not count.
+const MIXER = /^(?:edit|more|custom|other|define)\b.*\bcolou?rs?\b/i;
+
+// The fields of a window for exact colors: one for red, green, and blue each, or one for all.
+function colorFields(controls) {
+  const fields = controls.filter(({ kind, hidden }) => kind === 'field' && !hidden);
+  return { whole: fields.find(({ name }) => /^hex/i.test(name)), parts: ['red', 'green', 'blue'].map((name) => fields.find((entry) => entry.name.toLowerCase().startsWith(name))) };
+}
+
+module.exports = { colorFields, box, letterGroups, MIXER, flatten, inside, outside, rows, shade, colorControl, hexOf };

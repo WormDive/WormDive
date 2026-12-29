@@ -54,8 +54,10 @@ const press = (...keys) => { for (const key of keys) windows.key(key, 0, 0, 0); 
 const escape = () => press(27);
 
 // Clicks only when the given process owns what is at that point.
+const ownerAt = (x, y) => processOf(windows.top(windows.at({ x, y }), 2));
+
 function clickOn(process, x, y) {
-  if (processOf(windows.top(windows.at({ x, y }), 2)) !== process) return false;
+  if (ownerAt(x, y) !== process) return false;
   windows.setCursor(x, y);
   windows.mouse(2, 0, 0, 0, 0);
   windows.mouse(4, 0, 0, 0, 0);
@@ -160,4 +162,4 @@ const closeAll = () => { for (const app of started) app.close(); };
 
 module.exports = {
   clipboardChanges: () => windows.clipboardChanges(),
-  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, foregroundProcess, closeAll };
+  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, ownerAt, foregroundProcess, closeAll };

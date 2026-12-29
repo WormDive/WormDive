@@ -2,7 +2,7 @@ const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
-const { flatten, inside, outside, rows, shade, colorControl, hexOf } = require('./drawing.cjs');
+const { flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
 const { DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank } = require('./match.cjs');
@@ -511,7 +511,68 @@ class Controller extends EventEmitter {
     await this.followDisplay(session, now?.foreground === target.handle ? now.display : target.display);
   }
 
-  async drawPicture(session, frame, { area, width, height, shapes, palette, mixer, pencil, brush, bucket }, signal) {
+  // Types an exact color into the app's own window for it. Without an opener, that window is open already.
+  async mixColor(session, frame, hex, opener, signal) {
+    const { bounds } = frame, start = frame.foreground;
+    let seen = { ...frame, controls: [] };
+    const send = async (action) => { if (!await this.input(session, seen, action, signal, 40)) throw new Error('The user declined.'); };
+    const click = (control) => send({
+      type: 'click', count: 1, named: true, control,
+      x: (control.x + control.width / 2 - bounds.x) * 1000 / (bounds.width - 1), y: (control.y + control.height / 2 - bounds.y) * 1000 / (bounds.height - 1),
+    });
+    // The window takes a moment to go away, and the first click after it would be lost.
+    const gone = async (limit = 0) => {
+      for (const until = Date.now() + limit; ;) {
+        const { foreground } = await this.native.request('state', { display: this.display });
+        const away = opener ? foreground === start : foreground !== start;
+        if (away || Date.now() >= until) return away;
+        await delay(80, undefined, { signal: session.abort.signal });
+      }
+    };
+    try {
+      if (opener) await click(opener);
+      let whole, parts = [];
+      const found = () => whole || (parts.length === 3 && !parts.includes(undefined));
+      for (const until = Date.now() + 4000; Date.now() < until && !found();) {
+        await delay(80, undefined, { signal: session.abort.signal });
+        seen = await this.native.request('controls', { display: this.display, text: false });
+        ({ whole, parts } = colorFields(seen.controls));
+      }
+      if (!found()) throw new Error('It has no fields for exact colors.');
+      const confirm = seen.controls.find(({ kind, name, hidden }) => kind === 'button' && !hidden && /^ok$/i.test(name));
+      if (!confirm) throw new Error('It has no OK button.');
+      const values = parts.includes(undefined) ? [[whole, '#' + hex]] : parts.map((part, index) => [part, String(parseInt(hex.slice(index * 2, index * 2 + 2), 16))]);
+      for (const [field, text] of values) {
+        await click(field);
+        await send({ type: 'press', keys: ['ControlKey', 'A'] });
+        await send({ type: 'type', text });
+      }
+      await click(confirm);
+      if (!await gone(3000)) throw new Error('The window for colors stayed open.');
+      await delay(200, undefined, { signal: session.abort.signal });
+      return true;
+    } catch (error) {
+      this.require(session, signal);
+      if (opener && !await gone()) await send({ type: 'press', keys: ['Escape'] }).catch(() => {});
+      if (opener) await gone(1000);
+      throw error;
+    }
+  }
+
+  // Text becomes shapes made of its letters, so any paint program can show it in any font.
+  async lettering({ text, font, bold, box: place, color }, signal) {
+    const { path, found } = await this.native.request('letters', { text, bold: !!bold, ...(font && { font }) });
+    signal?.throwIfAborted();
+    if (!path) throw new Error('The text has no letters that can be drawn.');
+    const lines = flatten(path, 1), size = box(lines);
+    const scale = Math.min((place.toX - place.x) / (size.right - size.left), (place.toY - place.y) / (size.bottom - size.top));
+    if (!(scale > 0)) throw new Error('The box for the text is empty. toX and toY are its lower right corner.');
+    const left = place.x + (place.toX - place.x - (size.right - size.left) * scale) / 2, top = place.y + (place.toY - place.y - (size.bottom - size.top) * scale) / 2;
+    const placed = lines.map((line) => line.map(({ x, y }) => ({ x: left + (x - size.left) * scale, y: top + (y - size.top) * scale })));
+    return { found, shapes: letterGroups(placed).map((group) => ({ lines: group, color, fill: true })) };
+  }
+
+  async drawPicture(session, frame, { area, width, height, shapes: asked, palette, mixer, pencil, brush, bucket }, signal) {
     const { bounds } = frame;
     const across = bounds.width - 1, down = bounds.height - 1;
     const room = { x: area.x * across / 1000, y: area.y * down / 1000, width: (area.toX - area.x) * across / 1000, height: (area.toY - area.y) * down / 1000 };
@@ -519,9 +580,21 @@ class Controller extends EventEmitter {
     // The picture keeps its shape and sits in the middle of the area.
     const scale = Math.min(room.width / width, room.height / height);
     const left = room.x + (room.width - width * scale) / 2, top = room.y + (room.height - height * scale) / 2;
-    const pictures = shapes.map(({ path }, index) => {
+    const shapes = [], missing = new Set();
+    for (const [index, shape] of asked.entries()) {
+      if (!shape.text) {
+        if (!shape.path) throw new Error('Shape ' + (index + 1) + ' needs a path or a text. Nothing was drawn.');
+        shapes.push(shape);
+        continue;
+      }
+      if (!shape.box) throw new Error('Shape ' + (index + 1) + ': a text needs a box. Nothing was drawn.');
+      const written = await this.lettering(shape, signal).catch((error) => { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); });
+      if (shape.font && !written.found) missing.add(shape.font);
+      shapes.push(...written.shapes);
+    }
+    const pictures = shapes.map(({ path, lines: ready }, index) => {
       try {
-        const lines = flatten(path, scale).map((line) => line.map(({ x, y }) => ({
+        const lines = (ready ?? flatten(path, scale)).map((line) => line.map(({ x, y }) => ({
           x: Math.max(room.x, Math.min(room.x + room.width, left + x * scale)), y: Math.max(room.y, Math.min(room.y + room.height, top + y * scale)),
         })));
         if (!lines.length) throw new Error('It draws nothing.');
@@ -564,52 +637,11 @@ class Controller extends EventEmitter {
       for (let index = 0; index < strokes.length; index += 12) await act({ type: 'draw', strokes: strokes.slice(index, index + 12), ...strokes[index][0] });
     };
     let color = null, holding = null, mixes = mixer ? 3 : 0;
-    // The box for colors takes a moment to go away, and the first click after it would be lost.
-    const back = async (limit = 0) => {
-      for (const until = Date.now() + limit; ;) {
-        const active = (await this.native.request('state', { display: this.display })).foreground === frame.foreground;
-        if (active || Date.now() >= until) return active;
-        await delay(80, undefined, { signal: session.abort.signal });
-      }
-    };
-    // Types an exact color into the app's own box for it.
     const mix = async (hex) => {
-      const { bounds } = frame;
-      let seen = { ...frame, controls: [] };
-      const send = async (action) => { if (!await this.input(session, seen, action, signal, 40)) throw new Error('The user declined.'); };
-      const click = (control) => send({
-        type: 'click', count: 1, named: true, control,
-        ...place({ x: control.x + control.width / 2 - bounds.x, y: control.y + control.height / 2 - bounds.y }),
-      });
-      try {
-        await click(named(mixer));
-        let whole, parts = [];
-        const found = () => whole || (parts.length === 3 && !parts.includes(undefined));
-        for (const until = Date.now() + 4000; Date.now() < until && !found();) {
-          await delay(80, undefined, { signal: session.abort.signal });
-          seen = await this.native.request('controls', { display: this.display, text: false });
-          const fields = seen.controls.filter(({ kind, hidden }) => kind === 'field' && !hidden);
-          parts = ['red', 'green', 'blue'].map((name) => fields.find((entry) => entry.name.toLowerCase().startsWith(name)));
-          whole = fields.find(({ name }) => /^hex/i.test(name));
-        }
-        if (!found()) throw new Error('It has no fields for exact colors.');
-        const confirm = seen.controls.find(({ kind, name, hidden }) => kind === 'button' && !hidden && /^ok$/i.test(name));
-        if (!confirm) throw new Error('It has no OK button.');
-        const values = parts.includes(undefined) ? [[whole, '#' + hex]] : parts.map((part, index) => [part, String(parseInt(hex.slice(index * 2, index * 2 + 2), 16))]);
-        for (const [field, text] of values) {
-          await click(field);
-          await send({ type: 'press', keys: ['ControlKey', 'A'] });
-          await send({ type: 'type', text });
-        }
-        await click(confirm);
-        if (!await back(3000)) throw new Error('The box for colors stayed open.');
-        await delay(200, undefined, { signal: session.abort.signal });
-        return true;
-      } catch (error) {
-        this.require(session, signal);
+      try { return await this.mixColor(session, frame, hex, named(mixer), signal); }
+      catch {
         // The palette still has a color close to it.
-        if (!await back()) await send({ type: 'press', keys: ['Escape'] }).catch(() => {});
-        await back(1000);
+        this.require(session, signal);
         mixes--;
         return false;
       }
@@ -634,19 +666,41 @@ class Controller extends EventEmitter {
       throw new Error('The last shape spilled over the picture and could not be undone.');
     };
     // Paint stops at whatever was drawn before, so it is poured again wherever the shape still has another color.
-    const pour = async (spots) => {
+    let off = false;
+    const plain = async ({ x, y }, color) => {
+      const around = await colorsAt([[-4, 0], [4, 0], [0, -4], [0, 4]].map(([right, down]) => ({ x: x + right, y: y + down })));
+      const parts = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+      return around.every((other) => parts(other).every((value, index) => Math.abs(value - parts(color)[index]) <= 12));
+    };
+    const pour = async (spots, exact) => {
       await hold(tools.bucket);
-      let left = spots, goal = null;
-      for (let pours = 0; left.length && pours < 25; pours++) {
+      let left = spots, goal = null, refused = 0;
+      // Beside the canvas nothing takes paint, however often it is poured.
+      for (let pours = 0; left.length && pours < 25 && refused < 3; pours++) {
+        const [old] = await colorsAt([left[0]]);
         await act({ type: 'click', count: 1, named: true, control: { name: 'canvas', kind: 'document' }, ...place(left[0]) });
-        await delay(40, undefined, { signal: session.abort.signal });
-        const now = await colorsAt(spots);
-        goal ??= now[0];
+        // A large area takes the app a moment. Looking too early would take the old color for the new one.
+        let now;
+        for (const until = Date.now() + (old === goal || old === exact ? 60 : 600); ;) {
+          await delay(40, undefined, { signal: session.abort.signal });
+          now = await colorsAt(spots);
+          if (now[spots.indexOf(left[0])] !== old || Date.now() >= until) break;
+        }
+        if (now[spots.indexOf(left[0])] === old && old !== goal && old !== exact) {
+          // A thin old line can be missed by a pixel. Only a plain area that takes no paint is no canvas.
+          if (await plain(left[0], old)) refused++;
+          left = left.slice(1);
+          continue;
+        }
+        refused = 0;
+        goal ??= now[spots.indexOf(left[0])];
         const next = spots.filter((_, index) => now[index] !== goal);
         // A place that does not take the color must not be tried forever.
         left = next.filter((spot) => spot !== left[0]);
       }
-      return goal;
+      if (refused < 3) return goal;
+      off = true;
+      return null;
     };
     // The brush covers what the fill could not reach, and its soft rim hides the hard steps of pencil and fill.
     const smooth = async (shape, lines, color) => {
@@ -683,7 +737,7 @@ class Controller extends EventEmitter {
           await hold(tools.pencil);
           await stroke(outline);
         }
-        const poured = pours && await pour(spots.filter(({ room }) => room >= 2.5));
+        const poured = pours && await pour(spots.filter(({ room }) => room >= 2.5), wanted && '#' + hexOf(wanted));
         if (tools.brush) await hold(tools.brush);
         if (!pours && spots[0]?.room >= 1) {
           const gap = tools.brush ? 2 : tools.bucket ? 1 : 3;
@@ -704,8 +758,8 @@ class Controller extends EventEmitter {
         color = holding = null;
       }
     }
-    session.log?.push('drew a picture of ' + shapes.length + ' shapes');
-    return { performed: true, shapes: shapes.length };
+    session.log?.push('drew a picture of ' + asked.length + ' shapes');
+    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
   }
 
   // Its own dialogs and menus still count as the app that was focused.

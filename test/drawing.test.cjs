@@ -143,3 +143,41 @@ test('Paint that spills out of a shape is taken back, and the shape is drawn aga
   assert.ok(program.used.undone > 0);
   checkPicture(program);
 });
+
+test('Letters are grouped with their holes and dots', () => {
+  const { letterGroups } = require('../src/drawing.cjs');
+  const square = (x, y, size) => [{ x, y }, { x: x + size, y }, { x: x + size, y: y + size }, { x, y: y + size }];
+  const ring = [square(0, 0, 10), square(3, 3, 4)], dotted = [square(20, 0, 10), square(24, -4, 2)], last = [square(40, 0, 10)];
+  const groups = letterGroups([...last, ...dotted, ...ring], 1);
+  assert.deepEqual(groups.map((group) => group.length), [2, 2, 1]);
+  assert.equal(letterGroups([...last, ...dotted, ...ring]).length, 1);
+});
+
+test('The button for exact colors is told apart from the eyedropper', () => {
+  const { MIXER } = require('../src/drawing.cjs');
+  for (const name of ['Edit colors', 'More colors...', 'Custom color', 'Define Custom Colours']) assert.ok(MIXER.test(name), name);
+  for (const name of ['Color picker', 'Pick color', 'Color 1', 'Fill with color']) assert.ok(!MIXER.test(name), name);
+});
+
+test('Words in a picture are drawn inside their box', async () => {
+  const program = paintProgram(), request = program.native.request;
+  program.native.request = async (method, fields) => method === 'letters'
+    ? { path: 'M0 0L40 0L40 40L0 40Z', found: false } : request(method, fields);
+  const box = { x: 80, y: 60, toX: 160, toY: 140 };
+  const result = await paint(program, [{ text: 'I', font: 'Unknown', box, color: '#24407a' }]);
+  assert.equal(result.shapes, 1);
+  assert.match(result.note, /Unknown/);
+  assert.equal(program.color(120, 124), '#24407a');
+  assert.equal(program.color(60, 124), '#ffffff');
+  await assert.rejects(paint(paintProgram(), [{ text: 'I', color: '#24407a' }]), /needs a box/);
+  await assert.rejects(paint(paintProgram(), [{ color: '#24407a' }]), /needs a path or a text/);
+});
+
+test('A drawing area beyond the canvas is reported instead of painted again and again', async () => {
+  const program = paintProgram(), request = program.native.request;
+  program.native.request = async (method, fields) => method === 'action' && fields.action.type === 'click' && fields.action.y > 100
+    ? (program.used.poured++, true) : request(method, fields);
+  const result = await paint(program, [PICTURE[0]]);
+  assert.match(result.warning, /canvas/);
+  assert.ok(program.used.poured <= 4, String(program.used.poured));
+});

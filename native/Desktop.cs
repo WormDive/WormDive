@@ -148,6 +148,7 @@ internal static class Desktop
                 foreach (object item in (System.Collections.IEnumerable)request["processes"]) own.Add(Convert.ToUInt32(item));
                 return SoundState.Read((string)request["speaker"], own);
             case "unpainted": return Unpainted(request);
+            case "letters": return Letters(request);
             case "swatches": return Swatches(request);
             case "window":
                 CheckControl(Int(request, "generation"));
@@ -1451,6 +1452,39 @@ internal static class Desktop
             colors.Add(Hex(pixels[y * screen.Width + x]));
         }
         return colors;
+    }
+
+    // The outlines of text in an installed font, as SVG path data.
+    private static object Letters(Dictionary<string, object> request)
+    {
+        string name = request.ContainsKey("font") ? request["font"] as string : null;
+        FontFamily family = null;
+        foreach (FontFamily known in FontFamily.Families)
+            if (String.Equals(known.Name, name, StringComparison.OrdinalIgnoreCase)) family = known;
+        bool found = family != null;
+        if (!found) family = new FontFamily("Segoe UI");
+        FontStyle style = request.ContainsKey("bold") && (bool)request["bold"] ? FontStyle.Bold : FontStyle.Regular;
+        foreach (FontStyle other in new[] { FontStyle.Regular, FontStyle.Bold, FontStyle.Italic }) if (!family.IsStyleAvailable(style)) style = other;
+        var path = new StringBuilder();
+        using (var shape = new GraphicsPath())
+        using (var format = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center })
+        {
+            shape.AddString((string)request["text"], family, (int)style, 200, new PointF(0, 0), format);
+            if (shape.PointCount == 0) return new { path = "", found = found };
+            PointF[] points = shape.PathPoints;
+            byte[] types = shape.PathTypes;
+            for (int i = 0; i < points.Length; i++)
+            {
+                int kind = types[i] & 7, count = kind == 3 ? 3 : 1;
+                path.Append(kind == 0 ? 'M' : kind == 3 ? 'C' : 'L');
+                for (int j = 0; j < count; j++)
+                    path.Append(points[i + j].X.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)).Append(' ')
+                        .Append(points[i + j].Y.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)).Append(' ');
+                i += count - 1;
+                if ((types[i] & 128) != 0) path.Append('Z');
+            }
+        }
+        return new { path = path.ToString(), found = found };
     }
 
     // The parts of level lines that do not have the given color yet.

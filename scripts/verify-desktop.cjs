@@ -701,6 +701,28 @@ async function verifyGeneral(approve) {
     assert.equal(painted.shapes, 2);
     checkUnseen();
     console.log('Painted two filled shapes in exact colors in ' + (Date.now() - painting) + ' ms.');
+    // One step sets an exact color. A window for colors that is already open is used as it is.
+    const coloring = Date.now();
+    await step([{ do: 'color', text: '#ff1493' }]);
+    const oneStep = Date.now() - coloring;
+    if (button('Edit colors', 'Edit color')) {
+      await step([{ do: 'click', target: button('Edit colors', 'Edit color') }, { do: 'color', text: '#1e90ff' }]);
+      const { controls: after } = await mcp('read_controls', {});
+      assert.ok(!after.some((line) => /field “Red/.test(line)), 'The window for colors is closed again');
+    }
+    console.log('Set an exact color in one step in ' + oneStep + ' ms.');
+    const lettering = Date.now(), canvas = await mcp('observe');
+    const card = await mcp('draw_picture', {
+      frameId: canvas.frameId, area: { x: 345, y: 490, toX: 595, toY: 725 }, width: 400, height: 340,
+      pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
+      shapes: [
+        { path: 'M0 0H400V340H0Z', color: '#fff0f5', fill: true },
+        { path: 'M200 225C80 145 95 30 160 30C185 30 200 50 200 65C200 50 215 30 240 30C305 30 320 145 200 225Z', color: '#e0245e', fill: true },
+        { text: 'I love you baby', box: { x: 30, y: 245, toX: 370, toY: 325 }, font: 'Comic Sans MS', bold: true, color: '#7a1fa2' },
+      ],
+    });
+    assert.equal(card.shapes, 3);
+    console.log('Drew a heart with words under it in ' + (Date.now() - lettering) + ' ms.');
     if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-picture.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
     await mcp('finish_session', { summary: 'General tools verified.' });
   } finally {
@@ -1560,7 +1582,8 @@ async function verify(folder, sockets) {
   testWindows.press(17, 35);
   await delay(780);
   assert.equal(target.focused, true, 'Notepad stays active under the bubble');
-  assert.ok(testWindows.clickOn(appProcess.pid, ...await hudSpot(hud)), 'The bubble is where the mouse clicks');
+  const bubblePlace = await hudSpot(hud);
+  assert.ok(testWindows.clickOn(appProcess.pid, ...bubblePlace), 'The bubble is where the mouse clicks, not a window of process ' + testWindows.ownerAt(...bubblePlace));
   await eventually('Bubble input opens with a Windows click', () => hud.evaluate('!document.querySelector("#hud-composer").classList.contains("compact")'));
   await hud.evaluate('document.querySelector("#hud-control").click(); true');
   await eventually('Control mode chosen from bubble', () => hud.evaluate('document.querySelector("#hud-control").getAttribute("aria-pressed") === "true"'));

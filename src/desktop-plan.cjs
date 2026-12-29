@@ -1,6 +1,7 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
+const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const FIELDS = new Set(['field', 'document', 'dropdown']);
@@ -446,6 +447,28 @@ class DesktopPlan {
           await this.press(session, seen, { type: 'drag', named: true, x, y, toX: end.x, toY: end.y }, signal);
         }
         return 'set ' + quote(control.name) + ' to ' + step.amount + '%';
+      }
+      case 'color': {
+        need('text');
+        const hex = hexOf(step.text);
+        const seen = await this.controls();
+        await this.sameApp(session, seen);
+        const buttons = visible(seen.controls).filter(({ kind }) => kind !== 'document');
+        const { whole, parts } = colorFields(buttons), open = whole || !parts.includes(undefined);
+        const opener = open ? null : target ? rank(target, buttons)[0]?.item : buttons.find(({ name }) => MIXER.test(name));
+        this.work = { handle: seen.foreground };
+        let problem = null;
+        if (hex && (open || opener)) {
+          const mixed = await this.controller.mixColor(session, seen, hex, opener, signal).catch((error) => { this.controller.require(session, signal); return error; });
+          this.presses++;
+          if (mixed === true) { await this.settled(session, signal); return 'set the color to ' + step.text; }
+          if (open) throw mixed;
+          problem = mixed;
+        }
+        const near = colorControl(step.text, buttons);
+        if (!near) throw problem ?? new Error('This app shows no button for the color ' + quote(step.text) + '. Name the button that opens its colors as target.');
+        await this.press(session, seen, { type: 'click', ...at(near, seen.bounds), count: 1, named: true, control: near }, signal);
+        return 'picked the color ' + quote(near.name);
       }
       case 'window': {
         const change = step.change ?? (step.display ? 'move' : undefined);
