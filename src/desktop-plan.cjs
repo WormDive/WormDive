@@ -1,4 +1,4 @@
-const { figures, largest, stamped } = require('./shapes.cjs');
+const { layout, largest, told, known } = require('./shapes.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
@@ -341,38 +341,50 @@ class DesktopPlan {
     return 'searched the web for ' + quote(query);
   }
 
-  // One plain shape in the largest empty place of the canvas, without an AI.
+  // Plain shapes in the largest empty place of the canvas, in whichever drawing app the user has, without an AI.
   async drawShape(session, step, signal) {
     const app = step.app ?? (await this.choices?.pick('draw'))?.app;
-    if (!/^(?:microsoft )?paint$/i.test(app ?? '')) throw new Error('A plain shape is only drawn in Paint without you, and the user has another choice.');
-    session.opened = true;
+    if (!app) throw new Error('No drawing app was chosen.');
     const { controller } = this;
     for (const again of [false, true]) {
       await this.openApp(session, app, again ? { sure: true, new: true } : { sure: true }, signal);
+      session.opened = session.drawnIn = app;
       const front = await this.ready(session);
       await this.native.request('window', { window: front.foreground, change: 'maximize', generation: session.generation });
       await this.pause(session, signal, 500);
-      const { controls } = await this.controls(false, false), named = (pattern) => controls.find(({ name, hidden, elsewhere }) => !hidden && !elsewhere && pattern.test(name.trim()))?.name;
-      const tools = { pencil: named(/^pencil$/i), brush: named(/^brush(?:es)?$/i), bucket: named(/^fill(?: with color)?$/i), mixer: named(/^edit colou?rs?$/i) };
-      if (!tools.pencil || !tools.mixer) throw new Error('The buttons of Paint have other names here.');
+      const { controls } = await this.controls(false, false);
+      const named = (...patterns) => patterns.map((pattern) => controls.find(({ name, hidden, elsewhere }) => !hidden && !elsewhere && pattern.test(name.trim()))?.name).find(Boolean);
+      const tools = { pencil: named(/^(?:pencil|pen)(?: tool)?$/i, /\bpencil\b/i), brush: named(/^(?:paint ?)?brush(?:es)?(?: tool)?$/i), bucket: named(/^(?:flood |bucket )?fill(?: with colou?r| tool)?$/i, /\bbucket\b/i), mixer: named(/^edit colou?rs?$/i) };
+      if (!tools.pencil && !tools.brush) throw new Error(app + ' does not name its drawing tools.');
       const frame = await this.ready(session), across = 80, down = 50, { width, height } = frame.bounds;
       const points = Array.from({ length: across * down }, (_, index) => ({ x: Math.round((index % across + 0.5) * width / across), y: Math.round((Math.floor(index / across) + 0.5) * height / down) }));
       const colors = await this.native.request('colors', { display: controller.display, points });
       const room = largest(Array.from({ length: down }, (_, y) => colors.slice(y * across, (y + 1) * across).map((color) => /ffffff$/i.test(color))));
       // Half a cell on each side can already lie beside the canvas.
       const box = { x: (room.x + 0.5) * width / across, y: (room.y + 0.5) * height / down, width: (room.width - 1) * width / across, height: (room.height - 1) * height / down };
-      const side = Math.min(box.width, box.height) * step.size;
       if (Math.min(box.width, box.height) < Math.min(width, height) * 0.25) continue;
-      const left = box.x + (box.width - side) / 2, top = box.y + (box.height - side) / 2, x = (value) => value * 1000 / (width - 1), y = (value) => value * 1000 / (height - 1);
-      const draw = (shapes) => controller.drawPicture(session, frame, { area: { x: x(left), y: y(top), toX: x(left + side), toY: y(top + side) }, width: 100, height: 100, shapes, ...tools }, signal);
-      const ready = stamped(step, hexOf);
-      let drawn = ready && await draw(ready);
-      // Without such a tool nothing was drawn, so the outline is drawn instead.
-      if (!drawn || drawn.missing) drawn = await draw(figures(step, hexOf));
+      let offered = known.get(frame.app);
+      if (!offered) {
+        offered = await controller.ownTools(session, frame, signal).names();
+        this.choices?.learnShapes(frame.app, offered);
+      }
+      const x = (value) => value * 1000 / (width - 1), y = (value) => value * 1000 / (height - 1);
+      const draw = (shapes) => controller.drawPicture(session, frame, { area: { x: x(box.x), y: y(box.y), toX: x(box.x + box.width), toY: y(box.y + box.height) }, width: box.width, height: box.height, shapes, ...tools }, signal);
+      const shapes = layout(step, box.width, box.height, offered);
+      if (!shapes) throw new Error(app + ' has no tool for that shape.');
+      let drawn = await draw(shapes);
+      if (drawn.absent) {
+        // The app has changed since its tools were read. What is missing is drawn by its outline.
+        this.choices?.learnShapes(frame.app, null);
+        const outlines = layout(step, box.width, box.height, offered.filter((name) => !drawn.absent.includes(name)));
+        const left = outlines?.filter((_, index) => drawn.absent.includes(shapes[index]?.tool));
+        if (!left?.length || outlines.length !== shapes.length) throw new Error(app + ' has no usable tool for that shape.');
+        drawn = await draw(left);
+      }
       if (drawn.warning) throw new Error(drawn.warning);
-      return 'drew a ' + step.color + ' ' + step.shape + ' in Paint';
+      return 'drew ' + told(step) + ' in ' + app;
     }
-    throw new Error('No empty canvas was found in Paint.');
+    throw new Error('No empty canvas was found in ' + app + '.');
   }
 
   // Spotify when it is installed, and else the first video that a search finds.

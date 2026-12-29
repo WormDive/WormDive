@@ -18,6 +18,7 @@ const { otherName, parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoi
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const { quiet, secret } = require('./pc-words.cjs');
+const { compact } = require('./match.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
 const { FileWork } = require('./file-work.cjs');
 const { Downloads } = require('./downloads.cjs');
@@ -953,7 +954,11 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         const answer = await runLocally(local, session, attempt, signal, early?.done);
         if (run !== attempt || signal.aborted) return;
         attempt.local = false;
-        if (local.some(({ target }) => target === 'shape')) chosen = { kind: 'draw', app: 'Paint', at: Date.now() };
+        if (local.some(({ target }) => target === 'shape')) {
+          chosen = { kind: 'draw', app: session.drawnIn, at: Date.now() };
+          // The app is open, so the AI can start to draw at once.
+          if (!answer && session.drawnIn) session.head = Promise.resolve('WormDive opened ' + session.drawnIn + '.');
+        }
         if (answer) {
           attempt.answer = answer;
           onAccepted();
@@ -1882,7 +1887,11 @@ async function started() {
   });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
-  choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name), onProblem: (text) => { problems.note('app', text); } });
+  choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name),
+    handlers: (types) => native.request('machine', { act: 'handlers', types }),
+    // They open nearly every file, but the work itself is done elsewhere.
+    skip: async (name) => Object.values(providers).some(({ label }) => compact(label) === compact(name)) || (await native.request('browsers').catch(() => [])).some((browser) => compact(browser.name) === compact(name)),
+    onProblem: (text) => { problems.note('app', text); } });
   controller.plan.choices = choices;
   loads = new Downloads({ folder: app.getPath('downloads'), ring });
   copies = new Copies({

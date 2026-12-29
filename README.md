@@ -65,9 +65,9 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Older copies:** “What did I copy earlier?” “Paste what I copied before that.”
 - **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up. Otherwise the AI looks at the page you use.
 
-- **Plain shapes:** “Draw a heart.” “Draw a small blue star.” It uses Paint. A whole picture is planned by the AI.
+- **Plain shapes:** “Draw a heart.” “Draw two small blue stars and a green octagon.” It reads which shape tools your drawing app has and uses those, so every shape the app offers works. Other plain shapes are calculated. A whole picture is planned by the AI.
 
-When you name no app, WormDive picks one on your PC that suits the work, such as Paint for drawing. Say “I don’t like Paint”, “use Krita instead”, or “always use Excel for spreadsheets”, and it remembers that. If you turn down everything it has, it tells you once what would still work best and offers a website.
+When you name no app, WormDive asks Windows which of your apps suit the work and picks one, such as Paint for drawing. Say “I don’t like Paint”, “use Krita instead”, or “always use Excel for spreadsheets”, and it remembers that. If you turn down everything it has, it tells you once what would still work best and offers a website.
 
 Whatever needs a choice, an answer, or a closer look goes to the AI, such as “search for the best laptop under $500”. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
 

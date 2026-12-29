@@ -963,6 +963,7 @@ async function verifyEveryday({ folder, panel, hud }) {
     try {
       await say('Yo, what’s up? Draw a heart.', /drew a red heart in Paint/);
       await say('Draw a small blue star', /drew a blue star in Paint/);
+      await say('Draw a lightning bolt, a green octagon and two left arrows', /drew a gold lightning, a green octagon and two blue left arrows in Paint/);
       if (process.env.WORMDIVE_QA_CAPTURE) execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save("' + process.env.WORMDIVE_QA_CAPTURE + '-shapes.png")']);
     } finally { for (const id of paints()) if (!painting.has(id)) execFileSync('taskkill', ['/f', '/pid', id]); }
   };

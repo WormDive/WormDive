@@ -650,6 +650,28 @@ class Controller extends EventEmitter {
     return { found, shapes: letterGroups(placed).map((group) => ({ lines: group, color, fill: true })) };
   }
 
+  // The shape tools and brushes of the app in front.
+  ownTools(session, frame, signal, tools = {}) {
+    const { bounds } = frame, place = ({ x, y }) => ({ x: x * 1000 / (bounds.width - 1), y: y * 1000 / (bounds.height - 1) });
+    return new OwnTools({
+      // An open menu is in front, but its entries are listed with those of the app.
+      list: async () => {
+        const [seen, { foreground, process }] = await Promise.all([this.native.request('controls', { display: this.display, text: false }), this.native.request('state', { display: this.display })]);
+        return { ...seen, foreground, process };
+      },
+      front: async () => (await this.native.request('state', { display: this.display })).foreground,
+      press: async (control, seen, spot = { x: control.x + control.width / 2, y: control.y + control.height / 2 }) => {
+        // An open menu can be a window of its own.
+        const where = { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process };
+        if (!await this.input(session, where, { type: 'click', count: 1, named: true, control, ...place({ x: spot.x - bounds.x, y: spot.y - bounds.y }) }, signal, 120)) throw new Error('The user declined.');
+      },
+      escape: async (seen) => { await this.input(session, { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process }, { type: 'press', keys: ['Escape'] }, signal, 100); },
+      wait: (ms) => delay(ms, undefined, { signal: session.abort.signal }),
+      check: () => this.require(session, signal),
+      brush: tools.brush, bucket: tools.bucket,
+    });
+  }
+
   async drawPicture(session, frame, { area, width, height, shapes: asked, palette, mixer, pencil, brush, bucket }, signal) {
     const { bounds } = frame;
     const across = bounds.width - 1, down = bounds.height - 1;
@@ -837,23 +859,7 @@ class Controller extends EventEmitter {
       else await press(tool);
       holding = tool;
     };
-    const own = new OwnTools({
-      // An open menu is in front, but its entries are listed with those of the app.
-      list: async () => {
-        const [seen, { foreground, process }] = await Promise.all([this.native.request('controls', { display: this.display, text: false }), this.native.request('state', { display: this.display })]);
-        return { ...seen, foreground, process };
-      },
-      front: async () => (await this.native.request('state', { display: this.display })).foreground,
-      press: async (control, seen, spot = { x: control.x + control.width / 2, y: control.y + control.height / 2 }) => {
-        // An open menu can be a window of its own.
-        const where = { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process };
-        if (!await this.input(session, where, { type: 'click', count: 1, named: true, control, ...place({ x: spot.x - bounds.x, y: spot.y - bounds.y }) }, signal, 120)) throw new Error('The user declined.');
-      },
-      escape: async (seen) => { await this.input(session, { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process }, { type: 'press', keys: ['Escape'] }, signal, 100); },
-      wait: (ms) => delay(ms, undefined, { signal: session.abort.signal }),
-      check: () => this.require(session, signal),
-      brush: tools.brush, bucket: tools.bucket,
-    });
+    const own = this.ownTools(session, frame, signal, tools);
     const near = (shade, goal, slack) => [1, 3, 5].every((at) => Math.abs(parseInt(shade.slice(at, at + 2), 16) - parseInt(goal.slice(at, at + 2), 16)) <= slack);
     // Draws with a shape tool of the app: exact curves and clean edges. False when the app has no such tool or drew something else, and then nothing is left of it.
     const stamp = async (lines, { names, from, to }, filled, wanted, exact) => {
@@ -977,7 +983,7 @@ class Controller extends EventEmitter {
     await own.restore().catch(() => this.require(session, signal));
     drawn.after = await calmColors(grid);
     session.log?.push('drew a picture of ' + asked.length + ' shapes');
-    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
+    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { absent: [...absent], missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
   }
 
   // Takes back everything the last picture changed, one step of the app at a time. Null when something else was changed since.

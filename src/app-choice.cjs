@@ -1,15 +1,18 @@
 const fs = require('node:fs');
 const { compact, rank } = require('./match.cjs');
+const { known } = require('./shapes.cjs');
 
 // Which app of this PC suits a kind of work when the user names none. What is installed is looked up when it is needed,
-// and what the user likes or turns down is remembered. direct: apps in which WormDive can do the work itself.
+// and what the user likes or turns down is remembered. Everyone has other apps, so Windows says which ones there are:
+// types: files that only apps for this work open. named: words in the names of such apps. theirs: the app the user chose for those files comes first.
+// apps is only an order for well-known ones. It never keeps another app out.
 const KINDS = {
-  draw: { label: 'drawing', opens: true, said: /\b(?:draw|paint|sketch|doodl)(?:ing|ings)?\b/i, apps: ['Paint', 'Krita', 'paint.net', 'GIMP', 'Clip Studio Paint', 'MediBang Paint', 'Inkscape', 'Adobe Photoshop', 'Adobe Illustrator', 'Paint 3D'], why: 'I can draw in it directly',
+  draw: { label: 'drawing', types: ['.kra', '.xcf', '.clip', '.psd', '.pdn', '.ora', '.aseprite', '.mdp', '.sai2', '.afdesign', '.cdr'], named: /\b(?:paint|draw|drawing|sketch|sketchbook|doodle|pixel art|illustrator|whiteboard)\b/i, opens: true, said: /\b(?:draw|paint|sketch|doodl)(?:ing|ings)?\b/i, apps: ['Paint', 'Krita', 'paint.net', 'GIMP', 'Clip Studio Paint', 'MediBang Paint', 'Inkscape', 'Adobe Photoshop', 'Adobe Illustrator', 'Paint 3D'], why: 'I can draw in it directly',
     asks: /^(?:draw|sketch|doodle)(?: (?:me|us))? (?!(?:the |a )?(?:line|conclusion|attention|lots?|names?|cards?)\b)\S|^paint (?:me|us|a|an|the|some|my)\b(?! (?:wall|room|house) (?:red|blue|green|white))|^(?:make|create|do)(?: (?:me|us))? (?:a|an|another) (?:\w+ ){0,3}(?:drawing|sketch|doodle|painting) of\b/i },
-  sheet: { label: 'spreadsheets', opens: true, said: /\bspreadsheets?\b/i, apps: ['Excel', 'LibreOffice Calc', 'OpenOffice Calc', 'ONLYOFFICE', 'WPS Spreadsheets'], why: 'I can fill in its cells directly', asks: /^(?:make|create|start|build|set up)(?: (?:me|us))? (?:a|an|another) (?:\w+ ){0,3}spreadsheet\b/i },
-  slides: { label: 'presentations', opens: true, said: /\b(?:presentations?|slide ?shows?|slides)\b/i, apps: ['PowerPoint', 'LibreOffice Impress', 'OpenOffice Impress', 'ONLYOFFICE', 'WPS Presentation'], why: 'I can work in it directly', asks: /^(?:make|create|start|build)(?: (?:me|us))? (?:a|an|another) (?:\w+ ){0,3}(?:presentation|slide ?show|slide deck)\b/i },
-  photo: { label: 'editing pictures', said: /\b(?:photo|picture|image) edit|edit(?:ing)? (?:photos|pictures|images)\b/i, apps: ['Adobe Photoshop', 'GIMP', 'paint.net', 'Affinity Photo', 'Photos', 'Paint'], asks: /^(?:edit|crop|resize|rotate|retouch) (?:this |that |my |the |a )?(?:\w+ )?(?:photo|picture|image)\b/i },
-  music: { label: 'music', said: /\b(?:music|songs?|playlists?)\b/i, apps: ['Spotify', 'YouTube Music', 'Apple Music', 'iTunes', 'Media Player', 'Windows Media Player'], asks: /^(?:play|put on) (?:some |my |the |a )?(?:\w+ ){0,3}(?:music|songs?|album|playlist)\b/i },
+  sheet: { label: 'spreadsheets', types: ['.xlsx', '.ods'], theirs: true, named: /\b(?:spreadsheets?|sheets|calc)\b/i, opens: true, said: /\bspreadsheets?\b/i, apps: ['Excel', 'LibreOffice Calc', 'OpenOffice Calc', 'ONLYOFFICE', 'WPS Spreadsheets'], why: 'I can fill in its cells directly', asks: /^(?:make|create|start|build|set up)(?: (?:me|us))? (?:a|an|another) (?:\w+ ){0,3}spreadsheet\b/i },
+  slides: { label: 'presentations', types: ['.pptx', '.odp'], theirs: true, named: /\b(?:presentations?|slides|impress)\b/i, opens: true, said: /\b(?:presentations?|slide ?shows?|slides)\b/i, apps: ['PowerPoint', 'LibreOffice Impress', 'OpenOffice Impress', 'ONLYOFFICE', 'WPS Presentation'], why: 'I can work in it directly', asks: /^(?:make|create|start|build)(?: (?:me|us))? (?:a|an|another) (?:\w+ ){0,3}(?:presentation|slide ?show|slide deck)\b/i },
+  photo: { label: 'editing pictures', types: ['.psd', '.xcf', '.pdn', '.afphoto'], named: /\b(?:photo|image) (?:editor|studio)\b/i, said: /\b(?:photo|picture|image) edit|edit(?:ing)? (?:photos|pictures|images)\b/i, apps: ['Adobe Photoshop', 'GIMP', 'paint.net', 'Affinity Photo', 'Photos', 'Paint'], asks: /^(?:edit|crop|resize|rotate|retouch) (?:this |that |my |the |a )?(?:\w+ )?(?:photo|picture|image)\b/i },
+  music: { label: 'music', types: ['.mp3', '.flac', '.m3u'], named: /\bmusic\b/i, said: /\b(?:music|songs?|playlists?)\b/i, apps: ['Spotify', 'YouTube Music', 'Apple Music', 'iTunes', 'Media Player', 'Windows Media Player'], asks: /^(?:play|put on) (?:some |my |the |a )?(?:\w+ ){0,3}(?:music|songs?|album|playlist)\b/i },
 };
 // The app, a place in it, or something in front is named, so nothing has to be chosen.
 const NAMED = /\b(?:in|on|with|using|into) (?:the |my |a |an )?(?:[A-Z][\w.]+|website|browser|web|app|board|whiteboard|canva|discord|word|excel|paint|figma|this|that|here|it)\b|\b(?:website|online)\b|\b(?:on|over|around|under|next to) (?:this|that|it|the)\b/;
@@ -38,9 +41,11 @@ const YES = [
 const SITE = /^(?:a |the |some )?(?:web ?site|web|browser|internet|online)$/i;
 
 class AppChoice {
-  // installed(): the names of the apps on this PC.
-  constructor({ file, installed, onProblem = () => {} }) {
-    Object.assign(this, { file, installed, onProblem });
+  // installed(): the names of the apps on this PC. handlers(types): which of them open such files, and which the user chose for that.
+  // skip(name): apps that open nearly everything, such as browsers and AI apps.
+  constructor({ file, installed, handlers = async () => ({ names: [], chosen: [] }), skip = async () => false, onProblem = () => {} }) {
+    Object.assign(this, { file, installed, handlers, skip, onProblem });
+    this.asked = new Map();
     this.kept = {};
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -48,25 +53,47 @@ class AppChoice {
         const { use, avoid, site, told } = saved?.[kind] ?? {};
         this.kept[kind] = { ...(typeof use === 'string' && { use }), avoid: Array.isArray(avoid) ? avoid.filter((name) => typeof name === 'string').slice(0, 30) : [], ...(site === true && { site }), ...(told === true && { told }) };
       }
+      for (const [app, tools] of Object.entries(saved?.shapes ?? {})) if (Array.isArray(tools)) known.set(app, tools.filter((name) => typeof name === 'string').slice(0, 200));
     } catch (error) { if (error.code !== 'ENOENT') onProblem('The preferred apps could not be read. ' + error.message); }
   }
 
   of(kind) { return this.kept[kind] ??= { avoid: [] }; }
 
   save() {
-    try { fs.writeFileSync(this.file + '.new', JSON.stringify(this.kept)); fs.renameSync(this.file + '.new', this.file); }
+    try { fs.writeFileSync(this.file + '.new', JSON.stringify({ ...this.kept, shapes: Object.fromEntries(known) })); fs.renameSync(this.file + '.new', this.file); }
     catch (error) { this.onProblem('The preferred apps could not be saved. ' + error.message); }
+  }
+
+  // The shape tools of an app, read once. null: they have changed.
+  learnShapes(app, names) {
+    if (names?.length) known.set(app, names); else known.delete(app);
+    this.save();
+  }
+
+  // The installed apps for a kind of work, the most fitting first.
+  async candidates(kind) {
+    const { apps, types, named, theirs } = KINDS[kind], names = await this.installed();
+    if (!this.asked.has(kind) || Date.now() - this.asked.get(kind).at > 600_000) {
+      const { names: open, chosen } = await this.handlers(types).catch(() => ({ names: [], chosen: [] }));
+      const odd = new Set();
+      for (const name of open) if (await this.skip(name)) odd.add(name);
+      this.asked.set(kind, { at: Date.now(), open: open.filter((name) => !odd.has(name)), chosen: chosen.filter((name) => !odd.has(name)) });
+    }
+    const { open, chosen } = this.asked.get(kind);
+    const has = (name) => names.find((found) => compact(found) === compact(name)) ?? names.find((found) => compact(found) === compact('Microsoft ' + name) || compact(found).startsWith(compact(name)) && /\d/.test(found.slice(name.length)));
+    const inOrder = [...(theirs ? chosen : []), ...apps, ...open, ...names.filter((name) => named.test(name) && !/\b(?:uninstall|manual|help|readme|website|settings)\b/i.test(name))];
+    return [...new Set(inOrder.map(has).filter(Boolean))];
   }
 
   // app: what to use. denied: installed ones that the user turned down, when none is left. site: the user wants a website.
   async pick(kind) {
-    const { use, avoid, site, told } = this.of(kind), names = await this.installed();
-    const has = (name) => names.find((found) => compact(found) === compact(name)) ?? names.find((found) => compact(found) === compact('Microsoft ' + name) || compact(found).startsWith(compact(name)) && /\d/.test(found.slice(name.length)));
+    const { use, avoid, site, told } = this.of(kind);
     if (site) return { app: null, site: true };
-    if (use && has(use)) return { app: has(use) };
-    const there = KINDS[kind].apps.map(has).filter(Boolean), left = there.filter((name) => !avoid.some((other) => compact(other) === compact(name)));
+    const kept = use && (await this.installed()).find((name) => compact(name) === compact(use));
+    if (kept) return { app: kept };
+    const there = await this.candidates(kind), left = there.filter((name) => !avoid.some((other) => compact(other) === compact(name)));
     // A question is asked once. After that the user's no is final.
-    return left.length ? { app: left[0] } : { app: null, ...(there.length && !told && { denied: [...new Set(there)] }) };
+    return left.length ? { app: left[0] } : { app: null, ...(there.length && !told && { denied: there }) };
   }
 
   // One question, never a discussion.
@@ -100,7 +127,7 @@ class AppChoice {
       const site = SITE.test(app), wanted = app.replace(/^(?:the|microsoft|ms) /i, '');
       const known = pointed ? last?.app : site ? null : rank(wanted, names.map((name) => ({ name })))[0];
       const name = pointed ? known : known?.score >= 84 ? known.item.name : null;
-      const kind = work ? Object.keys(KINDS).find((key) => KINDS[key].said.test(work)) : last?.kind ?? (name && Object.keys(KINDS).find((key) => KINDS[key].apps.some((other) => compact(other) === compact(name)))) ?? null;
+      const kind = work ? Object.keys(KINDS).find((key) => KINDS[key].said.test(work)) : last?.kind ?? (name && await this.kindFor(name)) ?? null;
       if (!kind || !name && !site) continue;
       const kept = this.of(kind);
       if (yes) this.accept(kind, site ? null : name);
@@ -109,6 +136,11 @@ class AppChoice {
       found = { kind, ...(yes ? { use: site ? 'a website' : name } : { avoid: site ? 'a website' : name }), ...(found?.avoid && yes && { avoid: found.avoid }) };
     }
     return found;
+  }
+
+  async kindFor(name) {
+    for (const kind of Object.keys(KINDS)) if ((await this.candidates(kind)).some((other) => compact(other) === compact(name))) return kind;
+    return null;
   }
 
   // For the AI, when it has to do the work.

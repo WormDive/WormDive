@@ -4,6 +4,8 @@ const visible = ({ controls }) => controls.filter(({ kind, hidden, elsewhere }) 
 
 // Buttons that scroll through a list of shapes or open the rest of it.
 const MORE = [/^(?:row down|more|more shapes|show more|all shapes|shapes)$/i, /^(?:row up)$/i];
+// Other tools of the same size, and those that need more than one drag.
+const OTHER = /\b(?:pencil|pen|brush|marker|crayon|eraser?|text|select(?:ion)?|lasso|crop|picker|fill|bucket|gradient|zoom|magnifier|move|hand|pan|transform|polygon|polyline|curve|line|path|freehand)\b/;
 const OUTLINE = /^(?:shape )?outline$/i, FILL = /^(?:shape )?fill$/i, NONE = /^(?:no|none|without)\b/i, SOLID = /^solid\b/i;
 const SIZE = /^(?:brush |line |stroke )?(?:size|thickness|width)$/i, SECOND = /^(?:colou?r ?2|secondary colou?r|background colou?r)$/i;
 
@@ -60,6 +62,32 @@ class OwnTools {
     }
     this.check();
     return null;
+  }
+
+  // The names of all shape tools. They sit in one list, so they look like the tool for a rectangle or an oval, whatever they are called.
+  async names() {
+    const found = new Set();
+    let seen = await this.look();
+    const like = visible(seen).find(({ name }) => /^(?:rectangle|square|oval|ellipse|circle|triangle)$/.test(plain(name)));
+    if (!like) return [];
+    const add = () => {
+      const before = found.size;
+      for (const { name, kind, width, height } of visible(seen))
+        if (name && kind === like.kind && Math.abs(width - like.width) < 3 && Math.abs(height - like.height) < 3 && !OTHER.test(plain(name))) found.add(name);
+      return found.size > before;
+    };
+    add();
+    for (let turn = 0; turn < 6; turn++) {
+      const next = visible(seen).find(({ name }) => MORE[0].test(name)), front = seen.foreground;
+      if (!next) break;
+      await this.press(next, seen);
+      await this.wait(120);
+      seen = await this.look(true);
+      const more = add();
+      if (seen.foreground !== front) { await this.escape(seen); await this.look(true); break; }
+      if (!more) break;
+    }
+    return [...found];
   }
 
   // Picks a shape tool by one of its names.

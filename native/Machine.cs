@@ -43,9 +43,44 @@ internal static class Machine
             case "volume": return SoundState.Volume(request.ContainsKey("microphone"), request.ContainsKey("to") ? request["to"] : null, request.ContainsKey("mute") ? request["mute"] : null);
             case "outputs": return SoundState.Outputs();
             case "output": SoundState.Use((string)request["id"]); return true;
+            case "handlers": return Handlers((System.Collections.IEnumerable)request["types"]);
             default: throw new InvalidOperationException("Unknown request.");
         }
     }
+
+    // The apps that say they work with these types of files, and the one the user has chosen to open them.
+    private static object Handlers(System.Collections.IEnumerable types)
+    {
+        var names = new List<string>();
+        var chosen = new List<string>();
+        foreach (string type in types)
+        {
+            try
+            {
+                IAssocHandlers list;
+                SHAssocEnumHandlers(type, 1, out list);
+                IAssocHandler one;
+                uint got;
+                while (names.Count < 200 && list.Next(1, out one, out got) == 0 && got == 1)
+                {
+                    string name;
+                    if (one.GetUIName(out name) == 0 && !names.Contains(name)) names.Add(name);
+                }
+            }
+            catch (COMException) { }
+            int length = 300;
+            var text = new System.Text.StringBuilder(length);
+            if (AssocQueryString(0, 4, type, null, text, ref length) == 0 && names.Contains(text.ToString()) && !chosen.Contains(text.ToString())) chosen.Add(text.ToString());
+        }
+        return new { names = names, chosen = chosen };
+    }
+
+    [ComImport, Guid("F04061AC-1659-4a3f-A954-775AA57FC083"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAssocHandler { [PreserveSig] int GetName([MarshalAs(UnmanagedType.LPWStr)] out string name); [PreserveSig] int GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string name); }
+    [ComImport, Guid("973810ae-9599-4b88-9e4d-6ee98c9552da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAssocHandlers { [PreserveSig] int Next(uint count, out IAssocHandler handler, out uint got); }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] private static extern void SHAssocEnumHandlers(string type, int filter, out IAssocHandlers list);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] private static extern int AssocQueryString(int flags, int what, string type, string extra, System.Text.StringBuilder text, ref int length);
 
     private static System.Threading.Timer sleeping;
 

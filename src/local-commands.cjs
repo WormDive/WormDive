@@ -281,9 +281,12 @@ function parseCommand(raw) {
     if (!found) return null;
     const step = Array.isArray(found) ? found[0] : found;
     // "Open Discord and go to sound settings" means those of Discord.
-    if (step.do === 'pc' && (place || steps.some((before) => ['open_app', 'open_site'].includes(before.do)) && OF_AN_APP.has(step.target))) return null;
-    // "Open Krita and draw a heart" is not about Paint.
-    if (step.target === 'shape' && steps.some((before) => before.do !== 'open_app' || !/^(?:ms |microsoft )?paint$/i.test(before.target))) return null;
+    if (step.target === 'shape') {
+      // "Open Krita and draw a heart" and "in Krita, draw a heart" say where.
+      const where = place?.[1] ?? steps.at(-1)?.target;
+      if (steps.some((before) => before.do !== 'open_app') || where && step.app) return null;
+      if (where) step.app = where;
+    } else if (step.do === 'pc' && (place || steps.some((before) => ['open_app', 'open_site'].includes(before.do)) && OF_AN_APP.has(step.target))) return null;
     // Nothing can follow when the PC is locked or offline, and words after a search have no clear place.
     const last = steps.at(-1);
     if (last?.do === 'pc' && (['lock', 'sleep', 'restart', 'shutdown', 'signout'].includes(last.target) || last.target === 'wifi' && last.change === 'off' || last.target === 'search' && step.do === 'type')) return null;
