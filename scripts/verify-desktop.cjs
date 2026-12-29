@@ -951,7 +951,7 @@ async function verifyEveryday({ folder, panel, hud }) {
       const asked = current.messages.findLastIndex(({ role }) => role === 'user');
       return !current.session && current.messages[asked]?.text === text && current.messages.slice(asked).findLast(({ role }) => role === 'model')?.text;
     // Several shapes take their time, and more when the user moves the mouse in between.
-    }, /^draw/i.test(text) ? 40_000 : 15_000).catch((error) => { throw new Error(error.message + '. Shown: ' + states.map(({ at, status }) => at + ' s ' + status).join(' | ')); });
+    }, /^draw|gradient/i.test(text) ? 40_000 : 15_000).catch((error) => { throw new Error(error.message + '. Shown: ' + states.map(({ at, status }) => at + ' s ' + status).join(' | ')); });
     if (Date.now() - began > 14_000) console.log('Slow. Shown: ' + states.map(({ at, status }) => at + ' s ' + status).join(' | '));
     assert.doesNotMatch(reply, /NEEDED THE AI/, text);
     if (pattern) assert.match(reply, pattern, text);
@@ -985,6 +985,8 @@ async function verifyEveryday({ folder, panel, hud }) {
       await written('Make it size 40', /changed the drawing/);
       await written('Make it underlined and blue', /in blue in Paint/);
       await written('Make it say Bye', /the text “Bye”/);
+      await written('Move the text up', /changed the drawing/);
+      await written('Make it a gradient from red to blue', /in red to blue/);
       if (process.env.WORMDIVE_QA_ONLY !== 'text') {
       await say('Flip the picture horizontally', /flipped the picture horizontally/);
       await say('Resize the picture to 600 by 400', /resized the picture to 600 by 400/);

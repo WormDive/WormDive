@@ -643,7 +643,8 @@ class Controller extends EventEmitter {
 
   // Text becomes shapes made of its letters, so any paint program can show it in any font.
   async lettering({ text, font, bold, italic, underline, strike, points, box: place, color, toColor }, signal, dots = 1) {
-    const { path, found, name } = await this.native.request('letters', { text, bold: !!bold, italic: !!italic, underline: !!underline, strike: !!strike, ...(font && { font }) });
+    const outline = (words) => this.native.request('letters', { text: words, bold: !!bold, italic: !!italic, underline: !!underline, strike: !!strike, ...(font && { font }) });
+    const { path, found, name } = await outline(text);
     signal?.throwIfAborted();
     if (!path) throw new Error('The text has no letters that can be drawn.');
     const lines = flatten(path, 1), size = box(lines);
@@ -651,12 +652,27 @@ class Controller extends EventEmitter {
     const scale = points ? points * 96 / 72 / 200 / dots : Math.min((place.toX - place.x) / (size.right - size.left), (place.toY - place.y) / (size.bottom - size.top));
     if (!(scale > 0)) throw new Error('The box for the text is empty. toX and toY are its lower right corner.');
     const left = place.x + (place.toX - place.x - (size.right - size.left) * scale) / 2, top = place.y + (place.toY - place.y - (size.bottom - size.top) * scale) / 2;
-    const placed = lines.map((line) => line.map(({ x, y }) => ({ x: left + (x - size.left) * scale, y: top + (y - size.top) * scale })));
-    const groups = letterGroups(placed);
-    // A gradient goes from letter to letter, in a few steps, because every color has to be mixed.
+    const put = (some, shift = 0) => some.map((line) => line.map(({ x, y }) => ({ x: left + (x + shift - size.left) * scale, y: top + (y - size.top) * scale })));
+    const placed = put(lines), em = 200 * scale;
+    if (toColor && !/[\r\n]/.test(text)) {
+      // A gradient goes from letter to letter, in a few steps, because every color has to be mixed. Each part is written on its own.
+      const letters = [...new Intl.Segmenter().segment(text)].filter(({ segment }) => segment.trim()), count = Math.min(6, letters.length), sized = {}, parts = [];
+      for (let index = 0; index < count; index++) {
+        const from = letters[Math.round(index * letters.length / count)].index, last = letters[Math.round((index + 1) * letters.length / count) - 1], end = last.index + last.segment.length;
+        const [alone, upTo] = await Promise.all([outline(text.slice(from, end)), outline(text.slice(0, end))]);
+        signal?.throwIfAborted();
+        if (!alone.path || !upTo.path) continue;
+        const own = flatten(alone.path, 1), shade = count > 1 ? blend(color, toColor, index / (count - 1)) : color;
+        // Each outline is centered on its own middle, so its place is counted from the first letter.
+        const before = box(flatten(upTo.path, 1)), there = put(own, before.right - before.left + size.left - box(own).right);
+        parts.push({ text: text.slice(from, end), color: shade, lines: there, written: { name, sized, em, lead: box(own).top * scale, shapes: letterGroups(there).map((group) => ({ lines: group, color: shade, fill: true })) } });
+      }
+      return { found, parts };
+    }
+    const groups = letterGroups(placed, toColor ? 1 : 6);
     const steps = Math.min(6, groups.length) - 1, order = toColor ? groups.map((group) => box(group).left).toSorted((a, b) => a - b) : [];
     const shade = (group) => !toColor || steps < 1 ? color : blend(color, toColor, Math.round(order.indexOf(box(group).left) / (groups.length - 1) * steps) / steps);
-    return { found, name, lines: placed, em: 200 * scale, lead: size.top * scale, shapes: groups.map((group) => ({ lines: group, color: shade(group), fill: true })) };
+    return { found, name, lines: placed, sized: {}, em, lead: size.top * scale, shapes: groups.map((group) => ({ lines: group, color: shade(group), fill: true })) };
   }
 
   // The shape tools and brushes of the app in front.
@@ -706,8 +722,9 @@ class Controller extends EventEmitter {
       if (shape.toColor && !(hexOf(shape.color ?? '') && hexOf(shape.toColor))) throw new Error('Shape ' + (index + 1) + ': a gradient needs color and toColor. Nothing was drawn.');
       const written = await this.lettering(shape, signal, scale).catch((error) => { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); });
       if (shape.font && !written.found) missing.add(shape.font);
-      // The app's own text tool comes first. The outlines of the letters are for apps without one, and for gradients.
-      if (shape.toColor || /[\r\n]/.test(shape.text)) shapes.push(...written.shapes);
+      // The app's own text tool comes first. The outlines of the letters are for apps without one, and for several lines.
+      if (written.parts) shapes.push(...written.parts.map((part) => ({ ...shape, fill: true, ...part })));
+      else if (/[\r\n]/.test(shape.text)) shapes.push(...written.shapes);
       else shapes.push({ ...shape, fill: true, written, lines: written.lines });
     }
     const trace = ({ path, lines: ready }, index) => {
@@ -956,7 +973,8 @@ class Controller extends EventEmitter {
       await act({ type: 'draw', strokes: [[from, to].map(place)], ...place(from) }, 150);
       const fields = await own.textFields();
       // Windows apps count in points. The result is measured, so another unit or a zoomed canvas is put right.
-      let number = points ?? Math.max(1, Math.round(em * 0.75)), good = false;
+      // All parts of a text get the same size.
+      let number = points ?? written.sized.number ?? Math.max(1, Math.round(em * 0.75)), good = false;
       if (fields.size && (!fields.font && !wants.font || await own.enter('font', written.name, hands)) && await own.enter('size', number, hands) && await own.styles(wants, await own.look(true), colorsAt)) {
         const clear = visibleControls(await own.look()).find(({ name }) => /^transparent(?: background)?$/i.test(name));
         if (clear) await press(clear);
@@ -964,7 +982,7 @@ class Controller extends EventEmitter {
         await type(text);
         let found = await ink();
         const ratio = found && wide / (found.right - found.left);
-        if (found && !points && Math.abs(ratio - 1) > 0.1 && ratio > 0.25 && ratio < 4) {
+        if (found && !points && !written.sized.number && Math.abs(ratio - 1) > 0.1 && Math.abs(found.right - found.left - wide) > gap * 3 + 3 && ratio > 0.25 && ratio < 4) {
           number = Math.max(1, Math.round(number * ratio));
           await inside();
           await keys('ControlKey', 'A');
@@ -973,14 +991,14 @@ class Controller extends EventEmitter {
           found = await ink();
         }
         // Text on two lines, or cut off, is much narrower than it should be.
-        good = !!found && (points || found.right - found.left > wide * 0.75) && found.bottom - found.top < Math.max(high * 1.8, em * 1.3);
+        good = !!found && (points || found.right - found.left > wide * 0.75 - gap * 2 - 2) && found.bottom - found.top < Math.max(high * 1.8, em * 1.3);
       }
       if (good) {
         // Another tool puts the text into the picture.
         const other = tools.pencil ?? tools.brush ?? tools.bucket;
         if (other && await own.back(other)) { await press(other); holding = other; }
         else await own.textTool();
-        if (await ink()) return true;
+        if (await ink()) { written.sized.number = number; return true; }
       } else {
         await keys('Escape');
         await own.back(tools.pencil ?? tools.brush ?? tools.bucket);

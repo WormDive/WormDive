@@ -94,7 +94,7 @@ const desktopTools = {
       font: z.string().trim().max(60).optional().describe('An installed Windows font that suits the style, such as Comic Sans MS for a cartoon'),
       bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strike: z.boolean().optional(),
       points: z.number().int().min(4).max(500).optional().describe('Font size of a text, when the user names one. Otherwise it fills the box'),
-      toColor: z.string().max(60).optional().describe('With text and color: a gradient from color to this one, from the first letter to the last'),
+      toColor: z.string().max(60).optional().describe('With text and color: a gradient from color to this one, from the first letter to the last, written in up to 6 parts'),
       color: z.string().max(60).optional().describe('#rrggbb, or the name of a color button. The last color stays if omitted'),
       fill: z.boolean().optional().describe('Fill the closed shape with its color'),
     })).min(1).max(120),

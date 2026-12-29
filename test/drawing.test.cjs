@@ -249,3 +249,15 @@ test('A shape tool that draws something else is taken back, and the shape is dra
   await paint(program, PICTURE);
   checkPicture(program);
 });
+
+test('A gradient goes from the first letter to the last', async () => {
+  // Every letter is a square with a gap behind it. Each outline is centered on its own middle, as those of Windows are.
+  const outline = (text) => [...text].flatMap((letter, index) => { const left = index * 60 - text.length * 30, right = left + 40; return letter === ' ' ? [] : ['M' + left + ' 0L' + right + ' 0L' + right + ' 40L' + left + ' 40Z']; }).join('');
+  const program = paintProgram(), request = program.native.request;
+  program.native.request = async (method, fields) => method === 'letters' ? { path: outline(fields.text), found: true, name: 'Test' } : request(method, fields);
+  await paint(program, [{ text: 'ab c', box: { x: 20, y: 80, toX: 220, toY: 120 }, color: '#aa2222', toColor: '#24407a' }]);
+  const seen = [40, 200].map((x) => program.color(x, 140));
+  assert.deepEqual(seen, ['#aa2222', '#24407a'], JSON.stringify(seen));
+  // The gaps between the letters stay open.
+  assert.deepEqual([70, 160].map((x) => program.color(x, 140)), ['#ffffff', '#ffffff']);
+});
