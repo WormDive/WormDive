@@ -17,6 +17,7 @@
   <script src="visual.js" defer></script>
   <script src="updates.js" defer></script>
   <script src="memory.js" defer></script>
+  <script src="recipes.js" defer></script>
   <script src="audio.js" defer></script>
   <script src="developer.js" defer></script>
   <script src="panel.js" defer></script>
@@ -296,6 +297,14 @@
             <div class="row"><input id="memory-text" maxlength="300" placeholder="My notes are in Documents\Notes" aria-label="Something to remember"><button type="button" id="add-memory">Add</button></div>
             <p id="memory-note" class="hint" role="status"></p>
             <label class="check"><input id="use-memory" type="checkbox"> Use memory in tasks</label>
+          </div>
+          <div class="card group">
+            <div class="tab-head"><h3>Steps it can repeat</h3><button type="button" id="clear-recipes" class="plain">Delete all</button></div>
+            <p class="hint">When the AI finishes a task, WormDive keeps the steps. The next time you ask for the same thing, it does them at once, without the AI. {text} and {name} are blanks for what you say. What you write in messages is not kept. Names that worked are kept on this PC, to recognize them again.</p>
+            <ul id="recipe-list" class="memory"></ul>
+            <p id="recipe-empty" class="hint">Nothing yet.</p>
+            <p id="recipe-note" class="hint" role="status"></p>
+            <label class="check"><input id="use-recipes" type="checkbox"> Repeat steps that worked</label>
           </div>
         </section>
         <section class="tab" id="tab-updates" role="tabpanel" aria-labelledby="open-updates" hidden>

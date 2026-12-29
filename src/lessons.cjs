@@ -89,4 +89,4 @@ class Lessons {
   clear() { return this.serial(() => fs.rm(this.file, { force: true })); }
 }
 
-module.exports = { Lessons };
+module.exports = { Lessons, wordsOf };

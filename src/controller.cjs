@@ -180,7 +180,7 @@ class Controller extends EventEmitter {
     if (!this.display) throw new Error('Choose a desktop display first.');
     if (this.session) throw new Error('A WormDive session is already running.');
     if (this.waiting) throw new Error('Respond to the pending session request first.');
-    const session = { source, title, mode, beforeObserve, generation: ++this.generation, abort: new AbortController(), log: [], began: Date.now() };
+    const session = { source, title, mode, beforeObserve, generation: ++this.generation, abort: new AbortController(), log: [], done: [], began: Date.now() };
     this.session = session;
     this.error = '';
     this.status = mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control';
@@ -1209,6 +1209,7 @@ class Controller extends EventEmitter {
       return { text: { width, height, note: 'Four moments, left to right and top to bottom. Positions here are not click positions.' }, image: data };
     }
     if (name === 'write_file') {
+      session.byHand = true;
       if (session.mode !== 'control') throw new Error('This session permits guidance only.');
       if (!this.writeFile) throw new Error('Saving files is unavailable.');
       if (this.settings.approvals === 'always' && !await this.askReview(session, 'Save a new file named “' + input.name + '”?', signal))
@@ -1228,6 +1229,7 @@ class Controller extends EventEmitter {
       return { text: result };
     }
     if (name === 'open_item') {
+      session.byHand = true;
       if (session.mode !== 'control') throw new Error('This session permits guidance only.');
       const item = await this.files.check(input);
       // Opening a program or script runs it.
@@ -1279,6 +1281,8 @@ class Controller extends EventEmitter {
       throw new Error('The requested app lost focus. Find and focus the intended window before sending keys.');
     if (session.acting) throw new Error('A desktop input is already running.');
     session.acting = true;
+    // Positions on the screen are different the next time, so a task that needed them is no recipe.
+    if (tool.type !== 'plan') session.byHand = true;
     const began = Date.now();
     session.frame = null;
     const generation = session.generation;

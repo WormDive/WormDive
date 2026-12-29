@@ -1186,12 +1186,32 @@ async function verifyMessages({ panel, hud, folder }) {
     assert.equal(asked.length, 1, 'One AI call is enough');
     console.log('Typed request: shown after ' + ((waited - began) / 1000).toFixed(1) + ' s, sent and confirmed ' + ((Date.now() - waited) / 1000).toFixed(1) + ' s after the answer began.');
 
+    // The AI works a task out once. The next time WormDive does the same steps with the new words by itself.
+    answer = 'We leave at nine';
+    began = Date.now();
+    await type('Tell Dan that we leave at nine');
+    await review(answer);
+    const slow = Date.now() - began;
+    await clickQuestion('Send');
+    await over();
+    const known = asked.length;
+    began = Date.now();
+    await type('Tell Dan that the soup is hot');
+    await review('The soup is hot');
+    const fast = Date.now() - began;
+    await clickQuestion('Send');
+    await over();
+    assert.equal(asked.length, known, 'The second time needs no AI');
+    assert.equal(chat.lines.at(-1), 'The soup is hot');
+    console.log('Recipe: the question came after ' + (slow / 1000).toFixed(1) + ' s with an instant stand-in AI, and after ' + (fast / 1000).toFixed(1) + ' s without any AI.');
+    const lines = chat.lines.length;
+
     answer = 'Do not send this';
     await type('Tell Dan something else');
     await review(answer);
     await clickQuestion('Don’t send');
     await over();
-    assert.equal(chat.lines.length, 2, 'A declined message stays out of the chat');
+    assert.equal(chat.lines.length, lines, 'A declined message stays out of the chat');
 
     // The app keeps it in the field: this must not be reported as sent.
     answer = 'Stuck in traffic';

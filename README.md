@@ -129,6 +129,17 @@ WormDive keeps what you say that will help in later tasks, such as how you like 
 
 Say “remember that my notes are in Documents” and later tasks can use it. Ask “what do you remember?” to hear it. **Settings > Memory** lists everything, removes single items, clears all of it, or turns it off. WormDive refuses to remember passwords, codes, and card numbers.
 
+### Steps it can repeat
+
+When the AI finishes a task, WormDive keeps the steps, with blanks for the names and words that change. Ask for the same thing again, also with another name or message, and it does the steps at once, without the AI. If a step no longer works, the AI takes over from there and WormDive keeps the new steps.
+
+- It repeats steps only when your words clearly fit. If they are only similar, the AI gets the old steps as a hint, so it needs fewer tries.
+- Tasks that depend on the moment, such as “open the newest email”, always go to the AI. So does anything it has to read for you.
+- Sending, paying, and deleting still ask you first, just as they do when the AI does them.
+- What you write in messages is not kept. Names that worked are, in **skills.json** in the WormDive data folder, to recognize them again.
+
+**Settings > Memory** lists the steps with how often they worked. There you can remove them, go back to earlier steps, or turn this off.
+
 ### Plugins and macros
 
 **Plugins** in Settings lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.

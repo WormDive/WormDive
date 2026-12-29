@@ -36,6 +36,8 @@ const { ModelGuide } = require('./model-guide.cjs');
 const { findServers } = require('./local-servers.cjs');
 const { Updater } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
+const { Skills } = require('./skills.cjs');
+const { Recipes, valid } = require('./recipes.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Meetings } = require('./meeting.cjs');
 const { MeetingListener } = require('./meeting-listener.cjs');
@@ -93,6 +95,7 @@ const settingInput = z.strictObject({
   bindings: z.strictObject({ talk: z.string().max(60), handsFree: z.string().max(60), bubble: z.string().max(60) }).optional(),
   saveHistory: z.boolean().optional(),
   useMemory: z.boolean().optional(),
+  useRecipes: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   nods: z.boolean().optional(),
@@ -115,7 +118,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test in Settings is running.
@@ -131,8 +134,12 @@ const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
 const memory = new Memory(home);
+const skills = new Skills(path.join(home, 'skills.json'), valid);
+const recipes = new Recipes(skills);
+// The recipe that was used last, in case the user says right away that it was wrong.
+let replayed = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -804,6 +811,7 @@ function renewControl(session) {
 async function runLocally(steps, session, attempt, signal, already) {
   // Without a model to check the choice, only a close match may be used.
   const { text } = !steps.length ? { text: { completed: [] } } : await controller.runTool(session, 'run_plan', { steps }, signal, true);
+  if (text.declined || text.question) session.refused = true;
   if (text.declined) return 'Stopped, because you declined that step.';
   if (text.question) return text.question;
   if (text.stopped) {
@@ -858,7 +866,10 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
     return;
     }
   }
-  const local = !existing && mode === 'control' ? understood : null;
+  if (replayed && Date.now() < replayed.until && /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i.test(text)) recipes.result(replayed.match, false).catch(() => {});
+  replayed = null;
+  const recipe = understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
+  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? null : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
@@ -941,6 +952,8 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
       ...(plan.length ? ['Still to do from the first instruction, unless the user replaced it: ' + JSON.stringify(plan.map(({ step: { known, launched, fresh, ...step } }) => step)) + '.'] : []));
   }
   attempt.local = !!local;
+  attempt.recipe = recipe;
+  if (existing) session.steered = true;
   // The app or site a request begins with is opened while the AI is still thinking about the rest.
   const opening = !existing && !local && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? leadingSteps(text).slice(early ? 1 : 0) : [];
   run = attempt;
@@ -967,6 +980,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         const answer = await runLocally(local, session, attempt, signal, early?.done);
         if (run !== attempt || signal.aborted) return;
         attempt.local = false;
+        if (recipe) keepScore(recipe, session, !!answer);
         if (local.some(({ target }) => target === 'shape')) {
           chosen = { kind: 'draw', app: session.drawnIn, at: Date.now() };
           // The app is open, so the AI can start to draw at once.
@@ -1002,7 +1016,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
       const [extra, before] = await Promise.all([abilities.forTask(session, signal), existing ? '' : recall()]);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, wish.note].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, wish.note, !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text)].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted,
         onAccount(account, previous) {
           attempt.account = account.id;
@@ -1032,6 +1046,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
       await session.head;
       if (run !== attempt || signal.aborted) return;
       attempt.answer = answer;
+      learnRecipe(session, text);
       controller.message('model', answer);
       reportUsage(attempt.progress);
       showReply();
@@ -1052,6 +1067,21 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
       onDone({ answer: attempt.answer, failure: session.failure });
     }
   })();
+}
+
+// A step that the user turned down says nothing about the recipe.
+function keepScore(recipe, session, worked) {
+  if (session.refused) return;
+  recipes.result(recipe, worked, Date.now() - session.began).catch(() => {});
+  if (worked) replayed = { match: recipe, until: Date.now() + 120_000 };
+}
+
+// The AI has finished a task. If the same steps can do it the next time, they are kept.
+function learnRecipe(session, request) {
+  if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret) return;
+  recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detour: session.detour }).then((item) => {
+    if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
+  }).catch(() => {});
 }
 
 // New text must not run on from what an earlier task left in the window.
@@ -1218,6 +1248,15 @@ function answerHere(answer, request, spoken) {
   if (spoken) listenForFollowUp();
   showReply();
   controller.update();
+}
+
+async function manageRecipes(raw) {
+  const { what, id } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear']), id: z.number().int().optional() }).parse(raw);
+  if (what === 'remove') skills.remove(id);
+  if (what === 'back') skills.back(id);
+  if (what === 'clear') skills.clear('recipe');
+  if (what !== 'list') await skills.save();
+  return recipes.list();
 }
 
 async function manageMemory(raw) {
@@ -1769,6 +1808,7 @@ function initializeIpc() {
       case 'history': return history.list();
       case 'clear-history': return history.clear();
       case 'memory': return manageMemory(value);
+      case 'recipes': return manageRecipes(value);
       case 'personality': return personality.read();
       case 'open-personality': {
         const problem = await shell.openPath(personality.open());

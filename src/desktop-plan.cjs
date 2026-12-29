@@ -541,6 +541,7 @@ class DesktopPlan {
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
       const best = !fields && solid.length ? solid : top;
+      if (best.length === 1 && best[0].score >= least) this.hit = best[0].item.kind;
       if (best.length === 1 && best[0].score >= least) return { control: best[0].item, seen };
       if (best.length > 1) throw new Error(best.length + ' controls match ' + quote(target) + ': ' + best.slice(0, 6).map(({ item }) => {
         const { x, y } = at(item, seen.bounds);
@@ -1129,6 +1130,8 @@ class DesktopPlan {
     };
     this.work = null;
     this.doubt = '';
+    // A recipe that starts in the app in front has to bring it there the next time.
+    if (session.done && !session.done.length && session.front === undefined) session.front = await this.state().then((now) => now.own ? null : now.app ?? null, () => null);
     if (!['open_app', 'open_site', 'search_web'].includes(steps[0]?.do)) await note();
     const plan = feed ? [] : steps.map((step) => ({ step, whole: step }));
     session.working = { completed, plan };
@@ -1155,6 +1158,7 @@ class DesktopPlan {
         if (!step.if && !step.unless) decided.clear();
         else if (!await this.applies(session, step, decided, signal)) {
           completed.push('left out “' + stepText(step) + '”, because ' + quote(step.if && !decided.get(compact(step.if)) ? step.if : step.unless) + ' is ' + (step.if && !decided.get(compact(step.if)) ? 'not ' : '') + 'in view');
+          session.done?.push({ step: whole, kind: null });
           plan.shift();
           continue;
         }
@@ -1166,7 +1170,9 @@ class DesktopPlan {
         session.granted = !!whole.allowed;
         // One yes is enough for a key that is pressed several times.
         session.once = step.do === 'press';
+        this.hit = null;
         const done = await this.step(session, step, signal);
+        session.done?.push({ step: whole, kind: this.hit });
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
         if (whole.do === 'pc' && ['clipboard', 'copies'].includes(whole.target)) session.log?.push('read the clipboard');
@@ -1197,6 +1203,9 @@ class DesktopPlan {
           plan.shift();
           continue;
         }
+        // What follows may contain a wrong turn, so it is no recipe until the same steps worked twice.
+        session.detour = true;
+        if (error.declined) session.refused = true;
         return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
       }
     }
