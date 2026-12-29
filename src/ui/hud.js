@@ -22,6 +22,7 @@ function render(value) {
   byId('bubble').classList.toggle('expanded', expanded);
   byId('bubble').classList.toggle('live', active);
   byId('hud-request').hidden = !request;
+  showCommand(byId('hud-command'), request && state.review, (open) => call('show-command', open));
   if (request) showAnswers(byId('hud-answers'), request, answer);
   byId('hud-request-text').classList.toggle('whole', !!state.review?.message);
   if (request) byId('hud-request-text').textContent = state.review ? request.reason :
@@ -33,9 +34,11 @@ function render(value) {
     else byId('bubble').append(form);
   }
   head.classList.toggle('resting', inline);
-  form.hidden = !(inline || state.composing || state.followUp) || !!request;
+  // A question can also be answered in words.
+  const answers = !!state.review && state.composing;
+  form.hidden = !(inline || state.composing || state.followUp) || !!request && !answers;
   form.classList.toggle('compact', !state.composing);
-  promptBox.placeholder = state.session ? 'Add to or change this task…' : { arming: 'Opening the microphone…', recording: 'Listening…', transcribing: 'Writing that down…' }[state.voicePhase] ??
+  promptBox.placeholder = answers ? 'Or say it in your own words…' : state.session ? 'Add to or change this task…' : { arming: 'Opening the microphone…', recording: 'Listening…', transcribing: 'Writing that down…' }[state.voicePhase] ??
     (state.showingReply ? 'What next?' : 'Ask WormDive…');
   byId('hud-mic').setAttribute('aria-pressed', state.microphone);
   byId('hud-listen').setAttribute('aria-pressed', !!state.handsFree && !state.temporaryListening);

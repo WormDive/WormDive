@@ -74,7 +74,7 @@ function render(next) {
       row.className = 'entry ' + role;
       if (role !== 'event') {
         const label = document.createElement('b');
-        label.textContent = role === 'user' ? 'You' : 'AI';
+        label.textContent = role === 'user' ? 'You' : 'WormDive';
         row.append(label);
       }
       row.append(text);
@@ -84,6 +84,7 @@ function render(next) {
   }
   const request = next.review ?? next.waiting;
   byId('pending').hidden = !request;
+  showCommand(byId('pending-command'), next.review);
   if (request) {
     showAnswers(byId('answers'), request, answer);
     byId('pending-text').textContent = next.review ? request.reason :
@@ -127,7 +128,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('backup').value = next.backup;
   const group = next.profiles[next.provider];
   const active = group.accounts.find(({ id }) => id === group.active);
-  byId('model-label').textContent = [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning'].filter(Boolean).join(' · ');
+  byId('model-label').textContent = !next.ready ? 'No AI chosen yet' : [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning'].filter(Boolean).join(' · ');
   byId('speed').value = next.speed;
   byId('tasks-at-once').value = next.tasksAtOnce;
   keyBoxes.show(byId('shortcut'), next.shortcut);
@@ -285,6 +286,8 @@ function renderAccount() {
   // A client keeps its own account and key, so there is nothing to fill in here.
   for (const id of ['account-field', 'account-actions', 'name-field', 'key-field', 'remove-key-field', 'fallback-field']) byId(id).hidden = !!group.client;
   byId('client-field').hidden = !group.client;
+  // The one in use is signed in already.
+  byId('open-client').textContent = provider === preferences.provider && preferences.ready ? 'Open it' : 'Open it to sign in';
   byId('accounts').hidden = !!group.client;
   byId('remove-key-field').hidden = !account?.savedKey;
   for (const option of byId('backup').options) option.disabled = option.value === provider;

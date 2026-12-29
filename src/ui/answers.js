@@ -1,4 +1,15 @@
 // The buttons of a question. They are made once for each question, so that an update does not take one away under the mouse.
+// The command a question is about. What it is for stands above, and the text opens on a click.
+// It is open at once when it was not said what the command is for.
+window.showCommand = (box, review, changed) => {
+  box.hidden = !review?.detail;
+  if (box.hidden || box.dataset.question === review.id) return;
+  box.dataset.question = review.id;
+  box.querySelector('pre').textContent = review.detail;
+  box.ontoggle = changed ? () => changed(box.open) : null;
+  box.open = !review.reason.includes('\n') || /for good/.test(review.reason);
+};
+
 window.showAnswers = (box, { id, choices }, answer) => {
   if (box.dataset.question === id) return;
   box.dataset.question = id;

@@ -6,10 +6,10 @@ const { describe: tell, explain } = require('../src/reply-text.cjs');
 test('Hold on, continue, and similar act at once, but a change does not', () => {
   for (const [kind, texts] of Object.entries({
     pause: ['Hold on.', 'wait', 'Okay, hang on a second.', 'give me a minute please', 'Pause', 'one sec', 'Wait up!'],
-    resume: ['Continue.', 'okay, go ahead', 'keep going please', "I'm back", 'resume'],
+    resume: ['Continue.', 'alright carry on', 'im done, continue', "I'm good now, you can go on", 'keep drawing', 'back to it', 'okay continue drawing', 'pick it back up', 'okay, go ahead', 'keep going please', "I'm back", 'resume'],
     quiet: ['be quiet', 'Shh'], repeat: ['say that again', 'What did you say?'], slower: ['slow down a bit'], faster: ['go faster please'],
   })) for (const text of texts) assert.equal(parseSignal(text), kind, text);
-  for (const text of ['wait, click the other one', 'wait for the page to load', 'continue with the next chapter', 'pause the video', 'hold on to that file', 'go ahead and open Chrome', 'faster internet plans'])
+  for (const text of ['wait, click the other one', 'wait for the page to load', 'continue with the next chapter', 'continue the song', 'keep drawing trees', 'I am good at chess', 'back to the first page', 'pause the video', 'hold on to that file', 'go ahead and open Chrome', 'faster internet plans'])
     assert.equal(parseSignal(text), null, text);
 });
 

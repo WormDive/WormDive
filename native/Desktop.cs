@@ -2032,11 +2032,22 @@ internal static partial class Desktop
         string kind = (string)request["kind"];
         bool contents = (bool)request["contents"];
         int days = Int(request, "days");
+        // "The largest" and "the oldest" need a look at everything, so the search does not end at the first matches.
+        string order = request.ContainsKey("order") ? (string)request["order"] : "";
+        bool all = order == "largest" || order == "oldest";
         DateTime since = days > 0 ? DateTime.UtcNow.AddDays(-days) : DateTime.MinValue;
+        var ranks = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var found = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         Action<string, bool, long, DateTime> add = delegate(string path, bool folder, long size, DateTime changed)
         {
-            if (!found.ContainsKey(path)) found[path] = new { path = path, folder = folder, size = size, changed = changed.ToString("s") + "Z" };
+            if (found.ContainsKey(path)) return;
+            found[path] = new { path = path, folder = folder, size = size, changed = changed.ToString("s") + "Z" };
+            if (!all) return;
+            ranks[path] = order == "largest" ? size : -changed.Ticks;
+            if (found.Count < 2000) return;
+            var paths = new List<string>(ranks.Keys);
+            paths.Sort(delegate(string one, string other) { return ranks[other].CompareTo(ranks[one]); });
+            for (int i = 200; i < paths.Count; i++) { found.Remove(paths[i]); ranks.Remove(paths[i]); }
         };
         try
         {
@@ -2052,7 +2063,7 @@ internal static partial class Desktop
                         query.Append(contents ? " AND CONTAINS(*, '\"" + word.Replace("'", "''").Replace("\"", "") + "*\"')" : " AND System.FileName LIKE '%" + plain + "%'");
                     }
                     if (days > 0) query.Append(" AND System.DateModified >= '" + since.ToString("yyyy-MM-dd HH:mm:ss") + "'");
-                    query.Append(" ORDER BY System.DateModified DESC");
+                    query.Append(order == "largest" ? " ORDER BY System.Size DESC" : " ORDER BY System.DateModified " + (order == "oldest" ? "ASC" : "DESC"));
                     using (var command = new System.Data.OleDb.OleDbCommand(query.ToString(), index))
                     using (var rows = command.ExecuteReader())
                         while (rows.Read())
@@ -2075,11 +2086,11 @@ internal static partial class Desktop
             var clock = Stopwatch.StartNew();
             long firstMatch = -1;
             var pending = new Queue<string>(roots);
-            while (pending.Count > 0 && found.Count < 400)
+            while (pending.Count > 0 && (all || found.Count < 400))
             {
                 // Nearest folders come first, so once something matched only a short look further is worthwhile.
                 if (found.Count > 0 && firstMatch < 0) firstMatch = clock.ElapsedMilliseconds;
-                if (clock.ElapsedMilliseconds > 5000 || firstMatch >= 0 && clock.ElapsedMilliseconds > firstMatch + 600) { complete = false; break; }
+                if (clock.ElapsedMilliseconds > (all ? 8000 : 5000) || !all && firstMatch >= 0 && clock.ElapsedMilliseconds > firstMatch + 600) { complete = false; break; }
                 try
                 {
                     foreach (FileSystemInfo item in new DirectoryInfo(pending.Dequeue()).EnumerateFileSystemInfos())

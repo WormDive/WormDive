@@ -592,13 +592,15 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
   // How long the AI thought before each tool, and how long the tool took, in seconds.
   const timed = async (...call) => {
     const began = Date.now(), thought = began - (budget.since ?? began);
+    let failed = '';
     try {
       const result = await run(...call);
       if (result.image) budget.pictures = (budget.pictures ?? 0) + 1;
+      if (result.error) failed = ' failed: ' + (JSON.parse(result.text).error ?? '').slice(0, 160);
       return result;
     } finally {
       const seconds = (time) => (time / 1000).toFixed(1);
-      budget.trail = [...(budget.trail ?? []), call[0] + ' ' + seconds(thought) + '+' + seconds(Date.now() - began)].slice(-60);
+      budget.trail = [...(budget.trail ?? []), call[0] + ' ' + seconds(thought) + '+' + seconds(Date.now() - began) + failed].slice(-60);
       budget.since = Date.now();
       controller.thinks?.(session);
     }

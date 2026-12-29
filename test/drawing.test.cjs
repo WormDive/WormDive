@@ -261,3 +261,15 @@ test('A gradient goes from the first letter to the last', async () => {
   // The gaps between the letters stay open.
   assert.deepEqual([70, 160].map((x) => program.color(x, 140)), ['#ffffff', '#ffffff']);
 });
+
+test('a refused picture is kept, and only what was wrong is sent again', () => {
+  const { sketched } = require('../src/controller.cjs'), { desktopTools } = require('../src/protocol.cjs');
+  const area = { x: 0, y: 0, toX: 500, toY: 500 }, shapes = [{ path: 'M0 0H9V9Z' }, { path: 'broken' }, { text: 'Hi' }], session = {};
+  assert.throws(() => sketched(session, { fix: [{ shape: 1 }] }), /No refused picture/);
+  session.sketch = sketched(session, { area, width: 100, height: 100, shapes, mixer: 'Wrong' });
+  const input = desktopTools.draw_picture.schema.parse({ frameId: '00000000-0000-4000-8000-000000000000', mixer: 'Edit colors', fix: [{ shape: 2, as: { path: 'M1 1H5V5Z' } }, { shape: 3 }] });
+  const fixed = sketched(session, input);
+  assert.deepEqual(fixed.shapes, [{ path: 'M0 0H9V9Z' }, { path: 'M1 1H5V5Z' }]);
+  assert.deepEqual([fixed.mixer, fixed.width, fixed.fix], ['Edit colors', 100, undefined]);
+  assert.throws(() => sketched(session, { fix: [{ shape: 4 }] }), /only 3 shapes/);
+});

@@ -31,15 +31,18 @@ class UserFiles {
     return full;
   }
 
-  async find({ query, folder, kind = 'any', contents = false, changedWithinDays = 0 }) {
+  async find({ query = '', folder, kind, contents = false, changedWithinDays = 0, order = 'newest' }) {
+    if (!query && order === 'newest' && !folder && !changedWithinDays) throw new Error('Say what to look for, or in which folder.');
+    kind ??= order === 'largest' ? 'file' : 'any';
     const root = folder ? this.resolve(folder) : this.home;
     if (!await fs.stat(root).then((item) => item.isDirectory(), () => false)) throw new Error('That folder does not exist: ' + root);
     // Desktop or Documents can live outside the user folder, for example in OneDrive or on another drive.
     const roots = folder ? [root] : [root, ...Object.values(this.places).filter((place) => path.relative(root, place).startsWith('..') || path.isAbsolute(path.relative(root, place)))];
-    const words = query.split(/\s+/).slice(0, 8);
-    const { files, complete } = await this.native.request('findFiles', { words, roots, kind, contents, days: changedWithinDays });
-    files.sort((a, b) => b.changed.localeCompare(a.changed));
-    return { found: files.length, files: files.slice(0, 25), ...(!complete && { note: 'The search stopped early. Name a folder to look deeper.' }) };
+    const words = query.split(/\s+/).filter(Boolean).slice(0, 8);
+    if (contents && !words.length) throw new Error('Say which words the files contain.');
+    const { files, complete } = await this.native.request('findFiles', { words, roots, kind, contents, days: changedWithinDays, order });
+    files.sort((a, b) => order === 'largest' ? b.size - a.size : (order === 'oldest' ? -1 : 1) * b.changed.localeCompare(a.changed));
+    return { found: files.length, files: files.slice(0, 25), ...(!complete && { note: order === 'newest' ? 'The search stopped early. Name a folder to look deeper.' : 'There is more than could be looked through in time, so something else may be ' + (order === 'largest' ? 'larger' : 'older') + '. Name a smaller folder to be sure.' }) };
   }
 
   async check({ path: value }) {

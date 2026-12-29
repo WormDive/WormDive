@@ -47,6 +47,20 @@ function strokePath({ points, smooth, closed }) {
   return [...path, closed ? path[0] : points.at(-1)];
 }
 
+// The picture to draw: a new one, or the refused one with its corrections.
+function sketched(session, { fix, ...input }) {
+  const kept = input.shapes ? null : session.sketch;
+  const picture = { ...kept, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
+  if (!picture.shapes || !picture.area || !picture.width || !picture.height) throw new Error('Give area, width, height, and shapes. No refused picture is kept.');
+  if (fix) {
+    const changes = new Map(fix.map(({ shape, as }) => [shape, as]));
+    for (const number of changes.keys()) if (number > picture.shapes.length) throw new Error('There are only ' + picture.shapes.length + ' shapes.');
+    picture.shapes = picture.shapes.flatMap((shape, index) => changes.has(index + 1) ? changes.get(index + 1) ?? [] : shape);
+    if (!picture.shapes.length) throw new Error('No shape is left.');
+  }
+  return picture;
+}
+
 class Controller extends EventEmitter {
   constructor(native, settings) {
     super();
@@ -78,7 +92,7 @@ class Controller extends EventEmitter {
       displays: this.displays, display: this.display, preview: this.preview,
       voicePhase: this.voicePhase, microphone: this.voicePhase === 'arming' || this.voicePhase === 'recording',
       session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
-      review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!(review.message || review.long), placed: !!review.area },
+      review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!(review.message || review.long), long: !!review.long, detail: review.detail, placed: !!review.area },
       waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
       tasks: this.sideTasks?.view() ?? [],
       status: this.status, error: this.error, messages: this.messages, marks: this.markings,
@@ -276,7 +290,7 @@ class Controller extends EventEmitter {
 
   // Shows one question at a time. Those of other tasks wait until it is answered.
   question(session, reason, signal, options = {}) {
-    const { area, choices, message, long } = options;
+    const { area, choices, message, long, detail } = options;
     if (this.review?.session === session) throw new Error('Another approval is still pending.');
     if (this.review) return new Promise((resolve, reject) => this.questions.push(() => {
       if (signal?.aborted || session.abort.signal.aborted) return resolve(choices ? null : false);
@@ -286,7 +300,7 @@ class Controller extends EventEmitter {
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
-      this.review = { id, session, reason, asked: Date.now(), resolve, timeout, choices, message, long, area: area?.width > 0 && area.height > 0 ? area : null };
+      this.review = { id, session, reason, asked: Date.now(), resolve, timeout, choices, message, long, detail, area: area?.width > 0 && area.height > 0 ? area : null };
       this.emit('marks');
       this.update();
       this.emit('attention');
@@ -1041,7 +1055,7 @@ class Controller extends EventEmitter {
       const wanted = shapes.slice(0, index + 1).findLast((shape) => shape.color)?.color ?? null;
       try {
         await this.waitForFollowUp(session, signal);
-        this.status = 'Drawing, ' + Math.round(index / shapes.length * 100) + '%';
+        this.status = 'Drawing' + (index ? ', ' + Math.round(index / shapes.length * 100) + '%' : '');
         this.update();
         if (wanted && color !== wanted) { shown = await pick(wanted); color = wanted; }
         const { tool: asks, stamp: exact, size, fill, written } = shapes[index];
@@ -1204,8 +1218,8 @@ class Controller extends EventEmitter {
     session.byHand = true;
     const risk = this.commands.risk(command, shell);
     if (risk !== 'read' || this.settings.approvals === 'always' || session.source === 'MCP client') {
-      const reason = (risk === 'delete' ? 'This command can delete something for good. Run it?' : 'Run this command?') + (about ? '\n' + about : '') + (folder ? '\nIn ' + folder : '') + '\n\n' + command;
-      if (!await this.askReview(session, reason, signal, { must: risk === 'delete', long: true }))
+      const reason = (risk === 'delete' ? 'This command can delete something for good. Run it?' : 'Run this command?') + (about ? '\n' + about : '') + (folder ? '\nIn ' + folder : '');
+      if (!await this.askReview(session, reason, signal, { must: risk === 'delete', long: true, detail: command }))
         return { performed: false, declined: true, reason: 'User declined. Do not retry it or do the same in another way.' };
     }
     this.require(session, signal);
@@ -1438,7 +1452,14 @@ class Controller extends EventEmitter {
       }
       if (tool.type === 'react') return { text: await this.react(session, frame, input, signal) };
       if (name === 'draw_picture') {
-        const written = await this.byHand.before(frame, name, { type: 'picture', input }), text = await this.drawPicture(session, frame, input, signal);
+        const picture = sketched(session, input), written = await this.byHand.before(frame, name, { type: 'picture', input: picture });
+        const text = await this.drawPicture(session, frame, picture, signal).catch((error) => {
+          if (!/Nothing was drawn/.test(error.message)) throw error;
+          // Writing all shapes again takes the AI most of a minute, so they stay and only what was wrong is sent.
+          session.sketch = picture;
+          throw new Error(error.message + ' All ' + picture.shapes.length + ' shapes are kept. Call draw_picture again with only frameId, fix for the wrong shapes, and any other field that has to change.');
+        });
+        session.sketch = null;
         if (text.performed !== false && written) session.done?.push({ step: written, kind: null });
         else session.byHand = true;
         return { text };
@@ -1491,5 +1512,5 @@ class Controller extends EventEmitter {
   }
 }
 
-module.exports = { Controller };
+module.exports = { sketched, Controller };
 

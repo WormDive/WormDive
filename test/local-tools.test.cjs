@@ -96,6 +96,11 @@ test('Changes can be spoken during a task without the name, and room talk is ign
   for (const text of ['The weather is very nice today.', 'I told him we would be late.', 'Dinner is ready.', 'What time is it?'])
     assert.equal(parseFollowUp(text).kind, 'ignore', text);
   assert.equal(parseAnswer('Yes, allow it.'), true);
+  for (const text of ['yeah go for it', 'yep, do it please', 'go ahead and run it', "that's fine", 'of course', 'sounds good, go for it']) assert.equal(parseAnswer(text), true, text);
+  for (const text of ['nah', 'nah no need', 'no thanks', 'not now', "don't do it", 'never mind', 'nope, leave it', "I'd rather not"]) assert.equal(parseAnswer(text), false, text);
+  for (const text of ['okay', 'sure', 'yes but only the first one', 'go for it with the blue one', 'you can delete the other one', 'do it later', 'no, use the other folder']) assert.equal(parseAnswer(text), null, text);
+  assert.equal(parseAnswer('sure', true), true);
+  assert.equal(parseAnswer('ok but not yet', true), null);
   assert.equal(parseAnswer('no'), false);
   assert.equal(parseAnswer('open the door'), null);
 });

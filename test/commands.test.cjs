@@ -10,12 +10,16 @@ test('Only commands that surely just read run without a question', () => {
     'Get-ChildItem', 'Get-ChildItem C:\\Users -Recurse -Filter *.pdf | Where-Object { $_.Length -gt 5MB } | Sort-Object Length -Descending | Select-Object -First 5 Name, Length',
     "gci 'C:\\My Files' | Select-Object Name,@{n='KB';e={[math]::Round($_.Length/1KB, 1)}} | Format-Table", '(Get-Content notes.txt | Measure-Object -Line).Lines', '$x = Get-Process; $x | sort CPU | select -Last 3',
     'git status', 'git -C src log --oneline -5; git diff --stat', 'git branch -a', 'node --version; npm ls', 'Get-ChildItem x 2>$null | % { $_.Name }', 'Get-Content a.txt 2>&1',
+    String.raw`$root = Join-Path $HOME 'Downloads'; $f = @(Get-ChildItem -LiteralPath $root -File -Recurse -Force -ErrorAction SilentlyContinue); $total = ($f | Measure-Object Length -Sum).Sum; 'Total: {0:N2} GB ({1} files)' -f ($total/1e9),$f.Count; $f | Group-Object { ($_.FullName.Substring($root.Length+1) -split '\\',2)[0] } | ForEach-Object { [pscustomobject]@{Name=$_.Name; Bytes=($_.Group | Measure-Object Length -Sum).Sum} } | Sort-Object Bytes -Descending | Select-Object -First 7 | ForEach-Object { '{0:N2} GB  {1}' -f ($_.Bytes/1e9),$_.Name }`,
+    "$desktop = [Environment]::GetFolderPath('DesktopDirectory'); $rows = foreach ($dir in Get-ChildItem -LiteralPath $desktop -Directory -Force) { $scanErrors = @(); $m = Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable +scanErrors | Measure-Object -Property Length -Sum; [pscustomobject]@{Folder=$dir.Name; Bytes=[long]$m.Sum; Files=$m.Count} }; $rows | Sort-Object Bytes -Descending | ConvertTo-Json -Depth 3",
+    'foreach ($x in gci) { if ($x.Length -gt 5) { $x.Name } else { 0 } }',
+    'gci | ? { $_.LastWriteTime -gt (Get-Date).AddDays(-7) }', "gci | % { $_.Name.ToLower().Trim() }",
   ]) assert.equal(onlyReads(command, 'powershell'), true, command);
   for (const command of [
     'ls -la src && wc -l src/*.cjs', "grep -rn 'a|b; rm' src | head -5", "sed -n '1,20p' README.md", "awk -F, '{print $1}' data.csv | sort | uniq -c", 'find . -name "*.js" -size +10k 2>/dev/null | wc -l', 'cat a.json | jq .name', 'cd src; pwd; ls',
   ]) assert.equal(onlyReads(command, 'bash'), true, command);
   for (const command of [
-    'Set-Content a.txt hi', 'Get-Content a > b', 'Get-Process x | Stop-Process', 'gps x | % Kill', "gps x | % ('Kill')", 'gps x | % { $_.Kill() }', "gps x | % { $_.'Kill'() }", '[IO.File]::WriteAllText("a","b")', '.\\tool.exe', '& "tool.exe"', 'tool --version extra', '. .\\a.ps1',
+    'Set-Content a.txt hi', 'foreach ($x in tool) { $x }', 'foreach ($x in gci) { tool }', "gps x | foreach ('Kill')", 'if (tool) { 1 }', 'if (1) { gci } else { tool }', '[Environment]::Exit(1)', '[string]tool', '$x = 1; if ($x = tool) { 1 }', '@{ a = tool }', '@{ a = (tool = 1) }', 'tool = 1', 'gci | % { tool = 1 }', 'gci | % { $_.Replace("a", "b") }', 'gci | % { $_.CopyTo("a") }', 'gci | % { $_.Name.Trim().Invoke() }', '[pscustomobject]@{ a = 1; b = & tool }', '@{ a = 1 } ; b = 2', "gc (('' -split '\\\\') + '\\\\server')", 'Get-Content a > b', 'Get-Process x | Stop-Process', 'gps x | % Kill', "gps x | % ('Kill')", 'gps x | % { $_.Kill() }', "gps x | % { $_.'Kill'() }", '[IO.File]::WriteAllText("a","b")', '.\\tool.exe', '& "tool.exe"', 'tool --version extra', '. .\\a.ps1',
     'gci | % { $_.IsReadOnly = $false }', 'if ($true) { gci } tool', 'Invoke-WebRequest https://example.com', 'curl https://example.com', 'git push', 'git branch new', 'git -c alias.x=!calc x', 'git diff --output=a', 'git config user.name x', 'npm install', 'Get-Credential', 'Get-Clipboard',
     'gc \\\\server\\share\\a', "gc ('\\' + '\\server\\a')", 'gc ([char]92 + "x")', 'gc ~/.ssh/config', 'gc .env', 'gci env:', 'gc "$(tool)"', 'gci `\ntool', 'gci # it\'s\ntool', 'gci “a”; tool', '$function:ls = { tool }; ls', 'gci & tool', 'Start-Process notepad', 'Get-Content a -Wait',
   ]) assert.equal(onlyReads(command, 'powershell'), false, command);
@@ -67,7 +71,7 @@ function desk(approvals, { source = 'Test', reply = false, useCommands } = {}) {
   controller.display = 'D';
   controller.pump = async () => {};
   controller.commands = Object.assign(new Commands({ home: os.tmpdir(), resolve: (folder) => folder }), { run: async ({ command }) => { ran.push(command); return { performed: true, exitCode: 0, output: '' }; } });
-  controller.on('attention', () => { const { id, reason } = controller.review; asked.push(reason); setImmediate(() => controller.answerReview(id, reply)); });
+  controller.on('attention', () => { const { id, reason, detail } = controller.review; asked.push(reason + '\n' + detail); assert.ok(!detail || controller.snapshot().review.detail === detail); setImmediate(() => controller.answerReview(id, reply)); });
   const session = controller.start(source, 'Test', 'control');
   return { asked, ran, session, run: (command) => controller.runTool(session, 'run_command', { command }).then(({ text }) => text) };
 }

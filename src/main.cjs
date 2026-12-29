@@ -16,7 +16,7 @@ const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAc
 const { ProviderRouter } = require('./provider-router.cjs');
 const { pauseFor, dictates, lacksWords } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
-const { otherName, parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
+const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const { quiet, secret } = require('./pc-words.cjs');
@@ -184,6 +184,8 @@ let bootError = '';
 let providerCheck;
 let bubbleVisible = true;
 let side;
+// The question whose whole command is open.
+let commandShown = null;
 let composing = false, composedPictures = 0, attached;
 let showingReply = false;
 let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies, choices;
@@ -271,7 +273,7 @@ function loadSettings() {
 
 function settingsView() {
   return {
-    provider: settings.provider, backup: settings.backup, speed: settings.speed, tasksAtOnce: settings.tasksAtOnce, shortcut: settings.shortcut, personality: personality.read(),
+    provider: settings.provider, ready: aiReady(), backup: settings.backup, speed: settings.speed, tasksAtOnce: settings.tasksAtOnce, shortcut: settings.shortcut, personality: personality.read(),
     glowColor: settings.glowColor, glowStrength: settings.glowStrength, approvals: settings.approvals, bubblePosition: settings.bubblePosition, replyVoice: settings.replyVoice, voices: VOICES,
     microphone: settings.microphone, speaker: settings.speaker,
     wakeWord: settings.wakeWord, bindings: settings.bindings,
@@ -323,7 +325,7 @@ async function hideBubble() {
 function panelShortcut(next) {
   if (next === shortcut) return;
   if (next.toLowerCase() === 'control+alt+escape') throw new Error('That shortcut is reserved for Stop.');
-  if (!globalShortcut.register(next, () => composing ? closeComposer() : openComposer()))
+  if (!globalShortcut.register(next, () => composing && hud.isFocused() && !controller.waiting ? closeComposer() : openComposer()))
     throw new Error('Windows could not register that shortcut. Choose another one.');
   if (shortcut) globalShortcut.unregister(shortcut);
   shortcut = next;
@@ -803,7 +805,8 @@ function bubbleView(state) {
   // An error is shown like a reply. The input box must never disappear because of one.
   const showing = showingReply || (!!state.error && !composing);
   return {
-    composing: composing && !attention, showingReply: showing && !attention,
+    // A question can also be answered in words.
+    composing: composing && !state.waiting, showingReply: showing && !attention,
     followUp: !!(!attention && !composing && state.session),
   };
 }
@@ -930,8 +933,8 @@ function renderState(state) {
   // Long answers need more rows.
   const rows = Math.ceil((state.review?.choices ?? []).reduce((sum, choice) => sum + choice.length + 6, 0) / 58);
   // A message about to be sent is shown in full.
-  const lines = state.review?.message || state.review?.long ? Math.min(12, Math.ceil(state.review.reason.length / 56) + state.review.reason.split('\n').length - 1) : 0;
-  const height = (asks ? 175 + Math.max(0, rows - 1) * 46 + Math.max(0, lines - 3) * 19 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
+  const lines = state.review?.message || state.review?.long ? Math.min(12, [...state.review.reason.split('\n'), ...(state.review.detail ? ['', ...(commandShown === state.review.id ? state.review.detail.split('\n') : [])] : [])].reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 56)), 0)) : 0;
+  const height = (asks ? 175 + Math.max(0, rows - 1) * 46 + Math.max(0, lines - 3) * 19 + (composing && state.review ? 134 : 0) : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
   const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
     settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
       desktop.x + Math.floor((desktop.width - width) / 2);
@@ -1492,6 +1495,9 @@ async function runMacroStep(text, { signal }) {
   } finally { signal.removeEventListener('abort', stop); }
 }
 
+// What is meant by a word to the task itself, such as "hold on".
+const signalOf = (text) => parseSignal(text) ?? (controller.session?.paused && meaning?.near(text, GOES_ON) && !meaning.near(text, ENDS) ? 'resume' : null);
+
 // Pause, continue, and the like. Returns false when the words are an ordinary request.
 function obey(signal) {
   const { session } = controller;
@@ -1650,6 +1656,7 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
     // Pressing Talk to answer a question answers it.
     if (controller.review && !prompt.pictures && (!draft || talkBegan >= controller.review.asked) && answerReview(prompt.text)) {
       settle(true);
+      await closeComposer();
       return { accepted: true };
     }
     if (!prompt.pictures && manageTasks(prompt.text, spokenDirectly || (!!draft && !draft.edited))) {
@@ -1665,11 +1672,14 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
     if (controller.session && parseFollowUp(prompt.text, settings.wakeWord).kind === 'stop') {
       settle(true);
       controller.stop('Stopped');
+      await closeComposer();
       return { accepted: true };
     }
-    const signal = parseSignal(prompt.text);
+    const signal = signalOf(prompt.text);
     if (signal && obey(signal)) {
       settle(true);
+      // An open text box would take the next press of its shortcut as a wish to close it, and the words after it would go into another app.
+      await closeComposer();
       return { accepted: true };
     }
     controller.reportError('');
@@ -1739,7 +1749,7 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
 // An answer in words to the open question. False when the words are something else.
 function answerReview(text) {
   const { id, choices } = controller.review;
-  const answer = choices ? parseChoice(text, choices) : parseAnswer(text);
+  const answer = choices ? parseChoice(text, choices) : parseAnswer(text, true);
   if (answer === null) return false;
   controller.answerReview(id, !!answer, choices ? answer : undefined);
   return true;
@@ -2019,7 +2029,7 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
   // A paused or running task hears "hold on" and "continue" without the name.
   const plain = heard.text ?? text;
   const last = controller.session ? parseSignal(plain.split(/[.!?]+\s+/).at(-1)) : null;
-  const signal = heard.kind === 'command' || began < listening.followUntil ? parseSignal(plain) ?? (last === 'pause' ? last : null) : null;
+  const signal = heard.kind === 'command' || began < listening.followUntil ? signalOf(plain) ?? (last === 'pause' ? last : null) : null;
   if (signal && !controller.review && obey(signal)) return;
   // A question with choices is about the task itself, so its exact answers count without the name, like any change to the task.
   // Words that were said before the question came up cannot be its answer.
@@ -2124,7 +2134,7 @@ function initializeIpc() {
     if (id === card.webContents.id && !['review', 'card-size'].includes(action)) throw new Error('Card request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
-      'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'close-compose',
+      'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'show-command', 'close-compose',
       'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
@@ -2264,6 +2274,7 @@ function initializeIpc() {
         return;
       }
       case 'prompt': return submitPrompt(value);
+      case 'show-command': commandShown = z.boolean().parse(value) ? controller.review?.id : null; return renderState(controller.snapshot());
       case 'preview': return controller.setPreview(z.boolean().parse(value));
       case 'voice-start': {
         if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
@@ -2644,6 +2655,7 @@ async function started() {
   try { closeBridge = await startBridge(controller); } catch (error) { bootError = error.message; }
   if (bootError) controller.reportError(bootError);
   // A separate profile is for testing and must not pick up the user's own accounts.
+  const firstStart = !existsSync(preferencesFile);
   if (!process.env.WORMDIVE_HOME) await chooseFirstProvider();
   const { net } = require('electron');
   needs = new Needs({
@@ -2656,7 +2668,8 @@ async function started() {
     known: (text) => { problems.note('app', text, { source: 'This PC' }); }, onChange: (view) => send(panel, 'needs', view),
   });
   await needs.check();
-  if (needs.stopped && !process.env.WORMDIVE_QUIET) showPanel();
+  // Somebody new sees where to choose an AI, and not only the bar.
+  if ((needs.stopped || firstStart && lacksAi()) && !process.env.WORMDIVE_QUIET) showPanel();
 }
 
 let voiceMode = 'control';

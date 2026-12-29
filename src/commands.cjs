@@ -74,28 +74,44 @@ const isRead = (part, shell, quotes) => {
 // Whether a command only reads. Whatever is not certain is no.
 function onlyReads(command, shell) {
   if (PRIVATE.test(command) || /(?:^|[\s"'=(:,])(?:\\\\|\/\/)[\w.?$]/.test(command)) return false;
+  // Taking a path apart at its backslashes puts no address together.
+  if (shell === 'powershell') command = command.replace(/(\s-[ic]?split\s+)(?:'\\\\'|"\\\\")/gi, "$1'x'");
   const found = unquoted(command.replaceAll('\r', ''), shell);
   if (!found) return false;
   let { plain } = found;
   // The address of another computer can be put together from pieces, and opening it would send the Windows sign-in there.
   if (shell === 'powershell' ? found.quotes.some((text) => /^[\\/]/.test(text)) || /\[char|\.[Q$]/i.test(plain) : /\/\$/.test(command) || /\/Q/.test(plain) && found.quotes.includes('') || found.quotes.some((text) => /^\/+$/.test(text))) return false;
   plain = plain.replace(/(?:[012*]?>|&>)\s*(?:\/dev\/null|\$null)(?![\w./\\])|2>&1/gi, ' ');
-  if (shell === 'powershell') plain = plain.replace(/\[math\]::\w+\s*(?=\()/gi, '');
+  // These only work out a value. Replace is not among them, because a file has one that overwrites another file.
+  if (shell === 'powershell') plain = plain.replace(/\[(?:math\]::\w+|environment\]::GetFolderPath)\s*(?=\()/gi, '').replace(/\[(?:int|long|double|decimal|string|datetime)\](?=\s*[$(Q\d])/gi, '')
+    .replace(/((?:^|[;\n{}=])\s*)(?:foreach\s*\(\s*\$\w+\s+in\s+|(?:if|elseif)\s*\()/gi, '$1(').replace(/(\}\s*)else\s*(?=\{)/gi, '$1').replace(/\[(?:pscustomobject|ordered)\]\s*(?=@\{)/gi, '')
+    .replace(/\.(?:Substring|Split|Trim|TrimStart|TrimEnd|ToString|ToLower|ToUpper|StartsWith|EndsWith|Contains|IndexOf|LastIndexOf|PadLeft|PadRight|AddDays|AddHours|AddMonths)\s*(?=\()/gi, '+');
   plain = plain.replace(/&&|\|\||[;\n]/g, '\u0001').replace(/\|/g, '\u0001');
   if (/[<>&]/.test(plain) || /::|\.\w+\s*\(/.test(plain) || shell === 'bash' && /[(){}]|\$\(/.test(plain)) return false;
   const parts = plain.split(/([\u0001(){}])/);
   let before = '\u0001';
+  // Names in @{ } take a value. Anywhere else, a word before = would be a program.
+  const inside = [];
   for (const [index, raw] of parts.entries()) {
-    if (index % 2) { before = raw; continue; }
+    if (index % 2) {
+      if (/[({]/.test(raw)) inside.push(raw === '{' && parts[index - 1].trim().endsWith('@'));
+      else if (/[)}]/.test(raw)) inside.pop();
+      before = raw;
+      continue;
+    }
     let part = raw.trim();
     if (!part || part === '@' || part === '$') continue;
     if (shell === 'powershell') {
+      if (inside.at(-1) && (before === '{' || before === '\u0001')) part = part.replace(/^\w+\s*=(?!=)\s*/, '');
+      if (!part) continue;
+      if (before === ')') part = part.replace(/^\[-?\d+\]\s*/, '');
+      if (!part) continue;
       // Goes on with what was in brackets.
       if ((before === ')' || before === '}') && /^(?:[,*/+%]|\.[A-Za-z]\w*(?:\s*$|[\s,*/+-])|-\w)/.test(part)) continue;
       part = part.replace(/^\$\w+\s*=(?!=)\s*/, '').replace(/^(?:n|name|e|expression|l|label)\s*=\s*/i, '').trim();
       if (!part || part === '@') continue;
       if (/^(?:%|foreach-object)$/i.test(part) && parts[index + 1] === '{') continue;
-      if (/^\$[\w.]+/.test(part) || /^Q(?=$|[\s,)])/.test(part) || /^\d/.test(part)) { if (/(?<![-!<>=])=/.test(part)) return false; continue; }
+      if (/^\$[\w.]+/.test(part) || /^Q(?=$|[\s,)])/.test(part) || /^-?\d/.test(part)) { if (/(?<![-!<>=])=/.test(part)) return false; continue; }
     }
     if (!isRead(part, shell, found.quotes)) return false;
   }

@@ -7,7 +7,7 @@ const share = z.number().min(-0.2).max(1.2);
 const picture = z.strictObject({ width: z.number().int().min(4).max(64), height: z.number().int().min(4).max(64), step: z.number().int().min(1).max(8), x: z.number().int().min(0).max(512), y: z.number().int().min(0).max(512), data: z.string().max(20_000) });
 const size = { width: z.number().int().min(20).max(20_000), height: z.number().int().min(20).max(20_000) };
 const coordinates = { x: share.optional(), y: share.optional(), toX: share.optional(), toY: share.optional() };
-const drawing = desktopTools.draw_picture.schema.omit({ frameId: true, reply: true, area: true, palette: true });
+const drawing = desktopTools.draw_picture.schema.omit({ frameId: true, reply: true, area: true, palette: true, fix: true }).required({ shapes: true, width: true, height: true });
 const box = z.strictObject({ x: share, y: share, toX: share, toY: share });
 const HAND = z.strictObject({
   do: z.literal('hand'), action: z.enum(['click', 'drag', 'scroll', 'draw', 'picture', 'open']),

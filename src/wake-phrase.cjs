@@ -80,17 +80,20 @@ function parseWake(raw, awake = false, name = DEFAULT_NAME) {
 }
 
 // Said on their own, these act at once and never go to the AI. "Wait, click the other one" is a change instead.
-const LEAD = '^(?:(?:ok|okay|hey|no|yes|yeah|please|just|um|uh|oh|actually)[\\s,.]+)*';
+const LEAD = '^(?:(?:ok|okay|alright|all right|right|so|hey|no|yes|yeah|please|just|um|uh|oh|actually)[\\s,.]+)*';
 const TAIL = '(?:[\\s,.]+(?:please|now|then|for me|there|real quick|for now|a bit|a little|a second|a sec|a minute|a moment|okay|ok|thanks))*\\W*$';
 const phrase = (words) => new RegExp(LEAD + '(?:' + words + ')' + TAIL, 'i');
 const SIGNALS = [
   ['pause', phrase('hold on|hold up|hang on|wait|wait up|wait for me|pause|pause (?:it|that|this|the task)|(?:one|just a|a) (?:second|sec|moment|minute)|(?:give|gimme) me (?:a|one) (?:second|sec|moment|minute)|not yet|hold it|freeze|stop for')],
-  ['resume', phrase('continue|resume|un-?pause|carry on|keep going|go on|go ahead|proceed|i.?m (?:ready|done|back)|you can (?:continue|go on|keep going)|pick up where you left off')],
+  ['resume', phrase('continue|resume|un-?pause|carry on|keep going|go on|go ahead|proceed|i.?m (?:ready|done|back|good|finished)(?:[\\s,.]+(?:now[\\s,.]+)?(?:you can )?(?:continue|go on|go ahead|keep going|carry on|resume))?|you can (?:continue|go on|keep going|carry on|resume|proceed)|(?:(?:go|get) )?back to (?:it|work|what you were doing)|pick (?:it|that) back up|pick up where you left off|(?:continue|resume|keep|go on) (?:drawing|typing|writing|working|painting)')],
   ['quiet', phrase('be quiet|quiet|shush|shh+|hush|stop talking|stop speaking|shut up|mute(?: yourself)?|silence')],
   ['repeat', phrase('(?:say|repeat) that(?: again)?|repeat(?: it)?|what did you say|come again|say it again')],
   ['slower', phrase('slow down|slower|go slower|not so fast|too fast')],
   ['faster', phrase('speed up|faster|go faster|hurry(?: up)?|too slow')],
 ];
+// Other ways to say it. They count only while a task is paused, where nothing else is as likely to be meant.
+const GOES_ON = ['continue', 'keep going', 'carry on', 'back to it', 'go on with the drawing', 'go on with it', 'finish what you were doing', 'you can finish it now', 'pick it back up', 'go back to what you were doing'];
+const ENDS = ['stop drawing', 'stop doing that', 'do not continue', 'do not go on', 'leave it like that', 'that is enough', 'you are done', 'I am going out', 'I am leaving now'];
 const parseSignal = (text) => SIGNALS.find(([, words]) => words.test(text.trim()))?.[0] ?? null;
 
 // During a task and just after it, a change can be spoken without the name. Ordinary talk in the room is still ignored.
@@ -203,9 +206,12 @@ function parseFollowUp(raw, name, after = '', free = false) {
   return other || words(text) < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
 }
 
-const YES = /^(?:yes|yeah|yep|allow|approve|go ahead|do it|confirm)(?:[\s,.]+(?:it|please|that|allow|approve|go ahead|do it|confirm))*\W*$/i;
-const NO = /^(?:no|nope|deny|decline|don.?t|do not|cancel|stop)(?:[\s,.]+(?:it|do|allow|that|please|don.?t|cancel|stop|decline))*\W*$/i;
-const parseAnswer = (text) => YES.test(text) ? true : NO.test(text) ? false : null;
+// "Okay" and "sure" on their own are often meant for somebody else in the room, so they count only when typed into the box of the question.
+const AGREE = "yes|yeah|yep|yup|ya|allow|approved?|go ahead|go for it|do it|do that|run it|confirm|of course|absolutely|definitely|for sure|sounds good|that['’]?s (?:fine|ok|okay|good)|please do|you (?:can|may)|i (?:allow|approve) (?:it|that)|by all means";
+const answers = (words) => new RegExp('^(?:' + words + ')(?:[\\s,.!]+(?:it|please|that|now|then|thanks|and|' + words + '))*\\W*$', 'i');
+const YES = answers(AGREE), FINE = answers(AGREE + '|ok|okay|sure|sure thing|fine|alright|all right|cool|why not|k');
+const NO = /^(?:no|nope|nah|no way|no thanks?(?: you)?|deny|decline|don.?t|do not|cancel|stop|never ?mind|not now|no need|i.?d rather not|skip (?:it|that)|leave (?:it|that))(?:[\s,.!]+(?:it|do|run|allow|that|this|please|thanks|don.?t|cancel|stop|decline|never ?mind|not now|no need|no|leave|skip))*\W*$/i;
+const parseAnswer = (text, typed = false) => (typed ? FINE : YES).test(text.trim()) ? true : NO.test(text.trim()) ? false : null;
 
 // The answer to a question with buttons, in the user's words. Null when it is something else.
 function parseChoice(raw, choices) {
@@ -243,4 +249,4 @@ function loosely(raw, choices) {
   return /\b(?:you (?:pick|choose|decide)|your (?:choice|call|pick)|up to you|whatever|whichever|either|surprise me|(?:doesnt|dont) (?:matter|care|mind)|any(?: of them| one)?|whats best|best one)\b/.test(text) ? ways[0] : null;
 }
 
-module.exports = { otherName, corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };
+module.exports = { otherName, corrects, parseChoice, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer };

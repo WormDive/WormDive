@@ -83,3 +83,10 @@ test('A button with another name is only taken when it clearly means the same', 
   assert.equal(meaning.alike('remove', ['Copy', 'Paste', 'Delete', 'Settings']), 'Delete');
   for (const said of ['potato', 'John', 'weather', 'new message']) assert.equal(meaning.alike(said, mail), null, said);
 });
+
+test('A paused task goes on with any wording for it, and not with the wish to end it', { skip }, (t) => {
+  const { parseSignal, GOES_ON, ENDS } = require('../src/wake-phrase.cjs'), { meaning } = fresh(t);
+  const resumes = (text) => parseSignal(text) === 'resume' || parseSignal(text) === null && meaning.near(text, GOES_ON) && !meaning.near(text, ENDS);
+  for (const text of ['ok finish it up', 'lets keep it moving', 'go back to what you were doing', 'you can finish the picture now', 'alright carry on', 'back to work']) assert.equal(resumes(text), true, text);
+  for (const text of ['stop drawing', 'stop it', 'dont continue', 'leave it', 'thats enough', 'you are done', 'i am going out', 'make the sky darker', 'draw a cat', 'start again', 'what time is it']) assert.equal(resumes(text), false, text);
+});
