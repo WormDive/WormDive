@@ -467,7 +467,10 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
     const current = await readState();
     if (problem) throw problem;
     return !current.session && current.messages.some(({ text }) => text === 'Hands-free command verified.');
-  }, 40_000);
+  }, 40_000).catch(async (error) => {
+    const { session, messages, voicePhase, heard, review, waiting, status, handsFree } = await readState();
+    throw new Error(error.message + ' ' + JSON.stringify({ session: !!session, messages, voicePhase, heard, review: !!review, waiting: !!waiting, status, handsFree, prompts, names }));
+  });
   assert.equal(prompts.length, 1, 'Only the phrase addressed to WormDive starts a task');
   assert.match(prompts[0], /type hands.free works/i);
   assert.doesNotMatch(prompts[0], /weather/i);
