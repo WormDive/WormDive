@@ -1,6 +1,6 @@
 (() => {
   const api = window.wormdive;
-  const talk = document.querySelector('#hud-mic, #mic');
+  const talk = document.querySelector('#hud-mic');
   const monitor = document.querySelector('.mic-monitor');
   const label = monitor.querySelector('.mic-state');
   const canvas = monitor.querySelector('canvas');
@@ -31,7 +31,7 @@
     let at = 0;
     for (const chunk of current.sound) { audio.set(chunk, at); at += chunk.length; }
     if (length < rate * 0.4) return;
-    api.call('voice-part', { id: current.id, audio: audio.buffer, nodded: current.nods?.made, early: !!current.free && !document.querySelector('#hud-prompt, #prompt').value.trim() }).then((wait) => {
+    api.call('voice-part', { id: current.id, audio: audio.buffer, nodded: current.nods?.made, early: !!current.free && !document.querySelector('#hud-prompt').value.trim() }).then((wait) => {
       if (wait > 0) part.wait = wait * 1000;
       if (wait >= 3 && current.part === part && clip === current && !current.releasing) current.nods?.encourage();
     }).catch(() => {});
@@ -182,7 +182,7 @@
       const decode = new OfflineAudioContext(1, 1, rate);
       const decoded = await decode.decodeAudioData(await blob.arrayBuffer());
       const samples = decoded.getChannelData(0).slice(0, rate * (recordingLimit / 1000));
-      const prefix = document.querySelector('#hud-prompt, #prompt').value;
+      const prefix = document.querySelector('#hud-prompt').value;
       await api.call('voice-finish', { id: current.id, audio: samples.buffer, nodded: current.nods?.take(), prefix, same: !!current.part });
     } catch (error) {
       if (current.id) await api.call('voice-cancel', current.id).catch(() => {});

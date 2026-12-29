@@ -27,15 +27,15 @@ function describe(completed, name = '', opening = 'Done.') {
 
 // Technical reports stay in the history. The person hears what it means for them.
 function explain(message, provider = 'your AI provider') {
-  if (/^Add an API key for (.+) in Settings/.test(message)) return 'I need the AI for that one, and there is no key for ' + /for (.+) in Settings/.exec(message)[1] + ' yet. You can add it in Settings.';
+  if (/^Add an API key for (.+) in Settings/.test(message)) return 'I need the AI for that one, and there is no key for ' + /for (.+) in Settings/.exec(message)[1] + ' yet. You can add it in the WormDive window, under AI.';
   if (/usage limit|(?:hit|reached) your limit|weekly limit|session limit/i.test(message)) {
     const reset = /\b(?:resets?|try again) (?:at |in )?[^.·\n]{2,40}/i.exec(message)?.[0];
-    return 'Your ' + provider + ' plan is used up for now' + (reset ? ' (' + reset.trim() + ')' : '') + '. Simple commands still work. In Settings you can choose what I use when that happens.';
+    return 'Your ' + provider + ' plan is used up for now' + (reset ? ' (' + reset.trim() + ')' : '') + '. Simple commands still work. In the WormDive window, under AI, you can choose what I use when that happens.';
   }
-  if (/not (?:logged|signed) in|run \/login/i.test(message)) return provider + ' is not signed in on this PC yet. Open Settings, choose “Open it to sign in”, and sign in there.';
-  if (/quota|credit balance|insufficient|billing|payment required/i.test(message)) return 'Your ' + provider + ' account is out of credit, so I can’t use the AI right now. Simple commands still work. Add credit, or switch accounts in Settings.';
+  if (/not (?:logged|signed) in|run \/login/i.test(message)) return provider + ' is not signed in on this PC yet. Open the WormDive window, choose AI, then “Open it to sign in”, and sign in there.';
+  if (/quota|credit balance|insufficient|billing|payment required/i.test(message)) return 'Your ' + provider + ' account is out of credit, so I can’t use the AI right now. Simple commands still work. Add credit, or switch accounts in the WormDive window, under AI.';
   if (/\b429\b|rate limit/i.test(message)) return provider + ' is asking me to slow down. Try again in a minute.';
-  if (/\b401\b|invalid.*api key|incorrect api key/i.test(message)) return provider + ' did not accept your API key. Check it in Settings.';
+  if (/\b401\b|invalid.*api key|incorrect api key/i.test(message)) return provider + ' did not accept your API key. Check it in the WormDive window, under AI.';
   if (/fetch failed|ENOTFOUND|ECONNRE|network/i.test(message)) return 'I couldn’t reach ' + provider + '. Check your internet connection and try again.';
   const plain = message.replace(/^Step \d+ of \d+ \([a-z_]+\): /, '').replace(/ (?:Nothing was sent|Characters typed: \d+)\./g, '').replace(/ ?(?:Wait for the user, then )?[Oo]bserve again\./g, '');
   return plain === message ? message : 'I couldn’t finish that. ' + plain;

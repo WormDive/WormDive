@@ -54,7 +54,7 @@ class Memory {
       }
       const full = () => items.reduce((sum, item) => sum + item.text.length, text.length) > ROOM;
       while (full() && items.some((item) => item.learned)) items.splice(items.findIndex((item) => item.learned), 1);
-      if (full()) throw new Error('Memory is full. Remove something under Settings, Memory first.');
+      if (full()) throw new Error('Memory is full. Remove something under Personal first.');
       const item = { id: Math.max(0, ...items.map(({ id }) => id)) + 1, text, added: new Date().toISOString(), ...(learned && { learned }) };
       await this.write([...items, item]);
       return item;

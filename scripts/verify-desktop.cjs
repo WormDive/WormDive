@@ -113,8 +113,8 @@ async function verifyAccountSetup(panel, home, base) {
   };
   await eventually('The page is ready', () => panel.evaluate('document.readyState === "complete"'));
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(saved) + ')');
-  await panel.evaluate('document.querySelector("#settings").click(); true');
-  await eventually('Settings opens with primary account', () => panel.evaluate('document.querySelector("#preferences").open && document.querySelector("#account-name").value === "Primary"'));
+  await panel.evaluate('document.querySelector("#open-ai").click(); true');
+  await eventually('Settings opens with primary account', () => panel.evaluate('!document.querySelector("#preferences-form").hidden && document.querySelector("#account-name").value === "Primary"'));
   await panel.evaluate(`(() => {
     document.querySelector("#add-account").click();
     document.querySelector("#account-name").value = "Backup";
@@ -134,8 +134,8 @@ async function verifyAccountSetup(panel, home, base) {
     const profile = v.profiles.compatible;
     return profile.accounts.find((a) => a.id === profile.active && a.effort === "low" && a.model === "fixture")?.name === "Backup" && profile.accounts.length === 2;
   })`));
-  await panel.evaluate('document.querySelector("#settings").click(); true');
-  await eventually('Settings opens with backup account', () => panel.evaluate('document.querySelector("#preferences").open && document.querySelector("#account-name").value === "Backup"'));
+  await panel.evaluate('document.querySelector("#open-ai").click(); true');
+  await eventually('Settings opens with backup account', () => panel.evaluate('!document.querySelector("#preferences-form").hidden && document.querySelector("#account-name").value === "Backup"'));
   await panel.evaluate(`(() => {
     const account = document.querySelector("#account");
     account.value = "default";
@@ -341,7 +341,6 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   assert.equal(await hud.evaluate('document.querySelector("#hud-composer button[type=submit]").disabled'), true);
   const transcript = await verifyVoice(hud, voice);
   assert.equal(calls, 0, 'Releasing the microphone must not call the provider');
-  assert.equal(await panel.evaluate('document.querySelector("#prompt").value'), transcript);
 
   await hud.evaluate('window.wormdive.call("close-compose")');
   await eventually('The bubble collapsed', () => hud.evaluate('document.querySelector("#hud-composer").classList.contains("compact")'));
@@ -357,9 +356,6 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   assert.equal(target.text, '', 'Nothing was typed before the task ran');
 
   await panel.evaluate('window.wormdive.call("show")');
-  await eventually('The dashboard can retry the same voice draft', () => panel.evaluate('document.querySelector("#prompt").value && !document.querySelector("#send").disabled'));
-  assert.equal(await panel.evaluate('document.querySelector("#prompt").value'), transcript);
-  assert.equal(await panel.evaluate('document.querySelector("#control").getAttribute("aria-pressed")'), 'true');
   await panel.evaluate('window.wormdive.call("hide")');
   await click(hud, '#hud-prompt');
   await eventually('The bubble can retry the draft after switching windows', () => hud.evaluate(
@@ -555,7 +551,7 @@ async function verifyAudioSettings(panel) {
   };
   const note = () => panel.evaluate('document.querySelector("#sound-note").textContent');
   const press = (id) => panel.evaluate('document.querySelector("#' + id + '").click()');
-  await panel.evaluate('document.querySelector("#preferences").open || document.querySelector("#settings").click()');
+  await panel.evaluate('document.querySelector("#open-ai").click()');
   await press('open-voice');
   const names = (id) => panel.evaluate('[...document.querySelector("#' + id + '").options].map((option) => option.textContent)');
   await eventually('Microphones and speakers are listed', async () => (await names('microphone-device')).length > 1 && (await names('speaker-device')).length > 1);
@@ -588,13 +584,13 @@ async function verifyAudioSettings(panel) {
   await press('test-speaker');
   await eventually('The speaker test plays to its end', async () => /^Did you hear it/.test(await note()), 25_000);
   const chosen = await panel.evaluate('audioPage.chosen');
-  await press('open-personality');
+  await press('open-personal');
   await delay(300);
   await picture('-personality');
   await panel.evaluate('document.querySelector("#personality").value = "- Call me Sam."; true');
   await panel.evaluate('window.wormdive.call("report", "The printer is out of worms.")');
   await panel.evaluate('setTimeout(() => { throw new Error("A mistake in a window"); }, 0); true');
-  await press('open-developer');
+  await press('open-about');
   const entries = () => panel.evaluate('[...document.querySelectorAll("#problem-list li")].map((row) => row.innerText)');
   await eventually('Errors are listed with their time', async () => {
     const rows = await entries();
@@ -612,15 +608,15 @@ async function verifyAudioSettings(panel) {
   await delay(300);
   await panel.evaluate('window.wormdive.call("report", "")');
   assert.deepEqual(await panel.evaluate('window.wormdive.call("problems", { what: "list", area: "app" })'), []);
-  console.log('The Developer page lists errors of the app and of plugins with their time.');
+  console.log('The About page lists errors of the app and of plugins with their time.');
   assert.ok(chosen.microphone.id && chosen.speaker.id);
   await panel.evaluate('document.querySelector("#preferences-form").requestSubmit(); true');
-  await eventually('Settings are saved', () => panel.evaluate('!document.querySelector("#preferences").open'));
+  await eventually('Settings are saved', () => panel.evaluate('document.querySelector("#settings-result").textContent === "Saved."'));
   assert.deepEqual(await panel.evaluate('window.wormdive.call("audio-devices")'), chosen);
   assert.equal(await panel.evaluate('window.wormdive.call("personality")'), '- Call me Sam.');
   await panel.evaluate('window.wormdive.call("prompt", { text: "From now on, talk like a surfer", mode: "control" })');
   assert.match(await panel.evaluate('window.wormdive.call("personality")'), /- Call me Sam\.\n- Talk like a surfer\.\n$/);
-  console.log('WORMDIVE.md is saved from Settings and from a plain request.');
+  console.log('WORMDIVE.md is saved from the window and from a plain request.');
   console.log('Microphone and speaker choice, both sound tests, and saving passed.');
 }
 

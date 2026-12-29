@@ -1,8 +1,7 @@
 const api = window.wormdive;
 const byId = (id) => document.getElementById(id);
 const errorBox = byId('error');
-const promptBox = byId('prompt');
-const dialog = byId('preferences');
+const form = byId('preferences-form');
 const displaySelect = byId('display');
 const messages = byId('messages');
 let state, preferences, displaySignature, messageSignature;
@@ -11,11 +10,9 @@ const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart',
   'local-first': 'localFirst', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', nods: 'nods', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
-let mode = 'guide';
-let pendingMode;
-const composer = window.createWormDiveComposer({
-  form: byId('composer'), input: promptBox, getMode: () => mode, onError: report,
-});
+let openedTab = 'overview';
+// Whether something on the pages was changed and not saved yet.
+let changed = false;
 
 let savedPersonality = '';
 
@@ -36,32 +33,15 @@ async function call(action, value) {
   }
 }
 
-function setMode(value, notify = false) {
-  mode = value;
-  if (notify) {
-    pendingMode = value;
-    api.voiceMode(value);
-  }
-  byId('guide').setAttribute('aria-pressed', value === 'guide');
-  byId('control').setAttribute('aria-pressed', value === 'control');
-  promptBox.placeholder = state?.session ? 'Add to or change this task…' : value === 'guide'
-    ? 'Ask how to do something in an app…' : 'Tell WormDive what to do…';
-}
-
 function render(next) {
   state = next;
-  composer.render(next);
   document.body.classList.toggle('active', !!next.session);
-  byId('status').textContent = next.status;
   byId('sharing').textContent = next.session
     ? next.session.mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control'
     : next.preview ? 'Local preview on' : 'Screen sharing off';
-  byId('mic').textContent = next.voicePhase === 'arming' ? 'Opening mic' : next.microphone ? 'Recording' : 'Talk';
-  byId('mic').setAttribute('aria-pressed', next.microphone);
   byId('stop').hidden = !next.session && next.voicePhase === 'idle' && !next.waiting;
   byId('clear').hidden = !next.marks.length;
   byId('preview-off').hidden = !next.preview;
-  byId('guide').disabled = byId('control').disabled = !!next.session;
   displaySelect.disabled = !!next.session || !!next.waiting || !next.displays.length;
   const signature = JSON.stringify(next.displays);
   if (displaySignature !== signature) {
@@ -103,12 +83,12 @@ function render(next) {
     byId('pending-text').textContent = next.review ? request.reason :
       'Another program wants to ' + (request.mode === 'guide' ? 'see your screen' : 'control your desktop') + ' for “' + request.title + '”.';
   }
-  if (next.modeChoice === pendingMode) pendingMode = undefined;
-  setMode(next.session?.mode ?? pendingMode ?? next.modeChoice ?? mode);
 }
 
 function renderPrefs(next, editingProvider = next.provider) {
   preferences = next;
+  setChanged(false);
+  if (byId('ask-keys')) byId('ask-keys').textContent = ' (' + next.shortcut.replace('Control', 'Ctrl').replaceAll('+', ' + ') + ')';
   const selector = byId('provider');
   byId('family').replaceChildren(...new Set(Object.values(next.profiles).map(({ family }) => family)).values().map((name) => new Option(name)));
   byId('family').value = next.profiles[editingProvider].family;
@@ -150,7 +130,7 @@ const effortNames = {
   high: 'High (uses more)', xhigh: 'Extra high', max: 'Maximum (uses most)',
 };
 let models = [];
-let modelRequest = 0;
+let modelRequest = 0, modelsAt = 0;
 // A model picked on the Compare page, until the account's own list is there.
 let wanted;
 let servers;
@@ -206,13 +186,15 @@ function chooseModel(company, id) {
     byId('family').dispatchEvent(new Event('change'));
   }
   wanted = id;
-  openTab('ai');
+  setChanged(true);
+  openPart('ai');
   loadModels();
 }
 
-// Ask the provider which models this account has. Runs when Settings opens and when the account, key, or address changes.
+// Ask the provider which models this account has. Runs when a page with settings opens and when the account, key, or address changes.
 async function loadModels() {
   const turn = ++modelRequest;
+  modelsAt = Date.now();
   const provider = byId('provider').value;
   const group = preferences.profiles[provider];
   const account = group.accounts.find(({ id }) => id === byId('account').value);
@@ -228,7 +210,7 @@ async function loadModels() {
   delete note.dataset.failed;
   if (group.client) { /* Its models come from the program itself. */ }
   else if (provider === 'compatible' ? !base : !group.openList && !key && !account?.savedKey && !account?.environmentKey) {
-    note.textContent = provider === 'compatible' ? 'No AI server is running on this PC. Start one, such as Ollama or LM Studio, and reopen Settings, or enter an address.' : 'Enter your API key and its models appear here.';
+    note.textContent = provider === 'compatible' ? 'No AI server is running on this PC. Start one, such as Ollama or LM Studio, and open this page again, or enter an address.' : 'Enter your API key and its models appear here.';
     return;
   }
   note.textContent = group.client ? 'Looking for it on this PC…' : 'Finding your models…';
@@ -295,7 +277,7 @@ function renderAccount() {
   byId('key').placeholder = account?.savedKey ? 'Saved key available' : account?.environmentKey ? 'Key available from environment' : 'Enter API key';
   byId('remove-key').checked = false;
   byId('remove-key').disabled = !account?.savedKey;
-  if (dialog.open) loadModels();
+  if (openedTab !== 'overview') loadModels(); else modelsAt = 0;
 }
 
 function addAccount() {
@@ -304,6 +286,7 @@ function addAccount() {
   picker.value = '';
   renderAccount();
   byId('account-name').focus();
+  setChanged(true);
 }
 
 async function removeAccount() {
@@ -320,32 +303,73 @@ async function removeAccount() {
   }
 }
 
-function openTab(name) {
+function setChanged(value) {
+  changed = value;
+  showSaveBar();
+}
+
+function showSaveBar() {
+  const testable = openedTab === 'ai' && !byId('part-ai').hidden;
+  byId('test-provider').hidden = !testable;
+  byId('save-settings').hidden = byId('discard-settings').hidden = !changed;
+  byId('save-bar').hidden = !changed && !testable && !byId('settings-result').textContent;
+}
+
+// One of the pages within a tab, such as the comparison of models.
+function openPart(name) {
+  const part = byId('part-' + name);
+  for (const other of part.parentElement.querySelectorAll(':scope > .part')) other.hidden = other !== part;
+  for (const button of part.parentElement.querySelectorAll('[data-part]')) button.setAttribute('aria-pressed', button.dataset.part === name);
+  loadPage();
+  showSaveBar();
+}
+
+function loadPage() {
+  const shown = (name) => !byId('part-' + name).hidden;
+  if (openedTab === 'history') { if (shown('visual')) visualPage.load(); else showHistory(); }
+  if (openedTab === 'ai' && shown('compare')) comparePage.load();
+  if (openedTab === 'plugins') pluginPage.load();
+  if (openedTab === 'personal') { memoryPage.load(); recipePage.load(); pluginPage.load(); }
+  if (openedTab === 'games') gamePage.load();
+  if (openedTab === 'about') { updatePage.load(); developerPage.load(); }
+}
+
+async function openTab(name) {
+  openedTab = name;
   for (const tab of document.querySelectorAll('[data-tab]')) {
     const open = tab.dataset.tab === name;
     tab.setAttribute('aria-selected', open);
+    tab.tabIndex = open ? 0 : -1;
     byId('tab-' + tab.dataset.tab).hidden = !open;
   }
-  byId('test-provider').hidden = name !== 'ai';
+  form.hidden = name === 'overview';
+  byId('settings-result').textContent = '';
+  document.querySelector('.preferences-body').scrollTop = 0;
   if (name !== 'voice') audioPage.stop();
-  if (name === 'plugins') pluginPage.load();
-  if (name === 'compare') comparePage.load();
-  if (name === 'updates') updatePage.load();
-  if (name === 'memory') { memoryPage.load(); recipePage.load(); }
-  if (name === 'games') gamePage.load();
-  if (name === 'developer') developerPage.load();
-  if (name === 'personality' && byId('personality').value === savedPersonality)
-    call('personality').then((text) => { if (typeof text === 'string') byId('personality').value = savedPersonality = text; });
+  showSaveBar();
+  loadPage();
+  await refreshSettings();
+}
+
+// Settings can also change by voice. What was changed here and is not saved yet stays.
+async function refreshSettings() {
+  if (openedTab === 'overview') return;
+  if (!changed) {
+    const next = await call('settings');
+    if (next && !changed && JSON.stringify(next) !== JSON.stringify(preferences)) renderPrefs(next);
+  }
+  if (!modelsAt || (openedTab === 'ai' && (!models.length || Date.now() - modelsAt > 300_000))) loadModels();
 }
 
 byId('open-personality-file').addEventListener('click', () => call('open-personality'));
 
+let savedNote;
 async function save(test) {
-  const form = byId('preferences-form');
   // A box that needs attention may be on another page.
   const wrong = [...form.elements].find((field) => field.willValidate && !field.checkValidity() && !field.closest('#macro-editor'));
   if (wrong) {
     openTab(wrong.closest('.tab').id.slice(4));
+    if (wrong.closest('.part')) openPart(wrong.closest('.part').id.slice(5));
     if (wrong.closest('details')) wrong.closest('details').open = true;
     wrong.reportValidity();
     return;
@@ -355,6 +379,7 @@ async function save(test) {
   const testButton = byId('test-provider');
   testButton.disabled = true;
   result.textContent = test ? 'Testing the model…' : 'Saving…';
+  showSaveBar();
   try {
     const next = await api.call('save', {
       provider, backup: byId('backup').value, accountId: byId('account').value || null, accountName: byId('account-name').value,
@@ -368,12 +393,14 @@ async function save(test) {
       bindings: Object.fromEntries(Object.entries(bindingFields).map(([id, name]) => [name, byId(id).value])),
     });
     renderPrefs(next);
-    if (test) result.textContent = await api.call('test', provider);
-    else dialog.close();
+    result.textContent = test ? await api.call('test', provider) : 'Saved.';
   } catch (error) {
     result.textContent = errorText(error);
   } finally {
     testButton.disabled = false;
+    showSaveBar();
+    clearTimeout(savedNote);
+    if (result.textContent === 'Saved.') savedNote = setTimeout(() => { if (result.textContent === 'Saved.') { result.textContent = ''; showSaveBar(); } }, 2500);
   }
 }
 
@@ -397,8 +424,7 @@ async function showHistory() {
     if (entry.result) row.append(line('p', entry.result));
     const keep = Object.assign(line('button', 'Save as macro'), { type: 'button' });
     keep.addEventListener('click', async () => {
-      byId('history-dialog').close();
-      await openSettings('plugins');
+      await openTab('plugins');
       await pluginPage.load();
       if (!pluginPage.canMacro()) return;
       pluginPage.edit({ name: entry.request.slice(0, 60), steps: entry.request.split('\n').filter(Boolean) });
@@ -408,30 +434,31 @@ async function showHistory() {
   }));
   if (!entries.length) byId('history-list').append(line('p', 'Finished tasks will be listed here.'));
   byId('clear-history').disabled = !entries.length;
-  if (!byId('history-dialog').open) byId('history-dialog').showModal();
 }
 
-byId('history').addEventListener('click', showHistory);
-byId('close-history').addEventListener('click', () => byId('history-dialog').close());
 byId('clear-history').addEventListener('click', async () => {
   if (!window.confirm('Delete the saved task history from this PC?')) return;
   await call('clear-history');
   showHistory();
 });
-async function openSettings(tab) {
-  const next = await call('settings');
-  if (!next) return;
-  renderPrefs(next);
-  byId('settings-result').textContent = '';
-  dialog.showModal();
-  loadModels();
-  openTab(tab ?? 'ai');
-}
-byId('settings').addEventListener('click', () => openSettings());
 for (const tab of document.querySelectorAll('[data-tab]')) tab.addEventListener('click', () => openTab(tab.dataset.tab));
-byId('close-settings').addEventListener('click', () => dialog.close());
-byId('see-compare').addEventListener('click', () => openTab('compare'));
-byId('preferences-form').addEventListener('submit', (event) => { event.preventDefault(); save(false); });
+document.querySelector('.tabs').addEventListener('keydown', (event) => {
+  const tabs = [...document.querySelectorAll('[data-tab]')], at = tabs.indexOf(document.activeElement);
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (at < 0 || next === undefined) return;
+  event.preventDefault();
+  const tab = tabs[(next + tabs.length) % tabs.length];
+  tab.focus();
+  openTab(tab.dataset.tab);
+});
+for (const button of document.querySelectorAll('[data-part]')) button.addEventListener('click', () => openPart(button.dataset.part));
+// These boxes belong to something that is kept at once, or only choose what is shown.
+const NOT_SAVED = '#part-compare, #part-visual, #tab-plugins, #tab-games, #dictionary, #problem-area, #memory-text';
+for (const event of ['input', 'change']) form.addEventListener(event, ({ target }) => { if (!target.closest(NOT_SAVED)) setChanged(true); });
+new MutationObserver(showSaveBar).observe(byId('settings-result'), { childList: true, characterData: true, subtree: true });
+byId('discard-settings').addEventListener('click', () => { byId('settings-result').textContent = ''; renderPrefs(preferences); });
+window.addEventListener('focus', refreshSettings);
+form.addEventListener('submit', (event) => { event.preventDefault(); save(false); });
 byId('test-provider').addEventListener('click', () => save(true));
 byId('copy-mcp').addEventListener('click', async () => {
   try {
@@ -449,12 +476,13 @@ byId('model').addEventListener('change', () => {
 });
 byId('open-client').addEventListener('click', async () => {
   await call('open-client', { provider: byId('provider').value, base: byId('base').value });
-  byId('model-note').textContent = 'Sign in in the window that opened. Then choose “Save and test”, or reopen Settings.';
+  byId('model-note').textContent = 'Sign in in the window that opened. Then choose “Save and test”.';
 });
 byId('choose-client').addEventListener('click', async () => {
   const file = await call('choose-client');
   if (!file) return;
   byId('base').value = file;
+  setChanged(true);
   loadModels();
 });
 byId('key').addEventListener('change', loadModels);
@@ -470,8 +498,6 @@ byId('remove-account').addEventListener('click', removeAccount);
 byId('fallback-enabled').addEventListener('change', () => {
   byId('fallback-order').hidden = !byId('fallback-enabled').checked;
 });
-byId('guide').addEventListener('click', () => setMode('guide', true));
-byId('control').addEventListener('click', () => setMode('control', true));
 byId('preview').addEventListener('click', () => call('preview', true));
 byId('preview-off').addEventListener('click', () => call('preview', false));
 byId('stop').addEventListener('click', () => call('stop'));
@@ -486,7 +512,6 @@ api.on('frame', (data) => {
   byId('empty-preview').hidden = true;
 });
 byId('need-name').addEventListener('change', () => { byId('wake-word').disabled = !byId('need-name').checked; });
-window.addEventListener('voice-error', (event) => report(new Error(event.detail)));
 call('settings').then((value) => { if (value) renderPrefs(value); });
 call('state').then((value) => { if (value && !state) render(value); });
 

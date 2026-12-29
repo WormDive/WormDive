@@ -34,7 +34,7 @@ function activeAccount(provider, profiles) {
 
 function savedAccount(provider, group, input, encrypt) {
   const existing = group.accounts.find(({ id }) => id === input.accountId);
-  if (!existing && input.accountId) throw new Error('This account no longer exists. Reopen Settings.');
+  if (!existing && input.accountId) throw new Error('This account no longer exists. Choose another one.');
   if (!existing && group.accounts.length >= MAX_ACCOUNTS) throw new Error('This provider already has 20 accounts.');
   if (group.accounts.some((account) => account.id !== existing?.id &&
     account.name.toLowerCase() === input.accountName.toLowerCase())) {

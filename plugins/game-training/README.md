@@ -1,6 +1,6 @@
 # Game training
 
-This plugin teaches WormDive to play a game. It adds training to **Settings**, then **Games**. Playing a trained game works without the plugin.
+This plugin teaches WormDive to play a game. It adds training to **Games**. Playing a trained game works without the plugin.
 
 1. Open the game, choose it under **Teach a game**, and give it a name.
 2. Press **Watch me play** and play a few rounds. Let them end, so that WormDive sees what that looks like. Switch to another window when you are done.

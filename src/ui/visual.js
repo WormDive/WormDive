@@ -1,4 +1,4 @@
-// The map on the Developer page: where WormDive moved, clicked, drew, and pressed keys, on a small picture of the screens.
+// The map on the History page: where WormDive moved, clicked, drew, and pressed keys, on a small picture of the screens.
 const visualPage = (() => {
   const { call, on } = window.wormdive;
   const byId = (id) => document.getElementById(id);
@@ -56,20 +56,12 @@ const visualPage = (() => {
 
   async function load(what = 'list') { try { render(await call('activity', what)); } catch (error) { byId('visual-count').textContent = errorText(error); } }
 
-  function open(name) {
-    for (const button of document.querySelectorAll('[data-developer]')) button.setAttribute('aria-pressed', button.dataset.developer === name);
-    byId('developer-messages').hidden = name !== 'messages';
-    byId('developer-visual').hidden = name !== 'visual';
-    if (name === 'visual') load();
-  }
-
-  for (const button of document.querySelectorAll('[data-developer]')) button.addEventListener('click', () => open(button.dataset.developer));
   for (const field of [byId('visual-range'), ...document.querySelectorAll('[data-visual]')]) field.addEventListener('change', () => render());
   byId('clear-visual').addEventListener('click', () => load('clear'));
   on('activity', () => {
-    if (byId('tab-developer').hidden || byId('developer-visual').hidden || !tip.hidden) return;
+    if (byId('tab-history').hidden || byId('part-visual').hidden || !tip.hidden) return;
     clearTimeout(waiting);
     waiting = setTimeout(load, 300);
   });
-  return { render, open };
+  return { render, load: () => load() };
 })();

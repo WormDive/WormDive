@@ -1,7 +1,7 @@
 {
   "id": "dictionary",
   "name": "Dictionary",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Teaches WormDive slang and other everyday ways to say things, so more requests run at once without the AI. You can add your own words too.",
   "icon": "icon.svg",
   "features": [

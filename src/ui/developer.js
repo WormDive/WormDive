@@ -1,4 +1,4 @@
-// The Developer page: what went wrong in WormDive or in plugins, newest first.
+// The messages on the About page: what went wrong in WormDive or in plugins, newest first.
 const developerPage = (() => {
   const { call, on } = window.wormdive;
   const byId = (id) => document.getElementById(id);
@@ -35,7 +35,7 @@ const developerPage = (() => {
     if (window.confirm('Delete this list?')) act('clear');
   });
   on('problems', (changed) => {
-    if (byId('tab-developer').hidden || changed !== area.value) return;
+    if (byId('tab-about').hidden || changed !== area.value) return;
     clearTimeout(waiting);
     waiting = setTimeout(() => act('list'), 200);
   });

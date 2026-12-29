@@ -126,8 +126,6 @@ const audioPage = (() => {
   lists.audiooutput.addEventListener('change', () => { if (test && !test.stream) stop(); });
   navigator.mediaDevices.addEventListener('devicechange', () => refresh(value));
   window.wormdive.on('hidden', () => stop());
-  // This event can arrive after Settings was opened again.
-  byId('preferences').addEventListener('close', ({ target }) => { if (!target.open) stop(); });
   meter.clear();
 
   return {

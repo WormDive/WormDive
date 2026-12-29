@@ -122,7 +122,7 @@ let settings = {
   bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
-// The sound test in Settings is running.
+// The sound test on the Voice page is running.
 let audioTest = false, testedUntil = 0;
 function testSound(on) {
   if (audioTest && !on) testedUntil = Date.now();
@@ -376,7 +376,7 @@ async function offerBackup(session, pool, account, error, tried, signal) {
   const chosen = one ? answer === 'Yes' && ready[0] : ready.find((entry) => 'Use ' + name(entry) === answer);
   if (!chosen) { if (answer === 'No') refused.set(from, Date.now() + 10 * 60_000); return null; }
   borrowed.set(from, chosen.id);
-  controller.message('event', 'Until WormDive is closed, ' + name(chosen) + ' steps in when ' + label + ' is not available. To keep it that way, choose it under Backup in Settings.');
+  controller.message('event', 'Until WormDive is closed, ' + name(chosen) + ' steps in when ' + label + ' is not available. To keep it that way, choose it under AI, Backup.');
   return chosen.accounts;
 }
 
@@ -1491,8 +1491,7 @@ async function finishVoice(id, message) {
       return;
     } catch { /* The error is shown and the draft stays available below. */ }
   }
-  if (id !== panel.webContents.id || !panel.isVisible()) await openComposer();
-  else controller.update();
+  await openComposer();
 }
 
 // After a spoken request, keep the microphone open so a change needs no button. It closes shortly after the task.
@@ -1900,7 +1899,7 @@ function initializeIpc() {
         if (z.enum(['list', 'clear']).parse(value) === 'clear') controller.activity.clear();
         return { displays: controller.displays.map(({ bounds: { x, y, width, height } }) => ({ x, y, width, height })), entries: controller.activity.entries };
       case 'history': return history.list();
-      case 'clear-history': return history.clear();
+      case 'clear-history': controller.activity.clear(); return history.clear();
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
       case 'games': return manageGames(value);
@@ -2017,7 +2016,7 @@ async function started() {
     path.join(__dirname, '..', 'build', 'WormDiveNative.exe');
   native = new NativeDesktop(helper);
   controller = new Controller(native, settings);
-  controller.activity = new Activity({ cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()), onChange: () => send(panel, 'activity', null) });
+  controller.activity = new Activity({ cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()), onChange: () => send(panel, 'activity', null), file: path.join(home, 'activity.json'), keep: () => settings.saveHistory });
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
@@ -2249,6 +2248,7 @@ else {
   });
   app.on('before-quit', () => {
     quitting = true;
+    controller?.activity?.save();
     globalShortcut.unregisterAll();
     controller?.emergencyStop();
     clearInterval(cursorTimer);

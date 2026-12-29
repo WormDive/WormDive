@@ -7,9 +7,7 @@
   <title>WormDive</title>
   <link rel="stylesheet" href="style.css">
   <script src="sound.js" defer></script>
-  <script src="microphone.js" defer></script>
   <script src="answers.js" defer></script>
-  <script src="composer.js" defer></script>
   <script src="key-capture.js" defer></script>
   <script src="../../node_modules/chart.js/dist/chart.umd.min.js" defer></script>
   <script src="compare.js" defer></script>
@@ -23,16 +21,26 @@
   <script src="developer.js" defer></script>
   <script src="panel.js" defer></script>
 </head>
-<body>
+<body class="app">
   <header class="top">
     <div class="brand"><img class="logo" src="logo.png" alt=""><strong>WormDive</strong></div>
+    <nav class="tabs" role="tablist" aria-label="Pages">
+      <button type="button" role="tab" id="open-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
+      <button type="button" role="tab" id="open-history" data-tab="history" aria-controls="tab-history" aria-selected="false" tabindex="-1">History</button>
+      <button type="button" role="tab" id="open-ai" data-tab="ai" aria-controls="tab-ai" aria-selected="false" tabindex="-1">AI</button>
+      <button type="button" role="tab" id="open-controls" data-tab="controls" aria-controls="tab-controls" aria-selected="false" tabindex="-1">Controls</button>
+      <button type="button" role="tab" id="open-voice" data-tab="voice" aria-controls="tab-voice" aria-selected="false" tabindex="-1">Voice</button>
+      <button type="button" role="tab" id="open-personal" data-tab="personal" aria-controls="tab-personal" aria-selected="false" tabindex="-1">Personal</button>
+      <button type="button" role="tab" id="open-plugins" data-tab="plugins" aria-controls="tab-plugins" aria-selected="false" tabindex="-1">Plugins<span class="badge" data-plugin-badge aria-label="Plugin updates available" hidden>!</span></button>
+      <button type="button" role="tab" id="open-games" data-tab="games" aria-controls="tab-games" aria-selected="false" tabindex="-1">Games</button>
+      <button type="button" role="tab" id="open-about" data-tab="about" aria-controls="tab-about" aria-selected="false" tabindex="-1">About<span class="badge" data-update-badge aria-label="Update available" hidden>!</span></button>
+    </nav>
     <div class="top-actions">
-      <span class="status-pill"><i></i><span id="status">Ready</span></span>
-      <button id="history" class="plain" type="button">History</button>
-      <button id="settings" class="plain" type="button">Settings<span class="badge" data-update-badge aria-label="Update available" hidden>!</span></button>
+      <button id="stop" type="button" class="danger" hidden>Stop</button>
     </div>
   </header>
-  <main>
+  <div id="error" class="error" role="alert" hidden></div>
+  <main id="tab-overview" role="tabpanel" aria-labelledby="open-overview">
     <div class="workspace">
       <section class="desktop-card" aria-labelledby="desktop-heading">
         <header class="section-head">
@@ -61,7 +69,7 @@
           <span id="model-label" class="tag">OpenAI</span>
         </header>
         <div id="messages" class="messages" role="log" aria-label="Session activity">
-          <p class="muted">Your requests and WormDive’s replies appear here.</p>
+          <p class="muted">Your requests and WormDive’s replies appear here. Ask in the bar at the top of your screen<span id="ask-keys"></span>, or by voice.</p>
         </div>
         <div id="pending" hidden>
           <p id="pending-text"></p>
@@ -69,66 +77,37 @@
         </div>
       </section>
     </div>
-
-    <form id="composer" class="composer">
-      <div id="error" class="error" role="alert" hidden></div>
-      <div class="mic-monitor" hidden>
-        <span class="mic-state" role="status">Listening</span>
-        <canvas width="144" height="26" role="meter" aria-label="Microphone input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
-        <div class="mic-mode segmented" role="group" aria-label="Voice desktop access"><button type="button" data-voice-mode="guide">Guide</button><button type="button" data-voice-mode="control">Control</button></div>
-        <button type="button" class="mic-stop danger">Stop mic</button>
-      </div>
-      <div class="compose-input">
-        <label for="prompt" class="sr-only">Request or follow-up</label>
-        <textarea id="prompt" maxlength="6000" rows="2" placeholder="Ask to be guided through an app…"></textarea>
-      </div>
-      <div class="compose-actions">
-        <div class="buttons">
-          <div class="segmented" role="group" aria-label="Desktop access">
-            <button id="guide" type="button" aria-pressed="true">Guide</button>
-            <button id="control" type="button" aria-pressed="false">Control</button>
-          </div>
-          <button id="mic" class="push-to-talk" type="button" aria-pressed="false" title="Click and talk, or hold it down while you talk">Talk</button>
-        </div>
-        <div class="buttons">
-          <button id="stop" type="button" class="danger" hidden>Stop</button>
-          <button type="button" class="plain" data-discard-draft hidden>Discard draft</button>
-          <button id="send" type="submit" class="primary">Send</button>
-        </div>
-      </div>
-    </form>
   </main>
-
-  <dialog id="history-dialog" aria-labelledby="history-heading">
-    <header class="section-head">
-      <h2 id="history-heading">History</h2>
-      <div class="buttons"><button type="button" id="clear-history" class="plain">Clear history</button><button type="button" id="close-history">Close</button></div>
-    </header>
-    <div id="history-list"></div>
-  </dialog>
-
-  <dialog id="preferences" class="wide" aria-labelledby="preferences-heading">
-    <form id="preferences-form" novalidate>
-      <header class="section-head">
-        <h2 id="preferences-heading">Settings</h2>
-        <button type="button" class="plain" id="close-settings">Close</button>
-      </header>
-      <div class="settings-main">
-        <!-- Icons: Font Awesome Free 7.3.1 by @fontawesome, https://fontawesome.com/license/free (CC BY 4.0) -->
-        <nav class="tabs" role="tablist" aria-label="Settings pages">
-          <button type="button" role="tab" id="open-ai" data-tab="ai" aria-controls="tab-ai" aria-selected="true"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M176 24c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40c-35.3 0-64 28.7-64 64l-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0 0 56-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0 0 56-40 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l40 0c0 35.3 28.7 64 64 64l0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40 56 0 0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40 56 0 0 40c0 13.3 10.7 24 24 24s24-10.7 24-24l0-40c35.3 0 64-28.7 64-64l40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0 0-56 40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0 0-56 40 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-40 0c0-35.3-28.7-64-64-64l0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40-56 0 0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40-56 0 0-40zM160 128l192 0c17.7 0 32 14.3 32 32l0 192c0 17.7-14.3 32-32 32l-192 0c-17.7 0-32-14.3-32-32l0-192c0-17.7 14.3-32 32-32zm16 48l0 160 160 0 0-160-160 0z"/></svg>AI</button>
-          <button type="button" role="tab" id="open-compare" data-tab="compare" aria-controls="tab-compare" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><path fill="currentColor" d="M384 32l128 0c17.7 0 32 14.3 32 32s-14.3 32-32 32L398.4 96c-5.2 25.8-22.9 47.1-46.4 57.3l0 294.7 160 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-384 0c-17.7 0-32-14.3-32-32s14.3-32 32-32l160 0 0-294.7c-23.5-10.3-41.2-31.6-46.4-57.3L128 96c-17.7 0-32-14.3-32-32s14.3-32 32-32l128 0c14.6-19.4 37.8-32 64-32s49.4 12.6 64 32zm55.6 288L584.4 320 512 195.8 439.6 320zM512 416c-62.9 0-115.2-34-126-78.9-2.6-11 1-22.3 6.7-32.1l95.2-163.2c5-8.6 14.2-13.8 24.1-13.8s19.1 5.3 24.1 13.8l95.2 163.2c5.7 9.8 9.3 21.1 6.7 32.1-10.8 44.8-63.1 78.9-126 78.9zM126.8 195.8L54.4 320 199.3 320 126.8 195.8zM.9 337.1c-2.6-11 1-22.3 6.7-32.1l95.2-163.2c5-8.6 14.2-13.8 24.1-13.8s19.1 5.3 24.1 13.8l95.2 163.2c5.7 9.8 9.3 21.1 6.7 32.1-10.8 44.8-63.1 78.9-126 78.9S11.7 382 .9 337.1z"/></svg>Compare models</button>
-          <button type="button" role="tab" id="open-controls" data-tab="controls" aria-controls="tab-controls" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><path fill="currentColor" d="M64 64C28.7 64 0 92.7 0 128L0 384c0 35.3 28.7 64 64 64l448 0c35.3 0 64-28.7 64-64l0-256c0-35.3-28.7-64-64-64L64 64zm16 64l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM176 128l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zM160 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l224 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-224 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-176c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-80c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80-80c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm16 80l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z"/></svg>Controls</button>
-          <button type="button" role="tab" id="open-voice" data-tab="voice" aria-controls="tab-voice" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><path fill="currentColor" d="M192 0C139 0 96 43 96 96l0 128c0 53 43 96 96 96s96-43 96-96l0-128c0-53-43-96-96-96zM48 184c0-13.3-10.7-24-24-24S0 170.7 0 184l0 40c0 97.9 73.3 178.7 168 190.5l0 49.5-48 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l144 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-48 0 0-49.5c94.7-11.8 168-92.6 168-190.5l0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40c0 79.5-64.5 144-144 144S48 303.5 48 224l0-40z"/></svg>Voice and audio</button>
-          <button type="button" role="tab" id="open-plugins" data-tab="plugins" aria-controls="tab-plugins" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M224 0c35.3 0 64 21.5 64 48 0 10.4-4.4 20-12 27.9-6.6 6.9-12 15.3-12 24.9 0 15 12.2 27.2 27.2 27.2l44.8 0c26.5 0 48 21.5 48 48l0 44.8c0 15 12.2 27.2 27.2 27.2 9.5 0 18-5.4 24.9-12 7.9-7.5 17.5-12 27.9-12 26.5 0 48 28.7 48 64s-21.5 64-48 64c-10.4 0-20.1-4.4-27.9-12-6.9-6.6-15.3-12-24.9-12-15 0-27.2 12.2-27.2 27.2L384 464c0 26.5-21.5 48-48 48l-56.8 0c-12.8 0-23.2-10.4-23.2-23.2 0-9.2 5.8-17.3 13.2-22.8 11.6-8.7 18.8-20.7 18.8-34 0-26.5-28.7-48-64-48s-64 21.5-64 48c0 13.3 7.2 25.3 18.8 34 7.4 5.5 13.2 13.5 13.2 22.8 0 12.8-10.4 23.2-23.2 23.2L48 512c-26.5 0-48-21.5-48-48L0 343.2c0-12.8 10.4-23.2 23.2-23.2 9.2 0 17.3 5.8 22.8 13.2 8.7 11.6 20.7 18.8 34 18.8 26.5 0 48-28.7 48-64s-21.5-64-48-64c-13.3 0-25.3 7.2-34 18.8-5.5 7.4-13.5 13.2-22.8 13.2-12.8 0-23.2-10.4-23.2-23.2L0 176c0-26.5 21.5-48 48-48l108.8 0c15 0 27.2-12.2 27.2-27.2 0-9.5-5.4-18-12-24.9-7.5-7.9-12-17.5-12-27.9 0-26.5 28.7-48 64-48z"/></svg>Plugins<span class="badge" data-plugin-badge aria-label="Plugin updates available" hidden>!</span></button>
-          <button type="button" role="tab" id="open-personality" data-tab="personality" aria-controls="tab-personality" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zM165.4 321.9c20.4 28 53.4 46.1 90.6 46.1s70.2-18.1 90.6-46.1c7.8-10.7 22.8-13.1 33.5-5.3s13.1 22.8 5.3 33.5C356.3 390 309.2 416 256 416s-100.3-26-129.4-65.9c-7.8-10.7-5.4-25.7 5.3-33.5s25.7-5.4 33.5 5.3zM144 208a32 32 0 1 1 64 0 32 32 0 1 1 -64 0zm192-32a32 32 0 1 1 0 64 32 32 0 1 1 0-64z"/></svg>Personality</button>
-          <button type="button" role="tab" id="open-memory" data-tab="memory" aria-controls="tab-memory" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" fill="currentColor" d="M120 56c0-30.9 25.1-56 56-56l24 0c17.7 0 32 14.3 32 32l0 448c0 17.7-14.3 32-32 32l-32 0c-29.8 0-54.9-20.4-62-48-.7 0-1.3 0-2 0-44.2 0-80-35.8-80-80 0-18 6-34.6 16-48-19.4-14.6-32-37.8-32-64 0-30.9 17.6-57.8 43.2-71.1-7.1-12-11.2-26-11.2-40.9 0-44.2 35.8-80 80-80l0-24zm272 0l0 24c44.2 0 80 35.8 80 80 0 15-4.1 29-11.2 40.9 25.7 13.3 43.2 40.1 43.2 71.1 0 26.2-12.6 49.4-32 64 10 13.4 16 30 16 48 0 44.2-35.8 80-80 80-.7 0-1.3 0-2 0-7.1 27.6-32.2 48-62 48l-32 0c-17.7 0-32-14.3-32-32l0-448c0-17.7 14.3-32 32-32l24 0c30.9 0 56 25.1 56 56z"/></svg>Memory</button>
-          <button type="button" role="tab" id="open-games" data-tab="games" aria-controls="tab-games" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7.500 6h9a6 6 0 0 1 5.900 4.900l.9 4.600a3 3 0 0 1-5.300 2.400L16.300 16H7.700L6 17.900a3 3 0 0 1-5.300-2.400l.9-4.600A6 6 0 0 1 7.500 6zM7 8.500v1.700H5.300v1.600H7v1.700h1.600v-1.700h1.700v-1.600H8.600V8.500zm8.700 3.400a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400zm2.300-3.200a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400z"/></svg>Games</button>
-          <button type="button" role="tab" id="open-updates" data-tab="updates" aria-controls="tab-updates" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" fill="currentColor" d="M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zm11.3-387.3l104 104c4.6 4.6 5.9 11.5 3.5 17.4S366.5 256 360 256l-56 0 0 96c0 17.7-14.3 32-32 32l-32 0c-17.7 0-32-14.3-32-32l0-96-56 0c-6.5 0-12.3-3.9-14.8-9.9s-1.1-12.9 3.5-17.4l104-104c6.2-6.2 16.4-6.2 22.6 0z"/></svg>Updates<span class="badge" data-update-badge aria-label="Update available" hidden>!</span></button>
-          <button type="button" role="tab" id="open-developer" data-tab="developer" aria-controls="tab-developer" aria-selected="false"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"><path d="M150 130 30 256l120 126M362 130l120 126-120 126M300 70l-88 372"/></svg>Developer</button>
-        </nav>
+  <form id="preferences-form" novalidate hidden>
       <div class="preferences-body">
-        <section class="tab" id="tab-ai" role="tabpanel" aria-labelledby="open-ai">
+        <section class="tab" id="tab-history" role="tabpanel" aria-labelledby="open-history" hidden>
+          <div class="segmented parts" role="group" aria-label="History page"><button type="button" data-part="tasks" aria-pressed="true">Tasks</button><button type="button" data-part="visual" aria-pressed="false">Mouse and keyboard</button></div>
+          <div class="part" id="part-tasks">
+          <div class="card group">
+            <div class="tab-head"><h3>What you asked for</h3><button type="button" id="clear-history" class="plain">Clear history</button></div>
+            <div id="history-list"></div>
+            <label class="check"><input id="save-history" type="checkbox"> Keep a history of tasks on this PC</label>
+          </div>
+          </div>
+          <div class="part" id="part-visual" hidden>
+          <div class="card group">
+            <div class="tab-head"><h3>What WormDive did on your screen</h3><div class="account-actions"><select id="visual-range" aria-label="Which tasks"><option value="last">Last task</option><option value="all">Since WormDive started</option></select><button type="button" id="clear-visual" class="plain">Clear</button></div></div>
+            <div class="visual"><svg id="visual-map" role="group" aria-label="Map of mouse and keyboard inputs"></svg><div id="visual-tip" role="tooltip" hidden></div></div>
+            <div class="visual-kinds">
+              <label class="check"><input type="checkbox" data-visual="move" checked><i class="move"></i>Moves</label>
+              <label class="check"><input type="checkbox" data-visual="click" checked><i class="click"></i>Clicks</label>
+              <label class="check"><input type="checkbox" data-visual="draw" checked><i class="draw"></i>Drags and drawing</label>
+              <label class="check"><input type="checkbox" data-visual="keys" checked><i class="keys"></i>Keys</label>
+              <span id="visual-count" class="muted" role="status"></span>
+            </div>
+            <p id="visual-empty" class="hint">Nothing yet. Ask WormDive to do something, then look here.</p>
+            <p class="hint">Point at a mark to see what it was and when. Your own mouse and keys are never recorded, and typed text only shows its length. The map stays on this PC, and clearing the history also clears it.</p>
+          </div>
+          </div>
+        </section>
+        <section class="tab" id="tab-ai" role="tabpanel" aria-labelledby="open-ai" hidden>
+          <div class="segmented parts" role="group" aria-label="AI page"><button type="button" data-part="ai" aria-pressed="true">Your AI</button><button type="button" data-part="compare" aria-pressed="false">Compare models</button></div>
+          <div class="part" id="part-ai">
           <div class="card group">
             <h3>Connection</h3>
             <div class="two-columns">
@@ -145,7 +124,7 @@
             <label id="remove-key-field" class="check"><input id="remove-key" type="checkbox"> Remove saved key</label>
           </div>
           <div class="card group">
-            <div class="tab-head"><h3>Model</h3><button type="button" id="see-compare" class="plain">Compare prices and ratings</button></div>
+            <h3>Model</h3>
             <div class="two-columns">
               <label>Model <select id="model" required></select></label>
               <label>Reasoning <select id="effort"></select></label>
@@ -179,8 +158,8 @@
             <label class="check"><input id="local-first" type="checkbox"> Do simple commands on this PC without using the AI</label>
             <label class="check"><input id="web-search" type="checkbox"> Let OpenAI, Claude, and Grok search the web directly (about 1 cent per search)</label>
           </div>
-        </section>
-        <section class="tab" id="tab-compare" role="tabpanel" aria-labelledby="open-compare" hidden>
+          </div>
+          <div class="part" id="part-compare" hidden>
           <div class="filters">
             <label>AI <select id="compare-company"></select></label>
             <label>Show <select id="compare-category"></select></label>
@@ -207,6 +186,7 @@
             </table>
           </div>
           <p id="compare-note" class="hint" role="status"></p>
+          </div>
         </section>
         <section class="tab" id="tab-controls" role="tabpanel" aria-labelledby="open-controls" hidden>
           <div class="card group">
@@ -244,11 +224,6 @@
             <label>Hands-free on or off <input id="bind-hands-free" data-binding readonly placeholder="Not set"></label>
             <label>Show or hide the bar <input id="bind-bubble" data-binding readonly placeholder="Not set"></label>
           </fieldset>
-          <div class="card group">
-            <h3>This PC</h3>
-            <label class="check"><input id="save-history" type="checkbox"> Keep a history of tasks on this PC</label>
-            <div class="tab-head"><p class="hint">Another AI program can use WormDive’s tools. Paste this into its MCP settings.</p><button type="button" id="copy-mcp">Copy MCP settings</button></div>
-          </div>
         </section>
         <section class="tab" id="tab-voice" role="tabpanel" aria-labelledby="open-voice" hidden>
           <div class="card group">
@@ -282,15 +257,13 @@
             <label class="check"><input id="nods" type="checkbox"> Say hello, and make small sounds such as “mhm” while I talk</label>
           </div>
         </section>
-        <section class="tab" id="tab-personality" role="tabpanel" aria-labelledby="open-personality" hidden>
+        <section class="tab" id="tab-personal" role="tabpanel" aria-labelledby="open-personal" hidden>
           <div class="card group">
             <div class="tab-head"><h3>How WormDive talks and works with you</h3><button type="button" id="open-personality-file" class="plain">Open WORMDIVE.md</button></div>
             <p class="hint">Write it in your own words, or just say “call me Sam”, “talk like a pirate”, or “from now on, keep answers short”. It goes to the AI you chose with each task.</p>
             <textarea id="personality" rows="14" maxlength="4000" spellcheck="false" aria-label="WORMDIVE.md" placeholder="- Call me Sam.&#10;- Talk like a surfer.&#10;- I use metric units."></textarea>
             <p class="hint">Simple commands that run without the AI use your name but not the way of talking.</p>
           </div>
-        </section>
-        <section class="tab" id="tab-memory" role="tabpanel" aria-labelledby="open-memory" hidden>
           <div class="card group">
             <div class="tab-head"><h3>What WormDive remembers</h3><button type="button" id="clear-memory" class="plain">Clear memory</button></div>
             <p class="hint">WormDive keeps what will help later, such as how you like things done, and skips the rest. You can also say “remember that…” or add it here. It stays on this PC and goes to the AI you chose with each task. Do not add passwords.</p>
@@ -308,75 +281,6 @@
             <p id="recipe-note" class="hint" role="status"></p>
             <label class="check"><input id="use-recipes" type="checkbox"> Repeat steps that worked</label>
           </div>
-        </section>
-        <section class="tab" id="tab-games" role="tabpanel" aria-labelledby="open-games" hidden>
-          <p class="hint">WormDive can play games it was trained for, on this PC and without an AI account. Say “play” and the name of the game. For single-player games only.</p>
-          <div id="game-list"></div>
-          <div class="card group" id="teach-game" hidden>
-            <h3>Teach a game</h3>
-            <label>Open the game, then choose it here <select id="game-window"></select></label>
-            <label>Name <input id="game-name" maxlength="60"></label>
-            <div class="account-actions"><button type="button" id="add-game">Add game</button></div>
-          </div>
-          <p class="hint" id="game-plugin">To teach a game yourself, download <strong>Game training</strong> under Plugins.</p>
-          <div class="tab-head"><h3>Games shared by others</h3><button type="button" id="check-games" class="plain">Look again</button></div>
-          <div id="shared-games"></div>
-          <p id="game-note" class="hint" role="status"></p>
-        </section>
-        <section class="tab" id="tab-updates" role="tabpanel" aria-labelledby="open-updates" hidden>
-          <div class="card group">
-            <h3 id="update-title">Updates</h3>
-            <dl class="versions">
-              <div><dt>Your version</dt><dd id="update-current"></dd></div>
-              <div><dt>Newest version</dt><dd id="update-latest"></dd></div>
-            </dl>
-            <progress id="update-progress" max="100" value="0" aria-label="Download" hidden></progress>
-            <p id="update-note" class="hint" role="status"></p>
-            <div class="account-actions">
-              <button type="button" id="update-install" class="primary" hidden>Download and install</button>
-              <button type="button" id="update-check">Check now</button>
-              <button type="button" id="update-page" class="plain" hidden>Open the release page</button>
-            </div>
-            <label class="check"><input id="check-updates" type="checkbox"> Check GitHub for new versions automatically</label>
-          </div>
-          <div id="update-news" class="card group" hidden><h3>What’s new</h3><p id="update-notes" class="notes"></p></div>
-        </section>
-        <section class="tab" id="tab-developer" role="tabpanel" aria-labelledby="open-developer" hidden>
-          <div class="segmented" role="group" aria-label="Developer page"><button type="button" data-developer="messages" aria-pressed="true">Messages</button><button type="button" data-developer="visual" aria-pressed="false">Visual</button></div>
-          <div id="developer-visual" class="card group" hidden>
-            <div class="tab-head"><h3>What WormDive did on your screen</h3><div class="account-actions"><select id="visual-range" aria-label="Which tasks"><option value="last">Last task</option><option value="all">Since WormDive started</option></select><button type="button" id="clear-visual" class="plain">Clear</button></div></div>
-            <div class="visual"><svg id="visual-map" role="group" aria-label="Map of mouse and keyboard inputs"></svg><div id="visual-tip" role="tooltip" hidden></div></div>
-            <div class="visual-kinds">
-              <label class="check"><input type="checkbox" data-visual="move" checked><i class="move"></i>Moves</label>
-              <label class="check"><input type="checkbox" data-visual="click" checked><i class="click"></i>Clicks</label>
-              <label class="check"><input type="checkbox" data-visual="draw" checked><i class="draw"></i>Drags and drawing</label>
-              <label class="check"><input type="checkbox" data-visual="keys" checked><i class="keys"></i>Keys</label>
-              <span id="visual-count" class="muted" role="status"></span>
-            </div>
-            <p id="visual-empty" class="hint">Nothing yet. Ask WormDive to do something, then look here.</p>
-            <p class="hint">Point at a mark to see what it was and when. Your own mouse and keys are never recorded, typed text only shows its length, and the map is gone when WormDive closes.</p>
-          </div>
-          <div id="developer-messages" class="card group">
-            <div class="tab-head"><h3>Errors and messages</h3><div class="account-actions"><button type="button" id="copy-problems" class="plain">Copy</button><button type="button" id="clear-problems" class="plain">Clear</button></div></div>
-            <label>Show <select id="problem-area"><option value="app">App</option><option value="plugins">Plugins</option></select></label>
-            <p class="hint">Newest first. This list stays on this PC. Read it before you share it, because it can name your files and apps.</p>
-            <ul id="problem-list" class="problems"></ul>
-            <p id="problem-empty" class="hint">Nothing has gone wrong.</p>
-            <p id="problem-note" class="hint" role="status"></p>
-          </div>
-        </section>
-        <section class="tab" id="tab-plugins" role="tabpanel" aria-labelledby="open-plugins" hidden>
-        <div class="tab-head"><p>Add abilities, or save steps you repeat as a macro.</p><div class="account-actions"><button type="button" id="open-plugin-folder" class="plain">Open plugins folder</button><button type="button" id="import-plugin" class="primary">Add plugin</button></div></div>
-        <div id="plugin-list"></div>
-        <div id="plugin-store">
-          <div class="tab-head"><h3>More plugins</h3><button type="button" id="check-plugins" class="plain">Check for updates</button></div>
-          <p id="store-note" class="hint" role="status"></p>
-          <div id="store-list"></div>
-        </div>
-        <div id="lessons" hidden>
-          <div class="tab-head"><h3>What WormDive learned</h3><button type="button" id="clear-lessons" class="plain">Delete all</button></div>
-          <div id="lesson-list"></div>
-        </div>
         <div id="dictionary" hidden>
           <h3>Your words</h3>
           <div class="two-columns">
@@ -385,6 +289,19 @@
           </div>
           <button type="button" id="add-word">Add</button>
           <div id="word-list"></div>
+        </div>
+        <div id="lessons" hidden>
+          <div class="tab-head"><h3>What WormDive learned</h3><button type="button" id="clear-lessons" class="plain">Delete all</button></div>
+          <div id="lesson-list"></div>
+        </div>
+        </section>
+        <section class="tab" id="tab-plugins" role="tabpanel" aria-labelledby="open-plugins" hidden>
+        <div class="tab-head"><p>Add abilities, or save steps you repeat as a macro.</p><div class="account-actions"><button type="button" id="open-plugin-folder" class="plain">Open plugins folder</button><button type="button" id="import-plugin" class="primary">Add plugin</button></div></div>
+        <div id="plugin-list"></div>
+        <div id="plugin-store">
+          <div class="tab-head"><h3>More plugins</h3><button type="button" id="check-plugins" class="plain">Check for updates</button></div>
+          <p id="store-note" class="hint" role="status"></p>
+          <div id="store-list"></div>
         </div>
         <div id="macros" hidden>
         <div class="tab-head"><h3>Macros</h3><button type="button" id="new-macro">New macro</button></div>
@@ -405,14 +322,55 @@
         </div>
         </div>
         </section>
+        <section class="tab" id="tab-games" role="tabpanel" aria-labelledby="open-games" hidden>
+          <p class="hint">WormDive can play games it was trained for, on this PC and without an AI account. Say “play” and the name of the game. For single-player games only.</p>
+          <div id="game-list"></div>
+          <div class="card group" id="teach-game" hidden>
+            <h3>Teach a game</h3>
+            <label>Open the game, then choose it here <select id="game-window"></select></label>
+            <label>Name <input id="game-name" maxlength="60"></label>
+            <div class="account-actions"><button type="button" id="add-game">Add game</button></div>
+          </div>
+          <p class="hint" id="game-plugin">To teach a game yourself, download <strong>Game training</strong> under Plugins.</p>
+          <div class="tab-head"><h3>Games shared by others</h3><button type="button" id="check-games" class="plain">Look again</button></div>
+          <div id="shared-games"></div>
+          <p id="game-note" class="hint" role="status"></p>
+        </section>
+        <section class="tab" id="tab-about" role="tabpanel" aria-labelledby="open-about" hidden>
+          <div class="card group">
+            <h3 id="update-title">Updates</h3>
+            <dl class="versions">
+              <div><dt>Your version</dt><dd id="update-current"></dd></div>
+              <div><dt>Newest version</dt><dd id="update-latest"></dd></div>
+            </dl>
+            <progress id="update-progress" max="100" value="0" aria-label="Download" hidden></progress>
+            <p id="update-note" class="hint" role="status"></p>
+            <div class="account-actions">
+              <button type="button" id="update-install" class="primary" hidden>Download and install</button>
+              <button type="button" id="update-check">Check now</button>
+              <button type="button" id="update-page" class="plain" hidden>Open the release page</button>
+            </div>
+            <label class="check"><input id="check-updates" type="checkbox"> Check GitHub for new versions automatically</label>
+          </div>
+          <div id="update-news" class="card group" hidden><h3>What’s new</h3><p id="update-notes" class="notes"></p></div>
+          <div class="card group">
+            <h3>Other AI programs</h3>
+            <div class="tab-head"><p class="hint">Another AI program can use WormDive’s tools. Paste this into its MCP settings.</p><button type="button" id="copy-mcp">Copy MCP settings</button></div>
+          </div>
+          <div id="developer-messages" class="card group">
+            <div class="tab-head"><h3>Errors and messages</h3><div class="account-actions"><button type="button" id="copy-problems" class="plain">Copy</button><button type="button" id="clear-problems" class="plain">Clear</button></div></div>
+            <label>Show <select id="problem-area"><option value="app">App</option><option value="plugins">Plugins</option></select></label>
+            <p class="hint">Newest first. This list stays on this PC. Read it before you share it, because it can name your files and apps.</p>
+            <ul id="problem-list" class="problems"></ul>
+            <p id="problem-empty" class="hint">Nothing has gone wrong.</p>
+            <p id="problem-note" class="hint" role="status"></p>
+          </div>
+        </section>
       </div>
-      </div>
-      <footer class="settings-actions">
+      <footer id="save-bar" class="settings-actions" hidden>
         <p id="settings-result" role="status"></p>
-        <div class="buttons"><button type="button" id="test-provider">Save and test</button><button type="submit" class="primary">Save</button></div>
+        <div class="buttons"><button type="button" id="discard-settings" class="plain" hidden>Discard changes</button><button type="button" id="test-provider">Save and test</button><button type="submit" id="save-settings" class="primary" hidden>Save</button></div>
       </footer>
-    </form>
-  </dialog>
+  </form>
 </body>
 </html>
-

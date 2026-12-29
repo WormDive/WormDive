@@ -11,7 +11,7 @@ const SECRETS = [
 ];
 const clean = (text) => SECRETS.reduce((value, [found, instead]) => value.replace(found, instead), String(text ?? '')).trim().slice(0, 2000);
 
-// What went wrong in WormDive and in plugins, for the Developer page. It stays on this PC.
+// What went wrong in WormDive and in plugins, for the About page. It stays on this PC.
 class Problems extends History {
   constructor(folder, onChange = () => {}) {
     super(folder, 'problems.jsonl', 600);

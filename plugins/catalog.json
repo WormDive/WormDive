@@ -43,7 +43,7 @@
    "plugin": {
     "id": "dictionary",
     "name": "Dictionary",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Teaches WormDive slang and other everyday ways to say things, so more requests run at once without the AI. You can add your own words too.",
     "icon": "icon.svg",
     "features": [
@@ -972,8 +972,8 @@
    "files": [
     {
      "name": "README.md",
-     "size": 923,
-     "sha256": "b4b474e3e9ecbd1d788d2687480ffdc0d6d60ab289d0ce462f772d6fc87cea6d"
+     "size": 905,
+     "sha256": "98884c321ecbe7abe4dc4bfc08b8ee44b06ab5524c4c4cd76c0e24cad916ef80"
     },
     {
      "name": "icon.svg",
@@ -983,7 +983,7 @@
     {
      "name": "plugin.json",
      "size": 14224,
-     "sha256": "fb0d3239726800718b286af807ada19db05df2aa41ebbc83963af3019549ce3b"
+     "sha256": "51e678cf45603ebe4869a8e1f540ad9154fcab7cf41dc7e6054602536c743e7c"
     }
    ]
   },
@@ -991,7 +991,7 @@
    "plugin": {
     "id": "game-training",
     "name": "Game training",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "WormDive watches you play a game, copies you, and then practices by itself to get better. Everything it learns stays on this PC unless you share it. For single-player games with the keyboard.",
     "icon": "icon.svg",
     "features": [
@@ -1002,8 +1002,8 @@
    "files": [
     {
      "name": "README.md",
-     "size": 1472,
-     "sha256": "38faae5d4640f411bbfd33e68269eac1bb79e48882a57abe9ea74f337847622e"
+     "size": 1453,
+     "sha256": "988b483ea7224cda41c50c000e4db0b32d1f49df4c767fbbe7b8b6307ded689e"
     },
     {
      "name": "icon.svg",
@@ -1013,7 +1013,7 @@
     {
      "name": "plugin.json",
      "size": 344,
-     "sha256": "800b9d36a9928a3065530b9f69d43cb3b3ccbd2628da778bd0e2270c84713eb5"
+     "sha256": "cbda668cb50d055d8e39bed1e883f8dda3a4f1ac475ce10167f0298620f149d7"
     }
    ]
   },
@@ -1021,7 +1021,7 @@
    "plugin": {
     "id": "learning",
     "name": "Learning",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "WormDive notes what worked in your apps and uses it the next time, so tasks you repeat get faster and need fewer tries. The notes are kept in a file on this PC, and you can read or delete each one.",
     "icon": "icon.svg",
     "features": [
@@ -1032,8 +1032,8 @@
    "files": [
     {
      "name": "README.md",
-     "size": 678,
-     "sha256": "0ed45a31e5cb3d8a9023774a82191ff9913a9e09a2ea7328110de9f5069e15ef"
+     "size": 659,
+     "sha256": "7b10edd5c5a656e56436b02c752ae536b7c3ab4979545cb9fc01e345e5e25c0a"
     },
     {
      "name": "icon.svg",
@@ -1043,7 +1043,7 @@
     {
      "name": "plugin.json",
      "size": 343,
-     "sha256": "e9e1c728878f71971a88330dba7c156b408d90a71e20aa35d64b3e03e6df1e2a"
+     "sha256": "0b48f40e02bfaca2511c60f7f18f03bd3cbc18bd0c7447044b24e1a4d4fe1b45"
     }
    ]
   },

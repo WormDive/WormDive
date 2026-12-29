@@ -14,11 +14,11 @@ A small dark bar opens at the top of the screen. Its buttons are icons. Point at
 - **Microphone**: click and talk. It ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free. You can also hold it down while you talk.
 - **People**: write down a meeting
 - **Ear**: turn hands-free on or off
-- **Gear**: open the WormDive window, with your activity, **History**, and **Settings**
+- **Gear**: open the WormDive window, with your desktop, the activity, and all settings
 
 To set it up:
 
-1. Open **Settings**. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
+1. Open the WormDive window with the gear. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
 2. Pick a model and a reasoning level. Both lists come from your own account, with free and best value models first. **Save and test** checks that the model can see and use tools.
 3. Click the microphone and speak, press the ear and say “WormDive, …”, or type in the bar.
 
@@ -34,12 +34,12 @@ To set it up:
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
 - **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. With **Nothing, stop and tell me**, WormDive asks when it happens whether another AI that you have set up may go on, and says when that one may charge for requests.
-- **Compare models** in Settings shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
+- **AI > Compare models** shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
 - A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
 - With a plan, WormDive starts your own unmodified Codex or Claude Code and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
 - Claude's terms allow people to use their own Claude Code with their own account. They do not allow an app to offer Claude plan sign-in to its users. Check with Anthropic before you publish a version of WormDive that includes this connection.
-- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Controls** in Settings and paste it into that program. WormDive asks you before each such session, and they never get full access.
+- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **About** and paste it into that program. WormDive asks you before each such session, and they never get full access.
 
 ## What you can say
 
@@ -92,7 +92,7 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 
 ### What it may do on its own
 
-Choose this under **Settings > Controls**:
+Choose this under **Controls**:
 
 - **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request.
 - **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
@@ -104,9 +104,9 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 
 ### Keys, voice, and the bar
 
-- **Controls** in Settings sets the keys for the text box, talking, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
-- **Voice and audio** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
-- If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice and audio**.
+- **Controls** sets the keys for the text box, talking, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
+- **Voice** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
+- If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
 ### Meetings
@@ -121,13 +121,13 @@ Press the **people** button, right of the microphone, during a call in any app. 
 
 ### Personality
 
-Say “call me Sam”, “talk like a pirate”, or “from now on, keep answers short”. WormDive writes it to **WORMDIVE.md** in its data folder, a plain text file you can also change under **Settings > Personality** or in any editor. “Stop calling me that” and “talk normally” undo it. Simple commands that run without the AI use your name but not the way of talking.
+Say “call me Sam”, “talk like a pirate”, or “from now on, keep answers short”. WormDive writes it to **WORMDIVE.md** in its data folder, a plain text file you can also change under **Personal** or in any editor. “Stop calling me that” and “talk normally” undo it. Simple commands that run without the AI use your name but not the way of talking.
 
 ### Memory
 
 WormDive keeps what you say that will help in later tasks, such as how you like things done, and skips one-time details. Items it noticed by itself are marked, and the oldest of them make way when there is no more room. It learns only from your own words, not from what is on the screen.
 
-Say “remember that my notes are in Documents” and later tasks can use it. Ask “what do you remember?” to hear it. **Settings > Memory** lists everything, removes single items, clears all of it, or turns it off. WormDive refuses to remember passwords, codes, and card numbers.
+Say “remember that my notes are in Documents” and later tasks can use it. Ask “what do you remember?” to hear it. **Personal** lists everything, removes single items, clears all of it, or turns it off. WormDive refuses to remember passwords, codes, and card numbers.
 
 In a long chat, WormDive sends the newest messages word for word, the older parts that fit your request, and a short outline of the rest. It finds them on this PC, without an extra AI request. So “what was the address I gave you?” also works much later in the same chat. The chat itself is gone when you quit WormDive.
 
@@ -141,11 +141,11 @@ When the AI finishes a task, WormDive keeps the steps, with blanks for the names
 - Clicks on things without a name, scrolling, drags, and drawings are repeated too. WormDive finds such a place again by a small picture of it, also when it moved. For a drawing, the window has to be as large as it was.
 - What you write in messages is not kept. Names and those small pictures are, in **skills.json** in the WormDive data folder on this PC, to recognize them again.
 
-**Settings > Memory** lists the steps with how often they worked. There you can remove them, go back to earlier steps, or turn this off.
+**Personal** also lists the steps with how often they worked. There you can remove them, go back to earlier steps, or turn this off.
 
 ### Games
 
-WormDive can learn to play a game on this PC, without an AI account. The plugin **Game training** adds this to **Settings > Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
+WormDive can learn to play a game on this PC, without an AI account. The plugin **Game training** adds this to **Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
 
 Say “play” and the name of the game, and it plays until you take over. That works without the plugin. **Games shared by others** lists trained games from the [games](games) folder of this repository to download. **Share** shows everything that your file would contain and saves it. WormDive never sends it anywhere.
 
@@ -153,33 +153,35 @@ This is for single-player games that are played with the keyboard, have a fairly
 
 ### Plugins and macros
 
-**Plugins** in Settings lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
+**Plugins** lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
 **Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
 
-While a task can see the screen, its edge glows softly. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Settings > Controls**.
+While a task can see the screen, its edge glows softly. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Controls**.
 
 Talking to WormDive never pauses it, and moving the mouse only pauses a task that is using the mouse or keyboard itself.
 
 ### Updates
 
-WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear, on **Settings**, and on **Updates**. That page shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off.
+WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear and on **About**. That page shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off.
 
-### Errors
+### History and errors
 
-**Settings > Developer** has two pages. **Visual** is a map of your screens with every move, click, drag, and key press WormDive made. Point at a mark to see what it was, with the date and time. Your own input is never recorded, and the map is gone when WormDive closes. **Messages** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
+**History** has two pages. **Tasks** lists what you asked for and what happened. **Mouse and keyboard** is a map of your screens with every move, click, drag, and key press WormDive made. Point at a mark to see what it was, with the date and time. Your own input is never recorded, and typed text only shows its length. The map stays on this PC for the last 600 inputs. **Clear history** deletes both, and without a history the map is gone when WormDive closes.
+
+**About** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
 
 ## Talking to WormDive
 
 - Take your time. WormDive waits longer when a sentence sounds unfinished, such as “I want to say…”, and answers soon after one that is complete. One request can take up to a minute.
-- When you turn on hands-free it says hello, and while you talk it makes small sounds such as “mhm” in your pauses. Turn both off under **Settings > Voice and audio**. To choose the hello yourself, say “greet me with” and your words.
+- When you turn on hands-free it says hello, and while you talk it makes small sounds such as “mhm” in your pauses. Turn both off under **Voice**. To choose the hello yourself, say “greet me with” and your words.
 
 ## Privacy
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. If you call it by the name of another assistant, it asks whether you mean it. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
-- You can turn the activation term off under **Settings > Voice and audio**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
+- You can turn the activation term off under **Voice**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.

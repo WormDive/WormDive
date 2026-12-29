@@ -1,4 +1,4 @@
-// The Plugins page in Settings: what is installed, what each one can do, and the macros.
+// The Plugins page: what is installed, what each one can do, and the macros.
 const pluginPage = (() => {
   const byId = (id) => document.getElementById(id);
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
