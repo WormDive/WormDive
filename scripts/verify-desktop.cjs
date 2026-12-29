@@ -941,15 +941,18 @@ async function verifyEveryday({ folder, panel, hud }) {
     await delay(500);
     // Somebody who starts to use the PC must not lose text to this check.
     if (/^(?:delete|select everything|type|paste)/i.test(text)) assert.equal(String(testWindows.front()), String(two.handle), 'Another window came to the front, so “' + text + '” was not sent');
-    const began = Date.now();
+    const began = Date.now(), states = [];
     await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
     const reply = await eventually('Finished: ' + text, async () => {
       const current = await readState();
+      if (states.at(-1)?.status !== current.status) states.push({ at: ((Date.now() - began) / 1000).toFixed(1), status: current.status });
       if (current.error) throw new Error(current.error);
       // Only the latest messages are kept, so their number says nothing.
       const asked = current.messages.findLastIndex(({ role }) => role === 'user');
       return !current.session && current.messages[asked]?.text === text && current.messages.slice(asked).findLast(({ role }) => role === 'model')?.text;
-    }, 15_000);
+    // Several shapes take their time, and more when the user moves the mouse in between.
+    }, /^draw/i.test(text) ? 40_000 : 15_000).catch((error) => { throw new Error(error.message + '. Shown: ' + states.map(({ at, status }) => at + ' s ' + status).join(' | ')); });
+    if (Date.now() - began > 14_000) console.log('Slow. Shown: ' + states.map(({ at, status }) => at + ' s ' + status).join(' | '));
     assert.doesNotMatch(reply, /NEEDED THE AI/, text);
     if (pattern) assert.match(reply, pattern, text);
     console.log(((Date.now() - began) / 1000).toFixed(1) + ' s  ' + text + '  ->  ' + reply);
