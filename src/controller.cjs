@@ -60,6 +60,7 @@ class Controller extends EventEmitter {
     this.byHand = new ByHand(native, () => this.display);
     this.displays = [];
     this.session = null;
+    this.questions = [];
     this.preview = false;
     this.voicePhase = 'idle';
     this.error = '';
@@ -79,6 +80,7 @@ class Controller extends EventEmitter {
       session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
       review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!(review.message || review.long), placed: !!review.area },
       waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
+      tasks: this.sideTasks?.view() ?? [],
       status: this.status, error: this.error, messages: this.messages, marks: this.markings,
       lastCapture: this.latest?.started,
     };
@@ -204,7 +206,7 @@ class Controller extends EventEmitter {
     this.native.arm(++this.generation, false);
     this.session = null;
     if (session) session.abort.abort();
-    if (this.review) this.answerReview(this.review.id, false);
+    if (this.review?.session === session) this.answerReview(this.review.id, false);
     if (!this.preview) this.latest = null;
     if (!preserveMarks) this.clearMarks();
     // The glow belongs to the task, so it goes even when marks stay.
@@ -263,15 +265,28 @@ class Controller extends EventEmitter {
 
   // With full access only questions marked with must, and choices, are still asked. Other programs never have full access.
   // message: the question shows words that are about to be sent, so what is said meanwhile can be a change to them.
-  askReview(session, reason, signal, { area, choices, must, message, long } = {}) {
+  askReview(session, reason, signal, options = {}) {
+    // A task without the screen asks through its own desk.
+    if (session?.desk) return session.desk.askReview(session, reason, signal, options);
+    const { choices, must } = options;
     this.require(session);
     if (this.settings.approvals === 'never' && !must && !choices && session.source !== 'MCP client') return Promise.resolve(true);
-    if (this.review) throw new Error('Another approval is still pending.');
+    return this.question(session, reason, signal, options);
+  }
+
+  // Shows one question at a time. Those of other tasks wait until it is answered.
+  question(session, reason, signal, options = {}) {
+    const { area, choices, message, long } = options;
+    if (this.review?.session === session) throw new Error('Another approval is still pending.');
+    if (this.review) return new Promise((resolve, reject) => this.questions.push(() => {
+      if (signal?.aborted || session.abort.signal.aborted) return resolve(choices ? null : false);
+      try { this.question(session, reason, signal, options).then(resolve, reject); } catch (error) { reject(error); }
+    }));
     const id = randomUUID();
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
-      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, message, long, area: area?.width > 0 && area.height > 0 ? area : null };
+      this.review = { id, session, reason, asked: Date.now(), resolve, timeout, choices, message, long, area: area?.width > 0 && area.height > 0 ? area : null };
       this.emit('marks');
       this.update();
       this.emit('attention');
@@ -287,6 +302,7 @@ class Controller extends EventEmitter {
     clearTimeout(review.timeout);
     if (approved && this.session) this.native.arm(this.session.generation, this.session.mode === 'control', true, true);
     review.resolve(review.choices ? (approved ? choice : null) : approved);
+    while (!this.review && this.questions.length) this.questions.shift()();
     this.emit('marks');
     this.update();
   }
@@ -1205,8 +1221,14 @@ class Controller extends EventEmitter {
   async useConnection(session, input, signal) {
     if (session.mode !== 'control') throw new Error('This session permits guidance only.');
     if (!this.connections) throw new Error('There are no connections here.');
+    if (input.act === 'add') {
+      if (session.source === 'MCP client' || !this.addConnection) throw new Error('Only the user can add a connection.');
+      await this.addConnection(input.name ?? input.connection ?? '');
+      session.byHand = true;
+      return { opened: true, note: 'The place to connect it is open in the window of WormDive. The user finishes it there and signs in themselves. Say that, and stop.' };
+    }
     const either = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
-    const { name } = this.connections.find(input.connection, input.act), what = input.act.replace('_', ' ');
+    const { name } = this.connections.find(input.connection, input.act), what = input.act === 'call' ? 'call ' + input.tool : input.act.replace('_', ' ');
     const outside = this.settings.approvals === 'always' || session.source === 'MCP client';
     session.byHand = true;
     this.status = 'Using ' + name;
@@ -1241,7 +1263,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'make_picture'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1286,6 +1308,13 @@ class Controller extends EventEmitter {
       return { text: { saved: true, path } };
     }
     if (name === 'run_command') return { text: await this.runCommand(session, input, signal) };
+    if (name === 'make_picture') {
+      if (!this.makePicture || session.source === 'MCP client') throw new Error('Pictures cannot be made from here.');
+      const made = await this.makePicture(session, input, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]));
+      this.require(session, signal);
+      session.log?.push('made a picture');
+      return { text: made };
+    }
     if (name === 'recent_sound') {
       if (!this.hearing?.on || session.source === 'MCP client') throw new Error('WormDive is not listening to the sound of this PC.');
       session.byHand = session.heard = true;
@@ -1325,8 +1354,11 @@ class Controller extends EventEmitter {
     if (name === 'read_controls') return { text: await this.plan.read(input) };
     if (name === 'confirm') {
       const area = input.target ? await this.plan.areaOf(input.target).catch(() => null) : null;
+      const before = input.remember && input.choices && session.source !== 'MCP client' ? this.ways?.known(input.remember, input.reason, input.choices) : null;
+      if (before) return { text: { approved: true, answer: before, note: 'The user chose this before.' } };
       const answer = await this.askReview(session, input.reason, signal, { area, choices: input.choices }), approved = !!answer;
       this.require(session, signal);
+      if (approved && input.remember && input.choices && session.source !== 'MCP client') this.ways?.answered(input.remember, input.reason, input.choices, answer);
       if (input.choices) return { text: approved ? { approved, answer } : { approved, reason: 'The user did not choose any of them. Do not continue with this.' } };
       // With full access nobody was asked, so this must not stand in for the user's word about unsaved work.
       session.approval = approved && (this.settings.approvals !== 'never' || session.source === 'MCP client') ? { reason: input.reason, until: Date.now() + 120_000 } : null;

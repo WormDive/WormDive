@@ -5,7 +5,7 @@ const AREAS = ['app', 'plugins'];
 const REPEAT = 10_000, MINUTE = 60_000, MOST = 120;
 // Keys and passwords must not end up in a file that people copy into a bug report.
 const SECRETS = [
-  [/\b(?:sk|pk|rk|xai|gsk|ghp|gho|github_pat|glpat|xox[abprs])[-_][\w-]{12,}/gi, '[hidden]'], [/\bAIza[\w-]{20,}/g, '[hidden]'],
+  [/\b(?:sk|pk|rk|xai|gsk|ghp|gho|github_pat|glpat|xox[abprs])[-_][\w-]{12,}/gi, '[hidden]'], [/\bAIza[\w-]{20,}/g, '[hidden]'], [/\bLLM_\d{8,}_[\w-]+/g, '[hidden]'],
   [/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, '$1 [hidden]'], [/\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*/g, '[hidden]'],
   [/((?:api[-_ ]?key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*["']?)[^\s"',;&]{4,}/gi, '$1[hidden]'],
 ];

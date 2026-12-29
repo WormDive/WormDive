@@ -104,7 +104,7 @@ function onlyReads(command, shell) {
 
 // What must not leave this PC in an answer: keys by their shape, and what the environment names as a secret.
 const KEYS = [
-  /\b(?:sk|pk|rk|xai|gsk|ghp|gho|ghs|github_pat|glpat|xox[abprs]|npm|hf)[-_][\w-]{16,}/g, /\bAIza[\w-]{20,}/g, /\bAKIA[A-Z0-9]{16}\b/g, /\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*/g,
+  /\b(?:sk|pk|rk|xai|gsk|ghp|gho|ghs|github_pat|glpat|xox[abprs]|npm|hf)[-_][\w-]{16,}/g, /\bAIza[\w-]{20,}/g, /\bLLM_\d{8,}_[\w-]+/g, /\bAKIA[A-Z0-9]{16}\b/g, /\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
 ];
 function hideKeys(text, env = process.env) {

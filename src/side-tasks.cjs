@@ -1,0 +1,194 @@
+const { randomUUID } = require('node:crypto');
+const { kindOf } = require('./small-talk.cjs');
+const { SIDE_TOOLS } = require('./protocol.cjs');
+
+// Tasks next to the one on the screen. There is one mouse, so work that needs the screen waits in line. Files, web lookups,
+// commands, and connections need none and run side by side.
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+const MOST = 8;
+const BUSY = String.raw`(?:you|that|this|it)(?:.?re|.?s| are| is)? (?:still )?(?:do(?:ing)?|work(?:ing)?|busy|run(?:ning)?|at|on|going|draw(?:ing)?|writ(?:e|ing)|finish(?:ing)?)(?: (?:on )?(?:that|this|it))?`;
+const BESIDE = new RegExp(String.raw`\b(?:(?:and |also )*(?:in the )?mean(?:while|time)|at the same time|in (?:the )?background|in parallel|on the side|separately|simultaneously|as (?:a|another) (?:separate|new|different|second) (?:task|job|thing)|(?:a|another) (?:separate|new|different|second|side) (?:task|job|thing)|unrelated(?: to (?:that|this))?|while ${BUSY})\b`, 'i');
+const AFTER = new RegExp(String.raw`\b(?:(?:when|once|after|as soon as) (?:you|that|this|it)(?:.?re|.?s| are| is| have|.?ve)? (?:all |been )?(?:done|finished|ready|through|over|free|complete)(?: with (?:that|this|it))?|after (?:that|this|it)|when you (?:finish|get a chance|have time)|afterwards?|next up)\b`, 'i');
+const AROUND = /^[\s,.:;-]*(?:(?:and|also|then|oh|please|hey|ok(?:ay)?|so|plus|can you|could you)[\s,.]+)*|[\s,.:;-]+$/gi;
+// These words point at the work that is running.
+const POINTS = /\b(?:it|its|them|they|same|there|above|below|underneath|another one|(?:the|this|that) (?:one|last|first|second|other))\b|\b(?:this|that|these|those)\b(?=\s*(?:$|[,.!?]|(?:to|in|on|with|and|from|as|by|for|into|instead|again)\b))/i;
+const CORRECTS = /^\W*(?:no|nope|not|wait|stop|don.?t|do not|actually|instead|rather|i (?:meant|said)|only|just|but|oh|yes|yeah|ok|okay|good|great|nice|more|less|too)\b|\binstead\b/i;
+const ABOUT_YOU = /\b(?:you|your|we|left|yet|done|long|going|here|screen|now|so far)\b/i;
+// Work that is complete in itself and needs no window
+const APART = /^(?:please |can you |could you )?(?:look up|find out|search (?:for|the web)|google|check (?:my|the|if|whether|what)|convert|compress|zip|back ?up|download|e-?mail|send (?:an?|the|my)|summari[sz]e|translate|research|compare|tell me|remind me|count|list|rename|sort|organi[sz]e|write (?:me )?(?:a|an) (?:file|e-?mail|report|summary|note))\b/i;
+const SCREEN = /\b(?:open|launch|click|press|type|scroll|drag|draw|paint|sketch|play|watch|windows?|screen|tab|button|browser|log ?in(?:to)?|sign ?in|on (?:the |that |this )?(?:web ?site|page)|(?:on|in) (?:youtube|google docs|discord|spotify|paint|word|excel|powerpoint|photoshop|notepad))\b/i;
+const SEPARATE = ['do this in the meantime', 'take care of something else at the same time', 'here is another job for you', 'start a second task next to this one', 'while you are busy with that, do something else', 'handle this in the background'];
+const CHANGES = ['change what you are doing', 'make it look different', 'add something to it', 'that is not what I meant', 'use another color', 'fix that part'];
+const SMALL = new Set('about after also around been before between could does doing each every find from give have help into just know like look make more most much need only open other over please really should show some something task tell than that their them then there these they thing this those through time turn very want what when where which while will with would write your'.split(' '));
+
+const wordsOf = (text) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !SMALL.has(word)).map((word) => word.slice(0, 5)));
+const shared = (a, b) => { const other = wordsOf(b); return [...wordsOf(a)].filter((word) => other.has(word)).length; };
+const without = (text, marker) => text.replace(marker, ' ').replace(AROUND, '').replace(/\s+/g, ' ').trim();
+const short = (text) => { const line = text.split('\n').at(-1).trim(); return line.length > 60 ? line.slice(0, 57).trimEnd() + '…' : line; };
+
+// What a request during a task is: a 'change' to it, a separate job 'beside' it or 'after' it, or 'ask' when it could be both.
+function placeOf(text, running, near = () => false) {
+  // "While you're at it" often goes on with the same work, so it decides nothing.
+  const found = BESIDE.exec(text), during = found && !/\bat (?:it|this|that)$/i.test(found[0]), later = !found && AFTER.exec(text);
+  const rest = found ? without(text, BESIDE) : later ? without(text, AFTER) : text.trim();
+  if (rest.split(/\s+/).length < 2) return { where: 'change' };
+  // "After that, save it" goes on with the same work.
+  if (POINTS.test(rest)) return { where: 'change' };
+  if (during) return { where: 'beside', text: rest };
+  if (later) return { where: shared(rest, running) ? 'change' : 'after', text: rest };
+  if (CORRECTS.test(rest) || shared(rest, running) || rest.split(/\s+/).length < 4) return { where: 'change' };
+  if (kindOf(rest) === 'question' && !ABOUT_YOU.test(rest) && !SCREEN.test(rest)) return { where: 'beside', text: rest };
+  const apart = near(rest, SEPARATE), same = near(rest, CHANGES);
+  if (apart && !same) return { where: 'beside', text: rest };
+  return { where: APART.test(rest) && !same ? 'ask' : 'change', text: rest };
+}
+
+const usesScreen = (text, apps = []) => SCREEN.test(text) || apps.some((name) => name.length > 2 && new RegExp(String.raw`\b(?:in|on|with|using|into|from) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\b`, 'i').test(text));
+
+// Words about the tasks themselves: how many at once, what is running, and stopping one of them.
+function parseTaskTalk(raw, tasks = []) {
+  const text = raw.trim().replace(/[.!?]+$/, '').replace(/^(?:(?:hey|ok(?:ay)?|please|so|and|can you|could you|would you)[\s,]+)+/i, '').replace(/[\s,]+please$/i, '');
+  const at = String.raw`(?: (?:at (?:a|the same|one) time|at once|in parallel|side by side|simultaneously|together))`;
+  const many = new RegExp(String.raw`^(?:(?:you (?:can|may|should)|let yourself|i want you to|set|allow|run|do|handle|work on|limit|never|only|from now on|always|don.?t)\b[\w ,']*?)?(?:up to|at most|no more than|max(?:imum)?(?: of)?|only|more than|to|run|do|handle|allow|work on)? ?\b(\d{1,2}|${NUMBERS.slice(1).join('|')}) (?:ai |different |of your )?(?:tasks?|things?|jobs?|requests?)${at}$`, 'i').exec(text);
+  if (many) { const count = Number(many[1]) || NUMBERS.indexOf(many[1].toLowerCase()); if (count) return { what: 'limit', count: Math.min(MOST, count) }; }
+  if (!tasks.length) return null;
+  if (/^(?:what|which|how many|show|list|anything|is anything|are there|are you still)\b.*\b(?:running|working on|doing|in progress|waiting|in line|queued?|going on|tasks|busy with|up to)\b(?: (?:right )?now| at the moment| for me)?$/i.test(text) && text.split(/\s+/).length < 11) return { what: 'list' };
+  if (/^(?:stop|cancel|end|quit|abort|kill|drop) (?:everything|(?:all|every)(?: of)?(?: (?:them|it|the|my|your|those|running))*(?: (?:tasks?|jobs?))?|(?:the|both|your) (?:tasks|jobs))$/i.test(text)) return { what: 'stop-all' };
+  if (/^(?:go on|carry on|continue|start|do|go ahead|move on)(?: with| to)? (?:the )?(?:next|waiting|other|rest|others)(?: (?:one|task|job|tasks|ones))?$/i.test(text) && tasks.some(({ state }) => state === 'held')) return { what: 'go-on' };
+  const [, said, noun] = /^(?:stop|cancel|end|quit|abort|kill|drop|forget(?: about)?|remove|skip|never ?mind)(?: working on| doing)? (?:the |that |my )?(.+?)( (?:task|job|one|thing|request))?$/i.exec(text) ?? [];
+  if (!said) return null;
+  const place = { waiting: 'waiting', next: 'waiting', background: 'working' }[said.toLowerCase()];
+  const found = place ? tasks.filter(({ state }) => (state === 'held' ? 'waiting' : state) === place).slice(0, 1)
+    : tasks.map((task) => ({ task, hits: shared(said, task.text) })).filter(({ hits }) => hits && (noun || hits === wordsOf(said).size)).sort((a, b) => b.hits - a.hits)
+      .filter(({ hits }, _, all) => hits === all[0].hits).map(({ task }) => task);
+  // Without the word "task", the words must fit exactly one of them.
+  return found.length && (noun || found.length === 1) ? { what: 'stop', tasks: found, sure: !!noun } : null;
+}
+
+const NEEDS_SCREEN = {
+  name: 'needs_screen', description: 'Call this when the task cannot be done without seeing the screen, using an app or a website in its window, or the mouse and keyboard. The task then waits for its turn at the screen and goes on there. Finish what works without the screen first.',
+  schema: { type: 'object', properties: { left: { type: 'string', description: 'What is left to do there, in one sentence' } }, required: ['left'], additionalProperties: false }, readOnly: true,
+};
+
+// What a task without the screen gets instead of the controller. It has its own session, and nothing here reaches the mouse,
+// the screen, or the session of another task. Questions to the user go through the real one, one after another.
+function deskOf(controller, task, { changed, needsScreen }) {
+  const desk = Object.create(controller), session = {
+    source: task.source, title: short(task.text), request: task.text, mode: 'control', spoken: task.spoken, pictures: task.pictures, abort: new AbortController(), log: [], done: [], began: Date.now(), desk,
+  };
+  const never = () => { throw new Error('This task runs without the screen. Call needs_screen if it cannot go on without it.'); };
+  return Object.assign(desk, {
+    session, review: null, waiting: null, side: SIDE_TOOLS, plan: controller.plan?.meaning ? { meaning: controller.plan.meaning } : null, status: '', say: null,
+    update() { task.status = desk.status; changed(); },
+    emit() {}, see() {}, start: never, end: never, stop: never, observe: async () => never(), waitForFollowUp: async () => {},
+    thinks() { desk.status = 'Thinking'; desk.update(); },
+    message(role, text, secret) { if (role === 'event') controller.message(role, text, secret); },
+    async askReview(_session, reason, signal, options = {}) {
+      desk.require(session, signal);
+      if (controller.settings.approvals === 'never' && !options.must && !options.choices) return true;
+      const answer = await controller.question(session, 'For “' + session.title + '”: ' + reason, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]), { ...options, area: null });
+      desk.require(session, signal);
+      return answer;
+    },
+    async runTool(own, name, raw, signal, ...more) {
+      if (!SIDE_TOOLS.has(name)) never();
+      const { target: _none, ...input } = raw ?? {};
+      return Object.getPrototypeOf(controller).runTool.call(desk, own, name, name === 'confirm' ? input : raw, signal, ...more);
+    },
+    // The tools of plugins and memory, and the way to the screen
+    withExit: (extra) => ({ ...extra, tools: [...extra?.tools ?? [], NEEDS_SCREEN], run: async (name, args) => {
+      if (name !== NEEDS_SCREEN.name) return extra.run(name, args);
+      needsScreen(String(args.left ?? '').slice(0, 400));
+      return { text: { waiting: true } };
+    } }),
+  });
+}
+
+class SideTasks {
+  // work(desk, task, signal): does one task with the AI and returns the answer. show(task): starts one on the screen.
+  // free(): whether the screen can take one now. busy(): whether the AI works on the screen. limit(): AI tasks at once.
+  constructor({ controller, work, show, free, busy, limit, changed = () => {}, report = () => {} }) {
+    Object.assign(this, { controller, work, show, free, busy, limit, changed, report });
+    this.tasks = [];
+    this.held = false;
+  }
+
+  view() { return this.tasks.map((task) => ({ id: task.id, title: short(task.text), state: this.stateOf(task), screen: task.screen, status: task.status ?? '' })); }
+
+  stateOf(task) { return task.desk ? 'working' : task.screen && this.held ? 'held' : 'waiting'; }
+
+  list() { return this.tasks.map((task) => Object.assign(task, { state: this.stateOf(task) })); }
+
+  get working() { return this.tasks.filter(({ desk }) => desk).length; }
+
+  // screen: it needs the mouse, or it was asked to come after what is running.
+  add({ text, spoken = false, source = '', pictures, screen = false, done = [] }) {
+    if (this.tasks.length >= 20) throw new Error('20 tasks are waiting already. Wait until some are done, or stop some.');
+    const task = { id: randomUUID(), text, spoken, source, pictures, screen, done };
+    this.tasks.push(task);
+    if (screen && !this.controller.session) this.held = false;
+    this.next();
+    return task;
+  }
+
+  next() {
+    clearTimeout(this.timer);
+    for (const task of this.tasks) if (!task.screen && !task.desk && this.working + (this.busy() ? 1 : 0) < Math.max(this.limit(), 1)) this.begin(task);
+    const waiting = !this.held && this.tasks.find(({ screen }) => screen);
+    if (waiting && this.free()) {
+      this.remove(waiting);
+      this.show(waiting);
+    } else if (waiting) this.timer = setTimeout(() => this.next(), 700);
+    this.changed();
+  }
+
+  async begin(task) {
+    let left = null;
+    const desk = task.desk = deskOf(this.controller, task, { changed: this.changed, needsScreen: (what) => { left = what; desk.session.abort.abort(new Error('It needs the screen.')); } });
+    const { session } = desk, { signal } = session.abort;
+    let answer = '', error = null;
+    try { answer = await this.work(desk, task, signal); } catch (problem) { error = problem; }
+    if (left !== null) {
+      Object.assign(task, { desk: null, screen: true, status: '', left, done: [...task.done, ...session.progress?.effects ?? []] });
+      this.report(task, session, { moved: true });
+    } else {
+      this.remove(task);
+      if (!task.stopped) this.report(task, session, error ? { error } : { answer });
+      session.abort.abort();
+    }
+    this.next();
+  }
+
+  remove(task) { this.tasks = this.tasks.filter((other) => other !== task); }
+
+  stop(tasks) {
+    for (const task of [...tasks]) {
+      task.stopped = true;
+      this.remove(task);
+      task.desk?.session.abort.abort(new Error('Stopped.'));
+    }
+    if (!this.tasks.some(({ screen }) => screen)) this.held = false;
+    this.next();
+  }
+
+  stopAll() { this.stop(this.tasks); }
+
+  // After the user stopped the task on the screen, the mouse does not start moving again by itself.
+  hold() { if (this.tasks.some(({ screen }) => screen)) this.held = true; this.changed(); return this.held; }
+
+  goOn(id) {
+    this.held = false;
+    const first = id && this.tasks.find((task) => task.id === id);
+    if (first) this.tasks = [first, ...this.tasks.filter((task) => task !== first)];
+    this.next();
+  }
+
+  // What is running, in words
+  said() {
+    const names = (list) => list.map(({ text }) => '“' + short(text) + '”').join(', ');
+    const { session } = this.controller, all = this.list(), working = all.filter(({ state }) => state === 'working'), waiting = all.filter(({ state }) => state !== 'working');
+    return [session && 'On the screen: ' + names([{ text: session.request ?? session.title }]) + '.', working.length && 'Next to it: ' + names(working) + '.', waiting.length && 'Waiting: ' + names(waiting) + '.'].filter(Boolean).join(' ').replace(/^Next to it/, 'Running') || 'Nothing is running.';
+  }
+}
+
+module.exports = { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST };

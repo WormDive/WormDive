@@ -63,6 +63,11 @@ main { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: colum
 .entry { margin: 0 0 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .entry b { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
 .entry.event { color: var(--muted); font-size: 12px; }
+.side-tasks { list-style: none; margin: 0; padding: 6px 15px; border-top: 1px solid var(--line); max-height: 168px; overflow-y: auto; }
+.side-tasks li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.side-tasks span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.side-tasks small { display: block; color: var(--muted); }
+.bubble-controls .task-count { font-size: 12px; font-weight: 600; }
 #pending { border-top: 1px solid var(--line); padding: 11px 15px; overflow-wrap: anywhere; }
 #pending .buttons, .hud-request .buttons { flex-wrap: wrap; justify-content: flex-end; margin-top: 8px; }
 #pending .buttons button, .hud-request .buttons button, .ask .buttons button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -129,7 +134,7 @@ td small { display: block; color: var(--muted); }
 td:last-child { text-align: right; }
 td button { padding: 4px 11px; }
 tr.current td { background: #2b2224; }
-.tab, .part, #plugin-list, #plugin-store, #store-list, #lessons, #lesson-list, #macros, #macro-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.tab, .part, #plugin-list, #skill-list, #plugin-store, #store-list, #lessons, #lesson-list, #macros, #macro-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
 .tab-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tab-head p, .tab-head h3, .card p { margin: 0; }
 .tab-head .account-actions { flex: 0 0 auto; }
@@ -386,7 +391,7 @@ input[type="color"] { width: 100%; height: 37px; padding: 4px; cursor: pointer; 
 .app .card, .desktop-card, .activity { border: 1px solid var(--edge-line); border-radius: 14px; background: linear-gradient(#1e1c20, var(--raised) 90px); box-shadow: 0 1px 0 #ffffff08 inset, 0 6px 18px #0004; }
 .app .card { padding: 16px 18px; }
 .app .group { gap: 14px; }
-.app .tab, .app .part, #plugin-list, #store-list, #macro-list { gap: 14px; }
+.app .tab, .app .part, #plugin-list, #skill-list, #store-list, #macro-list { gap: 14px; }
 .app h3 { font-size: 15px; }
 .app h3.day { font-size: 12px; }
 .section-head, .deck { border-color: var(--edge-line); }
@@ -464,3 +469,12 @@ th[aria-sort=ascending] button::after { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .app *, .app *::before, .app *::after { transition: none !important; animation: none !important; } }
 .link { display: inline; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .app .link:hover { background: none; color: var(--ink); }
+
+/* What is missing on this PC, on the overview */
+.needs { flex: none; max-height: 45vh; overflow-y: auto; }
+.app .needs { padding: 11px 16px; }
+.needs h2 { margin: 0; font-size: 15px; }
+.needs ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.needs li { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.needs p { margin: 2px 0 0; font-size: 13px; }
+.needs li > button { flex: none; }

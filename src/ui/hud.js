@@ -45,7 +45,12 @@ function render(value) {
   byId('hud-pause').setAttribute('aria-label', byId('hud-pause').title);
   pause.toggleAttribute('hidden', paused);
   play.toggleAttribute('hidden', !paused);
-  byId('hud-stop').hidden = !state.session && state.voicePhase !== 'transcribing' && !request;
+  const others = state.tasks?.length ?? 0, count = byId('hud-tasks');
+  count.hidden = !others;
+  count.textContent = '+' + others;
+  count.title = (others === 1 ? '1 more task: ' : others + ' more tasks: ') + (state.tasks ?? []).map(({ title }) => title).join(', ');
+  count.setAttribute('aria-label', count.title + '. Open WormDive.');
+  byId('hud-stop').hidden = !state.session && !others && state.voicePhase !== 'transcribing' && !request;
   byId('hide').hidden = active;
   const open = byId('open');
   open.querySelector('.badge').hidden = !state.updateReady;
@@ -82,6 +87,7 @@ function selectMode(mode) {
 }
 
 byId('open').addEventListener('click', () => call('show'));
+byId('hud-tasks').addEventListener('click', () => call('show'));
 byId('hide').addEventListener('click', () => call('hide-bubble'));
 byId('hud-pause').addEventListener('click', () => call('pause'));
 byId('hud-stop').addEventListener('click', () => call('stop'));

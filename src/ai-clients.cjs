@@ -162,6 +162,56 @@ const codex = {
       };
     } finally { link.close(); }
   },
+  // Turns off what Codex could do by itself. The user's own setup may connect other tools. They would act without WormDive's approvals.
+  async setup(call, webSearch, on = []) {
+    const own = (await call('config/read', { includeLayers: false })).config?.mcp_servers ?? {};
+    const config = { web_search: webSearch ? 'live' : 'disabled' };
+    for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'view_image', 'tool_suggest', 'hooks', 'goals', 'memories', 'sleep_tool', 'multi_agent_v2'])
+      config['features.' + feature] = on.includes(feature);
+    // Helpers of its own would use up the plan, and none of this is about the user's desktop.
+    Object.assign(config, { 'agents.enabled': false, include_environment_context: false, 'skills.include_instructions': false, 'features.default_mode_request_user_input': false });
+    for (const name of Object.keys(own)) if (/^[\w-]+$/.test(name)) config['mcp_servers.' + name + '.enabled'] = false;
+    return config;
+  },
+  // One picture from the image feature of Codex. It counts toward the user's ChatGPT plan. Without a picture, the answer is what Codex said.
+  async draw(options, { prompt, pictures = [], signal }) {
+    const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
+    done.catch(() => {});
+    let said = '', data = '', limit = false;
+    const link = this.open({ ...options, signal: AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])]) }, (method, params) => {
+      const item = params?.item;
+      if (method === 'item/completed' && item.type === 'agentMessage') said = item.text;
+      if (method === 'item/completed' && item.type === 'imageGeneration') {
+        data = item.result || data;
+        // The same picture as a file, for a version that leaves it out of the message.
+        if (!data && item.savedPath) try { data = fs.readFileSync(item.savedPath).toString('base64'); } catch { /* The answer in words is all there is. */ }
+        limit ||= item.failure?.type === 'usageLimitExceeded';
+        // Nothing after the picture is needed, so it uses no more of the plan.
+        if (data) return finish();
+      }
+      if (method !== 'turn/completed') return;
+      const { status, error } = params.turn, kind = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
+      if (limit || /limit|budget/i.test(kind)) return failTurn(problem('Your ChatGPT plan has reached its limit for pictures.', 'quota'));
+      if (status === 'completed') return finish();
+      failTurn(problem(error?.message ?? 'Codex stopped before the picture was finished.', kind === 'unauthorized' || kind === 'serverOverloaded' ? 'unavailable' : undefined));
+    });
+    try {
+      const { call, signedIn } = await this.start(link);
+      if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
+      const { thread } = await call('thread/start', {
+        cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', config: await this.setup(call, false, ['image_generation']), ...(options.model && { model: options.model }),
+        baseInstructions: 'Make exactly one picture for the user with your image generation tool, at once and without questions. ' + (pictures.length ? 'Change the attached picture as the user says and keep everything else as it is. ' : '') +
+          'Never write code or a file instead. If you may not make it, say why in one short sentence.',
+      });
+      await call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }, ...pictures.map(({ image, mime }) => ({ type: 'image', url: 'data:' + mime + ';base64,' + image }))] });
+      await Promise.race([done, link.closed]);
+      return { data, text: said };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (error.name === 'AbortError') throw problem('The picture took too long.', 'unavailable');
+      throw error;
+    } finally { link.close(); }
+  },
   async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
@@ -190,14 +240,7 @@ const codex = {
         call('turn/interrupt', { threadId, turnId }).catch(() => {});
         setTimeout(() => finish(last), 800).unref();
       };
-      // The user's own Codex setup may connect other tools. They would act without WormDive's approvals.
-      const own = (await call('config/read', { includeLayers: false })).config?.mcp_servers ?? {};
-      const config = { web_search: webSearch ? 'live' : 'disabled' };
-      for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'view_image', 'tool_suggest', 'hooks', 'goals', 'memories', 'sleep_tool', 'multi_agent_v2'])
-        config['features.' + feature] = false;
-      // Helpers of its own would use up the plan, and none of this is about the user's desktop.
-      Object.assign(config, { 'agents.enabled': false, include_environment_context: false, 'skills.include_instructions': false, 'features.default_mode_request_user_input': false });
-      for (const name of Object.keys(own)) if (/^[\w-]+$/.test(name)) config['mcp_servers.' + name + '.enabled'] = false;
+      const config = await this.setup(call, webSearch);
       const offered = tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema }));
       const begin = (dynamicTools, more) => call('thread/start', {
         cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', baseInstructions: system, config: { ...config, ...more },
@@ -345,4 +388,7 @@ const drivers = { codex, claude };
 const inspectClient = (kind, options) => drivers[kind].inspect(options);
 const runClient = (kind, options, task) => drivers[kind].run(options, task);
 
-module.exports = { clients, openClient, throughShim, inspectClient, runClient };
+const drawWithClient = (options, task) => codex.draw(options, task);
+function hasClient(kind, chosen) { try { return !!findClient(kind, chosen); } catch { return false; } }
+
+module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, drawWithClient, hasClient };

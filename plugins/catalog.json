@@ -4,8 +4,8 @@
    "plugin": {
     "id": "ai-team",
     "name": "AI team",
-    "version": "1.0.1",
-    "description": "Has the AI apps on your PC, such as Claude or ChatGPT, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
+    "version": "1.1.0",
+    "description": "Has the AI apps on your PC, such as Claude, ChatGPT, or Gemini, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
     "authors": [
      {
       "name": "WormDive",
@@ -25,8 +25,8 @@
    "files": [
     {
      "name": "README.md",
-     "size": 600,
-     "sha256": "edf87abde29d47e9138179e9475b1771afad419b04564e6d8c60519fb808436e"
+     "size": 752,
+     "sha256": "130114ac1dc06a35e77104818358e44216a958b569ab3e6b6dfcf96f6c33718d"
     },
     {
      "name": "icon.svg",
@@ -35,13 +35,13 @@
     },
     {
      "name": "plugin.json",
-     "size": 649,
-     "sha256": "123f147e8f5e55b6f1d0005f4db9885c91fe8b2bd35f783050f7faf0c324184b"
+     "size": 658,
+     "sha256": "a331b197619a768fd5a22ac17dfff8bde2ce095a85e299bb83274c5d883d5f1d"
     },
     {
      "name": "skills/leading.md",
-     "size": 2630,
-     "sha256": "96cef4e5ba937a7c309eef3a68c0e0417453e8705e8cc0fafb21cd5e5ac9b0f5"
+     "size": 2974,
+     "sha256": "2e865427f9e77b87c1926dd9afb1a190135829d117e7b7b2c48b0e014fbaa0da"
     }
    ]
   },

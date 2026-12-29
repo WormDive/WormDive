@@ -67,6 +67,20 @@ Do not put passwords or keys in a plugin you share. WormDive hides `env` values 
 
 A whole plugin can have 2000 files and 50 MB. Shortcuts and links to other folders are refused, and so are hidden characters in names and descriptions.
 
+## Only a skill
+
+Advice for the AI needs no plugin. WormDive takes skills in the form that other AI programs use: a folder with a `SKILL.md` that starts like this.
+
+```markdown
+---
+name: meeting-notes
+description: Turns rough notes into clear minutes. Use when the user asks for minutes.
+---
+Write the decisions first, then who does what by when.
+```
+
+Other files can go next to it, such as `references/` with more to read or `scripts/` with programs. Open **Plugins**, **Skills** and choose **Add folder**, or **Add from file** for a `.zip`, a `.skill` file, or the `SKILL.md` itself. A folder or zip with several skills adds each of them. The AI always sees the name and a short form of the description, and reads the rest when a request fits. Each skill is allowed, turned off, and removed like a plugin. Its folder here begins with `skill-`.
+
 ## A plugin with its own tool
 
 This one rolls a die. It needs [Node.js](https://nodejs.org) on the PC. Put both files in a folder called `dice`.

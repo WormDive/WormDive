@@ -57,7 +57,7 @@ function calledBy(text, name) {
   return -1;
 }
 // People mix up names. One like ours, or a plain word for a helper, is meant for WormDive. Another assistant can really be in the room.
-const OTHERS = /^(?:(?:um+|uh+|so)[\s,.]+)*(?:(hey|hi|ok|okay|yo)[\s,.]+)?(?:([a-z]{3,8}[\s-]?dive|computer|assistant)|(alexa|siri|cortana|jarvis|google|bixby|gemini|copilot|chat ?gpt|claude))\b([\s,.:!?]+)(.+)$/is;
+const OTHERS = /^(?:(?:um+|uh+|so)[\s,.]+)*(?:(hey|hi|ok|okay|yo)[\s,.]+)?(?:([a-z]{3,8}[\s-]?dive|computer|assistant)|(alexa|siri|cortana|jarvis|google|bixby|gemini|grok|deep ?seek|meta(?: ai)?|copilot|chat ?gpt|claude))\b([\s,.:!?]+)(.+)$/is;
 function otherName(raw) {
   const match = OTHERS.exec(raw.trim());
   if (!match) return null;
@@ -221,7 +221,26 @@ function parseChoice(raw, choices) {
     (/^(?:close |quit |exit )?(?:without saving|dont save|discard|throw away)(?: close)?$/.test(said) ? choices.find((choice) => plain(choice) === 'dont save') : undefined) ??
     (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => /^(?:cancel|dont send)$/.test(plain(choice))) : undefined) ??
     (/^(?:no|nope|not yet|wait)$/.test(said) ? choices.find((choice) => plain(choice) === 'dont send') : undefined) ??
-    (/^(?:send|go ahead(?: and)? send|send (?:now|message|this))$/.test(said) ? choices.find((choice) => plain(choice) === 'send') : undefined) ?? null;
+    (/^(?:send|go ahead(?: and)? send|send (?:now|message|this))$/.test(said) ? choices.find((choice) => plain(choice) === 'send') : undefined) ?? loosely(raw, choices);
+}
+
+// "Let's go with Paint", "the second one", "you pick": people do not repeat a button word for word. This is only for a choice
+// between ways. Where the answer sends, deletes, or allows something, it has to be clear.
+const FINAL = /\b(?:send|save|delete|remove|discard|allow|decline|yes|no|buy|pay|replace|overwrite|close|quit)\b/i, NONE = /^(?:never ?mind|none|neither|cancel|leave it)\b/i;
+const SMALL = new Set('a an the to with in on by for of and or it its that this one my your me i you please just use using do make go lets let us as from at up is be want would like can could yeah yes okay ok app new'.split(' '));
+function loosely(raw, choices) {
+  if (choices.some((choice) => FINAL.test(choice))) return null;
+  const parts = (text) => text.toLowerCase().replace(/[’']/g, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const said = parts(raw), text = said.join(' '), none = choices.find((choice) => NONE.test(choice)), ways = choices.filter((choice) => choice !== none);
+  if (!said.length || said.length > 14) return null;
+  if (/^(?:(?:no|nah|oh|actually|um+|uh+) )*(?:never ?mind|forget (?:it|that|about it)|none(?: of (?:them|those|these|the above))?|neither(?: of (?:them|those|these))?|dont bother|leave it|skip it)(?: (?:please|thanks|then))?$/.test(text)) return none ?? null;
+  if (!/\bdont (?:care|mind)\b/.test(text) && /\b(?:not|dont|except|anything but|instead of|rather than|what is|whats the|why|which|how)\b/.test(text)) return null;
+  const own = ways.map((way) => parts(way).filter((word) => !SMALL.has(word) && ways.filter((other) => parts(other).includes(word)).length === 1));
+  const named = ways.filter((_, index) => own[index].some((word) => said.includes(word)));
+  if (named.length) return named.length === 1 ? named[0] : null;
+  const place = /\b(?:(first)|(second)|(third)|(fourth)|(last|latter)|(former))\b|\b(?:number|option|choice) (?:(1|one)|(2|two)|(3|three)|(4|four))\b/.exec(text)?.slice(1).findIndex(Boolean) ?? -1;
+  if (place >= 0) return ways[place === 4 ? ways.length - 1 : place === 5 ? 0 : place > 5 ? place - 6 : place] ?? null;
+  return /\b(?:you (?:pick|choose|decide)|your (?:choice|call|pick)|up to you|whatever|whichever|either|surprise me|(?:doesnt|dont) (?:matter|care|mind)|any(?: of them| one)?|whats best|best one)\b/.test(text) ? ways[0] : null;
 }
 
 module.exports = { otherName, corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };

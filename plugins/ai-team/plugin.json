@@ -1,8 +1,8 @@
 {
   "id": "ai-team",
   "name": "AI team",
-  "version": "1.0.1",
-  "description": "Has the AI apps on your PC, such as Claude or ChatGPT, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
+  "version": "1.1.0",
+  "description": "Has the AI apps on your PC, such as Claude, ChatGPT, or Gemini, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
   "authors": [
     { "name": "WormDive", "github": "WormDive" }
   ],

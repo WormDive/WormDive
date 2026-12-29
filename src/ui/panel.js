@@ -39,7 +39,10 @@ function render(next) {
   byId('sharing').textContent = next.session
     ? next.session.mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control'
     : next.preview ? 'Preview on this PC only' : 'Your screen is not shared';
-  byId('stop').hidden = !next.session && next.voicePhase === 'idle' && !next.waiting;
+  renderSideTasks(next.tasks);
+  // It can also be changed by speaking.
+  if (preferences && next.tasksAtOnce !== preferences.tasksAtOnce) { preferences.tasksAtOnce = next.tasksAtOnce; byId('tasks-at-once').value = next.tasksAtOnce; }
+  byId('stop').hidden = !next.session && !next.tasks.length && next.voicePhase === 'idle' && !next.waiting;
   byId('clear').hidden = !next.marks.length;
   byId('preview-off').hidden = !next.preview;
   displaySelect.disabled = !!next.session || !!next.waiting || !next.displays.length;
@@ -88,6 +91,29 @@ function render(next) {
   }
 }
 
+// Tasks that run next to the one on the screen, or wait for it
+let sideSignature = '';
+function renderSideTasks(tasks) {
+  if (sideSignature === JSON.stringify(tasks)) return;
+  sideSignature = JSON.stringify(tasks);
+  const list = byId('side-tasks'), focused = list.contains(document.activeElement) && document.activeElement.dataset.key;
+  list.hidden = !tasks.length;
+  list.replaceChildren(...tasks.map(({ id, title, state, screen, status }) => {
+    const row = document.createElement('li'), about = document.createElement('span'), small = document.createElement('small');
+    small.textContent = state === 'working' ? status || 'Working' : state === 'held' ? 'Waits for you to start it' : screen ? 'Waits for the screen' : 'Waits for another task to end';
+    about.append(title, small);
+    row.append(about, ...[...(state === 'held' ? [['Start', 'start']] : []), [state === 'working' ? 'Stop' : 'Remove', 'stop']].map(([label, what]) => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', className: 'plain', textContent: label });
+      button.dataset.key = id + what;
+      button.setAttribute('aria-label', label + ' “' + title + '”');
+      button.addEventListener('click', () => window.wormdive.call('side-task', { id, what }).catch(report));
+      return button;
+    }));
+    return row;
+  }));
+  if (focused) list.querySelector('[data-key="' + focused + '"]')?.focus();
+}
+
 function renderPrefs(next, editingProvider = next.provider) {
   preferences = next;
   setChanged(false);
@@ -103,6 +129,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   const active = group.accounts.find(({ id }) => id === group.active);
   byId('model-label').textContent = [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning'].filter(Boolean).join(' · ');
   byId('speed').value = next.speed;
+  byId('tasks-at-once').value = next.tasksAtOnce;
   keyBoxes.show(byId('shortcut'), next.shortcut);
   for (const [id, name] of Object.entries(bindingFields)) keyBoxes.show(byId(id), next.bindings[name]);
   byId('wake-word').value = next.wakeWord;
@@ -390,7 +417,7 @@ async function save(test) {
       priority: byId('priority').valueAsNumber, includeInFallback: byId('include-fallback').checked,
       fallbackEnabled: byId('fallback-enabled').checked,
       model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, base: byId('base').value, key: byId('key').value,
-      removeKey: byId('remove-key').checked, speed: byId('speed').value, shortcut: keyBoxes.read(byId('shortcut')),
+      removeKey: byId('remove-key').checked, speed: byId('speed').value, tasksAtOnce: Number(byId('tasks-at-once').value), shortcut: keyBoxes.read(byId('shortcut')),
       // Unchanged text is left out, so it cannot undo what was changed by voice or in the file meanwhile.
       ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), approvals: document.querySelector('input[name=approvals]:checked').value, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
       glowColor: byId('glow-color').value, glowStrength: byId('glow-strength').value, bubblePosition: byId('bubble-position').value, replyVoice: byId('reply-voice').value, ...audioPage.chosen, wakeWord: byId('wake-word').value,

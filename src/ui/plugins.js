@@ -26,11 +26,13 @@ const pluginPage = (() => {
     }
   }
 
+  const isSkill = ({ kind }) => kind === 'skill';
+
   // Icon, name, one line under it, and who made it.
-  function heading({ name, icon, authors, official = true }, line) {
-    const title = make('div', '', 'plugin-title'), words = make('div');
+  function heading({ name, icon, authors, official = true, kind }, line) {
+    const title = make('div', '', 'plugin-title'), words = make('div'), skill = isSkill({ kind });
     if (icon) title.append(Object.assign(document.createElement('img'), { src: icon, alt: '' }));
-    words.append(make('strong', name), make('span', line, 'muted'), authorLine(authors, !official));
+    words.append(make('strong', name), make('span', line, 'muted'), ...(authors.length || !skill ? [authorLine(authors, !official)] : []));
     title.append(words);
     return title;
   }
@@ -78,9 +80,12 @@ const pluginPage = (() => {
     if (offer && offer.progress === null && !offer.needs) tools.append(button('Update to ' + offer.version, () => download(offer), 'primary'));
     if (plugin.enabled) tools.append(button('Turn off', () => act('enable', { id: plugin.id, enabled: false })));
     else if (!plugin.problem) tools.append(button('Allow and turn on', () => act('enable', { id: plugin.id, enabled: true, fingerprint: plugin.fingerprint }), 'primary'));
-    tools.append(button('Remove', () => { if (window.confirm('Remove the plugin “' + plugin.name + '”? Its files are deleted from the plugins folder.')) act('remove', { id: plugin.id }); }, 'plain remove'));
+    tools.append(button('Remove', () => { if (window.confirm('Remove the ' + (isSkill(plugin) ? 'skill' : 'plugin') + ' “' + plugin.name + '”? Its files are deleted from the plugins folder.')) act('remove', { id: plugin.id }); }, 'plain remove'));
     head.append(title, tools);
-    card.append(head, make('p', plugin.description));
+    // Skills describe themselves to the AI, often at length.
+    const long = isSkill(plugin) && plugin.description.length > 260 && make('details');
+    if (long) long.append(make('summary', 'All of it'), make('p', plugin.description));
+    card.append(head, make('p', long ? plugin.description.slice(0, 220).replace(/\s+\S*$/, '') + '…' : plugin.description), ...(long ? [long] : []));
     if (offer) card.append(...state(offer));
     if (plugin.problem) card.append(make('p', plugin.problem, 'error'));
     if (plugin.changed) card.append(make('p', 'Its files changed since you allowed it. Check it and turn it on again.', 'error'));
@@ -120,8 +125,11 @@ const pluginPage = (() => {
   }
 
   function render() {
-    byId('plugin-list').replaceChildren(...view.plugins.map(pluginCard));
-    if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Choose “Get more”, or add your own file.', 'empty'));
+    const skills = view.plugins.filter(isSkill), plugins = view.plugins.filter((plugin) => !isSkill(plugin));
+    byId('skill-list').replaceChildren(...skills.map(pluginCard));
+    if (!skills.length) byId('skill-list').append(make('p', 'No skills yet. Add a folder with a SKILL.md, or its zip file.', 'empty'));
+    byId('plugin-list').replaceChildren(...plugins.map(pluginCard));
+    if (!plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Choose “Get more”, or add your own file.', 'empty'));
     const more = view.store.plugins.filter(({ installed }) => !installed);
     byId('store-list').replaceChildren(...more.map(storeCard));
     byId('store-note').textContent = view.store.error || (!view.store.checked ? 'Looking for plugins…' : more.length ? '' : 'You have every plugin there is.');
@@ -197,6 +205,8 @@ const pluginPage = (() => {
   byId('save-macro').addEventListener('click', saveMacro);
   byId('cancel-macro').addEventListener('click', () => { byId('macro-editor').hidden = true; });
   byId('import-plugin').addEventListener('click', () => act('import'));
+  byId('import-skill').addEventListener('click', () => act('import-skill'));
+  byId('import-skill-folder').addEventListener('click', () => act('import-skill-folder'));
   byId('open-plugin-folder').addEventListener('click', () => act('folder'));
   // Macros are a plugin of their own, which has to be there first.
   const canMacro = () => { const on = !!view.features?.includes('macros'); if (!on) say('Download and turn on the Macros plugin first.'); return on; };

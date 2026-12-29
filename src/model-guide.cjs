@@ -5,7 +5,7 @@ const { providers, describeModel } = require('./providers.cjs');
 // Public lists that need no key. Ratings are the Artificial Analysis intelligence index, as OpenRouter publishes it.
 const RATINGS = 'https://openrouter.ai/api/v1/models';
 // Raised when a company is added, so an older saved copy is replaced.
-const EDITION = 2;
+const EDITION = 3;
 const DAY = 24 * 60 * 60_000;
 // OpenRouter writes claude-haiku-5.5 where Anthropic writes claude-haiku-5-5.
 const same = (id) => id.toLowerCase().replace(/[._]/g, '-').replace(/-\d{4}-?\d{2}-?\d{2}$/, '');
@@ -63,6 +63,8 @@ class ModelGuide {
       ...rows(direct('anthropic'), 'Claude', (id) => id.slice(10).replace(/\./g, '-')),
       ...rows(direct('google'), 'Google', (id) => id.slice(7)),
       ...rows(direct('x-ai'), 'Grok', (id) => id.slice(5)),
+      ...rows(direct('meta'), 'Meta', (id) => id.slice(5)),
+      ...rows(direct('deepseek'), 'DeepSeek', (id) => id.slice(9)),
       ...rows(nous, 'Nous Portal'),
     ];
     this.saved = { at: this.now(), edition: EDITION, models };

@@ -20,6 +20,14 @@ const providers = {
     note: 'Google lets you use some models free, within limits. On its free tier, Google may use what you send, including screens, to improve its products.',
   },
   grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
+  // Its models always think. The thoughts come back encrypted, and the next call has to bring them along. A certain tool cannot be demanded.
+  // also: other names of its AI and its app.
+  meta: {
+    label: 'Meta AI', also: ['Meta', 'Muse'], family: 'Meta', method: 'API key', model: '', base: 'https://api.meta.ai/v1', key: 'META_API_KEY', format: 'responses', search: {},
+    fields: { include: ['reasoning.encrypted_content'] }, freeChoice: true,
+  },
+  // It thinks before it answers unless told otherwise, and that counts as output.
+  deepseek: { label: 'DeepSeek', family: 'DeepSeek', method: 'API key', model: '', base: 'https://api.deepseek.com', key: 'DEEPSEEK_API_KEY', format: 'chat', room: 16_000 },
   nous: { label: 'Nous Portal', family: 'Nous Portal', method: 'API key', model: '', base: 'https://inference-api.nousresearch.com/v1', key: 'NOUS_API_KEY', format: 'chat', openList: true,
     // It wants to know which app a request comes from, and refuses requests with a key that have no user tag.
     // The tag is the same for everybody, so it says nothing about the person.
@@ -118,13 +126,13 @@ function prepare(config, history, system, tools, test = false) {
       ] };
     });
     return {
-      model, instructions: system, store: false, input, max_output_tokens: thorough(effort) ? 32_000 : 16_000, parallel_tool_calls: false,
+      ...config.fields, model, instructions: system, store: false, input, max_output_tokens: thorough(effort) ? 32_000 : 16_000, parallel_tool_calls: false,
       ...(effort && { reasoning: { effort } }),
       tools: [
         ...tools.map(({ name, description, schema }) => ({ type: 'function', name, description, parameters: schema, strict: false })),
         ...(search ? [{ type: 'web_search', ...config.search }] : []),
       ],
-      ...(test ? { tool_choice: { type: 'function', name: 'check_image' } } : {}),
+      ...(test && !config.freeChoice ? { tool_choice: { type: 'function', name: 'check_image' } } : {}),
     };
   }
 
@@ -323,10 +331,10 @@ function describeModel(entry) {
   const { id, name, display_name: title, capabilities, supported_parameters: can, pricing, reasoning } = entry;
   const inputs = entry.architecture?.input_modalities ?? entry.input_modalities;
   // Speech, picture, and search-index models cannot run a task, and neither can one without tools or one that answers hours later.
-  if (/embed|whisper|tts|audio|realtime|transcri|moderation|image|banana|dall-e|sora|davinci|babbage|rerank|lyria|deep-research|computer-use|-live|(?:^|\/)(?:veo|aqa)|:batch$/i.test(id)) return null;
+  if (/embed|whisper|tts|audio|realtime|transcri|moderation|image|banana|dall-e|sora|davinci|babbage|rerank|lyria|muse-video|segment|(?:^|\/)sam-|deep-research|computer-use|-live|(?:^|\/)(?:veo|aqa)|:batch$/i.test(id)) return null;
   if (Array.isArray(can) && !can.includes('tools')) return null;
   const { effort, image_input: image } = capabilities ?? {};
-  const reported = reasoning?.supported_efforts ?? entry.reasoning_efforts ?? capabilities?.reasoning_effort;
+  const reported = entry.effort?.supported_levels ?? reasoning?.supported_efforts ?? entry.reasoning_efforts ?? capabilities?.reasoning_effort;
   const efforts = effort ? EFFORTS.filter((level) => effort.supported && effort[level]?.supported)
     : Array.isArray(reported) ? EFFORTS.filter((level) => reported.includes(level))
     : Array.isArray(can) && !can.some((parameter) => /reasoning/.test(parameter)) ? [] : null;
@@ -674,19 +682,19 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections?.items.length)),
+  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
     // A connection can have any name, so that name is enough to bring its tool.
     [context, prompt, controller.connections?.named(prompt) ? 'API' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.
-  const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
+  const sight = !config.blind && !controller.side && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
   const initial = ready || session.beforeObserve || session.opening || (!sight && session.mode === 'control') ? null : await controller.observe(session, signal);
-  const front = !ready && !initial && !session.beforeObserve && !session.head ? await controller.plan?.state().catch(() => null) : null;
+  const front = !controller.side && !ready && !initial && !session.beforeObserve && !session.head ? await controller.plan?.state().catch(() => null) : null;
   // The names in the window in front let the first plan be right. Without them the AI has to guess or spend a call on looking.
   const wanted = prompt.split('\n').at(-1);
   // What begins with opening something else is not about this window.
   const names = front && !front.own && front.title && !openingStep(wanted) && !['question', 'talk'].includes(kindOf(wanted, true)) ? await namesInView(controller, signal) : null;
-  const observation = ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
+  const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
     (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on what is on the screen.' +
     (names ? '\nWhat is in that window now, if the task is about it: ' + JSON.stringify(names) : '');
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.

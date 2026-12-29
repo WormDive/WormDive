@@ -126,13 +126,51 @@ test('Unsafe or malformed plugin files are refused', async (t) => {
     { ...base, mcpServers: JSON.parse('{"a b": {"command": "node"}}') },
   ];
   for (const value of bad) await assert.rejects(plugins.importFrom(json(value)), Error, JSON.stringify(value));
-  await assert.rejects(plugins.importFrom(json('x', 'given.exe')), /Choose a plugin folder/);
+  await assert.rejects(plugins.importFrom(json('x', 'given.exe')), /Choose a folder/);
   await assert.rejects(plugins.importFrom(path.join(folder, 'missing')), /Nothing exists/);
   await assert.rejects(plugins.importFrom(json(' '.repeat(300_000))), /too large/);
   for (const url of ['https://example.com/mcp', 'http://localhost:8080/mcp', 'http://127.0.0.1:1/', 'http://[::1]:3000'])
     assert.equal((await plugins.importFrom(json(server({ url })))).enabled, false);
   assert.equal((await plugins.list()).length, 1);
   assert.equal({}.x, undefined);
+});
+
+test('A skill made for another AI program is installed as it is, and its files come along', async (t) => {
+  const { plugins, root, source, folder } = setup(t);
+  const long = 'Works with PDF files, such as filling forms. ' + 'It knows many things about them. '.repeat(20) + 'Use when the user mentions a PDF.';
+  const from = source({ 'SKILL.md': '---\nname: pdf-tools\ndescription: |\n  ' + long + '\nmetadata:\n  author: Sam\n  version: "1.2"\n---\n# PDF\nRun scripts/fill.py.', 'scripts/fill.py': 'print(1)', 'references/forms.md': 'x', '.DS_Store': 'x' }, 'pdf-tools');
+  const view = await plugins.importFrom(from);
+  assert.deepEqual([view.kind, view.id, view.name, view.version, view.authors[0].name, view.enabled, view.description], ['skill', 'skill-pdf-tools', 'pdf-tools', '1.2', 'Sam', false, long]);
+  assert.match(view.access[0], /scripts\/fill\.py/);
+  assert.deepEqual(await plugins.skills(), []);
+  await plugins.setEnabled(view.id, true, view.fingerprint);
+  const [{ id, description }] = await plugins.skills();
+  assert.ok(description.length < 330 && /Use when the user mentions a PDF/.test(description));
+  const text = await plugins.readSkill(id);
+  assert.ok(text.includes(path.join(folder, 'skill-pdf-tools')) && text.includes('scripts/fill.py') && text.includes('references/forms.md') && !text.includes('.DS_Store'));
+  fs.writeFileSync(path.join(folder, 'skill-pdf-tools', 'scripts', 'fill.py'), 'print(2)');
+  await assert.rejects(plugins.readSkill(id), /changed after you allowed/);
+  // Picked in a folder with other things, only what it names comes along.
+  const loose = source({ 'SKILL.md': '---\nname: "Notes: short"\ndescription: >-\n  Writes\n  notes.\n---\nSee `tips.txt`.', 'tips.txt': 'a', 'tax.pdf': 'private' }, 'Downloads');
+  const notes = await plugins.importFrom(path.join(loose, 'SKILL.md'));
+  assert.deepEqual([notes.name, notes.description, fs.readdirSync(path.join(folder, notes.id)).sort()], ['Notes: short', 'Writes notes.', ['SKILL.md', 'tips.txt']]);
+  assert.ok(await plugins.remove(notes.id) && root);
+});
+
+test('A repository with several skills gives each of them, and nothing else', async (t) => {
+  const { plugins, root, folder, source } = setup(t), skill = (name) => '---\nname: ' + name + '\ndescription: About ' + name + '.\n---\nText';
+  const file = path.join(root, 'repo.zip');
+  fs.writeFileSync(file, zip([
+    { name: 'repo-main/README.md', data: 'x' }, { name: 'repo-main/con.txt', data: 'a name Windows refuses' }, { name: 'repo-main/.claude-plugin/plugin.json', data: '{}' },
+    { name: 'repo-main/skills/one/SKILL.md', data: skill('one') }, { name: 'repo-main/skills/one/a/b.md', data: 'x' }, { name: 'repo-main/skills/two/SKILL.md', data: skill('two') }, { name: 'repo-main/.agents/skills/two/SKILL.md', data: skill('two') },
+  ]));
+  assert.deepEqual((await plugins.importFrom(file)).map(({ name }) => name).sort(), ['one', 'two']);
+  assert.ok(fs.existsSync(path.join(folder, 'skill-one', 'a', 'b.md')));
+  assert.deepEqual((await plugins.importFrom(source({ 'x/three/SKILL.md': skill('three'), 'x/four/SKILL.md': 'No head here, only text.', 'notes.txt': '1' }, 'many'))).map(({ name }) => name).sort(), ['four', 'three']);
+  // A plugin and a skill never replace each other.
+  const own = await plugins.importFrom(source({ 'SKILL.md': skill('sample') }, 'own'));
+  assert.equal(own.id, 'skill-sample');
+  assert.deepEqual((await plugins.list()).filter(({ problem }) => problem), []);
 });
 
 test('Links out of a plugin folder are refused', async (t) => {

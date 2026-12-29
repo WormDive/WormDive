@@ -272,3 +272,13 @@ test('Answers made of small words can be said too', () => {
   assert.equal(parseChoice('No', ['Yes', 'No']), 'No');
   for (const text of ['Yes', 'yes please']) assert.equal(parseChoice(text, ['Yes', 'No']), 'Yes', text);
 });
+
+test('a choice between ways is understood in anyone’s words, but never one that sends or deletes', () => {
+  const ways = ['In Paint', 'With ChatGPT', 'Never mind'];
+  const is = (expected, texts, choices = ways) => { for (const text of texts) assert.equal(parseChoice(text, choices), expected, text); };
+  is('In Paint', ['let’s go with Paint', 'paint is fine', 'the first one', 'option one', 'you pick', 'either is fine', 'I don’t mind']);
+  is('With ChatGPT', ['uh, ChatGPT I guess', 'the second one please', 'use chatgpt for it', 'the last one']);
+  is('Never mind', ['nah forget it', 'neither of those', 'never mind']);
+  is(null, ['not paint', 'paint or chatgpt', 'what is the difference', 'make it green']);
+  is(null, ['the first one', 'whatever', 'you pick'], ['Send', 'Don’t send']);
+});

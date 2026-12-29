@@ -47,12 +47,16 @@ class AppChoice {
     Object.assign(this, { file, installed, handlers, skip, onProblem });
     this.asked = new Map();
     this.kept = {};
+    // What was answered when something could be done in several ways. See ways.cjs.
+    this.ways = {};
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
       for (const kind of Object.keys(KINDS)) {
         const { use, avoid, site, told } = saved?.[kind] ?? {};
         this.kept[kind] = { ...(typeof use === 'string' && { use }), avoid: Array.isArray(avoid) ? avoid.filter((name) => typeof name === 'string').slice(0, 30) : [], ...(site === true && { site }), ...(told === true && { told }) };
       }
+      for (const [action, answer] of Object.entries(saved?.ways ?? {}).slice(0, 200)) if (answer && typeof answer === 'object')
+        this.ways[action] = { ...(typeof answer.use === 'string' && { use: answer.use }), ...Object.fromEntries(['avoid', 'paid'].filter((name) => Array.isArray(answer[name])).map((name) => [name, answer[name].filter((id) => typeof id === 'string').slice(0, 20)])) };
       for (const [app, tools] of Object.entries(saved?.shapes ?? {})) if (Array.isArray(tools)) known.set(app, tools.filter((name) => typeof name === 'string').slice(0, 200));
     } catch (error) { if (error.code !== 'ENOENT') onProblem('The preferred apps could not be read. ' + error.message); }
   }
@@ -60,7 +64,7 @@ class AppChoice {
   of(kind) { return this.kept[kind] ??= { avoid: [] }; }
 
   save() {
-    try { fs.writeFileSync(this.file + '.new', JSON.stringify({ ...this.kept, shapes: Object.fromEntries(known) })); fs.renameSync(this.file + '.new', this.file); }
+    try { fs.writeFileSync(this.file + '.new', JSON.stringify({ ...this.kept, ways: this.ways, shapes: Object.fromEntries(known) })); fs.renameSync(this.file + '.new', this.file); }
     catch (error) { this.onProblem('The preferred apps could not be saved. ' + error.message); }
   }
 

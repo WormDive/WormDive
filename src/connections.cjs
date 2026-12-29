@@ -4,7 +4,7 @@ const { z } = require('zod');
 
 // APIs, file servers, and mailboxes that the user has added. The logins are encrypted by Windows and are used only here:
 // no AI ever gets to read them, and what a server sends back is searched for them before anyone sees it.
-const KINDS = { api: require('./connect-api.cjs'), files: require('./connect-files.cjs'), mail: require('./connect-mail.cjs') };
+const KINDS = { api: require('./connect-api.cjs'), files: require('./connect-files.cjs'), mail: require('./connect-mail.cjs'), mcp: require('./connect-mcp.cjs') };
 const MOST = 50;
 const line = (most) => z.string().trim().max(most).regex(/^[^\p{Cc}]*$/u, 'Use a single line.');
 const common = { id: z.string().max(40).optional(), name: line(40).min(1, 'Enter a name.'), about: line(300).default(''), readOnly: z.boolean().default(false) };
@@ -13,7 +13,7 @@ const plain = (text) => String(text).trim().toLowerCase();
 
 // Passwords also come back in other spellings, for example in an address or in a header.
 function withoutSecrets(text, secret) {
-  const values = Object.values(secret).flatMap((value) => value.split('\n').map((part) => part.replace(/^[\w-]+:\s*/, '').trim())).filter((value) => value.length >= 4);
+  const values = Object.values(secret).flatMap((value) => value.split('\n').flatMap((part) => [part.trim(), part.replace(/^[\w-]+(?::\s*|=)/, '').trim()])).filter((value) => value.length >= 4);
   const spellings = values.flatMap((value) => [value, encodeURIComponent(value), Buffer.from(value).toString('base64').replace(/=+$/, ''), JSON.stringify(value).slice(1, -1)]);
   return [...new Set(spellings)].sort((a, b) => b.length - a.length).reduce((result, value) => result.replaceAll(value, '[hidden]'), String(text));
 }
@@ -84,12 +84,13 @@ class Connections {
     const same = old && old.kind === item.kind && kind.place(old) === kind.place(item);
     const kept = old ? this.open(old) : {};
     // A saved login belongs to the server it was entered for.
-    if (old && !same && Object.values(kept).some(Boolean) && !Object.keys(entered).length) throw new Error('The server or user has changed. Enter the login again.');
+    if (old && !same && !kind.signsIn && Object.values(kept).some(Boolean) && !Object.keys(entered).length) throw new Error('The server or user has changed. Enter the login again.');
     return { item: { ...item, ...(same && old.trusted && { trusted: old.trusted }), ...(same && old.known && { known: old.known }) }, secret: same ? { ...kept, ...entered } : entered };
   }
 
   // Tries what was entered without saving it.
   // trusted: the key of a file server that the user has just accepted. Without one, the answer is the key to ask about.
+  // open: shows the sign-in page of a service. What it gives is saved together with the connection by signIn.
   async test(raw, signal, trusted) {
     const { item, secret } = this.draft(raw);
     if (trusted) item.trusted = trusted;
@@ -100,8 +101,25 @@ class Connections {
   // trusted: the key of the file server that the user has seen and accepted.
   save(raw, trusted) {
     const { item, secret } = this.draft(raw);
+    return this.store(item, secret, trusted);
+  }
+
+  // Connects to a service, with its own sign-in page where it has one, and saves it when that worked.
+  async signIn(raw, signal, page) {
+    const { item, secret } = this.draft(raw), keep = (more) => { Object.assign(secret, more); };
+    if (!item.id && this.items.length >= MOST) throw new Error('There are too many connections. Remove one first.');
+    let result;
+    try { result = await this.kinds[item.kind].test(item, secret, { signal, keep, open: { page } }); }
+    catch (error) { throw new Error(withoutSecrets(readable(error), secret)); }
+    signal?.throwIfAborted();
+    this.store(item, secret);
+    return result;
+  }
+
+  store(item, secret, trusted) {
     if (!item.id && this.items.length >= MOST) throw new Error('There are too many connections. Remove one first.');
     const whole = { ...item, id: item.id ?? require('node:crypto').randomUUID(), ...(trusted && { trusted }), ...(Object.values(secret).some(Boolean) && { secret: this.encrypt(JSON.stringify(secret)) }) };
+    this.kinds[item.kind].forget?.(whole.id);
     this.write(item.id ? this.items.map((old) => old.id === item.id ? whole : old) : [...this.items, whole]);
     return whole.id;
   }
@@ -113,7 +131,13 @@ class Connections {
     this.write(this.items.map((old) => old.id === item.id ? { ...old, known: [...new Set([...old.known ?? [], ...people])].slice(-500) } : old));
   }
 
-  remove(id) { this.write(this.items.filter((item) => item.id !== id)); }
+  // A service gives new keys from time to time.
+  keep(id, secret) { this.write(this.items.map((old) => old.id === id ? { ...old, secret: this.encrypt(JSON.stringify(secret)) } : old)); }
+
+  remove(id) {
+    for (const kind of Object.values(this.kinds)) kind.forget?.(id);
+    this.write(this.items.filter((item) => item.id !== id));
+  }
 
   // The names and what they are for. Nothing in here is secret.
   about() {
@@ -145,15 +169,22 @@ class Connections {
   }
 
   // A name and password together make up a header of their own.
-  hidden({ item, secret }) { const word = secret.key ?? secret.password; return item.user && word ? { ...secret, both: Buffer.from(item.user + ':' + word).toString('base64') } : secret; }
+  // A service may have given a new key since the work began.
+  hidden({ item, secret: first }) {
+    let secret = first;
+    try { secret = { ...first, now: Object.values(this.open(this.items.find(({ id }) => id === item.id) ?? {})).join('\n') }; } catch { /* It cannot be opened, so it was not used either. */ }
+    const word = secret.key ?? secret.password; return item.user && word ? { ...secret, both: Buffer.from(item.user + ':' + word).toString('base64') } : secret;
+  }
 
-  context(item, signal) { return { item, secret: this.open(item), signal, local: this.local, downloads: this.downloads, kept: this.kept }; }
+  context(item, signal) {
+    const secret = this.open(item);
+    return { item, secret, keep: (more) => { Object.assign(secret, more); this.keep(item.id, secret); }, signal, local: this.local, downloads: this.downloads, kept: this.kept };
+  }
 
   async guard(context, work) {
-    const secret = this.hidden(context);
-    const clean = (value) => typeof value === 'string' ? withoutSecrets(value, secret) : Array.isArray(value) ? value.map(clean) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([, part]) => part !== undefined).map(([key, part]) => [key, clean(part)])) : value;
-    try { return clean(await work()); }
-    catch (error) { throw new Error(withoutSecrets(readable(error), secret)); }
+    const clean = (value, secret) => typeof value === 'string' ? withoutSecrets(value, secret) : Array.isArray(value) ? value.map((part) => clean(part, secret)) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([, part]) => part !== undefined).map(([key, part]) => [key, clean(part, secret)])) : value;
+    try { const done = await work(); return clean(done, this.hidden(context)); }
+    catch (error) { throw new Error(withoutSecrets(readable(error), this.hidden(context))); }
   }
 
   // New mail in all mailboxes together, or null without one.

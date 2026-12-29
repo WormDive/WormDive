@@ -30,6 +30,8 @@ To set it up:
 | Claude | Claude plan (Claude Code), or an API key | Your plan's limits, or API billing |
 | Google | API key | API billing, with a limited free tier |
 | Grok | API key | API billing |
+| DeepSeek | API key | API billing |
+| Meta AI | API key | API billing |
 | Nous Portal | API key | API billing, with a free model |
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
@@ -59,6 +61,8 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **The PC:** lock, sleep, restart, dark mode, brightness, volume, microphone, Wi-Fi, Bluetooth, and which speakers play. It asks before it restarts, shuts down, or signs out.
 - **Screenshots:** “Take a screenshot.” “Screenshot this window.” “Screenshot all my screens.” It is saved, copied, and opened at once, without WormDive's own bar. “Snip” lets you mark a part of the screen.
 - **Pictures in a request:** paste a copied picture into the text box, or drop picture files onto it, and ask about them.
+- **Asking another AI:** “Ask Grok what it thinks about this.” WormDive uses the app of that AI if it is on this PC, and otherwise asks whether to use its website.
+- **Making pictures:** “Make me a logo for my bakery.” WormDive makes it with your ChatGPT plan or an API key, and saves, copies, and opens it. “Draw” draws it by hand in your paint app. If it is unclear which you want, WormDive asks once, out loud if you talk to it, and remembers the answer.
 - **Quick answers:** the time, sums, battery, free space, the song that is playing, and what is on your clipboard.
 - **Timers, alarms, and reminders:** “Set a timer for 10 minutes.” “Remind me at 5 to call Mom.” They ring while WormDive runs. One that came due while it was closed is told when it starts.
 - **Searches and music:** “Search for tacos.” “Play Thriller by Michael Jackson” uses Spotify if it is installed, and YouTube otherwise.
@@ -89,16 +93,18 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
 - **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
+- **Several tasks at once:** “Meanwhile, find the biggest files in my downloads.” Work that needs no screen, such as files, mail, and lookups, runs side by side, three tasks at a time unless you change it. There is only one mouse, so work on the screen waits its turn. Ask “what are you doing?” or say “stop the download one”.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
 
 ### Connections
 
-Under **Connections** you can add APIs, file servers, and email accounts. Then ask for the result, such as “upload the new photos to my website”, “how many orders came in today?”, or “answer the last email from Sam”. WormDive talks to the server directly instead of clicking through a website, which is quicker and uses less of your AI.
+Under **Connections** you can add APIs, file servers, email accounts, and MCP servers. Then ask for the result, such as “upload the new photos to my website”, “how many orders came in today?”, or “answer the last email from Sam”. WormDive talks to the server directly instead of clicking through a website, which is quicker and uses less of your AI.
 
 - **API**: any web API with a key, a name and password, or no login. Its address has to start with https://, except on your own network.
 - **File server**: SFTP, FTPS, or FTP. The first time, WormDive shows the key of an SFTP server and sends your login only after you accept it. If the key changes later, it stops. Before it replaces a file on the server, it keeps the old version on this PC for about a month, up to 100 MB per file.
 - **Email**: reading over IMAP and sending over SMTP. WormDive looks up the servers for your address. Many providers want an app password. Microsoft has turned off passwords for most of its accounts, so use the Outlook app or website for those. Mail that WormDive removes goes to the trash.
+- **MCP server**: many services have one, such as Notion, Canva, or Hugging Face. Enter the name and WormDive looks for the address its maker has published, or paste an address, a command, or the JSON text a service gives you. If the service has its own sign-in page, it opens in your browser. A command starts a program on this PC that can do anything you can, so use only ones you trust. “Connect my Notion” opens the right place.
 
 **Test** tries a connection before you save it. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
 
@@ -200,6 +206,8 @@ This is for single-player games that are played with the keyboard, have a fairly
 
 **Plugins** lists what is installed. **Get more** shows what you can add, with its version, who made it, and what it can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add from file** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
+**Skills** takes instructions made for other AI programs as they are: a folder or zip with a `SKILL.md`. Each one can be turned on, off, and removed.
+
 **Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
@@ -215,6 +223,8 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 ### History and errors
 
 **History** has two pages. **Tasks** lists what you asked for and what happened. **Mouse and keyboard** is a map of your screens with every move, click, drag, and key press WormDive made. Point at a mark to see what it was, with the date and time. Your own input is never recorded, and typed text only shows its length. The map stays on this PC for the last 600 inputs. **Clear history** deletes both, and without a history the map is gone when WormDive closes.
+
+If something WormDive needs is missing or blocked on your PC, **Overview** says what, what still works without it, and opens the right place to fix it.
 
 **About** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
 

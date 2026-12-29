@@ -8,7 +8,7 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 
 | Work | Messages | Mac | Linux |
 | --- | --- | --- | --- |
-| See the screen | capture, calm (waits until the window in front has answered and stands still), burst, look, seek, glance, colors, swatches, displays, unpainted | ScreenCaptureKit | X11: XShm. Wayland: the ScreenCast portal with PipeWire |
+| See the screen | capture, shot (saves the screen, a window, or all screens as a PNG file), calm (waits until the window in front has answered and stands still), burst, look, seek, glance, colors, swatches, displays, unpainted | ScreenCaptureKit | X11: XShm. Wayland: the ScreenCast portal with PipeWire |
 | Mouse and keyboard | action, react, play | CGEvent | X11: XTEST. Wayland: the RemoteDesktop portal, or uinput |
 | Notice the user's own input, and shortcuts | idle, bind, foreground | An event tap | X11: XInput2. Wayland: the GlobalShortcuts portal. Input in other apps is not visible there |
 | Read controls | controls, caret, elementAt, focused, written, selected, locate, setValue | The accessibility API (AXUIElement) | AT-SPI |

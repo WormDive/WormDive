@@ -9,6 +9,12 @@ let next = 100;
 const ask = (build) => new Promise((resolve) => { const id = String(++next); waiting.set(id, resolve); send(build(id)); });
 
 async function codexTurn(input) {
+  if (mode.startsWith('picture')) {
+    if (mode === 'picture-told') send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: JSON.stringify(input) } } });
+    else send({ method: 'item/completed', params: { item: { type: 'imageGeneration', id: 'i', status: mode === 'picture' ? 'completed' : 'failed', result: mode === 'picture' ? 'UElDVFVSRQ==' : '', failure: mode === 'picture' ? null : { type: 'usageLimitExceeded', limitId: 'x' } } } });
+    if (mode !== 'picture') send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+    return;
+  }
   if (mode === 'last') { ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { reply: 'All done.' }, callId: 'c', threadId: 't', turnId: 'u' } })).then(() => send({ method: 'error-answered' })); return; }
   const result = await ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: 't', turnId: 'u' } }));
   const refused = await ask((id) => ({ id, method: 'item/commandExecution/requestApproval', params: {} }));

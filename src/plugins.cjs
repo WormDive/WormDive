@@ -7,6 +7,7 @@ const { z } = require('zod');
 const { authors } = require('./authors.cjs');
 const { safeName } = require('./files.cjs');
 const { macroFields, scheduleText, plain } = require('./macros.cjs');
+const { slug, isSkill, skillFolders, skillInfo, shortly, mentioned, JUNK } = require('./skill-files.cjs');
 
 const MB = 1024 * 1024;
 const LIMITS = { archive: 20 * MB, total: 50 * MB, files: 2000, manifest: 256 * 1024, skill: 200 * 1024, icon: 64 * 1024, tools: 100, schema: 30_000, text: 50_000, images: 5 * MB };
@@ -92,8 +93,9 @@ async function readFolder(root) {
   const visit = async (folder) => {
     for (const entry of await fs.readdir(path.join(root, folder), { withFileTypes: true })) {
       const name = folder ? folder + '/' + entry.name : entry.name;
+      if (JUNK.test(name)) continue;
       if (entry.isSymbolicLink()) throw new Error('Plugins cannot contain links to other places: ' + name);
-      if (entry.isDirectory()) { if (entry.name !== '.git') await visit(name); continue; }
+      if (entry.isDirectory()) { await visit(name); continue; }
       if (!entry.isFile()) throw new Error('This plugin has something that is not a file: ' + name);
       files.check(name, (await fs.stat(path.join(root, name))).size);
       files.add(name, await fs.readFile(path.join(root, name)));
@@ -111,8 +113,16 @@ function readZip(data) {
   const count = data.readUInt16LE(end + 10);
   let at = data.readUInt32LE(end + 16);
   if (data.readUInt32LE(end + 4) || count !== data.readUInt16LE(end + 8) || count === 0xffff || at === 0xffffffff) throw damaged();
-  if (count > LIMITS.files * 2) throw new Error('This plugin has more than ' + LIMITS.files + ' files.');
   const files = new Files();
+  // A whole repository can come along with a skill. Only what belongs to the skills is unpacked.
+  const names = [];
+  for (let i = 0, spot = at; i < count && spot + 46 <= data.length && data.readUInt32LE(spot) === 0x02014b50; i++) {
+    const length = data.readUInt16LE(spot + 28);
+    names.push(data.toString('utf8', spot + 46, spot + 46 + length).replaceAll('\\', '/'));
+    spot += 46 + length + data.readUInt16LE(spot + 30) + data.readUInt16LE(spot + 32);
+  }
+  const own = names.some((name) => name === MANIFEST || /^[^./][^/]*\/plugin\.json$/.test(name)), folders = own ? [] : skillFolders(names);
+  const wanted = (name) => !JUNK.test(name) && (!folders.length || folders.some((folder) => name.startsWith(folder)));
   try {
     for (let i = 0; i < count; i++) {
       if (data.readUInt32LE(at) !== 0x02014b50) throw damaged();
@@ -121,6 +131,7 @@ function readZip(data) {
       const kind = (data.readUInt32LE(at + 38) >>> 16) & 0xf000, local = data.readUInt32LE(at + 42);
       const name = data.toString('utf8', at + 46, at + 46 + length).replaceAll('\\', '/');
       at += 46 + length + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+      if (!wanted(name)) continue;
       if (kind === 0xa000) throw new Error('Plugins cannot contain links to other places: ' + name);
       if (name.endsWith('/')) { new Files().check(name.slice(0, -1), 0); continue; }
       if (flags & 1 || ![0, 8].includes(method) || data.readUInt32LE(local) !== 0x04034b50) throw damaged();
@@ -139,32 +150,83 @@ function readZip(data) {
   return files;
 }
 
+// The skills in a folder, each as files of its own.
+async function readSkills(root) {
+  const names = [];
+  const visit = async (folder, depth) => {
+    for (const entry of await fs.readdir(path.join(root, folder), { withFileTypes: true })) {
+      const name = folder + entry.name;
+      if (JUNK.test(name) || entry.name === 'node_modules') continue;
+      if (entry.isDirectory() && depth < 6) await visit(name + '/', depth + 1);
+      else if (entry.isFile() && isSkill(name)) names.push(name);
+    }
+  };
+  await visit('', 0);
+  const result = [];
+  for (const folder of skillFolders(names)) result.push(Object.assign(await readFolder(path.join(root, folder)), { title: path.basename(path.join(root, folder)) }));
+  return result;
+}
+
+// One text file. Next to it can be anything, for example all downloads, so only what the text names comes along.
+async function readSkillFile(source) {
+  const folder = path.dirname(source), text = await fs.readFile(source), files = Object.assign(new Files(), { title: isSkill(source) ? path.basename(folder) : path.basename(source, path.extname(source)) });
+  if (text.length > LIMITS.skill) throw new Error('A skill must be under ' + LIMITS.skill / 1024 + ' KB.');
+  // In a folder of its own name, everything belongs to it.
+  if (isSkill(source) && slug(files.title) === slug(skillInfo(text.toString('utf8'), { file: 'SKILL.md', files: [], title: files.title }).name)) return Object.assign(await readFolder(folder), { title: files.title });
+  files.add('SKILL.md', text);
+  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+    if (JUNK.test(entry.name) || isSkill(entry.name) || entry.name === path.basename(source) || !mentioned(text.toString('utf8'), entry.name, entry.isDirectory())) continue;
+    if (entry.isFile()) { files.check(entry.name, (await fs.stat(path.join(folder, entry.name))).size); files.add(entry.name, await fs.readFile(path.join(folder, entry.name))); }
+    if (entry.isDirectory()) for (const [name, data] of await readFolder(path.join(folder, entry.name))) files.add(entry.name + '/' + name, data);
+  }
+  return files;
+}
+
 async function readSource(source) {
   const info = await fs.stat(source).catch(() => { throw new Error('Nothing exists at ' + source + '.'); });
-  if (info.isDirectory()) return readFolder(await fs.realpath(source));
+  if (info.isDirectory()) {
+    const root = await fs.realpath(source), own = await fs.stat(path.join(root, MANIFEST)).catch(() => null), skills = own ? [] : await readSkills(root);
+    return skills.length ? skills : [await readFolder(root)];
+  }
   const type = path.extname(source).toLowerCase();
   if (type === '.json') {
     if (info.size > LIMITS.manifest) throw new Error('This plugin file is too large.');
     const files = new Files();
     files.add(MANIFEST, await fs.readFile(source));
-    return files;
+    return [files];
   }
-  if (type !== '.zip') throw new Error('Choose a plugin folder, a .json file, or a .zip file.');
+  if (type === '.md') return [await readSkillFile(source)];
+  if (!['.zip', '.skill'].includes(type)) throw new Error('Choose a folder, a .zip file, the plugin.json of a plugin, or the SKILL.md of a skill.');
   if (info.size > LIMITS.archive) throw new Error('This zip file is larger than ' + LIMITS.archive / MB + ' MB.');
   const files = readZip(await fs.readFile(source));
-  if (files.has(MANIFEST)) return files;
+  if (files.has(MANIFEST)) return [files];
+  const folders = [...files.keys()].some((name) => /^[^./][^/]*\/plugin\.json$/.test(name)) ? [] : skillFolders([...files.keys()]);
+  if (folders.length) return folders.map((folder) => {
+    const part = Object.assign(new Files(), { title: folder ? path.posix.basename(folder) : path.basename(source, path.extname(source)) });
+    for (const [name, data] of files) if (name.startsWith(folder)) part.add(name.slice(folder.length), data);
+    return part;
+  });
   // Windows often zips the folder itself instead of what is in it.
   const tops = new Set([...files.keys()].map((name) => name.split('/')[0]));
   const [top] = tops;
-  if (tops.size !== 1 || !files.has(top + '/' + MANIFEST)) return files;
+  if (tops.size !== 1 || !files.has(top + '/' + MANIFEST)) return [files];
   const inner = new Files();
   for (const [name, data] of files) inner.add(name.slice(top.length + 1), data);
-  return inner;
+  return [inner];
 }
 
-function readManifest(files) {
+// A skill as other AI programs use it has no plugin.json. Everything comes from its SKILL.md then.
+// id: the folder it is installed in.
+function readManifest(files, id) {
   const source = files.get(MANIFEST);
-  if (!source) throw new Error('There is no plugin.json here, so this is not a WormDive plugin.');
+  if (!source) {
+    const file = [...files.keys()].find((name) => isSkill(name) && !name.includes('/'));
+    if (!file) throw new Error('There is no plugin.json and no SKILL.md here, so this is neither a plugin nor a skill.');
+    const data = files.get(file);
+    if (data.length > LIMITS.skill) throw new Error('A skill must be under ' + LIMITS.skill / 1024 + ' KB.');
+    const { author, ...found } = skillInfo(data.toString('utf8'), { file, files: [...files.keys()], title: files.title, id }), known = authors.safeParse(author ? [{ name: author }] : []);
+    return { features: [], macros: [], words: [], mcpServers: {}, ...found, authors: known.success ? known.data ?? [] : [] };
+  }
   if (source.length > LIMITS.manifest) throw new Error('This plugin file is too large.');
   let info;
   try { info = manifest.parse(parseJson(source)); }
@@ -201,7 +263,7 @@ const place = (url) => { const { origin, pathname, search } = new URL(url); retu
 const commandLine = ({ command, args }) => [command, ...args].map((part) => !part || /[\s"]/.test(part) ? JSON.stringify(part) : part).join(' ');
 
 // What the user agrees to by turning the plugin on.
-function access({ features, macros, words = [], skills, mcpServers }) {
+function access({ features, macros, words = [], skills, mcpServers, kind, programs = [] }) {
   const lines = features.map((name) => FEATURES[name]);
   for (const [name, server] of Object.entries(mcpServers)) {
     if (server.url) { lines.push('Connects to ' + place(server.url) + ' (' + name + ') and sends it what the AI asks it to do.'); continue; }
@@ -211,6 +273,8 @@ function access({ features, macros, words = [], skills, mcpServers }) {
   }
   if (macros.length) lines.push('Adds macros that can control this PC: ' + macros.map(({ name, schedule }) => name + ' (' + scheduleText(schedule) + ')').join(', ') + '.');
   if (words.length) lines.push('Gives ' + words.length + ' words and phrases a meaning in your requests, such as “' + words[0].say.replace('*', '…') + '” for “' + words[0].means.replace('*', '…') + '”.');
+  if (kind === 'skill') return ['Gives the AI instructions to follow when a request fits them. They can lead it to use apps, files, and commands on this PC, within your permissions.' +
+    (programs.length ? ' It comes with programs the AI may run: ' + programs.slice(0, 8).join(', ') + (programs.length > 8 ? ', and ' + (programs.length - 8) + ' more' : '') + '.' : '')];
   if (skills.length) lines.push('Adds instructions the AI can read and follow: ' + skills.map(({ name }) => name).join(', ') + '.');
   return lines.length ? lines : ['Nothing.'];
 }
@@ -403,7 +467,7 @@ class Plugins {
         const expected = state.approved.get(id);
         const known = expected && await this.approvedFiles(id, expected);
         const files = known || await readFolder(path.join(this.folder, id));
-        const info = readManifest(files);
+        const info = readManifest(files, id);
         if (info.id !== id) throw new Error('This plugin is in a folder with another name: ' + id);
         next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files), picture: iconOf(info, files),
           // An edited copy is the user's own, so it no longer counts as official.
@@ -426,10 +490,10 @@ class Plugins {
 
   load() { return this.serial(async () => { if (!this.loaded) await this.scan(); }); }
 
-  view({ id, name, version, description, authors = [], enabled, changed, official, problem = '', picture = '', files, features, macros, words = [], skills, mcpServers }) {
+  view({ id, name, version, description, authors = [], enabled, changed, official, problem = '', picture = '', files, features, macros, words = [], skills, mcpServers, kind = 'plugin', programs }) {
     return {
-      id, name, version, description, authors, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
-      access: access({ features, macros, words, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
+      kind, id, name, version, description, authors, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
+      access: access({ features, macros, words, skills, mcpServers, kind, programs }), features: [...features], macros: structuredClone(macros),
       skills: skills.map(({ name, description }) => ({ name, description })),
       servers: Object.entries(mcpServers).map(([server, spec]) => ({
         name: server, ...(spec.url ? { url: place(spec.url) } : { command: commandLine(spec), settings: Object.keys(spec.env) }),
@@ -440,7 +504,14 @@ class Plugins {
 
   list() { return this.serial(async () => { await this.scan(); return [...this.plugins.values()].map((plugin) => this.view(plugin)); }); }
 
-  async importFrom(source) { return this.put(await readSource(source)); }
+  // A file or folder can hold several skills. Each one is installed, allowed, and removed by itself.
+  async importFrom(source) {
+    const all = new Map((await readSource(source)).map((files) => [readManifest(files).id, files]).reverse());
+    if (all.size > 50) throw new Error('There are ' + all.size + ' skills in here. Choose the folder of the ones you want.');
+    const views = [];
+    for (const files of [...all.values()].reverse()) views.push(await this.put(files));
+    return views.length === 1 ? views[0] : views;
+  }
 
   // official: it comes from the list of WormDive, where the user saw what it can do before the download. So it starts turned on.
   // An update stays as it was, and is off until the user allows it when it can do something new.
@@ -449,6 +520,7 @@ class Plugins {
     const view = await this.serial(async () => {
       await this.scan();
       const wanted = hashes(files), existing = this.plugins.get(id);
+      if (existing && !existing.problem && existing.kind !== info.kind) throw new Error('“' + existing.name + '” already uses the folder ' + id + '. Remove it first.');
       const allowed = official && (!existing || existing.enabled && same(access(existing), access(info)));
       try {
         if (!same((await this.readState()).approved.get(id), wanted)) await this.approve(id, null);
@@ -520,18 +592,23 @@ class Plugins {
   async macros() { return (await this.enabled()).flatMap(({ id, macros }) => structuredClone(macros).map((macro) => ({ plugin: id, ...macro }))); }
 
   async skills() {
-    return (await this.enabled()).flatMap(({ id, skills }) => skills.map(({ name, description }) => ({ id: id + '/' + name, plugin: id, name, description })));
+    return (await this.enabled()).flatMap(({ id, kind, skills }) => skills.map(({ name, description }) => ({ id: id + '/' + name, plugin: id, name, description: kind === 'skill' ? shortly(description) : description })));
   }
 
   async readSkill(skill) {
-    for (const { id, skills, files } of await this.enabled()) {
+    for (const { id, kind, skills, files } of await this.enabled()) {
       const found = skills.find(({ name }) => id + '/' + name === skill);
       if (!found) continue;
       const file = found.file.replaceAll('\\', '/');
       const data = await fs.readFile(path.join(this.folder, id, file)).catch(() => null);
       if (!data || !files.some(([name, hash]) => name === file && hash === sha256(data)))
         throw new Error('This skill changed after you approved the plugin. Turn the plugin on again to use it.');
-      return data.toString('utf8').replace(/^\ufeff/, '');
+      const text = data.toString('utf8').replace(/^\ufeff/, ''), others = files.map(([name]) => name).filter((name) => name !== file && name !== MANIFEST);
+      if (kind !== 'skill') return text;
+      // The AI may run what is in here, so all of it must still be what was allowed.
+      if (!await this.approvedFiles(id, files)) throw new Error('The files of this skill changed after you allowed it. Turn it on again to use it.');
+      return text + '\n\nThe folder of this skill is ' + path.join(this.folder, id) + '. Paths in the text start there.' + (others.length ? ' Its other files: ' + others.slice(0, 80).join(', ') +
+        (others.length > 80 ? ', and ' + (others.length - 80) + ' more' : '') + '. Read or run one with a command when the text calls for it. Where the text names tools of another AI program, use your own that do the same.' : '');
     }
     throw new Error('No enabled plugin has the skill ' + skill + '.');
   }
@@ -655,4 +732,4 @@ class Plugins {
   }
 }
 
-module.exports = { Plugins, Files, LIMITS, manifest, access, newer, readFolder, readManifest, iconOf, same };
+module.exports = { Plugins, Files, LIMITS, readResult, manifest, access, newer, readFolder, readManifest, iconOf, same };

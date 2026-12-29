@@ -23,6 +23,16 @@ const cases = {
     result: { choices: [{ message: { tool_calls: [{ id: 'r1', function: { name: 'check_image', arguments: '{"color":"blue"}' } }] } }] },
     image: (body) => body.messages[1].content[1].image_url.url,
   },
+  meta: {
+    path: '/responses', headers: { authorization: 'Bearer test-key' },
+    result: { output: [{ type: 'function_call', name: 'check_image', call_id: 'r1', arguments: '{"color":"blue"}' }] },
+    image: (body) => body.input[0].content[1].image_url,
+  },
+  deepseek: {
+    path: '/chat/completions', headers: { authorization: 'Bearer test-key' },
+    result: { choices: [{ message: { tool_calls: [{ id: 'r1', function: { name: 'check_image', arguments: '{"color":"blue"}' } }] } }] },
+    image: (body) => body.messages[1].content[1].image_url.url,
+  },
   nous: {
     path: '/chat/completions', headers: { authorization: 'Bearer test-key' },
     result: { choices: [{ message: { tool_calls: [{ id: 'r1', function: { name: 'check_image', arguments: '{"color":"blue"}' } }] } }] },
@@ -38,7 +48,7 @@ for (const [provider, example] of Object.entries(cases)) {
       for (const [header, value] of Object.entries(example.headers)) assert.equal(options.headers[header], value);
       const body = JSON.parse(options.body);
       assert.match(example.image(body), /image-payload$/);
-      assert.equal(body.tool_choice.name ?? body.tool_choice.function.name, 'check_image');
+      if (provider !== 'meta') assert.equal(body.tool_choice.name ?? body.tool_choice.function.name, 'check_image');
       return Response.json(example.result);
     });
   });
@@ -202,4 +212,27 @@ test('AI servers on this PC are found and say what their models can do', async (
   assert.deepEqual([server, rest], [{ name: 'Ollama', base: 'http://127.0.0.1:12000/v1' }, []]);
   const { models } = await listModels(configFor('compatible', { model: 'x', base: server.base }, ''), new AbortController().signal, answer);
   assert.deepEqual(models.map(({ id, images, free }) => [id, images, free]), [['eyes', true, true], ['words', false, true]]);
+});
+
+test('DeepSeek tells what its models can do, and gets its thoughts back with the next call', async () => {
+  const config = configFor('deepseek', { model: 'deepseek-flash' }, 'k');
+  const { models } = await listModels(config, new AbortController().signal, async (url) => {
+    assert.equal(url, 'https://api.deepseek.com/models');
+    return Response.json({ data: [{ id: 'deepseek-flash', name: 'Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }, { id: 'deepseek-v4-pro', name: 'Pro', input_modalities: ['text'] }] });
+  });
+  assert.deepEqual(models.map(({ id, images, efforts }) => [id, images, efforts]), [['deepseek-flash', true, ['low', 'high', 'max']], ['deepseek-v4-pro', false, null]]);
+  const raw = { content: '', reasoning_content: 'I think', tool_calls: [{ id: 'c', type: 'function', function: { name: 'observe', arguments: '{}' } }] };
+  const { messages, max_tokens } = prepare(config, [{ text: 'x' }, { raw }, { results: [{ id: 'c', text: 'seen' }] }], 's', []);
+  assert.equal(messages[2].reasoning_content, 'I think');
+  assert.equal(max_tokens, 16_000);
+});
+
+test('Meta gets its encrypted thoughts back, and only its models for tasks are listed', async () => {
+  const config = configFor('meta', { model: 'muse-spark-1.3' }, 'k'), thought = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'abc' };
+  const body = prepare(config, [{ text: 'x' }, { raw: [thought] }], 's', []);
+  assert.deepEqual([body.include, body.store, body.input[1]], [['reasoning.encrypted_content'], false, thought]);
+  assert.equal(prepare(config, [{ text: 'x' }], 's', [{ name: 'check_image', description: '', schema: {} }], true).tool_choice, undefined);
+  assert.equal(prepare(configFor('openai', { model: 'm' }, 'k'), [{ text: 'x' }], 's', []).include, undefined);
+  const { models } = await listModels(config, new AbortController().signal, async () => Response.json({ data: ['muse-spark-1.3', 'muse-image-2.0', 'muse-video-2.0', 'muse-voice-transcribe', 'muse-realtime-voice', 'sam-3', 'muse-ember-1.1'].map((id) => ({ id })) }));
+  assert.deepEqual(models.map(({ id }) => id).sort(), ['muse-ember-1.1', 'muse-spark-1.3']);
 });
