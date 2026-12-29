@@ -67,6 +67,7 @@ class Controller extends EventEmitter {
     native.on('stop', () => this.emergencyStop('Stopped with Escape.'));
     native.on('fatal', ({ text }) => this.unavailable(text));
     native.on('unavailable', (error) => this.unavailable(error.message));
+    native.on('restored', () => this.emit('problem', 'The Windows desktop helper stopped and was started again.'));
   }
 
   snapshot() {
@@ -310,7 +311,7 @@ class Controller extends EventEmitter {
           const layout = (displays) => JSON.stringify(displays.map(({ id, bounds }) => [id, bounds]));
           const changed = display !== this.display || await this.refreshDisplays().then(
             (now) => !!now.length && (display !== this.display || layout(now) !== layout(before)), () => false);
-          if (!changed && (this.session || this.preview)) {
+          if (!changed && !error.restarted && (this.session || this.preview)) {
             this.preview = false;
             this.stop('Screen capture ended');
             this.reportError(error.message);

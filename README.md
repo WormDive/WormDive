@@ -33,7 +33,7 @@ To set it up:
 | Nous Portal | API key | API billing, with a free model |
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
-- **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. Leave it on **Nothing, stop and tell me** to use only one.
+- **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. With **Nothing, stop and tell me**, WormDive asks when it happens whether another AI that you have set up may go on, and says when that one may charge for requests.
 - **Compare models** in Settings shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
 - A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.

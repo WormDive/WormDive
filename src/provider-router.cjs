@@ -12,10 +12,20 @@ class ProviderRouter {
 
   reset(provider, id) { this.limits.delete(provider + ':' + id); }
 
-  async run({ pool, preferred, onAccount, onResponse, controller, session, prompt, context, signal, progress, fetcher, extra }) {
+  // offer: asked when nothing else is left. It returns more accounts when the user agrees to one.
+  async run({ pool, preferred, offer, onAccount, onResponse, controller, session, prompt, context, signal, progress, fetcher, extra }) {
     const ordered = preferred && pool.accounts.some(({ id }) => id === preferred)
       ? [...pool.accounts.filter(({ id }) => id === preferred), ...pool.accounts.filter(({ id }) => id !== preferred)]
-      : pool.accounts;
+      : [...pool.accounts];
+    const more = async (account, error) => {
+      if (!offer || account !== ordered.at(-1)) return false;
+      const accounts = await offer(ordered[0], error, ordered);
+      signal.throwIfAborted();
+      if (!accounts?.length) return false;
+      ordered.push(...accounts);
+      pool.accounts.push(...accounts);
+      return pool.fallbackEnabled = true;
+    };
     let previous;
     let lastError;
     let limited = false;
@@ -27,6 +37,7 @@ class ProviderRouter {
       if (pool.fallbackEnabled && hold?.retryAt > Date.now()) {
         previous = { account, limit: hold.limit };
         limited = true;
+        await more(account, { limit: hold.limit });
         continue;
       }
       if (hold) this.limits.delete(id);
@@ -34,7 +45,7 @@ class ProviderRouter {
       try { config = pool.resolve(account); }
       catch (error) {
         // Not set up is no reason to stop while another choice is ready.
-        if (!pool.fallbackEnabled || account === ordered.at(-1)) throw lastError ?? error;
+        if ((error.changed || !await more(account, Object.assign(error, { limit: 'unavailable' }))) && (!pool.fallbackEnabled || account === ordered.at(-1))) throw lastError ?? error;
         previous = { account, limit: 'unavailable' };
         lastError = error;
         continue;
@@ -57,8 +68,9 @@ class ProviderRouter {
         signal.throwIfAborted();
         const missing = config.client ? /was not found|could not start|no longer there|did not answer/.test(error.message)
           : !error.limit && (DOWN.includes(error.status) || (error instanceof TypeError && error.message === 'fetch failed'));
-        if (!pool.fallbackEnabled || !missing && !(error instanceof ProviderError && error.limit)) throw error;
+        if (!missing && !(error instanceof ProviderError && error.limit)) throw error;
         if (missing) Object.assign(error, { limit: 'unavailable', retryAt: Date.now() + 60_000 });
+        if (!await more(account, error) && !pool.fallbackEnabled) throw error;
         this.limits.set(id, { limit: error.limit, retryAt: error.retryAt });
         previous = { account, limit: error.limit };
         lastError = error;

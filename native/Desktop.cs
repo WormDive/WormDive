@@ -41,6 +41,8 @@ internal static partial class Desktop
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
         SetProcessDpiAwarenessContext(new IntPtr(-4));
+        // Before the hooks, which would only slow this down.
+        if (args.Length > 1 && args[1] == "again") LetGo();
         IntPtr module = GetModuleHandle(null);
         mouse = SetWindowsHookEx(14, MouseHook, module, 0);
         keyboard = SetWindowsHookEx(13, KeyboardHook, module, 0);
@@ -60,6 +62,18 @@ internal static partial class Desktop
         UnhookWindowsHookEx(keyboard);
         if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
         return 0;
+    }
+
+    // A helper that crashed in the middle of an input may have left a key or a button down.
+    private static void LetGo()
+    {
+        var input = new List<Input>();
+        // Shift, Control, and Alt are 16 to 18, and again as a left and a right key further on.
+        for (ushort key = 8; key < 255; key++) if ((key < 16 || key > 18) && Held(key)) input.Add(Key(key, 0, 2 | Extended(key)));
+        if (Held(1)) input.Add(Mouse(0, 0, 0, 4));
+        if (Held(2)) input.Add(Mouse(0, 0, 0, 16));
+        if (Held(4)) input.Add(Mouse(0, 0, 0, 64));
+        if (input.Count > 0) SendInput((uint)input.Count, input.ToArray(), Marshal.SizeOf(typeof(Input)));
     }
 
     private static void ReadRequests()

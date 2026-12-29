@@ -19,6 +19,8 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 | Games | glance (the game as a small gray grid, and which of the named keys are held), play (a tiny net plays by itself), playCheck (what the net answers, to compare with `src/tiny-net.cjs`) | As above. `Play.cs` is plain arithmetic apart from looking and pressing | As above. Held keys cannot be read in other apps on Wayland |
 | The rest | letters (outlines of a font), copied, cursor | Core Text, NSPasteboard | FreeType with fontconfig, the clipboard of X11 or Wayland |
 
+When a helper stops by itself, WormDive starts it again with `again` as its second argument. It then lets go of keys and buttons that are still down.
+
 The two rules that keep the user safe belong in every helper: it stops at once when the user moves the mouse or types, and it never acts in a window other than the one it was told about.
 
 ## What has to change in `src`

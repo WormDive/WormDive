@@ -310,6 +310,8 @@ function saveSettings(raw) {
   if (look() !== before) previewGlow();
   if (settings.microphone.id !== microphone) send(hud, 'microphone', null);
   router.reset(input.provider, group.active);
+  borrowed.clear();
+  refused.clear();
   return settingsView();
 }
 
@@ -352,12 +354,37 @@ function providerConfig(id, profile) {
   };
 }
 
+// What was agreed to when an AI was not available, and until when not to ask again after a no.
+const borrowed = new Map(), refused = new Map();
+
+// Asks whether another AI that is already set up may go on. Nothing is sent to it before the user agrees.
+async function offerBackup(session, pool, account, error, tried, signal) {
+  const from = pool.provider;
+  if (refused.get(from) > Date.now() || controller.session !== session || controller.review) return null;
+  const used = new Set(tried.map(({ provider }) => provider));
+  const ready = Object.keys(settings.profiles).filter((id) => providers[id] && !used.has(id)).map((id) => ({ id, accounts: pool.planFor(id).accounts.filter((account) => canUse(id, account)) }))
+    // A plan or a server on this PC first, since a key may cost money for each request.
+    .filter(({ accounts }) => accounts.length).sort((a, b) => !!providers[b.id].client - !!providers[a.id].client || (b.id === 'compatible') - (a.id === 'compatible')).slice(0, 3);
+  if (!ready.length) return null;
+  const { label } = providers[account.provider ?? from], name = ({ id }) => providers[id].label, one = ready.length === 1;
+  const why = error.limit === 'quota' ? ' has run out' : error.limit === 'rate' ? ' is at its limit' : ' is not available';
+  const costs = ready.filter(({ id }) => providers[id].key && id !== 'compatible').map(name);
+  const answer = await controller.askReview(session, label + why + ' right now. ' + (one ? 'Should I go on with ' + name(ready[0]) + '?' : 'Which AI should I go on with?') + (costs.length ? ' ' + costs.join(' and ') + ' may charge for each request.' : ''),
+    signal, { choices: one ? ['Yes', 'No'] : [...ready.map((entry) => 'Use ' + name(entry)), 'No'] });
+  const chosen = one ? answer === 'Yes' && ready[0] : ready.find((entry) => 'Use ' + name(entry) === answer);
+  if (!chosen) { if (answer === 'No') refused.set(from, Date.now() + 10 * 60_000); return null; }
+  borrowed.set(from, chosen.id);
+  controller.message('event', 'Until WormDive is closed, ' + name(chosen) + ' steps in when ' + label + ' is not available. To keep it that way, choose it under Backup in Settings.');
+  return chosen.accounts;
+}
+
+const canUse = (provider, account) => !!providers[provider].client || Boolean(account.model && (
+  provider === 'compatible' ? account.base : account.secret || (account.id === DEFAULT_ACCOUNT && process.env[providers[provider].key])
+));
+
 function providerPool(id) {
   const planFor = (provider) => {
-    const info = providers[provider];
-    const plan = accountPlan(providerProfiles(provider, settings.profiles), (account) => !!info.client || Boolean(account.model && (
-      provider === 'compatible' ? account.base : account.secret || (account.id === DEFAULT_ACCOUNT && process.env[info.key])
-    )));
+    const plan = accountPlan(providerProfiles(provider, settings.profiles), (account) => canUse(provider, account));
     return { ...plan, accounts: plan.accounts.map((account) => ({ ...account, provider })) };
   };
   const plan = planFor(id);
@@ -366,13 +393,19 @@ function providerPool(id) {
     plan.accounts.push(...planFor(settings.backup).accounts);
     plan.fallbackEnabled = true;
   }
+  // The user has already said yes to this one since WormDive started.
+  const lent = borrowed.get(id);
+  if (lent && lent !== settings.backup) {
+    plan.accounts.push(...planFor(lent).accounts);
+    plan.fallbackEnabled = true;
+  }
   return {
-    ...plan, provider: id, label: providers[id].label,
+    ...plan, provider: id, label: providers[id].label, planFor,
     resolve(account) {
       const id = account.provider;
       const current = providerProfiles(id, settings.profiles).accounts.find(({ id }) => id === account.id);
       if (!current || current.secret !== account.secret || current.base !== account.base || current.model !== account.model || (current.effort ?? '') !== (account.effort ?? ''))
-        throw new Error('An account used by this task changed. Start a new request with the updated settings.');
+        throw Object.assign(new Error('An account used by this task changed. Start a new request with the updated settings.'), { changed: true });
       return providerConfig(id, account);
     },
   };
@@ -1019,6 +1052,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
         context: [context && 'Prior conversation:\n' + context, before, wish.note, !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text)].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted,
+        offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
           attempt.account = account.id;
           attempt.provider = account.provider;
@@ -2088,6 +2122,8 @@ async function started() {
     if (window === hud) hideBubble();
     else window.hide();
   });
+  // Windows ends the helper too when it shuts down or signs out.
+  panel.on('session-end', () => native.close());
   for (const window of [panel, hud, reply]) window.webContents.on('did-finish-load', () => renderState(controller.snapshot()));
   overlay.webContents.on('did-finish-load', renderMarks);
   card.webContents.on('did-finish-load', renderCard);
