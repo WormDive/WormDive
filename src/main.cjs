@@ -690,6 +690,8 @@ async function record(act, source) {
     if (problem) throw new Error(problem);
     return 'Here are your recordings.';
   }
+  // Only the user's own words and buttons say what to do. An AI's plan cannot.
+  if (act !== 'stop') throw new Error('Only the user can start or stop a recording.');
   const done = await recorder.stop();
   return done ? saved(done) : 'Nothing is being recorded.';
 }

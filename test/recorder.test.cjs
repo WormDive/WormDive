@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { toM4a } = require('../src/m4a.cjs');
 const { Recorder, saved } = require('../src/recorder.cjs');
 const { parseCommand } = require('../src/local-commands.cjs');
+const { desktopTools } = require('../src/protocol.cjs');
 const { needsName, quiet } = require('../src/pc-words.cjs');
 
 // AAC frames with a header each, 48 kHz in stereo. What is in them does not matter here.
@@ -101,5 +102,7 @@ test('Recording is started by clear words only', () => {
   assert.deepEqual([step('start recording').act, step('record this call').act, step('stop the recording').act, step('open my recordings').act], ['start', 'start', 'stop', 'folder']);
   assert.deepEqual([step('record my voice').source, step('record the sound of my PC').source, step('start recording').source], ['microphone', 'pc', undefined]);
   for (const text of ['record my screen', 'start recording in OBS', 'record a video', 'delete the recording', 'stop']) assert.notEqual(step(text)?.target, 'record', text);
+  // An AI has no way to ask for it.
+  assert.equal(desktopTools.run_plan.schema.safeParse({ steps: [step('start recording')] }).success, false);
   assert.ok(needsName(parseCommand('start recording')) && quiet(parseCommand('stop recording')));
 });
