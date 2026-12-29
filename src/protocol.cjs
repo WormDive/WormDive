@@ -201,7 +201,7 @@ const desktopTools = {
   clear_annotations: tool('Remove on-screen annotations. Pass an id to remove one, or omit it to clear all.', {
     id: z.string().optional(),
   }),
-  confirm: tool('Pause and ask the user to approve a specific external, destructive, sensitive, or irreversible action before taking it. If denied, do not carry it out. It appears as a card with buttons, next to target if you name it. Also use it with choices when the user has to pick one of a few answers before you can go on.', {
+  confirm: tool('Pause and ask the user to approve a specific external, destructive, sensitive, or irreversible action before taking it. Do not use it for an ordinary edit, update, or save that the user has just asked for with its details: they have decided that already. If denied, do not carry it out. It appears as a card with buttons, next to target if you name it. Also use it with choices when the user has to pick one of a few answers before you can go on.', {
     reason: z.string().min(1).max(360).describe('The question, in one short sentence.'),
     target: z.string().trim().min(1).max(200).optional().describe('Visible name of the button or item it is about.'),
     choices: z.array(z.string().trim().min(1).max(40)).min(2).max(4).optional().describe('Answers to choose from, instead of Allow and Decline.'),

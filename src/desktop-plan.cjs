@@ -159,17 +159,20 @@ function needsSpace(before, text) {
 function oneOf(found, controls, near, which) {
   const row = found.toSorted(({ item: a }, { item: b }) => Math.abs(a.y - b.y) > Math.min(a.height, b.height) / 2 ? a.y - b.y : a.x - b.x);
   if (!near) return row[which - 1] ? [row[which - 1]] : found;
-  const beside = rank(near, visible(controls).filter((control) => control.kind !== 'document' && !found.some(({ item }) => item === control)));
-  if (!(beside[0]?.score >= 60)) return found;
+  const named = rank(near, visible(controls).filter((control) => control.kind !== 'document' && !found.some(({ item }) => item === control)));
+  return named[0]?.score >= 60 ? nearest(row, named.filter(({ score }) => score === named[0].score).map(({ item }) => item)) : found;
+}
+
+// The one that is closest to one of these areas, or all when two are equally close.
+function nearest(found, marks) {
   const middle = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
   // How far apart two areas are. What is in the same line belongs together more than what is above or below it.
   const gap = (a, b) => {
     const [ax, ay] = middle(a), [bx, by] = middle(b), across = Math.max(0, Math.abs(ax - bx) - (a.width + b.width) / 2), down = Math.max(0, Math.abs(ay - by) - (a.height + b.height) / 2);
     return across + down * 4 + Math.abs(ay - by) / 100;
   };
-  const marks = beside.filter(({ score }) => score === beside[0].score).map(({ item }) => item);
-  const near1 = row.map((entry) => ({ entry, far: Math.min(...marks.map((mark) => gap(entry.item, mark))) })).sort((a, b) => a.far - b.far);
-  return near1[0].far < near1[1].far ? [near1[0].entry] : found;
+  const order = found.map((entry) => ({ entry, far: Math.min(...marks.map((mark) => gap(entry.item, mark))) })).sort((a, b) => a.far - b.far);
+  return order[0].far < order[1].far ? [order[0].entry] : found;
 }
 
 class DesktopPlan {
@@ -548,8 +551,8 @@ class DesktopPlan {
 
   async find(session, target, { kind, fields, sure, near, which, seconds = 5 }, signal) {
     const least = !sure ? 60 : sure === true ? 84 : sure;
-    let revealed = false, across = false, seen;
-    for (const until = Date.now() + seconds * 1000; ;) {
+    let revealed = false, across = false, behind = false, seen;
+    for (const began = Date.now(), until = began + seconds * 1000; ;) {
       this.controller.require(session, signal);
       seen = await this.controls(false, !across);
       const usable = seen.controls.filter((control) => (fields ? FIELDS.has(control.kind) : control.kind !== 'document') && (!kind || control.kind === kind));
@@ -559,7 +562,15 @@ class DesktopPlan {
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
       let best = !fields && solid.length ? solid : top;
-      if (best.length > 1 && best[0].score >= least && (near || which)) best = oneOf(best, seen.controls, near, which);
+      if (best.length > 1 && best[0].score >= least && (near || which)) {
+        const all = best;
+        best = oneOf(all, seen.controls, near, which);
+        // What it belongs to is often plain text, such as a cell of a table, and no control.
+        if (near && best.length > 1) {
+          const text = await this.native.request('locate', { display: this.controller.display, text: near, scroll: false }).catch(() => null);
+          if (text?.areas?.length && text.foreground === seen.foreground) best = nearest(all, text.areas);
+        }
+      }
       if (best.length === 1 && best[0].score >= least) this.hit = best[0].item.kind;
       if (best.length === 1 && best[0].score >= least) return { control: best[0].item, seen };
       if (best.length > 1) throw new Error(best.length + ' controls match ' + quote(target) + ': ' + best.slice(0, 6).map(({ item }) => {
@@ -573,6 +584,12 @@ class DesktopPlan {
       if (below?.score >= 80 && !revealed) {
         revealed = true;
         if (await this.native.request('reveal', { name: below.item.name }).catch(() => false)) { await this.pause(session, signal, 350); continue; }
+      }
+      // An app can put a small tip without a title in front of its own window. What is wanted is then in the window itself.
+      if (!behind && !seen.title && Date.now() - began > 700) {
+        behind = true;
+        const now = await this.state(), main = (await this.allWindows()).find((window) => window.process === now.process && window.title && !window.minimized && window.handle !== now.foreground);
+        if (main && !now.own) { await this.controller.focusWindow(session, main, signal); continue; }
       }
       if (Date.now() >= until) {
         const near = rank(target, shown).map(({ item }) => item);

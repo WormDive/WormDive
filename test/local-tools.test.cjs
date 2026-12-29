@@ -238,6 +238,11 @@ test('A plan stops instead of guessing', async () => {
   const [top, low] = [await clicked({ which: 1 }), await clicked({ which: 2 })];
   assert.ok(top < low);
   assert.deepEqual([await clicked({ near: 'Trip' }), await clicked({ near: 'Plan.docx' })], [top, low]);
+  // A cell of a table is only text.
+  const table = desktop({ controls: [box('Edit', 300, 0), box('Edit', 300, 200)] }), ask = table.native.request;
+  table.native.request = async function (method, fields) { return method === 'locate' ? { foreground: this.front.foreground, areas: fields.text === 'Leo' ? [{ x: 0, y: 200, width: 40, height: 20 }] : [] } : ask.call(this, method, fields); };
+  assert.equal((await table.plan([{ do: 'click', target: 'Edit', near: 'Leo' }])).performed, true);
+  assert.equal(table.log.find(([kind]) => kind === 'action')[1].action.y, low);
   for (const wrong of [{ which: 3 }, { near: 'Budget' }]) assert.match(await clicked(wrong), /2 controls match/);
   const apps = await desktop({ apps: [{ id: 'a', name: 'Studio One' }, { id: 'b', name: 'Studio Two' }] }).plan([{ do: 'open_app', target: 'studio' }]);
   assert.match(apps.stopped, /Several apps match/);
