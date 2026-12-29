@@ -360,17 +360,36 @@ class Controller extends EventEmitter {
   }
 
   // Hold here while the person uses the PC, so a model call is not spent on each blocked attempt.
-  async waitForUser(session, signal, limit = 45_000, quiet = 1200) {
+  // firm: only typing, clicking, and dragging count, for work that does not need the mouse.
+  async waitForUser(session, signal, limit = 45_000, quiet = 1200, firm = false) {
     const until = Date.now() + limit;
     try {
       while (Date.now() < until) {
         this.require(session, signal);
-        const idle = await this.native.request('idle');
+        const idle = await this.native.request('idle', firm ? { firm } : undefined);
         if (typeof idle !== 'number' || idle >= quiet) return;
         this.rest(session, true);
         await delay(Math.max(100, quiet - idle), undefined, { signal: session.abort.signal });
       }
     } finally { this.rest(session, false); }
+  }
+
+  // While the AI thinks, people go on using their PC. When their window lies over the one of the task, WormDive waits for
+  // a quiet moment and brings that one back. A window that came by itself stays, because the AI has to see it.
+  async returnTo(session, frame, signal) {
+    const now = await this.native.request('state', { display: this.display });
+    if (!now?.foreground || now.foreground === frame.foreground) return;
+    const idle = await this.native.request('idle');
+    if (typeof idle !== 'number' || idle > Date.now() - frame.time + 500) return;
+    const window = (await this.plan.allWindows()).find(({ handle }) => handle === frame.foreground);
+    if (!window || window.process === now.process) return;
+    this.status = 'Waiting for a moment to go on';
+    this.update();
+    await this.waitForUser(session, signal, 45_000, 2000);
+    if ((await this.native.request('state', { display: this.display })).foreground === frame.foreground) return;
+    await this.focusWindow(session, window, signal);
+    await delay(250, undefined, { signal: session.abort.signal });
+    this.require(session, signal);
   }
 
   // Whether the person has the mouse and keyboard back for a moment.
@@ -588,10 +607,13 @@ class Controller extends EventEmitter {
       if (opener) await click(opener);
       let whole, parts = [];
       const found = () => whole || (parts.length === 3 && !parts.includes(undefined));
+      // An app that is still busy with the last shape sometimes loses the click, so it is repeated while nothing has opened.
+      let clicked = Date.now();
       for (const until = Date.now() + 4000; Date.now() < until && !found();) {
         await delay(50, undefined, { signal: session.abort.signal });
         seen = await this.native.request('controls', { display: this.display, text: false });
         ({ whole, parts } = colorFields(seen.controls));
+        if (opener && !found() && Date.now() - clicked > 900 && await gone()) { seen = { ...frame, controls: [] }; await click(opener); clicked = Date.now(); }
       }
       if (!found()) throw new Error('It has no fields for exact colors.');
       const confirm = seen.controls.find(({ kind, name, hidden }) => kind === 'button' && !hidden && /^ok$/i.test(name));
@@ -728,7 +750,7 @@ class Controller extends EventEmitter {
     const pick = async (wanted) => {
       const hex = hexOf(wanted), choices = [...buttons, ...await swatches()];
       const exact = hex && choices.find(({ name }) => name === '#' + hex);
-      if (!exact && hex && mixes && await mix(hex)) return '#' + hex;
+      while (!exact && hex && mixes) if (await mix(hex)) return '#' + hex;
       const control = exact || colorControl(wanted, choices);
       if (!control) throw new Error('No color matches “' + wanted + '”.');
       await press(control);
@@ -758,16 +780,18 @@ class Controller extends EventEmitter {
     };
     // Paint stops at whatever was drawn before, so it is poured again wherever the shape still has another color.
     let off = false;
-    const plain = async ({ x, y }, color) => {
-      const around = await colorsAt([[-4, 0], [4, 0], [0, -4], [0, 4]].map(([right, down]) => ({ x: x + right, y: y + down })));
-      const parts = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
-      return around.every((other) => parts(other).every((value, index) => Math.abs(value - parts(color)[index]) <= 12));
+    // Keeps the places that have one color all around. All are looked up at once, because every look takes a moment.
+    const plain = async (places) => {
+      const found = await colorsAt(places.flatMap(({ x, y }) => [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4]].map(([right, down]) => ({ x: x + right, y: y + down }))));
+      return places.filter((_, index) => found.slice(index * 5 + 1, index * 5 + 5).every((other) => near(other, found[index * 5], 12)));
     };
     const pour = async (spots, exact) => {
       await hold(tools.bucket);
       let left = spots, goal = null, refused = 0;
       // Beside the canvas nothing takes paint, however often it is poured.
       for (let pours = 0; left.length && pours < 25 && refused < 3; pours++) {
+        // On the rim of an older shape paint hardly spreads, and waiting for it takes long. The brush covers those places afterwards.
+        if (goal && tools.brush && !(left = await plain(left)).length) break;
         const [old] = await colorsAt([left[0]]);
         await act({ type: 'click', count: 1, named: true, control: { name: 'canvas', kind: 'document' }, ...place(left[0]) });
         // A large area takes the app a moment. Looking too early would take the old color for the new one.
@@ -779,7 +803,7 @@ class Controller extends EventEmitter {
         }
         if (now[spots.indexOf(left[0])] === old && old !== goal && old !== exact) {
           // A thin old line can be missed by a pixel. Only a plain area that takes no paint is no canvas.
-          if (await plain(left[0], old)) refused++;
+          if ((await plain([left[0]])).length) refused++;
           left = left.slice(1);
           continue;
         }
@@ -1143,6 +1167,7 @@ class Controller extends EventEmitter {
     if (session.mode !== 'control') throw new Error('This session permits guidance only.');
     if (session.acting) throw new Error('A desktop input is already running.');
     if (name === 'react') checkRules(input.rules);
+    if (frame) await this.returnTo(session, frame, signal);
     const usesKeys = ({ type }) => type === 'type' || type === 'press';
     if ((steps ?? [tool]).some(usesKeys) && !await this.sameApp(session, frame))
       throw new Error('The requested app lost focus. Find and focus the intended window before sending keys.');

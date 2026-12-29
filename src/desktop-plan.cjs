@@ -876,12 +876,12 @@ class DesktopPlan {
   }
 
   // Wait until the user is done with the PC, then return to the window the plan was working in.
-  async resume(session, work, signal) {
+  async resume(session, work, signal, firm = false) {
     const status = session.paused ? session.doing : this.controller.status;
     await this.controller.waitForFollowUp(session, signal);
     this.controller.status = 'Paused while you use the PC';
     this.controller.update();
-    await this.controller.waitForUser(session, signal, 10 * 60_000, 2000);
+    await this.controller.waitForUser(session, signal, 10 * 60_000, 2000, firm);
     await this.controller.waitForFollowUp(session, signal);
     if (work && (await this.state()).foreground !== work.handle) {
       const window = (await this.allWindows()).find(({ handle }) => handle === work.handle);
@@ -945,7 +945,7 @@ class DesktopPlan {
         session.abort.signal.throwIfAborted();
         const rest = await this.remaining(step, error, began);
         if (rest && ++pauses <= 20) {
-          try { await this.resume(session, this.work, signal); }
+          try { await this.resume(session, this.work, signal, ['open_app', 'open_site', 'window'].includes(rest.do)); }
           catch (problem) {
             signal?.throwIfAborted();
             session.abort.signal.throwIfAborted();

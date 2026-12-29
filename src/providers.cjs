@@ -523,7 +523,7 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
 async function runWithClient({ config, controller, session, signal, budget, tools, extra, system, first, onResponse }) {
   const perform = toolRunner({ controller, session, signal, budget, tools, extra });
   const stop = new AbortController();
-  let said = '', failure, ended, early = null;
+  let said = '', failure, ended, early = null, trouble = '';
   // Claude Code passes on what Claude is writing. Codex sends a tool call only when it is complete.
   const follow = followMessages((call) => !early?.lost && early?.take({ ...call, name: call.name.replace(/^mcp__wormdive__/, '') }));
   const before = { input: budget.input ?? 0, output: budget.output ?? 0, cached: budget.cached ?? 0 };
@@ -557,7 +557,9 @@ async function runWithClient({ config, controller, session, signal, budget, tool
             const { image, text } = await begun.finish(null);
             return { error: true, image, text: 'This call was not carried out, because an answer before it broke off on its way. WormDive had already carried out the steps of that answer that arrived: ' + text + '\nDo not repeat them. Continue with what is left of the task.' };
           }
+          trouble = '';
           const { reply, ...outcome } = await (begun ? begun.finish(args) : perform(name, () => typeof args === 'string' ? JSON.parse(args) : args));
+          if (outcome.error) try { trouble = JSON.parse(outcome.text.split('\n').at(-1)).error ?? ''; } catch {}
           if (!reply) return outcome;
           // The client would think once more only to say this.
           ended = reply;
@@ -573,7 +575,8 @@ async function runWithClient({ config, controller, session, signal, budget, tool
       onText(text) { if (said) controller.message('model', said); said = text; if (!budget.calls) answered(); },
       onUsage(usage) { for (const kind of Object.keys(before)) budget[kind] = before[kind] + (usage[kind] ?? 0); },
     });
-    return ended || answer || said || 'Done.';
+    // Without a word at the end, a step that failed must not pass for a finished task.
+    return ended || answer || said || (trouble ? 'I did not finish this. ' + trouble : 'Done.');
   } catch (error) {
     signal.throwIfAborted();
     if (ended) return ended;

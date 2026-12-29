@@ -49,7 +49,8 @@ const areaOf = (window) => {
 const foregroundProcess = () => processOf(windows.foreground());
 
 // Real input, as from the person at the PC.
-const nudge = () => windows.mouse(1, 1, 0, 0, 0);
+// Far enough to count as a person. Less than 4 pixels is a shaking desk.
+const nudge = (far = 9) => windows.mouse(1, far, 0, 0, 0);
 const press = (...keys) => { for (const key of keys) windows.key(key, 0, 0, 0); for (const key of keys.toReversed()) windows.key(key, 0, 2, 0); };
 const escape = () => press(27);
 

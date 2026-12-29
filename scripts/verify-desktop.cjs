@@ -1052,7 +1052,7 @@ async function verifyEveryday({ folder, panel, hud }) {
 }
 
 // Paint is open, large, and in view before the AI is asked anything, so its first answer can already draw.
-async function verifyDrawing({ panel, hud }) {
+async function verifyDrawing({ panel, hud, folder }) {
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
     .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
   const before = new Set(paints());
@@ -1063,8 +1063,9 @@ async function verifyDrawing({ panel, hud }) {
     let source = '';
     for await (const chunk of request) source += chunk;
     asked.push({ at: Date.now() - began, source });
-    // As long as a real AI would take at least, so that the status can be seen.
-    await delay(900);
+    // Meanwhile the user goes on with something else, in a window that covers the picture.
+    if (asked.length === 1) { await delay(300); await testWindows.openNotepad(folder, 'Something else', 'typing'); testWindows.nudge(); }
+    await delay(600);
     const frameId = /frameId[\\":]+([0-9a-f-]{36})/.exec(source)?.[1];
     const draw = { frameId, reply: 'Here is your house.', area: { x: 60, y: 250, toX: 400, toY: 650 }, width: 400, height: 300, mixer: 'Edit colors', pencil: 'Pencil', bucket: 'Fill with color', shapes: [
       { path: 'M80 140H280V280H80Z', color: '#d9a066', fill: true }, { path: 'M60 140L180 40L300 140Z', color: '#a03020', fill: true }, { path: 'M160 200H200V280H160Z', color: '#5a3018', fill: true },
@@ -1078,6 +1079,9 @@ async function verifyDrawing({ panel, hud }) {
   }) + ')');
   try {
     began = Date.now();
+    // A hand on the mouse does not hold up opening and enlarging Paint.
+    let moves = 0;
+    const moving = setInterval(() => asked.length || ++moves > 40 ? clearInterval(moving) : testWindows.nudge(moves % 2 ? 9 : -9), 120);
     // "New" keeps a picture that is already open out of this.
     const text = before.size ? 'Skydive, open a new Paint, draw me a house.' : 'Skydive, open paint, draw me a house.';
     await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
@@ -1085,6 +1089,9 @@ async function verifyDrawing({ panel, hud }) {
       const current = await readState();
       // Somebody touches the mouse while a color is being mixed. The picture must be finished all the same.
       if (!touched && current.status === 'Drawing, 33%') { touched = true; await delay(200); testWindows.nudge(); }
+      // A desk that shakes is nobody at the mouse, so this must not pause anything.
+      if (current.status === 'Drawing, 67%') { testWindows.nudge(1); testWindows.nudge(-1); }
+      if (current.status.startsWith('Paused') && statuses.has('Drawing, 67%')) throw new Error('A shaking mouse paused the task.');
       if (!statuses.has(current.status)) statuses.set(current.status, ((Date.now() - began) / 1000).toFixed(1) + ' s ' + current.status);
       if (current.error) throw new Error(current.error + ' ' + JSON.stringify(asked.map(({ source }) => source.slice(-1500))));
       return !current.session && current.messages.findLast(({ role }) => role === 'model')?.text;
@@ -1103,6 +1110,7 @@ async function verifyDrawing({ panel, hud }) {
     const painted = await native.request('colors', { display, points }).finally(() => native.close());
     assert.deepEqual(painted.map((color) => color.toLowerCase()), ['#d9a066', '#a03020', '#5a3018']);
     const [{ at, source }] = asked;
+    assert.ok(at < 8000, 'Paint was ready only after ' + at + ' ms');
     assert.equal((source.match(/data:image/g) ?? []).length, 1, 'It shows the canvas');
     for (const name of ['Pencil', 'Fill with color', 'Edit colors']) assert.ok(source.includes(name), name);
     console.log('Paint was open, maximized, and in view ' + (at / 1000).toFixed(1) + ' s after the request. One AI call drew the house. Everything took ' + (took / 1000).toFixed(1) + ' s.\nShown meanwhile: ' + [...statuses.values()].join(' | '));
@@ -1624,7 +1632,7 @@ async function verify(folder, sockets) {
     return;
   }
   if (process.argv.includes('--drawing')) {
-    await verifyDrawing({ panel, hud });
+    await verifyDrawing({ panel, hud, folder });
     return;
   }
   if (process.argv.includes('--everyday')) {

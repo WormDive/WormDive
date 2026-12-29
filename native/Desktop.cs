@@ -21,7 +21,8 @@ internal static class Desktop
     private static readonly Hook MouseHook = OnMouse;
     private static readonly Hook KeyboardHook = OnKeyboard;
     private static readonly ForegroundHook ForegroundChanged = OnForeground;
-    private static long lastHumanInput = long.MinValue, settledUntil, forgiven = long.MinValue;
+    private static int restX = int.MinValue / 2, restY = int.MinValue / 2;
+    private static long lastHumanInput = long.MinValue, lastFirmInput = long.MinValue, settledUntil, forgiven = long.MinValue;
     private static long lastEscape;
     private static volatile int generation;
     private static volatile bool armed, sessionActive;
@@ -115,14 +116,14 @@ internal static class Desktop
             case "capture": return Capture(request);
             case "findWindows": return FindWindows(request);
             case "checkWindow":
-                CheckControl(Int(request, "generation"));
+                CheckControl(Int(request, "generation"), true);
                 IntPtr target = new IntPtr(Int64.Parse((string)request["window"]));
                 uint process;
                 if (!Controllable(target, out process) || process != Convert.ToUInt32(request["process"]))
                     throw new InvalidOperationException("The selected window closed. Find it again.");
                 return true;
             case "activate":
-                CheckControl(Int(request, "generation"));
+                CheckControl(Int(request, "generation"), true);
                 return Activate(new IntPtr(Int64.Parse((string)request["window"])), Int(request, "generation"));
             case "allowForeground":
                 ReleaseForegroundLock();
@@ -139,10 +140,12 @@ internal static class Desktop
             case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
             case "apps": return Timed(delegate { return Apps(); }, 10000, true);
             case "launch":
-                CheckControl(Int(request, "generation"));
+                CheckControl(Int(request, "generation"), true);
                 return Launch((string)request["app"]);
             case "idle":
+                // firm: a hand that only moves the mouse does not count.
                 long last = Interlocked.Read(ref lastHumanInput);
+                if (request.ContainsKey("firm") && (bool)request["firm"] && !Held(1) && !Held(2) && !Held(4)) last = Interlocked.Read(ref lastFirmInput);
                 // What only sent or approved a request does not hold a task up, but somebody is at the PC.
                 bool any = request.ContainsKey("any") && (bool)request["any"];
                 return last == long.MinValue || !any && last <= Interlocked.Read(ref forgiven) ? 3600000 : (int)Math.Min(3600000, (DateTime.UtcNow.Ticks - last) / TimeSpan.TicksPerMillisecond);
@@ -162,7 +165,7 @@ internal static class Desktop
             case "letters": return Letters(request);
             case "swatches": return Swatches(request);
             case "window":
-                CheckControl(Int(request, "generation"));
+                CheckControl(Int(request, "generation"), true);
                 IntPtr changed = new IntPtr(Int64.Parse((string)request["window"]));
                 if ((string)request["change"] == "move") return MoveToDisplay(changed, Display((string)request["display"]));
                 return ChangeWindow(changed, (string)request["change"]);
@@ -806,7 +809,7 @@ internal static class Desktop
         }
         for (int attempt = 0; attempt < 3 && GetForegroundWindow() != window; attempt++)
         {
-            CheckControl(version);
+            CheckControl(version, true);
             ReleaseForegroundLock();
             SetForegroundWindow(window);
             for (int i = 0; i < 12 && GetForegroundWindow() != window; i++) Thread.Sleep(25);
@@ -1898,10 +1901,15 @@ internal static class Desktop
         finally { if (duration > 0) timeEndPeriod(1); }
     }
 
-    private static void CheckControl(int version)
+    private static void CheckControl(int version) { CheckControl(version, false); }
+
+    // Opening and arranging windows does not need the mouse, so a hand that only moves it does not hold that up.
+    // Typing, clicking, and dragging do, because they would end up in another window.
+    private static void CheckControl(int version, bool windowsOnly)
     {
         if (!armed || version != generation) throw new InvalidOperationException("Desktop control was stopped.");
         long recent = Interlocked.Read(ref lastHumanInput);
+        if (windowsOnly && !Held(1) && !Held(2) && !Held(4)) recent = Interlocked.Read(ref lastFirmInput);
         if (recent != long.MinValue && recent > Interlocked.Read(ref forgiven) && DateTime.UtcNow.Ticks - recent < TimeSpan.FromMilliseconds(650).Ticks)
             throw new InvalidOperationException("Paused for user input. Wait for the user, then observe again.");
     }
@@ -1956,13 +1964,18 @@ internal static class Desktop
         if (code >= 0)
         {
             var input = (MouseHookData)Marshal.PtrToStructure(data, typeof(MouseHookData));
-            if (input.extra.ToUInt64() != Marker)
+            int kind = message.ToInt32();
+            // A mouse on a desk that shakes, or with a poor sensor, moves by a pixel or two all the time. Nobody is using it then.
+            bool still = kind == 0x200 && Math.Abs(input.point.X - restX) < 4 && Math.Abs(input.point.Y - restY) < 4;
+            if (!still) { restX = input.point.X; restY = input.point.Y; }
+            if (input.extra.ToUInt64() != Marker && !still)
             {
-                int kind = message.ToInt32();
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && kind != 0x201 && kind != 0x204) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
+                // Neither a movement nor the wheel.
+                if (kind != 0x200 && kind != 0x20A && kind != 0x20E) Interlocked.Exchange(ref lastFirmInput, now);
                 // The glow at the cursor shows who has the mouse.
                 if (sessionActive && now - lastTold > TimeSpan.FromMilliseconds(200).Ticks)
                 {
@@ -1985,6 +1998,7 @@ internal static class Desktop
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && (input.flags & 0x80) != 0) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
+                Interlocked.Exchange(ref lastFirmInput, now);
                 if (sessionActive && input.key == 27 && (input.flags & 0x80) != 0)
                 {
                     if (now - lastEscape < TimeSpan.FromSeconds(1).Ticks)

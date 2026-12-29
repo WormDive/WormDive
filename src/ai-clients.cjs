@@ -186,13 +186,23 @@ const codex = {
       // The user's own Codex setup may connect other tools. They would act without WormDive's approvals.
       const own = (await call('config/read', { includeLayers: false })).config?.mcp_servers ?? {};
       const config = { web_search: webSearch ? 'live' : 'disabled' };
-      for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'view_image', 'tool_suggest', 'hooks', 'goals', 'memories'])
+      for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'view_image', 'tool_suggest', 'hooks', 'goals', 'memories', 'sleep_tool', 'multi_agent_v2'])
         config['features.' + feature] = false;
+      // Helpers of its own would use up the plan, and none of this is about the user's desktop.
+      Object.assign(config, { 'agents.enabled': false, include_environment_context: false, 'skills.include_instructions': false, 'features.default_mode_request_user_input': false });
       for (const name of Object.keys(own)) if (/^[\w-]+$/.test(name)) config['mcp_servers.' + name + '.enabled'] = false;
-      const { thread } = await call('thread/start', {
-        cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', baseInstructions: system, config,
-        ...(options.model && { model: options.model }),
-        dynamicTools: tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema })),
+      const offered = tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema }));
+      const begin = (dynamicTools, more) => call('thread/start', {
+        cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', baseInstructions: system, config: { ...config, ...more },
+        ...(options.model && { model: options.model }), dynamicTools,
+      });
+      // Newer models call tools from a script. A picture in a result reaches such a script as a very long text, which costs
+      // more than ten times as much and shows the model nothing. Tools in this group are called directly instead.
+      const { thread } = await begin(offered.length ? [{ type: 'namespace', name: 'wormdive', description: 'The user\'s desktop, apps, and files.', tools: offered }] : [],
+        { 'features.code_mode.direct_only_tool_namespaces': ['wormdive'] }).catch((error) => {
+        // An older Codex does not know such groups.
+        if (link.signal?.aborted || !/namespace|code_mode|config|invalid|unknown|variant|deserialize|missing field/i.test(error.message)) throw error;
+        return begin(offered);
       });
       await call('turn/start', {
         threadId: thread.id, ...(options.effort && { effort: options.effort }),
