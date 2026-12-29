@@ -7,7 +7,7 @@ const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
-const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait']);
+const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait', 'send']);
 // Search boxes that search the web, and pages of search engines.
 const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
@@ -15,6 +15,7 @@ const placedText = (change, name) => change === 'bigger' || change === 'smaller'
   change === 'center' ? 'centered ' + name : change.startsWith('shift ') ? 'moved ' + name + ' ' + change.slice(6) + ' a little' : 'put ' + name + (change.includes(' ') ? ' in the ' : ' on the ') + change + (change.includes(' ') ? ' corner' : '');
 // The desktop itself is a window too.
 const SHELL = /^Program Manager$/;
+const { sendMessage } = require('./messages.cjs');
 const FIELDS = new Set(['field', 'document', 'dropdown']);
 const quote = (text) => '“' + text + '”';
 const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
@@ -26,7 +27,7 @@ function stepText({ do: what, target, text, keys, amount, change, to }) {
   const on = target ? ' ' + quote(target.slice(0, 60)) : '';
   return {
     open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
-    press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
+    send: 'Send ' + quote((text ?? '').slice(0, 60)), press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
     pc: what === 'pc' && ('Use the PC for ' + quote([target, change ?? text ?? amount].filter((part) => part !== undefined && part !== '').join(' ').slice(0, 80))),
     undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
     window: ({ minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move', bigger: 'Enlarge', smaller: 'Shrink' }[change ?? 'move'] ?? 'Move') + (on || ' the active window'),
@@ -662,6 +663,13 @@ class DesktopPlan {
         await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
       }
+      case 'send': {
+        need('text');
+        this.sending = false;
+        const { done, unsure } = await sendMessage(this, session, step, signal);
+        if (unsure) this.doubt = done;
+        return done;
+      }
       case 'press': {
         need('keys');
         const frame = await this.ready(session);
@@ -1084,6 +1092,8 @@ class DesktopPlan {
     const interrupted = lost || this.controller.layoutChangedDuring(began) || error.message.includes('Paused for user input') || this.controller.pausedDuring(began) ||
       (/window changed|window came forward|other app is active|other window is active/i.test(error.message) && typeof idle === 'number' && idle < Date.now() - began + 700);
     if (!interrupted || error.declined || error.question) return null;
+    // Before it goes out, a message can be started over. After that, never.
+    if (step.do === 'send') return this.sending ? null : step;
     const typed = Number(/Characters typed: (\d+)/.exec(error.message)?.[1] ?? 0);
     if (typed) return { ...step, text: (this.lead + step.text).slice(typed), target: undefined, replace: false, joined: true };
     if (['type', 'scroll', 'open_app', 'open_site', 'window', 'wait'].includes(step.do)) return step;
@@ -1118,6 +1128,7 @@ class DesktopPlan {
       if (now && !now.own && now.foreground !== '0') this.work = { handle: now.foreground };
     };
     this.work = null;
+    this.doubt = '';
     if (!['open_app', 'open_site', 'search_web'].includes(steps[0]?.do)) await note();
     const plan = feed ? [] : steps.map((step) => ({ step, whole: step }));
     session.working = { completed, plan };
@@ -1186,11 +1197,11 @@ class DesktopPlan {
           plan.shift();
           continue;
         }
-        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
       }
     }
     if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };
-    return { performed: true, completed };
+    return { performed: true, completed, ...(this.doubt && { note: 'WormDive ' + this.doubt + '.' }) };
   }
 
   // A text description costs a small fraction of a screenshot.
@@ -1218,5 +1229,7 @@ class DesktopPlan {
     };
   }
 }
+
+DesktopPlan.prototype.at = at;
 
 module.exports = { at, DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };

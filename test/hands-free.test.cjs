@@ -100,7 +100,7 @@ test('how long a silence is the end depends on what was said', () => {
     'Open Discord and', 'Tell him', 'Tell Dan.', 'I need you to', 'So click on the,'])
     assert.ok(pauseFor(text) >= 3, text);
   for (const text of ['Open up Discord.', 'Click Save', 'Scroll down.', 'stop', 'hold on', 'yes']) assert.ok(pauseFor(text) <= 0.8, text);
-  for (const text of ['No, we need to edit it.', 'What is this for?', 'Send Dan a message saying I am on my way.', 'Make the heart bigger.']) assert.equal(pauseFor(text), 1.6, text);
+  for (const text of ['No, we need to edit it.', 'What is this for?', 'Make the heart bigger.']) assert.equal(pauseFor(text), 1.6, text);
   assert.ok(pauseFor('Skydive is cooked.', true) > pauseFor('Skydive is cooked.'), 'After a question, any words can be the start of the answer');
   assert.ok(pauseFor('...') > 0);
 });

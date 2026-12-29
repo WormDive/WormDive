@@ -71,7 +71,7 @@ class Controller extends EventEmitter {
       displays: this.displays, display: this.display, preview: this.preview,
       voicePhase: this.voicePhase, microphone: this.voicePhase === 'arming' || this.voicePhase === 'recording',
       session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
-      review: review && { id: review.id, reason: review.reason, choices: review.choices, placed: !!review.area },
+      review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!review.message, placed: !!review.area },
       waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
       status: this.status, error: this.error, messages: this.messages, marks: this.markings,
       lastCapture: this.latest?.started,
@@ -255,7 +255,8 @@ class Controller extends EventEmitter {
   }
 
   // With full access only questions marked with must, and choices, are still asked. Other programs never have full access.
-  askReview(session, reason, signal, { area, choices, must } = {}) {
+  // message: the question shows words that are about to be sent, so what is said meanwhile can be a change to them.
+  askReview(session, reason, signal, { area, choices, must, message } = {}) {
     this.require(session);
     if (this.settings.approvals === 'never' && !must && !choices && session.source !== 'MCP client') return Promise.resolve(true);
     if (this.review) throw new Error('Another approval is still pending.');
@@ -263,7 +264,7 @@ class Controller extends EventEmitter {
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
-      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, area: area?.width > 0 && area.height > 0 ? area : null };
+      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, message, area: area?.width > 0 && area.height > 0 ? area : null };
       this.emit('marks');
       this.update();
       this.emit('attention');
@@ -510,13 +511,14 @@ class Controller extends EventEmitter {
       if (given && given.until > Date.now() && covers(given.reason, risk)) return true;
     }
     if (!risk && !each) return true;
+    const words = risk?.kind === 'send' && this.settings.approvals !== 'never' ? await this.native.request('written').catch(() => null) : null;
     const { bounds } = frame;
     const spot = action.x === undefined ? null : { x: bounds.x + bounds.width * action.x / 1000 - 22, y: bounds.y + bounds.height * action.y / 1000 - 22, width: 44, height: 44 };
     const item = action.x === undefined ? focused : control;
     // A whole page says nothing about the place.
     const area = item?.width > 0 && item.width * item.height < bounds.width * bounds.height / 4 ? item : spot;
     const name = control?.name ? '“' + control.name.slice(0, 60) + '”' : 'here';
-    const reason = risk ? 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + '. Allow it?' : {
+    const reason = risk ? 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + (typeof words === 'string' && words.trim() ? ' “' + words.trim().slice(0, 600) + '”' : '') + '. Allow it?' : {
       click: (action.button === 'right' ? 'Right-click ' : action.count > 1 ? 'Double-click ' : 'Click ') + name, drag: 'Drag this', draw: 'Draw here', scroll: 'Scroll here',
       type: 'Type “' + (action.text ?? '').slice(0, 60) + ((action.text ?? '').length > 60 ? '…' : '') + '”', press: 'Press ' + keyLabel(action.keys ?? []),
     }[action.type] + '?';
@@ -1195,7 +1197,7 @@ class Controller extends EventEmitter {
     if (name === 'find_windows') {
       const matches = await this.native.request('findWindows', { query: input.query });
       this.require(session, signal);
-      session.windowTargets = new Map(matches.map((window) => [randomUUID(), window]));
+      session.windowTargets = new Map(matches.slice(0, 40).map((window) => [randomUUID(), window]));
       return { text: { windows: [...session.windowTargets].map(([windowId, window]) => ({
         windowId, title: window.title, app: window.app, focused: window.focused, minimized: window.minimized,
         ...(this.displays.length > 1 && { display: this.displays.find(({ id }) => id === window.display)?.position }),

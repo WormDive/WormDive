@@ -11,7 +11,7 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 | See the screen | capture, burst, colors, swatches, displays, unpainted | ScreenCaptureKit | X11: XShm. Wayland: the ScreenCast portal with PipeWire |
 | Mouse and keyboard | action, react | CGEvent | X11: XTEST. Wayland: the RemoteDesktop portal, or uinput |
 | Notice the user's own input, and shortcuts | idle, bind, foreground | An event tap | X11: XInput2. Wayland: the GlobalShortcuts portal. Input in other apps is not visible there |
-| Read controls | controls, caret, elementAt, focused, selected, locate, setValue | The accessibility API (AXUIElement) | AT-SPI |
+| Read controls | controls, caret, elementAt, focused, written, selected, locate, setValue | The accessibility API (AXUIElement) | AT-SPI |
 | Windows | state, window, activate, findWindows, checkWindow, allowForeground | The accessibility API and NSWorkspace | X11: EWMH. Wayland: differs by desktop, and some allow none of it |
 | Apps and files | apps, launch, handlers, browsers, reveal, findFiles | Launch Services and Spotlight | .desktop files, xdg-mime, and the search of the desktop |
 | Sound | talking, soundState, volume, outputs, output | Core Audio | PipeWire or PulseAudio |

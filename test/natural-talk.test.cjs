@@ -19,7 +19,7 @@ test('a finished sentence does not wait, also when it ends in a small word', () 
     | What is this for | Who are you talking to | Where is this from | Who is this message from | What is the weather like | What does it look like | That's what I was looking for. | That's not what I asked for. | Tell me what it's about.
     | That's what I need. | Do whatever you want. | Open it if you want. | Open the one I like. | Do you like it? | I like that. | What is that | Find out what the song is called. | What are you saying
     | I think so. | Not really. | Really? | Log in. | Turn it on. | Turn the lights off. | How are you | Where is it | Just do it. | Do you want to? | Tell me why.
-    | It doesn't work, you know. | It broke, so yeah. | Tell me what you know. | What do you know | Before you do that, close the window. | Tell Dan I miss him. | Send a message to Dan saying I'm late.
+    | It doesn't work, you know. | It broke, so yeah. | Tell me what you know. | What do you know | Before you do that, close the window.
     | Type hello world. | Can you help me | I need to buy milk. | We should go home. | Give me some ideas.`, (text) => assert.ok(pauseFor(text) <= 1.6, text));
   each('Stop. | Never mind. | Yes | No. | Open Notepad. | Um, open Discord. | Can you please open Discord | Close it. | Volume up.', (text) => assert.ok(pauseFor(text) <= 0.8, text));
 });

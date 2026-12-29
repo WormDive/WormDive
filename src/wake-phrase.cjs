@@ -219,7 +219,9 @@ function parseChoice(raw, choices) {
   if (!said) return null;
   return choices.find((choice) => plain(choice) === said) ??
     (/^(?:close |quit |exit )?(?:without saving|dont save|discard|throw away)(?: close)?$/.test(said) ? choices.find((choice) => plain(choice) === 'dont save') : undefined) ??
-    (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => plain(choice) === 'cancel') : undefined) ?? null;
+    (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => /^(?:cancel|dont send)$/.test(plain(choice))) : undefined) ??
+    (/^(?:no|nope|not yet|wait)$/.test(said) ? choices.find((choice) => plain(choice) === 'dont send') : undefined) ??
+    (/^(?:send|go ahead(?: and)? send|send (?:now|message|this))$/.test(said) ? choices.find((choice) => plain(choice) === 'send') : undefined) ?? null;
 }
 
 module.exports = { otherName, corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };

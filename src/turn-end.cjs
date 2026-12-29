@@ -2,7 +2,7 @@ const { parseCommand } = require('./local-commands.cjs');
 const { parseSignal, parseAnswer, parseWake } = require('./wake-phrase.cjs');
 
 // People stop to think in the middle of a request. How long a silence means the end depends on what was said so far.
-const AT_ONCE = 0.6, COMMAND = 0.8, SENTENCE = 1.6, ANSWER = 2.2, OPEN = 3.5;
+const AT_ONCE = 0.6, COMMAND = 0.8, SENTENCE = 1.6, ANSWER = 2.2, DICTATED = 2.6, OPEN = 3.5;
 
 const either = (...parts) => new RegExp('(?:' + parts.join('|') + ')$', 'i');
 const WHO = '(?:i|you|he|she|it|we|they)', BE = '(?:is|are|was|were)', MODAL = '(?:do|does|did|can|could|would|will|should)';
@@ -61,6 +61,25 @@ const COMPLETE = [
   /^(?:(?:do|did|does|would) \w+ )(?:want|need) (?:any|some)$/i,
 ];
 
+// Words for somebody else are already being said: "Tell Dan I am late", "a message saying hi". They often go on after a pause.
+const DICTATES = new RegExp('^(?:' + [
+  String.raw`(?:.*?\b(?:to|and|please|then|you|just|gonna|go ahead and) )?(?:tell|text|message|dm|email|e-mail|ask) (?!(?:me|us|it|you|a|an|the|this|that|about|for|to)\b)(?:him|her|them|everyone|my \p{L}+|(?-i:\p{Lu})[\p{L}'’-]*) \S.*`,
+  String.raw`.*\b(?:send|write|leave|post|reply|answer|text|message|give|draft)\b.*?\b(?:saying|that says|telling (?:him|her|them)|and (?:say|tell (?:him|her|them)))\b \S.*`,
+].join('|') + ')$', 'iu');
+const dictates = (text) => String(text ?? '').split(/[.!?…]+\s+/).some((sentence) => DICTATES.test(sentence.trim().replace(LEAD, '')));
+
+// "I wanna say", "Send Dan a message", "what I want you to send him is that": the words of the message itself are still missing.
+const WRITES = /^(?:(?:what )?(?:i|i.?d|i.?m) (?:just |really )?(?:want|wanna|need|like|would like|going|gonna)\b|(?:can|could|will|would) you\b|(?:go|open)\b.*\band\b|(?:please )?(?:send|text|message|tell|ask|reply|write|dm|e-?mail|post|leave)\b)/i;
+function lacksWords(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || /\?["”’]?$/.test(text)) return false;
+  const last = text.replace(/[\s.!…"”’]+$/, '').split(/[.!?…]+\s+/).at(-1).replace(LEAD, '');
+  if (!WRITES.test(last) || !/\b(?:say|send|tell|ask|text|message|reply|write|dm|e-?mail|post|note|comment|letter)\b/i.test(last)) return false;
+  // "Send it", "tell me what", "say so", and "nothing to say" are not about a message to come.
+  if (/\b(?:tell|show|ask|send|text|message|give) me\b|\b(?:send|post|say|write|text) (?:it|this|these|those|so|something)$|\b(?:what|how|nothing|anything|something|when) to \w+$/i.test(last)) return false;
+  return /\b(?:say|says|saying|send|tell|ask|text|message|reply|write)(?: (?:him|her|them|(?-i:\p{Lu})[\p{L}'’-]*))?(?: (?:is|was))?(?: that)?$/iu.test(last) || ANNOUNCED.test(last[0].toLowerCase() + last.slice(1)) && new RegExp(WRITTEN + '\\b', 'i').test(last);
+}
+
 function unfinished(sentence) {
   if (THINKING.test(sentence) || OPENER.test(sentence) || DANGLING.test(sentence)) return true;
   const plain = sentence.replace(LEAD, '');
@@ -89,7 +108,8 @@ function pauseFor(raw, asked = false) {
   // Words to type can always go on.
   if (steps) return steps.at(-1).do === 'type' ? SENTENCE : COMMAND;
   if (!question && !COMPLETE.some((form) => form.test(sentence)) && ANNOUNCED.test(plain[0].toLowerCase() + plain.slice(1))) return OPEN;
+  if (dictates(text)) return DICTATED;
   return asked ? ANSWER : SENTENCE;
 }
 
-module.exports = { pauseFor };
+module.exports = { pauseFor, dictates, lacksWords };

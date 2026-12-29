@@ -35,4 +35,4 @@ function keyRisk(keys, focused) {
 
 const covers = (reason, risk) => REASONS[risk.kind].test(reason);
 
-module.exports = { controlRisk, keyRisk, covers };
+module.exports = { MESSAGE, controlRisk, keyRisk, covers };

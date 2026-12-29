@@ -83,6 +83,7 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 
 ### While it works
 
+- **Send messages.** Say “tell Dan I am on my way”, and take your time: a dictated message gets longer pauses. If you say “send Dan a message” and stop there, WormDive asks what it should say. It writes the message, shows you the exact words with **Send** and **Don’t send**, and after sending it looks for the message in the chat. If it cannot find it there, it says so. It does not write in a chat that shows another person’s name, or over something you had already typed there. With full access it shows the words for a moment and sends them without asking.
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
 - **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.

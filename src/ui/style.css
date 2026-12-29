@@ -160,7 +160,8 @@ article.card:not(.tab-head), #macro-editor { display: grid; gap: 9px; }
 .bubble-controls button[aria-pressed=true] { background: #552c31; color: #ffd0cb; }
 .bubble-controls .danger { background: #60292e; color: #ffe0dc; }
 .hud-request, .hud-composer { padding: 8px 13px 11px; border-top: 1px solid #3b3538; }
-.hud-request p { max-height: 58px; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; }
+.hud-request p { max-height: 58px; white-space: pre-line; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; }
+.hud-request p.whole { max-height: 230px; }
 .hud-composer textarea { display: block; width: 100%; min-height: 60px; max-height: 60px; resize: none; margin-bottom: 7px; }
 .hud-composer .compose-actions { padding: 0 1px; }
 .hud-composer .error { max-height: 37px; overflow: auto; font-size: 12px; }
@@ -200,7 +201,7 @@ article.card:not(.tab-head), #macro-editor { display: grid; gap: 9px; }
 .ask[data-side=below]::before { top: -8px; }
 .ask[data-side=above]::before { bottom: -8px; background: #141315; transform: rotate(225deg); }
 .ask[data-side=inside]::before { display: none; }
-.ask p { max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; font-weight: 600; }
+.ask p { max-height: 200px; white-space: pre-line; overflow-y: auto; overflow-wrap: anywhere; font-weight: 600; }
 .ask .buttons { flex-wrap: wrap; justify-content: flex-end; margin-top: 10px; }
 .ask .buttons button { padding: 7px 14px; }
 #dismiss { float: right; padding: 0 6px; margin: -3px -6px 0 6px; }

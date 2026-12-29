@@ -681,58 +681,63 @@ async function verifyGeneral(approve, readState) {
     await delay(500);
     const blank = await mcp('observe');
     checkUnseen();
-    const circle = (x, y, r) => ({ smooth: true, closed: true, points: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
-      x: Math.round(x + r * 0.5625 * Math.cos(i * Math.PI / 4)), y: Math.round(y + r * Math.sin(i * Math.PI / 4)) })) });
-    const drawing = Date.now();
-    await mcp('draw', { frameId: blank.frameId, strokes: [
-      circle(250, 420, 150), circle(222, 380, 18), circle(278, 380, 18),
-      { smooth: true, points: [{ x: 205, y: 470 }, { x: 250, y: 515 }, { x: 295, y: 470 }] },
-      { points: [{ x: 190, y: 290 }, { x: 180, y: 200 }, { x: 220, y: 275 }] }, { points: [{ x: 310, y: 290 }, { x: 320, y: 200 }, { x: 280, y: 275 }] },
-    ] });
-    const took = Date.now() - drawing;
-    const picture = await mcp('observe');
-    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-paint.jpg', Buffer.from(picture.image.data, 'base64'));
-    console.log('Drew six strokes in Paint in ' + took + ' ms.');
-    // A picture with exact colors and fills. The names are those of Paint in English on Windows 10 and 11.
-    const { controls } = await mcp('read_controls', {});
-    const button = (...names) => names.find((name) => controls.some((line) => line.toLowerCase().includes('“' + name.toLowerCase() + '”')));
-    const painting = Date.now();
-    const painted = await mcp('draw_picture', {
-      frameId: picture.frameId, area: { x: 380, y: 300, toX: 480, toY: 478 }, width: 100, height: 100,
-      pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
-      shapes: [{ path: 'M0 0H100V100H0Z', color: '#24407a', fill: true }, { path: 'M85 50A35 35 0 1 1 15 50A35 35 0 1 1 85 50Z', color: '#f2b84b', fill: true }],
-    });
-    assert.equal(painted.shapes, 2);
-    checkUnseen();
-    console.log('Painted two filled shapes in exact colors in ' + (Date.now() - painting) + ' ms.');
-    // One step sets an exact color. A window for colors that is already open is used as it is.
-    const coloring = Date.now();
-    await step([{ do: 'color', text: '#ff1493' }]);
-    const oneStep = Date.now() - coloring;
-    if (button('Edit colors', 'Edit color')) {
-      await step([{ do: 'click', target: button('Edit colors', 'Edit color') }, { do: 'color', text: '#1e90ff' }]);
-      const { controls: after } = await mcp('read_controls', {});
-      assert.ok(!after.some((line) => /field “Red/.test(line)), 'The window for colors is closed again');
+    // The long part is only for changes to drawing: --general --paint
+    if (!process.argv.includes('--paint')) await mcp('draw', { frameId: blank.frameId, strokes: [{ points: [{ x: 200, y: 400 }, { x: 300, y: 450 }] }] });
+    else {
+      const circle = (x, y, r) => ({ smooth: true, closed: true, points: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
+        x: Math.round(x + r * 0.5625 * Math.cos(i * Math.PI / 4)), y: Math.round(y + r * Math.sin(i * Math.PI / 4)) })) });
+      const drawing = Date.now();
+      await mcp('draw', { frameId: blank.frameId, strokes: [
+        circle(250, 420, 150), circle(222, 380, 18), circle(278, 380, 18),
+        { smooth: true, points: [{ x: 205, y: 470 }, { x: 250, y: 515 }, { x: 295, y: 470 }] },
+        { points: [{ x: 190, y: 290 }, { x: 180, y: 200 }, { x: 220, y: 275 }] }, { points: [{ x: 310, y: 290 }, { x: 320, y: 200 }, { x: 280, y: 275 }] },
+      ] });
+      const took = Date.now() - drawing;
+      const picture = await mcp('observe');
+      if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-paint.jpg', Buffer.from(picture.image.data, 'base64'));
+      console.log('Drew six strokes in Paint in ' + took + ' ms.');
+      // A picture with exact colors and fills. The names are those of Paint in English on Windows 10 and 11.
+      const { controls } = await mcp('read_controls', {});
+      const button = (...names) => names.find((name) => controls.some((line) => line.toLowerCase().includes('“' + name.toLowerCase() + '”')));
+      const painting = Date.now();
+      const painted = await mcp('draw_picture', {
+        frameId: picture.frameId, area: { x: 380, y: 300, toX: 480, toY: 478 }, width: 100, height: 100,
+        pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
+        shapes: [{ path: 'M0 0H100V100H0Z', color: '#24407a', fill: true }, { path: 'M85 50A35 35 0 1 1 15 50A35 35 0 1 1 85 50Z', color: '#f2b84b', fill: true }],
+      });
+      assert.equal(painted.shapes, 2);
+      checkUnseen();
+      console.log('Painted two filled shapes in exact colors in ' + (Date.now() - painting) + ' ms.');
+      // One step sets an exact color. A window for colors that is already open is used as it is.
+      const coloring = Date.now();
+      await step([{ do: 'color', text: '#ff1493' }]);
+      const oneStep = Date.now() - coloring;
+      if (button('Edit colors', 'Edit color')) {
+        await step([{ do: 'click', target: button('Edit colors', 'Edit color') }, { do: 'color', text: '#1e90ff' }]);
+        const { controls: after } = await mcp('read_controls', {});
+        assert.ok(!after.some((line) => /field “Red/.test(line)), 'The window for colors is closed again');
+      }
+      console.log('Set an exact color in one step in ' + oneStep + ' ms.');
+      const lettering = Date.now(), canvas = await mcp('observe');
+      const card = await mcp('draw_picture', {
+        frameId: canvas.frameId, area: { x: 345, y: 490, toX: 595, toY: 725 }, width: 400, height: 340,
+        pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
+        shapes: [
+          { path: 'M0 0H400V340H0Z', color: '#fff0f5', fill: true },
+          { path: 'M200 225C80 145 95 30 160 30C185 30 200 50 200 65C200 50 215 30 240 30C305 30 320 145 200 225Z', color: '#e0245e', fill: true },
+          { text: 'I love you baby', box: { x: 30, y: 245, toX: 370, toY: 325 }, font: 'Comic Sans MS', bold: true, color: '#7a1fa2' },
+        ],
+      });
+      assert.equal(card.shapes, 3);
+      console.log('Drew a heart with words under it in ' + (Date.now() - lettering) + ' ms.');
+      if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-picture.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
+      // The whole picture is taken back with one step, and closing asks about the rest instead of leaving the app open.
+      const undoing = Date.now();
+      const undone = await step([{ do: 'undo' }]);
+      console.log('Took a picture back in ' + (Date.now() - undoing) + ' ms: ' + undone.completed[0]);
+      if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-undone.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
     }
-    console.log('Set an exact color in one step in ' + oneStep + ' ms.');
-    const lettering = Date.now(), canvas = await mcp('observe');
-    const card = await mcp('draw_picture', {
-      frameId: canvas.frameId, area: { x: 345, y: 490, toX: 595, toY: 725 }, width: 400, height: 340,
-      pencil: button('Pencil'), brush: button('Brushes'), bucket: button('Fill with color', 'Fill'), mixer: button('Edit colors', 'Edit color'),
-      shapes: [
-        { path: 'M0 0H400V340H0Z', color: '#fff0f5', fill: true },
-        { path: 'M200 225C80 145 95 30 160 30C185 30 200 50 200 65C200 50 215 30 240 30C305 30 320 145 200 225Z', color: '#e0245e', fill: true },
-        { text: 'I love you baby', box: { x: 30, y: 245, toX: 370, toY: 325 }, font: 'Comic Sans MS', bold: true, color: '#7a1fa2' },
-      ],
-    });
-    assert.equal(card.shapes, 3);
-    console.log('Drew a heart with words under it in ' + (Date.now() - lettering) + ' ms.');
-    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-picture.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
-    // The whole picture is taken back with one step, and closing asks about the rest instead of leaving the app open.
-    const undoing = Date.now();
-    const undone = await step([{ do: 'undo' }]);
-    console.log('Took a picture back in ' + (Date.now() - undoing) + ' ms: ' + undone.completed[0]);
-    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-undone.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
+    // Closing asks about unsaved work.
     const mine = () => paints().filter((id) => !before.has(id)).length;
     const running = mine();
     const asked = mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: 'Paint' }] });
@@ -1114,6 +1119,107 @@ async function verifyEveryday({ folder, panel, hud }) {
 }
 
 // Paint is open, large, and in view before the AI is asked anything, so its first answer can already draw.
+// A chat on a page of its own, in a browser with its own empty profile. Nobody receives anything.
+const CHAT_PAGE = `<!doctype html><meta charset="utf-8"><title>@Dan - Test Chat</title><style>body{font:18px Segoe UI;margin:40px}#box{border:1px solid #888;padding:12px;min-height:26px;white-space:pre-wrap}li{white-space:pre-wrap}</style>
+<h1>Dan</h1><ul id="list"><li>Are you there?</li></ul><div id="box" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Message @Dan"></div>
+<script>const box = document.querySelector('#box'), say = () => fetch('/state', { method: 'POST', body: JSON.stringify({ lines: [...document.querySelectorAll('li')].map((line) => line.textContent), draft: box.innerText }) });
+box.addEventListener('keydown', (event) => { if (event.key !== 'Enter' || event.shiftKey) return; event.preventDefault(); const text = box.innerText.trim(); if (!text) return; box.textContent = '';
+if (/^stuck/i.test(text)) { box.textContent = text; return say(); }
+setTimeout(() => { const line = document.createElement('li'); line.textContent = text; list.append(line); say(); }, 400); });
+box.addEventListener('input', say); say(); box.focus();</script>`;
+
+async function verifyMessages({ panel, hud, folder }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  let chat = null, answer;
+  const page = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    if (request.method === 'POST') chat = JSON.parse(source);
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    response.end(request.method === 'POST' ? 'ok' : CHAT_PAGE);
+  });
+  const asked = [];
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    const { messages } = JSON.parse(source), result = messages.findLast(({ role }) => role === 'tool')?.content ?? null;
+    asked.push({ result, request: JSON.stringify(messages.filter(({ role }) => role === 'user').map(({ content }) => typeof content === 'string' ? content : content.filter(({ text }) => text).map(({ text }) => text).join(' '))).slice(0, 3000) });
+    const message = result ? { content: /could not|still in the field|did not want/.test(result) ? 'It was not sent.' : 'NOT EXPECTED' }
+      : { content: null, tool_calls: [{ id: 'send-' + asked.length, type: 'function', function: { name: 'run_plan', arguments: JSON.stringify({ steps: [{ do: 'open_app', target: 'Test Chat', new: false }, { do: 'send', person: 'Dan', text: answer }], reply: 'I sent it to Dan.' }) } }] };
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ message }] }));
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'message-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', speakReplies: false,
+  }) + ')');
+  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((base) => join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find((file) => require('node:fs').existsSync(file));
+  assert.ok(edge, 'This check needs Microsoft Edge');
+  // Not with start(), which hides the window.
+  const browser = spawn(edge, ['--user-data-dir=' + join(folder, 'edge'), '--no-first-run', '--no-default-browser-check', '--window-size=1000,800', '--app=http://127.0.0.1:' + page.address().port + '/chat'], { stdio: 'ignore' });
+  children.push(browser);
+  try {
+    await eventually('The chat is open', () => chat, 20_000);
+    const { NativeDesktop } = require('../src/native.cjs'), native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+    await eventually('The chat is listed', async () => (await native.request('findWindows', { query: '' })).some(({ title }) => /Test Chat$/.test(title)), 8_000).catch(async (error) => { throw new Error(error.message + ' ' + JSON.stringify((await native.request('findWindows', { query: 'msedge' }).catch((problem) => problem.message)))); }).finally(() => native.close());
+    await delay(1000);
+    const review = (words) => eventually('The wording is shown', async () => {
+      const { review, error } = await readState();
+      if (error) throw new Error(error);
+      return review?.reason.includes(words) && review;
+    }, 20_000).catch(async (error) => { throw new Error(error.message + ' ' + JSON.stringify({ results: asked.map(({ result }) => result?.slice(0, 400)), last: asked.at(-1)?.request.slice(-300), chat, state: (await readState()).messages.slice(-5), status: (await readState()).status })); });
+    const over = async () => { await eventually('The task ended', async () => !(await readState()).session, 20_000); return (await readState()).messages.findLast(({ role }) => role === 'model').text; };
+    const type = (text) => hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+
+    answer = 'Skydive is cooked, and I will tell you why later.\nSee you at 5 :)';
+    let began = Date.now();
+    await type('Tell Dan that Skydive is cooked');
+    const shown = await review('Skydive is cooked');
+    assert.equal(shown.reason.replace(/\s+/g, ' '), 'Send this to Dan? “' + answer.replace('\n', ' ') + '”');
+    assert.deepEqual(chat.lines, ['Are you there?'], 'Nothing goes out before the answer');
+    if (process.env.WORMDIVE_QA_CAPTURE) await pictureOfCard();
+    const waited = Date.now();
+    await clickQuestion('Send');
+    assert.equal(await over(), 'I sent it to Dan.');
+    assert.equal(chat.lines.length, 2, JSON.stringify(chat));
+    assert.equal(chat.lines[1].replace(/\s+/g, ' '), answer.replace('\n', ' '));
+    assert.equal(asked.length, 1, 'One AI call is enough');
+    console.log('Typed request: shown after ' + ((waited - began) / 1000).toFixed(1) + ' s, sent and confirmed ' + ((Date.now() - waited) / 1000).toFixed(1) + ' s after the answer began.');
+
+    answer = 'Do not send this';
+    await type('Tell Dan something else');
+    await review(answer);
+    await clickQuestion('Don’t send');
+    await over();
+    assert.equal(chat.lines.length, 2, 'A declined message stays out of the chat');
+
+    // The app keeps it in the field: this must not be reported as sent.
+    answer = 'Stuck in traffic';
+    await type('Tell Dan I am stuck in traffic');
+    // The declined words are still in the field. They are WormDive's own, so they make way.
+    await review(answer);
+    await clickQuestion('Send');
+    assert.equal(await over(), 'It was not sent.');
+    assert.match(asked.at(-1).result, /still in the field, so it was not sent/);
+
+    answer = 'The boat is ready, and we leave at seven.';
+    const calls = asked.length;
+    began = Date.now();
+    await click(hud, '#hud-listen');
+    await eventually('It asks for the words', async () => (await readState()).messages.some(({ text }) => text === 'What should it say?'), 25_000);
+    assert.equal(asked.length, calls, 'Half a message is not sent to the AI');
+    await review(answer);
+    assert.equal(asked.length, calls + 1);
+    assert.match(asked.at(-1).request, /send Dan a message.*boat is ready.*(?:seven|7)/i);
+    await clickQuestion('Send');
+    await over();
+    assert.equal(chat.lines.at(-1), answer, JSON.stringify({ chat, result: asked.at(-1).result?.slice(0, 500), said: (await readState()).messages.slice(-7) }));
+    console.log('Dictated with two pauses: collected whole, shown, sent, and seen in the chat. ' + asked.at(-1).request.slice(-120));
+  } finally {
+    browser.kill();
+  }
+}
+
 async function verifyDrawing({ panel, hud, folder }) {
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
     .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
@@ -1625,7 +1731,8 @@ async function verify(folder, sockets) {
   const executablePath = packaged ? process.env.WORMDIVE_QA_PACKAGE ?? join(root, 'dist', 'win-unpacked', 'WormDive.exe') : require('electron');
   const handsFree = process.argv.includes('--hands-free');
   const followUp = process.argv.includes('--follow-up');
-  const voice = followUp ? await createSpeechSample(folder, [
+  const voice = process.argv.includes('--messages') ? await createSpeechSample(folder, ['Hey WormDive, I want you to send Dan a message.', '~~~~The boat is ready, ~ and we leave at seven.'])
+    : followUp ? await createSpeechSample(folder, [
     'Hey WormDive, switch to Voice Verification and type hands free works.',
     'The weather is very nice today, and the open door is letting the air in.',
     'Now press control A.',
@@ -1691,6 +1798,10 @@ async function verify(folder, sockets) {
   }
   if (followUp) {
     await verifyFollowUp({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--messages')) {
+    await verifyMessages({ panel, hud, folder });
     return;
   }
   if (process.argv.includes('--drawing')) {

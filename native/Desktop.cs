@@ -92,7 +92,7 @@ internal static class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
+                            method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -136,6 +136,7 @@ internal static class Desktop
             case "cursor": return Cursor();
             case "copied": return GetClipboardSequenceNumber();
             case "selected": return Timed(delegate { return (object)HasSelection(); }, 1500, false);
+            case "written": return Timed(delegate { return Written(AutomationElement.FocusedElement); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
             case "locate": return Timed(delegate { return Locate(request); }, 5000, false);
             case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
@@ -468,6 +469,28 @@ internal static class Desktop
         var name = new StringBuilder(64);
         GetClassName(window, name, name.Capacity);
         return name.ToString() == "ConsoleWindowClass" ? null : BeforeCaret(AutomationElement.FocusedElement);
+    }
+
+    // All text in the field with the cursor. Null when there is no field that can be written in, or it does not say.
+    private static string Written(AutomationElement element)
+    {
+        if (element == null) return null;
+        AutomationElement.AutomationElementInformation info = element.Current;
+        if (info.IsPassword || info.ProcessId == appProcess || info.ControlType != ControlType.Document && info.ControlType != ControlType.Edit && info.ControlType != ControlType.ComboBox) return null;
+        object value, editor;
+        bool hasValue = element.TryGetCurrentPattern(ValuePattern.Pattern, out value), hasText = element.TryGetCurrentPattern(TextPattern.Pattern, out editor);
+        if (hasValue && ((ValuePattern)value).Current.IsReadOnly) return null;
+        if (!hasValue && info.ControlType == ControlType.Document)
+        {
+            object fixedText = hasText ? ((TextPattern)editor).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute) : null;
+            if (!(fixedText is bool) || (bool)fixedText) return null;
+        }
+        string text = hasValue ? ((ValuePattern)value).Current.Value : null;
+        // Some editors leave the value empty and have their words only as text.
+        if (String.IsNullOrEmpty(text) && hasText) text = ((TextPattern)editor).DocumentRange.GetText(20000);
+        // An empty field can give its label or the hint inside it as its text.
+        string bare = (text ?? "").Replace("\uFEFF", "").Trim();
+        return text != null && bare.Length > 0 && (bare == (info.Name ?? "").Trim() || bare == (info.HelpText ?? "").Trim()) ? "" : text;
     }
 
     // The character before the caret in an editor for longer text. Null means unknown or not such an editor.
@@ -835,7 +858,8 @@ internal static class Desktop
         // Without a display, windows on every display are listed.
         string only = request.ContainsKey("display") ? (string)request["display"] : null;
         if (only != null) Display(only);
-        int limit = 20 * (only == null ? Math.Max(1, DisplayAreas().Count) : 1);
+        // People leave many windows open, and the one they mean can be at the very back.
+        const int limit = 200;
         string[] terms = ((string)request["query"]).Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         IntPtr foreground = GetForegroundWindow();
         var matches = new List<object>();

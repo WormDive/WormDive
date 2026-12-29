@@ -12,7 +12,7 @@ const { startBridge, home } = require('./bridge.cjs');
 const { EFFORTS, listModels, providers, configFor, testProvider } = require('./providers.cjs');
 const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
 const { ProviderRouter } = require('./provider-router.cjs');
-const { pauseFor } = require('./turn-end.cjs');
+const { pauseFor, dictates, lacksWords } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 const { otherName, parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
@@ -777,7 +777,9 @@ function renderState(state) {
   const composerHeight = state.error ? 232 : 190;
   // Long answers need more rows.
   const rows = Math.ceil((state.review?.choices ?? []).reduce((sum, choice) => sum + choice.length + 6, 0) / 58);
-  const height = (asks ? 175 + Math.max(0, rows - 1) * 46 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
+  // A message about to be sent is shown in full.
+  const lines = state.review?.message ? Math.min(12, Math.ceil(state.review.reason.length / 56) + state.review.reason.split('\n').length - 1) : 0;
+  const height = (asks ? 175 + Math.max(0, rows - 1) * 46 + Math.max(0, lines - 3) * 19 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
   const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
     settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
       desktop.x + Math.floor((desktop.width - width) / 2);
@@ -945,6 +947,8 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   bubbleVisible = true;
   session.request = [session.request, text].filter(Boolean).join('\n');
   session.spoken = spoken;
+  // What is said right after a dictated message is often the rest of it.
+  if (spoken && dictates(text)) session.dictatedUntil = Date.now() + 8000;
   session.progress = attempt.progress;
   controller.message('user', text);
   if (speaksFor(session)) replyVoice.prepare();
@@ -1261,6 +1265,22 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       return { accepted: true };
     }
     const spoken = spokenDirectly || (!!draft && !draft.edited);
+    const waiting = unsaid && Date.now() < unsaid.until && !controller.session ? unsaid.text : '';
+    unsaid = null;
+    if (waiting) {
+      if (/^\W*(?:never ?mind|forget (?:it|that|about it)|cancel(?: (?:it|that))?|no message)\W*$/i.test(prompt.text)) {
+        answerHere('Okay, no message.', prompt.text, spoken);
+        settle(true);
+        return { accepted: true };
+      }
+      prompt.text = waiting.replace(/[\s.…]+$/, '') + ':\n' + prompt.text;
+      // It is the answer to a question, so it was meant for WormDive.
+      unsure = false;
+    } else if (spoken && !unsure && !controller.session && prompt.mode === 'control' && lacksWords(prompt.text)) {
+      holdMessage(prompt.text);
+      settle(true);
+      return { accepted: true };
+    }
     const asked = settings.useMemory && !controller.session && parseMemory(prompt.text);
     if (asked) {
       await answerFromMemory(asked, prompt.text, spoken);
@@ -1363,6 +1383,21 @@ function listenForFollowUp(until = 0) {
   listening.closing = setTimeout(close, Math.max(0, listening.followUntil - Date.now()));
 }
 
+// "I want to send Dan a message", and then a pause to think. The request waits for the words, so that half a message never goes out.
+let unsaid = null;
+function holdMessage(text) {
+  const question = 'What should it say?';
+  unsaid = { text, until: Date.now() + 90_000 };
+  controller.message('user', text);
+  controller.message('model', question);
+  bubbleVisible = true;
+  showReply();
+  renderState(controller.snapshot());
+  if (settings.speakReplies) send(hud, 'speak', question);
+  if (!handsFree && settings.followUps) setHandsFree(true, true);
+  listenForFollowUp();
+}
+
 let greetedAt = 0;
 function greet() {
   if (!friendly() || controller.session || meeting?.on) return;
@@ -1398,6 +1433,8 @@ function understand(text, began, listening) {
   if (began < listening.awakeUntil) return parseWake(text, true, name);
   if (!following && needName) return parseWake(text, false, name);
   const heard = parseFollowUp(text, name, following && listening.after ? controller.session ? 'during' : 'done' : '', !needName);
+  // While a message is on its way, or its words are shown before it goes out, more words can belong to it.
+  if (heard.kind === 'ignore' && following && listening.after && (controller.review?.message || began < (controller.session?.dictatedUntil ?? 0)) && !controller.session?.paused && /[\p{L}\p{N}]{2}/u.test(text)) return { kind: 'command', text, unsure: true };
   // One word can be the whole answer to what WormDive just asked: "Which app?" "Discord."
   if (heard.kind === 'ignore' && following && listening.after && asksUser() && /[\p{L}\p{N}]{2}/u.test(text) && !/^\W*(?:u+[hm]+|h*m+|er+m?)\W*$/i.test(text)) return { kind: 'command', text, unsure: true };
   return heard;
@@ -1560,7 +1597,12 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
   if (signal && !controller.review && obey(signal)) return;
   // A question with choices is about the task itself, so its exact answers count without the name, like any change to the task.
   // Words that were said before the question came up cannot be its answer.
-  if (controller.review?.choices && began >= controller.review.asked && (heard.kind !== 'ignore' || began < listening.followUntil) && answerReview(heard.text ?? (heard.kind === 'stop' ? 'cancel' : text))) return;
+  if (controller.review?.choices && began >= controller.review.asked && (heard.kind !== 'ignore' || began < listening.followUntil)) {
+    const said = heard.text ?? (heard.kind === 'stop' ? 'cancel' : text);
+    // “Send” says what it is about. A bare “yes” could be meant for somebody else in the room.
+    if (controller.review.message && parseAnswer(said) === true && parseChoice(said, controller.review.choices) !== controller.review.choices[0]) return named || !settings.needName ? answerReview('Send') : missed();
+    if (answerReview(said)) return;
+  }
   if (controller.review && !controller.review.choices && began >= controller.review.asked) {
     // With a name set, only an answer that says it counts, so nobody else in the room can approve something.
     const approved = parseAnswer(heard.text ?? (heard.kind === 'stop' ? 'stop' : text));

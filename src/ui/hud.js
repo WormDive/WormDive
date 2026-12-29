@@ -22,6 +22,7 @@ function render(value) {
   byId('bubble').classList.toggle('live', active);
   byId('hud-request').hidden = !request;
   if (request) showAnswers(byId('hud-answers'), request, answer);
+  byId('hud-request-text').classList.toggle('whole', !!state.review?.message);
   if (request) byId('hud-request-text').textContent = state.review ? request.reason :
     'Another program wants to ' + (request.mode === 'guide' ? 'see your screen' : 'control your desktop') + ' for “' + request.title + '”.';
   // At rest the input box is part of the bubble itself. It gets its own row once there is a task or a reply.
