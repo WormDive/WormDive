@@ -1,6 +1,6 @@
 const early = require('./early.cjs');
 early.watch();
-const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, clipboard, shell, session: electronSession } = require('electron');
+const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, shell, session: electronSession } = require('electron');
 const { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -30,6 +30,7 @@ const { FileWork } = require('./file-work.cjs');
 const { Downloads } = require('./downloads.cjs');
 const { Commands } = require('./commands.cjs');
 const { Copies } = require('./copies.cjs');
+const clip = require('./clip.cjs');
 const { Pc } = require('./pc.cjs');
 const { Reminders } = require('./reminders.cjs');
 const smallTalk = require('./small-talk.cjs');
@@ -2192,7 +2193,7 @@ function initializeIpc() {
           setMeetingLanguage(to);
         },
         start: () => meeting.start(), stop: () => meeting.stop(),
-        copy: (text) => clipboard.writeText(text),
+        copy: (text) => clip.writeText(text),
         open: async (file) => { const problem = await shell.openPath(file); if (problem) throw new Error(problem); },
       });
       case 'meeting-open': return openMeeting();
@@ -2230,7 +2231,7 @@ function initializeIpc() {
         const { what, area } = z.strictObject({ what: z.enum(['list', 'copy', 'clear']), area: z.enum(AREAS) }).parse(value);
         if (what === 'clear') await problems.clear(area);
         const entries = await problems.show(area);
-        if (what === 'copy') clipboard.writeText(asText(entries));
+        if (what === 'copy') await clip.writeText(asText(entries));
         return entries;
       }
       case 'activity':
@@ -2306,7 +2307,7 @@ function initializeIpc() {
       case 'display': return controller.selectDisplay(z.string().parse(value));
       case 'session': case 'review': return respond(action, value);
       case 'clear': return controller.clearMarks(z.string().optional().parse(value));
-      case 'mcp': clipboard.writeText(JSON.stringify({ mcpServers: { wormdive: mcpOptions() } }, null, 2)); return;
+      case 'mcp': await clip.writeText(JSON.stringify({ mcpServers: { wormdive: mcpOptions() } }, null, 2)); return;
       case 'models': {
         const input = z.strictObject({ provider: providerId, accountId: z.string().max(60).nullable(), key: z.string().trim().max(2048), base: z.string().trim().max(400) }).parse(value);
         const info = providers[input.provider];
@@ -2507,7 +2508,7 @@ async function started() {
       try { const { base, key } = providerConfig(id, account); return key ? [{ id, label: id === 'google' ? 'Google' : providers[id].label, base, key }] : []; } catch { return []; }
     }),
     paint: async () => (await choices.pick('draw')).app, folder: () => app.getPath('pictures'),
-    copy: (file) => clipboard.writeImage(nativeImage.createFromPath(file)), open: (file) => controller.plan.pc.openFile(file),
+    copy: clip.writePicture, open: (file) => controller.plan.pc.openFile(file),
   });
   // Asked by the AI in the middle of a task.
   controller.makePicture = async (session, { prompt, change }, signal) => {
@@ -2518,15 +2519,13 @@ async function started() {
   loads = new Downloads({ folder: app.getPath('downloads'), ring });
   attached = new Attached(path.join(app.getPath('userData'), 'attached'));
   copies = new Copies({
-    count: () => native.request('copied'), read: () => clipboard.readText(), write: (text) => clipboard.writeText(text),
-    // Password managers mark what they copy with these.
-    secret: () => clipboard.has('ExcludeClipboardContentFromMonitorProcessing') || clipboard.has('Clipboard Viewer Ignore') || clipboard.has('CanIncludeInClipboardHistory') && !clipboard.readBuffer('CanIncludeInClipboardHistory').some(Boolean),
+    count: () => native.request('copied'), read: clip.readText, write: clip.writeText, secret: clip.secret,
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
     open: (page) => shell.openExternal(page), openFile: (file) => native.request('allowForeground', { any: true }).catch(() => {}).then(() => shell.openPath(file)),
-    display: () => controller.display, copyPicture: (file) => clipboard.writeImage(nativeImage.createFromPath(file)),
+    display: () => controller.display, copyPicture: clip.writePicture,
     folder,
   });
   controller.plan.openAddress = (url) => shell.openExternal(url);

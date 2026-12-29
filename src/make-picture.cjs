@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { NONE, Ways } = require('./ways.cjs');
+const { whatHappened } = require('./pc.cjs');
 
 // A finished picture from words, made by an AI that can do that. What the user wants drawn or painted is still done by hand in a paint program.
 const NOUN = String.raw`(?:pictures?|pics?|images?|photos?|photographs?|logos?|wallpapers?|backgrounds?|posters?|icons?|banners?|avatars?|stickers?|thumbnails?|flyers?|memes?|mascots?|emblems?|renderings?|album covers?|book covers?|cover art)`;
@@ -204,11 +205,12 @@ class PictureMaker {
       try { await fs.writeFile(file, data, { flag: 'wx' }); break; }
       catch (error) { if (error.code !== 'EEXIST') throw error; file = path.join(folder, name + ' ' + count + '.' + type); }
     }
-    this.copy?.(file);
+    // The picture is made and saved, so a busy clipboard or a missing viewer is no failure.
+    const copied = await Promise.resolve().then(() => this.copy(file)).then(() => true, () => false);
     const problem = meanwhile || await this.open?.(file);
     // So that "make it blue" right after is about this picture.
     this.last = { at: this.now(), request: text, picture: { name, file, image: data.toString('base64'), mime: type === 'jpg' ? 'image/jpeg' : 'image/' + type } };
-    return { file, answer: (edit ? 'Changed it' : 'Here’s your picture') + ', made with ' + way.label.replace(/ (?:key|app)$/, '') + '. It’s ' + (problem ? '' : 'open, ') + 'copied' + (problem ? ' ' : ', ') + 'and saved in Pictures, WormDive.' };
+    return { file, answer: (edit ? 'Changed it' : 'Here’s your picture') + ', made with ' + way.label.replace(/ (?:key|app)$/, '') + '. It’s ' + whatHappened(!problem, copied) + 'saved in Pictures, WormDive.' };
   }
 
   // request: the last task. After other work, "it" is something else.

@@ -14,7 +14,7 @@ class Copies {
       const count = await this.count();
       if (count === this.seen) return;
       this.seen = count;
-      const text = this.secret() ? '' : this.read();
+      const text = await this.secret() ? '' : await this.read();
       if (!text.trim() || text.length > LONGEST) return;
       this.items = [text, ...this.items.filter((item) => item !== text)].slice(0, KEPT);
     } catch { /* Another app has the clipboard open. The next look gets it. */ }
@@ -24,9 +24,9 @@ class Copies {
   // back: 1 is the copy before the one on the clipboard now.
   async use(back) {
     await this.look();
-    const now = this.read(), before = this.items.filter((item) => item !== now), text = before[back - 1];
+    const now = await this.read(), before = this.items.filter((item) => item !== now), text = before[back - 1];
     if (!text) throw new Error('No older copy is known. WormDive remembers text copied since it started.');
-    this.write(text);
+    await this.write(text);
   }
 
   list() {

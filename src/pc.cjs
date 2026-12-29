@@ -79,7 +79,7 @@ class Pc {
         return 'You have ' + size(bavail) + ' free of ' + size(blocks) + ' on drive ' + path.parse(this.home).root.slice(0, 2) + '.';
       }
       case 'clipboard': {
-        const copied = this.clipboard().trim();
+        const copied = (await this.clipboard()).trim();
         return !copied ? 'There is no text on your clipboard.' : 'Your clipboard says: ' + (copied.length > 600 ? copied.slice(0, 600) + '… It goes on after that.' : copied);
       }
       case 'remind': return this.reminders.add(step);
@@ -162,10 +162,10 @@ class Pc {
     let file = path.join(folder, name + '.png');
     for (let count = 2; await fs.stat(file).catch(() => null); count++) file = path.join(folder, name + ' ' + count + '.png');
     await this.native.request('shot', { of, file, display: this.display() });
-    this.copyPicture(file);
+    const copied = await Promise.resolve(this.copyPicture(file)).then(() => true, () => false);
     // The picture is there either way, so a missing viewer is no failure.
     const problem = meanwhile || await this.openFile(file);
-    return 'Took a screenshot' + (of === 'window' ? ' of that window' : of === 'all' ? ' of every screen' : '') + '. It’s ' + (problem ? '' : 'open, ') + 'copied' + (problem ? ' ' : ', ') + 'and saved in your Screenshots folder.';
+    return 'Took a screenshot' + (of === 'window' ? ' of that window' : of === 'all' ? ' of every screen' : '') + '. It’s ' + whatHappened(!problem, copied) + 'saved in your Screenshots folder.';
   }
 
   shell(script) {
@@ -204,4 +204,7 @@ class Pc {
   }
 }
 
-module.exports = { Pc, calculate };
+// "open, copied, and " before "saved", with only what is true.
+function whatHappened(open, copied) { return open && copied ? 'open, copied, and ' : open ? 'open and ' : copied ? 'copied and ' : ''; }
+
+module.exports = { Pc, calculate, whatHappened };

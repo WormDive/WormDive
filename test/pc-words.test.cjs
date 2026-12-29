@@ -72,7 +72,7 @@ test('Sums come out right', () => {
 
 test('Power is only touched after a yes, and settings go to Windows', async () => {
   const ran = [], asked = [], sent = [];
-  const pc = new Pc({ run: async (file, args) => { ran.push([path.basename(file), ...args]); return 'ok'; }, clipboard: () => 'secret', native: { request: async (method, fields) => {
+  const pc = new Pc({ run: async (file, args) => { ran.push([path.basename(file), ...args]); return 'ok'; }, clipboard: async () => 'secret', native: { request: async (method, fields) => {
     sent.push(fields);
     return { outputs: [{ id: 'a', name: 'Speakers (Realtek Audio)', current: true }, { id: 'b', name: 'Headset Earphone (HyperX)' }], brightness: { level: 40 }, battery: { percent: null } }[fields.act] ?? true;
   } } });
