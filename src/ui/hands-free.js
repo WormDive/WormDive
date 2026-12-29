@@ -3,6 +3,9 @@
   const rate = 16000;
   let capture;
   let blocked = false;
+  // Until the words are known, a pause can be a moment to think. Talk in the room without the name is not waited for that long.
+  const THINKING = 4, ROOM = 2.4, LONGEST = 60;
+  let patience = THINKING;
 
   function fail(error) {
     stop();
@@ -32,22 +35,27 @@
         if (capture === current) restart();
       });
       current.context = new AudioContext({ sampleRate: rate });
-      const segmenter = new window.SpeechSegmenter({ rate });
+      const segmenter = new window.SpeechSegmenter({ rate, maximum: LONGEST });
       const watch = window.wormdiveSound.voiceWatch();
+      const nods = window.wormdiveNods?.listener();
       current.node = current.context.createScriptProcessor(1024, 1, 1);
       current.node.onaudioprocess = ({ inputBuffer }) => {
         if (capture !== current) return;
-        if (blocked) { segmenter.reset(); watch.restart(); return; }
+        if (blocked) { segmenter.reset(); watch.restart(); nods?.take(); return; }
         const samples = inputBuffer.getChannelData(0).slice();
         watch.hear(samples);
+        segmenter.silence = patience;
         const speech = segmenter.push(samples, watch.voice);
+        if (segmenter.speaking) nods?.hear(samples.length / rate, segmenter.quiet === 0);
+        const nodded = speech ? nods?.take() : nods?.made;
         // WormDive's own voice can reach the microphone. The main process gets the words, so it can tell them apart.
         const over = window.wormdiveSpeech?.during((speech?.length ?? segmenter.length) / rate) ?? '';
         window.dispatchEvent(new CustomEvent('hands-free-level', { detail: Math.min(100, Math.round(320 * segmenter.level)) }));
         // While WormDive talks there may be no pause, so "stop" is looked for once a second.
         const part = speech ? null : segmenter.soFar() ?? (window.wormdiveSpeech?.active ? segmenter.soFar(1) : null);
         const audio = (speech ?? part)?.buffer;
-        if (audio) api.call('utterance', { audio, part: !speech, same: !!speech && segmenter.same, ...(over && { over }) }).catch((error) =>
+        const pause = segmenter.pauses;
+        if (audio) api.call('utterance', { audio, part: !speech, same: !!speech && segmenter.same, ...(over && { over }), ...(nodded?.length && { nodded: [...nodded] }) }).then((wait) => { if (segmenter.settle(pause, wait) && wait >= 3) nods?.encourage(); }).catch((error) =>
           window.dispatchEvent(new CustomEvent('voice-error', { detail: error.message })));
       };
       current.context.createMediaStreamSource(stream).connect(current.node);
@@ -66,6 +74,7 @@
   function apply(state) {
     // Talk owns the microphone while it records.
     blocked = state.voicePhase !== 'idle';
+    patience = state.needName && !state.awake && !state.followListening ? ROOM : THINKING;
     if (state.handsFree && !capture) start();
     if (!state.handsFree && capture) stop();
   }

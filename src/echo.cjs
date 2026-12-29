@@ -1,5 +1,6 @@
 const { corrects, parseWake, parseFollowUp, parseSignal } = require('./wake-phrase.cjs');
 const { distance } = require('./match.cjs');
+const { parseCommand } = require('./local-commands.cjs');
 
 // The microphone can pick up WormDive's own voice from the speakers. What it was saying is known, so those words are left out.
 const split = (text) => [...text.matchAll(/[\p{L}\p{N}'’]+/gu)].map((match) => ({
@@ -74,7 +75,23 @@ function heardOver(text, over, name) {
   const correction = split(own).length > 2 && corrects(own);
   const ends = named || correction || signal === 'quiet' || signal === 'pause' || parseFollowUp(own, name).kind === 'stop';
   // Next to an echo, a leftover may just be misheard. Only what is clearly meant for WormDive, or clearly too much for an echo, counts.
-  return ends || signal || !echo || more ? { text: own, ends } : null;
+  return ends || signal || !echo || more || parseCommand(own) ? { text: own, ends } : null;
 }
 
-module.exports = { withoutEcho, heardOver };
+// Speech recognition has no good spelling for a hum.
+const HUM = String.raw`(?:mm+\W{0,2}h?m+|m+h+m+|m\W{0,2}hem|i(?:.?m|n) him|imhem)`;
+
+// The small sounds WormDive made while the user talked. The microphone can pick them up as a sentence of their own, never as the first one.
+function withoutNods(text, nodded) {
+  if (!text || !Array.isArray(nodded)) return text;
+  for (const nod of nodded.slice(0, 20)) {
+    const word = String(nod).replace(/[^\p{L}'’ -]/gu, '').trim();
+    if (!word) continue;
+    const sound = /^m/i.test(word) ? HUM : word.replace('-', '\\W?');
+    if (new RegExp('^\\W*' + sound + '\\W*$', 'i').test(text)) return '';
+    text = text.replace(new RegExp('([.!?,…]\\s+)' + sound + '(?:[.!?,…]+(?=\\s|$)|$)', 'i'), (all, before) => before.trimEnd());
+  }
+  return text.trim();
+}
+
+module.exports = { withoutEcho, heardOver, withoutNods };

@@ -9,7 +9,7 @@ let state, preferences, displaySignature, messageSignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble' };
 const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart',
-  'local-first': 'localFirst', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
+  'local-first': 'localFirst', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', nods: 'nods', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
 let mode = 'guide';
 let pendingMode;

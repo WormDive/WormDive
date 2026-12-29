@@ -8,6 +8,8 @@ const START = {
 };
 const MIDDLE = ['Still working on it.', 'Okay, still going.', 'This one takes a bit, bear with me.', 'Hang on, I’m still on it.'];
 const END = ['Done.', 'Okay, done.', 'All set.', 'Alright, done.', 'There we go.'];
+const HELLO = ['Hey, how’s it going?', 'Hey, what’s up?', 'Hey, good to hear from you.', 'Hi there, I’m listening.', 'Hey, I’m all ears.'];
+const AGAIN = ['Hey again.', 'Yeah, what’s up?', 'I’m here.', 'What’s next?', 'Go ahead, I’m listening.'];
 // When something was silent this long, in seconds.
 const WAITS = [15, 35, 60];
 
@@ -20,15 +22,58 @@ function pick(list, random = Math.random) {
   return text;
 }
 
+const FILLER = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|alright|please|just|actually)[\s,.]+)+/i;
+const ASKED = /^(?:(?:can|could|would|will) you|i (?:want|need) you to)\s+(?:(?:please|maybe|just|like)\s+)*/i;
+// Words to WormDive itself: a greeting, thanks, how it is, what it likes, or a joke.
+const TO_IT = new RegExp('^(?:' + [
+  String.raw`(?:hi|hello|hey|bye|goodbye|thanks|thank you|good (?:morning|afternoon|evening|night)|nice to|what.?s up|never ?mind)\b`,
+  String.raw`how(?:.s| is| are) (?:it going|life|things|everything|your|you\b(?! (?:going|supposed)))`,
+  String.raw`(?:who|what|how old|where|why)? ?are you\b(?! (?:able|going) to)`,
+  String.raw`(?:what |how |why |who )?(?:do|did|have|would) you (?:ever |really |even )?(?:like|love|hate|think|feel|want|prefer|remember|believe|dream|get|know(?! (?:if|who|what|when|where|which|why|how|the|any)\b))\b`,
+  String.raw`(?:can|could|do|did) you (?:even |still )?(?:hear|understand|feel|talk|speak|sing|think)\b`,
+  String.raw`(?:tell|give) me (?:a |an |another |some |something )(?:[a-z]+ )?(?:jokes?|story|stories|riddle|pun|funny|interesting|fun|nice|good|advice|fact)\b`,
+].join('|') + ')', 'i');
+const WONDER = /^(?:i(?:.m| am| was)? (?:just )?(?:wonder|wondering|curious)\b|(?:tell me|explain|look up|find out|remind me|let me know)\b)/i;
+const QUESTION = /^(?:who|what|when|where|why|which|whose|how|is|are|am|does|did|was|were|has|should|isn.t|aren.t|doesn.t|do (?!it\b|that\b|this\b|the\b|an?\b|another\b|not\b|something\b)|(?:can|could|would|will|have) (?:i|we|he|she|it|they|there|the|people|someone|anyone)\b)\b/i;
+const WISH = /^i(?:.d| would)? (?:(?:really|just|still|also) )*(?:want|need|like to|wanna)\b/i;
+const VERDICT = /^i(?:.d| would)? (?:(?:really|just|still|do|don.?t|do not|didn.?t) )*(?:like|prefer|hate|think|meant|mean|said|asked)\b/i;
+// A sentence about something, not an order.
+const STATEMENT = /^(?:i|we|he|she|they|it|you|my|our|his|her|their|this|that|these|those|there|the|people|everyone|nobody|today|yesterday|tomorrow|sometimes|maybe|someone|wow|haha|lol|yes|no|nice|cool|great|good|right|true|same)(?:.(?:m|ve|d|ll|s|re))?\b/i;
+// What people say about work they want different.
+const DIFFERENT = /\b(?:too|more|less|better|worse|wrong|instead|again|still|should|shouldn.t|needs?|missing|enough|supposed|rather|change|fix|redo|remove|replace|rename|add|move|keep|use|try|(?:bigg|small|larg|long|short|loud|quiet|dark|light|bright|fast|slow|high|low|clean|clear|nic|simpl|thick|thin|wid|soft|warm)er)\b|\b(?:make|turn|put|get|do|like|did|have) (?:it|that|this|them|the)\b|^(?:how|what) about\b|^why (?:not|don.t you)\b|\b(?:it|that|this|the [\p{L} ]{2,30}?)(?:.s| is| are| looks?) (?:not|ugly|bad|off|boring|plain|rough|messy|weird|blurry|crooked)\b/iu;
+
+// What was said: 'talk', a 'question', something to 'make', a 'change' to the last work, or another 'task'. after: there is last work.
+function kindOf(request, after = false) {
+  const said = request.trim().replace(FILLER, ''), text = said.replace(ASKED, '');
+  if (TO_IT.test(said)) return 'talk';
+  // About the speaker, unless it is a wish or a verdict.
+  const own = /^(?:i|we|my)\b/i.test(text) && !WISH.test(text) && !VERDICT.test(text);
+  if (WONDER.test(text)) return 'question';
+  if (after && !own && DIFFERENT.test(text) && !/^(?:open|close|go|search|find|play|launch|start|show)\b/i.test(text)
+    && (!QUESTION.test(text) || /^(?:(?:how|what) about|why)\b/i.test(text))) return 'change';
+  if (QUESTION.test(text)) return 'question';
+  if (STATEMENT.test(text) && !WISH.test(text)) return 'talk';
+  return /\b(?:draw|paint|sketch|write|make|create|design|build|compose|plan)\b/i.test(text) ? 'make' : 'task';
+}
+
+// Nothing is said before the answer to a chat: any of these words would sound like work.
 function startWords(request, after = false, random) {
-  const text = request.trim().replace(/^(?:(?:um+|uh+|so|like|well|okay|ok|hey|please)[\s,.]+)+/i, '');
-  const kind = /^(?:who|what|when|where|why|which|how|is|are|do|does|did|was|were)\b/i.test(text) ? 'question'
-    : /\b(?:draw|paint|sketch|write|make|create|design|build|compose|plan)\b/i.test(text) ? 'make'
-    : after && !/^(?:open|close|go|search|find|play|launch|start|show)\b/i.test(text) ? 'change' : 'task';
-  return pick(START[kind], random);
+  const kind = kindOf(request, after);
+  return kind === 'talk' ? '' : pick(START[kind], random);
+}
+
+// When hands-free is turned on. recent: it was on a short while ago, so a whole hello would be too much.
+function hello({ name = '', wishes = '', recent = false, hour = new Date().getHours() } = {}, random = Math.random) {
+  // The user's own words win: "Greet me with ahoy, captain".
+  const own = /^\s*[-*]\s+greet me (?:with|by saying|saying)[\s,:]+["“]?(.{1,150}?)["”]?\s*$/im.exec(wishes)?.[1];
+  if (own && !/^(?:an?|my|the|some|something|nothing|silence)\b/i.test(own)) return own;
+  if (/\b(?:don.?t|do not|never|stop) (?:greet|say hello|say hi)/i.test(wishes)) return '';
+  const day = hour < 5 ? 'Hey, up late?' : hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.';
+  const text = recent ? pick(AGAIN, random) : random() < 0.3 ? day + ' I’m all ears.' : pick(HELLO, random);
+  return name ? text.replace(/^(Hey again|Hey|Hi there|Good \w+|I’m here)/, '$1 ' + name) : text;
 }
 
 // "No small talk" or "be brief" in the user's own notes turns it off.
 const wanted = (wishes = '') => !/\b(?:no|without|skip|stop|don.?t|less|avoid)\b[^.\n]{0,25}\b(?:small ?talk|fillers?|chit.?chat|chatter)\b|\b(?:be|keep it|talk) (?:very )?(?:brief|terse|short|quiet)\b/i.test(wishes);
 
-module.exports = { startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };
+module.exports = { hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };

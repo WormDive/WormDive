@@ -2,7 +2,7 @@ const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
 
 const SAMPLE_RATE = 16000;
-const MAX_SECONDS = 16;
+const MAX_SECONDS = 62;
 const MAX_BYTES = SAMPLE_RATE * MAX_SECONDS * Float32Array.BYTES_PER_ELEMENT;
 
 class VoiceDraft {
@@ -87,11 +87,15 @@ class VoiceInput extends EventEmitter {
 
   // What was said until a pause, so the words are ready when the pause turns out to be the end.
   async hearPart(owner, id, audio) {
-    if (typeof id !== 'string' || !this.matches(owner, id) || this.phase !== 'recording' || this.clip.hearing) return null;
+    if (typeof id !== 'string' || !this.matches(owner, id) || this.phase !== 'recording') return null;
     if (!(audio instanceof ArrayBuffer) || audio.byteLength > MAX_BYTES || audio.byteLength % 4 !== 0) throw new Error('Invalid local voice clip.');
     const clip = this.clip;
-    clip.hearing = true;
-    clip.part = this.transcribe(audio, clip.abort.signal).catch(() => null).finally(() => { clip.hearing = false; });
+    // Only the newest pause counts. The words of an earlier one must never stand in for everything that was said.
+    const turn = clip.part, mark = clip.newest = {};
+    clip.part = (async () => {
+      await turn;
+      return clip.newest === mark ? this.transcribe(audio, clip.abort.signal) : null;
+    })().catch(() => null);
     return clip.part;
   }
 

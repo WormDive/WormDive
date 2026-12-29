@@ -7,6 +7,7 @@ const START = '# WORMDIVE.md\n\nHow WormDive talks to you and works with you. Ch
 const words = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const item = (line) => /^\s*[-*]\s+(.+?)\s*$/.exec(line)?.[1];
 const STYLE = /^(?:talk|speak|sound|act)\b/i;
+const GREETING = /^greet me\b/i;
 
 // WORMDIVE.md: what to call the user, how to talk, and standing wishes. A plain file that the user can edit in any app.
 class Personality {
@@ -37,7 +38,7 @@ class Personality {
     if (text.length > 300) throw new Error('That is too long. Use one short sentence.');
     if (SECRET.test(text)) throw new Error('WormDive does not keep passwords, codes, keys, or card numbers.');
     const line = text[0].toUpperCase() + text.slice(1).replace(/([^.!?])$/, '$1.');
-    const replaced = (old) => words(old) === words(line) || (/^call me\b/i.test(line) && /^call me\b/i.test(old)) || (STYLE.test(line) && STYLE.test(old));
+    const replaced = (old) => words(old) === words(line) || (/^call me\b/i.test(line) && /^call me\b/i.test(old)) || (STYLE.test(line) && STYLE.test(old)) || (GREETING.test(line) && GREETING.test(old));
     const before = this.read() || START;
     const kept = before.split(/\r?\n/).filter((entry) => !item(entry) || !replaced(item(entry)));
     this.write(kept.join('\n').trimEnd() + (item(kept.findLast((entry) => entry.trim()) ?? '') ? '\n' : '\n\n') + '- ' + line + '\n');
@@ -77,6 +78,7 @@ function parsePersonality(raw) {
   // "Call me a taxi" and "call me later" are something else.
   if (name) return name.split(/\s+/).length <= 3 && name.length <= 40 && !/^(?:an?|later|back|when|if|at|in|on|as|tomorrow|today|tonight|now|every|before|after)\b/i.test(name)
     ? { what: 'name', text: 'Call me ' + name, name } : null;
+  if (/^greet me (?:with|by saying|saying) (?!(?:an?|my|the|some|something|nothing|silence)\b).+/i.test(wish)) return { what: 'wish', text: wish };
   if (/^(?:talk|speak|sound|act) (?:to me )?(?:like|with|in|as)\b.+/i.test(wish) || (lasting && wish)) return { what: 'wish', text: wish };
   return null;
 }

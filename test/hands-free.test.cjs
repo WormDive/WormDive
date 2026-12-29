@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseWake } = require('../src/wake-phrase.cjs');
+const { execFileSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
+const { LocalSpeech } = require('../src/local-speech.cjs');
+const { runInNewContext } = require('node:vm');
+const { withoutNods } = require('../src/echo.cjs');
+const { pauseFor } = require('../src/turn-end.cjs');
+const { parseWake, parseFollowUp } = require('../src/wake-phrase.cjs');
 const { SpeechSegmenter } = require('../src/ui/segmenter.js');
 const { VoiceWatch } = require('../src/voice-watch.cjs');
-const { existsSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 
 const models = join(__dirname, '..', 'build', 'voice-model');
@@ -87,4 +93,134 @@ test('the speech detector tells a voice from noise, and says nothing when it can
   assert.equal(await broken.hear('request', new Float32Array(1024).buffer, true), null);
   assert.equal(await broken.hear('request', new Float32Array(1024).buffer), null);
   assert.equal(said.length, 1);
+});
+
+test('how long a silence is the end depends on what was said', () => {
+  for (const text of ['You’ll see that I have a.', 'I wanna say...', 'I want you to send...', 'And then I want you to send Dan a message.', 'Okay, so now what I want you to send him is that',
+    'Open Discord and', 'Tell him', 'Tell Dan.', 'I need you to', 'So click on the,'])
+    assert.ok(pauseFor(text) >= 3, text);
+  for (const text of ['Open up Discord.', 'Click Save', 'Scroll down.', 'stop', 'hold on', 'yes']) assert.ok(pauseFor(text) <= 0.8, text);
+  for (const text of ['No, we need to edit it.', 'What is this for?', 'Send Dan a message saying I am on my way.', 'Make the heart bigger.']) assert.equal(pauseFor(text), 1.6, text);
+  assert.ok(pauseFor('Skydive is cooked.', true) > pauseFor('Skydive is cooked.'), 'After a question, any words can be the start of the answer');
+  assert.ok(pauseFor('...') > 0);
+});
+
+test('a pause to think does not end a request, and a finished one does not wait', () => {
+  const segmenter = new SpeechSegmenter({ silence: 4, maximum: 60 });
+  const feed = (seconds, voice) => {
+    for (let i = 0; i < seconds * 16000 / 1024; i++) {
+      const clip = segmenter.push(new Float32Array(1024).fill(voice ? 0.2 : 0.001), voice);
+      if (clip) return i * 1024 / 16000;
+    }
+    return null;
+  };
+  feed(1, true);
+  assert.equal(feed(0.4, false), null);
+  assert.ok(segmenter.soFar());
+  const first = segmenter.pauses;
+  segmenter.settle(first, 3.5);
+  assert.equal(feed(2, false), null, 'It waits for the rest');
+  feed(1, true);
+  segmenter.settle(first, 0.6);
+  assert.equal(feed(1, false), null, 'What was known about the pause before does not count for this one');
+  assert.ok(segmenter.soFar());
+  segmenter.settle(segmenter.pauses, 0.8);
+  assert.ok(feed(1, false) < 0.1, 'It ends as soon as the words are known to be complete');
+  assert.equal(segmenter.same, true);
+});
+
+test('talking about WormDive keeps its name in the words', () => {
+  for (const text of ['WormDive is on top.', 'WormDive and Skydive', 'WormDive’s on top']) {
+    assert.equal(parseWake(text).kind, 'ignore', text);
+    assert.equal(parseFollowUp(text, 'WormDive', 'done', true).text, text);
+  }
+  assert.equal(parseWake('WormDive, is it open?').text, 'is it open?');
+  assert.equal(parseWake('WormDive can you open Discord').text, 'can you open Discord');
+});
+
+test('speech longer than half a minute is understood to the end', { skip: !existsSync(join(models, 'encoder.int8.onnx')) || process.platform !== 'win32' }, async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'wormdive-long-'));
+  const speech = new LocalSpeech(models);
+  t.after(() => { speech.close(); rmSync(folder, { recursive: true, force: true }); });
+  const file = join(folder, 'long.wav'), words = 'The first word is banana. ' + 'We walk along the quiet river and look at the old stone bridge. '.repeat(9) + 'The last word is elephant.';
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -A System.Speech; $s = New-Object Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${file}', (New-Object Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'))); $s.Speak('${words}'); $s.Dispose()`]);
+  const wave = readFileSync(file), samples = Float32Array.from({ length: (wave.length - 46) >> 1 }, (_, i) => wave.readInt16LE(46 + i * 2) / 32768);
+  assert.ok(samples.length > 30 * 16000);
+  const text = await speech.transcribe(samples.buffer, AbortSignal.timeout(60_000));
+  assert.match(text, /banana[^]*elephant/i);
+  assert.ok((text.match(/bridge/gi) ?? []).length >= 8, text);
+});
+
+test('small sounds come in a pause after some talking, quietly spaced, and only when wanted', async () => {
+  const run = async (given) => {
+    const state = { replyVoice: 'bella', ...given };
+    let now = 0, apply;
+    const made = [];
+    const window = { wormdive: { on: (_, listener) => { apply = listener; }, call: async (name, { text } = {}) => name === 'state' ? state : { samples: Object.assign(new Float32Array(10), { text }), rate: 24000 } },
+      wormdiveSound: { useSpeaker: async () => {}, play: async (_, source, wanted) => { if (wanted()) made.push(source.buffer.text); } }, };
+    const node = { connect: (next) => next, gain: {} };
+    runInNewContext(readFileSync(join(__dirname, '..', 'src', 'ui', 'nods.js'), 'utf8'), { window, performance: { now: () => now }, Float32Array, setTimeout: (done) => setTimeout(done, 1),
+      AudioContext: class { createBuffer() { return { copyToChannel(samples) { this.text = samples.text; } }; } createBufferSource() { return { ...node }; } createGain() { return { ...node }; } } });
+    apply(state);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const listener = window.wormdiveNods.listener();
+    const talk = async (seconds, voice) => { for (let i = 0; i < seconds * 10; i++) { now += 100; listener.hear(0.1, voice); } await new Promise((resolve) => setTimeout(resolve, 5)); };
+    await talk(4, true); await talk(1, false);
+    const short = made.length;
+    await talk(5, true);
+    const during = made.length;
+    await talk(3, false);
+    const once = made.length;
+    await talk(4, true); await talk(3, false);
+    listener.encourage();
+    listener.encourage();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return { short, during, once, all: made, taken: listener.take(), after: listener.take() };
+  };
+  const { short, during, once, all, taken, after } = await run({ nods: true, handsFree: true, needName: false });
+  assert.deepEqual([short, during, once, all.length], [0, 0, 1, 2], 'Not after a short request, not over the voice, once in a long story, and once while the user thinks');
+  assert.notEqual(all[0], all[1]);
+  assert.ok(taken.length === 2 && after.length <= 1);
+  assert.equal((await run({ nods: false, handsFree: true })).all.length, 0);
+  assert.equal((await run({ nods: true, handsFree: true, meeting: true })).all.length, 0);
+  assert.equal((await run({ nods: true, handsFree: true, review: {} })).all.length, 0, 'It could sound like an answer');
+  assert.equal((await run({ nods: true, handsFree: true, needName: true })).all.length, 0, 'Talk in the room gets no answer');
+});
+
+test('the small sounds never become part of the request', () => {
+  assert.equal(withoutNods('I want you to send Dan a message. Mhm. Tell him it works.', ['Mhm.']), 'I want you to send Dan a message. Tell him it works.');
+  assert.equal(withoutNods('Open the second tab. Mm hmm.', ['Mm-hmm.']), 'Open the second tab.');
+  assert.equal(withoutNods('Click the right button.', ['Right.']), 'Click the right button.');
+  assert.equal(withoutNods('Okay, open Discord', ['Okay.']), 'Okay, open Discord');
+  assert.equal(withoutNods('Yeah.', ['Yeah.']), '');
+  assert.equal(withoutNods('Send Dan a message. In him? Tell him it works.', ['Mm-hmm.']), 'Send Dan a message. Tell him it works.');
+  assert.equal(withoutNods(null, ['Okay.']), null);
+});
+
+test('the hello fits the user', () => {
+  const { hello } = require('../src/small-talk.cjs');
+  const { parsePersonality } = require('../src/personality.cjs');
+  assert.match(hello({ name: 'Sam' }, () => 0.5), /\bSam\b/);
+  assert.match(hello({ hour: 8 }, () => 0), /^Good morning/);
+  assert.equal(hello({ name: 'Sam', wishes: '# WORMDIVE.md\n\n- Greet me with ahoy, captain!' }), 'ahoy, captain!');
+  assert.equal(parsePersonality('greet me with ahoy, captain').what, 'wish');
+  assert.ok(hello({ recent: true }).length < 30);
+});
+
+test('Talk never sends the words of an earlier pause as the whole request', async () => {
+  const { VoiceInput } = require('../src/voice-input.cjs');
+  const voice = new VoiceInput(async (audio) => { await new Promise((resolve) => setTimeout(resolve, 20)); return audio.byteLength + ''; });
+  const id = voice.begin(1), clip = (seconds) => new Float32Array(16000 * seconds).buffer;
+  voice.ready(1, id);
+  const first = voice.hearPart(1, id, clip(1));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const second = voice.hearPart(1, id, clip(2)), third = voice.hearPart(1, id, clip(3));
+  assert.equal(await voice.finish(1, id, clip(3), true), 3 * 64000 + '');
+  assert.deepEqual([await first, await second, await third], [64000 + '', null, 3 * 64000 + '']);
+});
+
+test('the name and "stop" are heard right after another sentence', () => {
+  assert.deepEqual(parseWake('I’m hungry. WormDive, open Discord.'), { kind: 'command', text: 'open Discord.' });
+  assert.equal(parseWake('I saw it. WormDive is the best.').kind, 'ignore');
+  assert.equal(parseFollowUp('Not that one. Stop.', undefined, 'during').kind, 'stop');
 });

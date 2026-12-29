@@ -7,32 +7,27 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const modelDir = resolve(__dirname, '..', 'build', 'voice-model');
-const whisper = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en/resolve/d9533f69affd85061aee349af7fea5cb2996dbbe/';
+const parakeet = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8/resolve/4b0343cafa24552cee726dedd0c36d7aaf97d87d/';
 const silero = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx';
 const files = [
-  { name: 'small.en-encoder.int8.onnx', size: 112442483, hash: '8bdac288f369aa94ee2194059238c465ed82ea9d47ee8fa4a8c0a891873e462f' },
-  { name: 'small.en-decoder.int8.onnx', size: 262223042, hash: '710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb' },
-  { name: 'small.en-tokens.txt', size: 835554, git: '3480e077d2fc94c521e1cadb2e66cde18138b3ef' },
+  { name: 'encoder.int8.onnx', size: 653312951, hash: '11c856ea0e80397aeff33bdb14ff80e7adf67d331da1797626a9c57b16aa1250' },
+  { name: 'decoder.int8.onnx', size: 11845274, hash: '1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922' },
+  { name: 'joiner.int8.onnx', size: 6355277, hash: '8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2' },
+  { name: 'tokens.txt', size: 93939, hash: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
   { name: 'silero_vad.onnx', url: silero, size: 643854, hash: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6' },
   // Tells the voices in a meeting apart.
   { name: 'voices.onnx', url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', size: 28281165, hash: '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b' },
-  { name: 'WHISPER-LICENSE.txt', url: 'https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE' },
+  { name: 'PARAKEET-LICENSE.txt', url: 'https://creativecommons.org/licenses/by/4.0/legalcode.txt' },
   { name: 'SILERO-LICENSE.txt', url: 'https://raw.githubusercontent.com/snakers4/silero-vad/v4.0/LICENSE' },
 ];
-
-function digestFor(file) {
-  const digest = createHash(file.git ? 'sha1' : 'sha256');
-  if (file.git) digest.update('blob ' + file.size + '\0');
-  return digest;
-}
 
 async function verified(file, path) {
   const info = await stat(path).catch(() => null);
   if (!info?.isFile() || (file.size && info.size !== file.size)) return false;
   if (!file.size) return info.size > 500 && info.size < 20_000;
-  const digest = digestFor(file);
+  const digest = createHash('sha256');
   for await (const chunk of createReadStream(path)) digest.update(chunk);
-  return digest.digest('hex') === (file.hash ?? file.git);
+  return digest.digest('hex') === file.hash;
 }
 
 async function download(file, folder = modelDir) {
@@ -40,7 +35,7 @@ async function download(file, folder = modelDir) {
   if (await verified(file, destination)) return;
   const temporary = destination + '.part';
   try {
-    const response = await fetch(file.url ?? whisper + file.name, { signal: AbortSignal.timeout(60 * 60_000) });
+    const response = await fetch(file.url ?? parakeet + file.name, { signal: AbortSignal.timeout(60 * 60_000) });
     if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
     let count = 0;
     const limit = file.size ?? 20_000;
@@ -89,6 +84,8 @@ async function replyVoice() {
 
 (async () => {
   await mkdir(modelDir, { recursive: true });
+  // The speech model of earlier versions would only make the app larger.
+  for (const name of ['small.en-encoder.int8.onnx', 'small.en-decoder.int8.onnx', 'small.en-tokens.txt', 'WHISPER-LICENSE.txt']) await rm(join(modelDir, name), { force: true });
   const results = await Promise.allSettled([...files.map((file) => download(file)), replyVoice()]);
   const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason.message] : []);
   if (errors.length) throw new Error(errors.join('\n'));

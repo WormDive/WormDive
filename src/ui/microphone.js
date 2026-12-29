@@ -8,9 +8,10 @@
   const sound = window.wormdiveSound;
   const bars = sound.meter(canvas);
   const rate = 16000;
-  const recordingLimit = 16000;
+  const recordingLimit = 60_000;
   // A short press keeps recording, so the mouse and keyboard are free while talking. It ends with the words or the next press.
-  const TAP = 350, PAUSE = 1200, SENTENCE = 800, BREATH = 300, NOTHING_SAID = 8000;
+  // How long a silence is the end depends on the words. Until they are known, it can be a moment to think.
+  const TAP = 350, THINKING = 4000, BREATH = 300, NOTHING_SAID = 8000;
   let clip;
   let timer;
   let level = 0;
@@ -30,9 +31,9 @@
     let at = 0;
     for (const chunk of current.sound) { audio.set(chunk, at); at += chunk.length; }
     if (length < rate * 0.4) return;
-    api.call('voice-part', { id: current.id, audio: audio.buffer, early: !!current.free && !document.querySelector('#hud-prompt, #prompt').value.trim() }).then((text) => {
-      part.known = typeof text === 'string';
-      part.whole = part.known && /[.!?]["”’]?$/.test(text) && !/(?:\.\.\.|…)$/.test(text) && !/\b(?:and|then|or|but|the|a|to|in|with|of|for)[.!?]$/i.test(text);
+    api.call('voice-part', { id: current.id, audio: audio.buffer, nodded: current.nods?.made, early: !!current.free && !document.querySelector('#hud-prompt, #prompt').value.trim() }).then((wait) => {
+      if (wait > 0) part.wait = wait * 1000;
+      if (wait >= 3 && current.part === part && clip === current && !current.releasing) current.nods?.encourage();
     }).catch(() => {});
   }
 
@@ -48,8 +49,7 @@
       // By loudness alone, one click of the mouse is not speech yet.
       if (clip.heard >= (voice === undefined ? 4 : 2)) clip.said = true;
       if (clip.said && !clip.part && now - clip.last > BREATH) offer(clip);
-      // A finished sentence needs less waiting than words that break off.
-      if (clip.free && (clip.said ? now - clip.last > (clip.part?.whole ? SENTENCE : PAUSE) : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
+      if (clip.free && (clip.said ? now - clip.last > (clip.part?.wait ?? THINKING) : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
     } else talking = level > 2;
     bars.push(level);
     monitor.classList.toggle('speaking', talking);
@@ -107,7 +107,7 @@
   async function begin(pointer) {
     if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], sound: [], watch: sound.voiceWatch() };
+    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], sound: [], watch: sound.voiceWatch(), nods: window.wormdiveNods?.listener() };
     clip = current;
     try {
       current.id = await api.call('voice-start');
@@ -129,6 +129,8 @@
         if (current.releasing) return;
         const heard = inputBuffer.getChannelData(0);
         current.watch.hear(heard);
+        // While keys are held, the end is not a pause, but a small sound still fits in one.
+        if (current.said) current.nods?.hear(heard.length / rate, talking);
         current.sound.push(new Float32Array(heard));
       };
       source.connect(current.node);
@@ -181,7 +183,7 @@
       const decoded = await decode.decodeAudioData(await blob.arrayBuffer());
       const samples = decoded.getChannelData(0).slice(0, rate * (recordingLimit / 1000));
       const prefix = document.querySelector('#hud-prompt, #prompt').value;
-      await api.call('voice-finish', { id: current.id, audio: samples.buffer, prefix, same: !!current.part });
+      await api.call('voice-finish', { id: current.id, audio: samples.buffer, nodded: current.nods?.take(), prefix, same: !!current.part });
     } catch (error) {
       if (current.id) await api.call('voice-cancel', current.id).catch(() => {});
       showError(error);

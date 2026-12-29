@@ -4,6 +4,8 @@ const { OfflineRecognizer, Vad } = require('sherpa-onnx-node');
 const { SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 
 const windowSize = 512;
+// Longer speech is recognized in pieces, so that it stays quick and exact.
+const LONGEST = 27;
 const file = (name) => join(workerData.modelDir, name);
 const vad = new Vad({
   sampleRate: SAMPLE_RATE,
@@ -11,7 +13,7 @@ const vad = new Vad({
   provider: 'cpu',
   sileroVad: {
     model: file('silero_vad.onnx'), threshold: 0.46, windowSize,
-    minSpeechDuration: 0.24, minSilenceDuration: 0.30, maxSpeechDuration: MAX_SECONDS,
+    minSpeechDuration: 0.24, minSilenceDuration: 0.30, maxSpeechDuration: LONGEST - 2,
   },
 }, MAX_SECONDS + 2);
 let recognizer;
@@ -25,29 +27,23 @@ function decode(audio) {
   for (let i = 0; i < samples.length; i += windowSize) vad.acceptWaveform(samples.subarray(i, i + windowSize));
   vad.flush();
 
-  let first = samples.length;
-  let last = 0;
+  // Longer speech is cut where the speaker paused, never inside a word if that can be helped.
+  const pieces = [];
   while (!vad.isEmpty()) {
-    const segment = vad.front(false);
-    first = Math.min(first, segment.start);
-    last = Math.max(last, segment.start + segment.samples.length);
+    const { start, samples: { length } } = vad.front(false), end = start + length, piece = pieces.at(-1);
+    if (piece && end - piece.first <= LONGEST * SAMPLE_RATE) piece.last = end;
+    else pieces.push({ first: start, last: end });
     vad.pop();
   }
-  if (last <= first) return '';
-
-  return recognize(samples, first, last);
+  return pieces.map(({ first, last }) => recognize(samples, first, last)).filter(Boolean).join(' ');
 }
 
 // Loading takes a second or more, so it can happen before the first words are over.
 const load = () => recognizer ??= new OfflineRecognizer({
   featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
   modelConfig: {
-    whisper: {
-      encoder: file('small.en-encoder.int8.onnx'),
-      decoder: file('small.en-decoder.int8.onnx'),
-      language: 'en', task: 'transcribe',
-    },
-    tokens: file('small.en-tokens.txt'), numThreads: 4, provider: 'cpu',
+    transducer: { encoder: file('encoder.int8.onnx'), decoder: file('decoder.int8.onnx'), joiner: file('joiner.int8.onnx') },
+    tokens: file('tokens.txt'), modelType: 'nemo_transducer', numThreads: 4, provider: 'cpu',
   },
 });
 

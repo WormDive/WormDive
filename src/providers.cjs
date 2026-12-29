@@ -2,6 +2,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, instructions } = require('./protocol.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
+const { kindOf } = require('./small-talk.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
 const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
@@ -400,8 +401,13 @@ class RepeatedClick extends Error {}
 
 // Requests about something visible need a picture from the start. Others get one only when the model asks or works by position.
 const VISIBLE = /\b(?:this|that|these|those|here|there|it|see|seen|looks?|looking|watch|screen|picture|image|photo|colou?r|game|play|chart|graph|better|worse|wrong|what.s|error|dialog|popup)\b/i;
+// In a question or a chat, "it" and "that" are mostly just words. It has to point at the screen.
+const POINTED = /\b(?:this(?! (?:morning|afternoon|evening|week|weekend|month|year|summer|winter|spring|fall|time)\b)|these(?! days\b)|those|here|screen|you see|looking at|looks?(?! (?:like|up|for|forward)\b)|picture|image|photo|chart|graph|wrong|error|dialog|popup)\b|\b(?:what|who|where)(?:.s| is| are| does| do| did) (?:that|it)\b/i;
 // What begins with opening something is not about what is on the screen now.
-const needsSight = (prompt) => { const text = prompt.split('\n').at(-1); return !openingStep(text) && VISIBLE.test(text); };
+const needsSight = (prompt) => {
+  const text = prompt.split('\n').at(-1);
+  return !openingStep(text) && (['question', 'talk'].includes(kindOf(text, true)) ? POINTED : VISIBLE).test(text);
+};
 
 function countRepeats(budget, name, args) {
   const same = name === 'click' && budget.lastClick && Math.abs(budget.lastClick.x - args?.x) <= 4 && Math.abs(budget.lastClick.y - args?.y) <= 4;
@@ -550,7 +556,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const initial = session.beforeObserve || session.opening || (!sight && session.mode === 'control') ? null : await controller.observe(session, signal);
   const front = !initial && !session.beforeObserve && !session.head ? await controller.plan?.state().catch(() => null) : null;
   const observation = session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
-    (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If the task names an app, window, or site, start with run_plan. Otherwise call observe first.';
+    (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on what is on the screen.';
   const history = [{ text: [context, prompt, observation].filter(Boolean).join('\n\n'), image: initial?.image }];
   const system = instructions + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'

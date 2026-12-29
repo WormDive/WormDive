@@ -118,7 +118,8 @@ test('Without an activation term, anything said can be a request', () => {
   assert.equal(free('What is the weather tomorrow?').unsure, true);
   assert.equal(free('WormDive, what is this?').text, 'what is this?');
   assert.equal(free('Stop.').kind, 'stop');
-  for (const text of ['Thank you.', 'Hm.', 'Can you hear me?']) assert.equal(free(text).kind, 'ignore', text);
+  assert.equal(free('Can you hear me?').kind, 'command');
+  for (const text of ['Thank you.', 'Hm.']) assert.equal(free(text).kind, 'ignore', text);
   assert.equal(parseFollowUp('What is the capital of France?').kind, 'ignore', 'With a name set, it is still needed');
 });
 

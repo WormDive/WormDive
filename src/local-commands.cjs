@@ -6,9 +6,15 @@ let browsers = [];
 // Turn a plain spoken command into plan steps without a model. The targets are whatever the person named:
 // they are looked up among the real apps, windows, and controls when the step runs.
 // Anything that needs judgement returns null and goes to the model.
-const POLITE = /^(?:(?:um|uh|so|like|well|alright|all right|please|now|then|and|also|okay|ok|hey|can you|could you|would you|will you|i want you to|i need you to|go ahead and|just)[\s,]+)+/i;
-const TRAILING = /[\s,]+(?:please|for me|now|thanks|thank you)$/i;
-const VERB = '(?:open|launch|start|run|go to|navigate to|visit|switch to|bring up|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
+const POLITE = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|alright|all right|please|now|then|and|also|okay|ok|hey|(?:can|could|would|will) you(?: maybe| possibly)?|i want you to|i need you to|i.?d like you to|just|quickly|real quick)[\s,]+)+/i;
+const TRAILING = /(?:[\s,]+(?:please|for me|(?:right )?now|thanks|thank you|(?:real|really) (?:quick|fast)|quickly|if you (?:can|could|would)|would you|will you|um+|uh+))+$/i;
+// "I want to open Discord" is a request. "I want to go to Rome" is not one for this PC.
+const WISH = /^(?:i (?:want|need|would like) to|i.?d like to|i wanna|let.?s|(?:can|could) we)\s+(?:just\s+)?(?=(?:open|launch|pull up|close|minimi[sz]e|maximi[sz]e|scroll|search|undo)\b|go to (?:\S+(?:\.| dot )[a-z]{2,}\S*)$)/i;
+// Speech recognition writes names with capitals, so these small words mean that a sentence goes on, not that an app is called so.
+const SENTENCE = /(?:^|\s)(?:is|are|was|were|am|isn.t|aren.t|wasn.t|has|have|had|does|did|doesn.t|will|would|should|could|can|can.t|won.t)\b|\s(?:sounds?|looks?|feels?|seems?|takes?|makes?|keeps?|gets?|needs?|means?|sucks?|crash(?:es|ed)?|freezes|works|said|says|went|got)\b|[.?!;]\s/;
+const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|around|but|no|not|enough|more|me|us|him|her|your|his|their|our|bed|sleep|work|school|college|church|hell|heaven|jail)\b|\s(?:in|on|at|with|without|from|about|than|if|when|while|because|before|after|until|i|you|he|she|we|they|me|her|him|us|today|tonight|tomorrow|yesterday|someday|later|sometimes?|next (?:week|month|year)|every (?:day|time)|maybe|instead|anymore)\b|(?:^|\s)(?:i|you|he|she|it|we|they|that|there)['’](?:s|m|re|ve|d|ll)\b/;
+const unnamed = (target) => SENTENCE.test(target) || ASIDE.test(target);
+const VERB = '(?:open|launch|start|run|go to|navigate to|visit|switch to|bring up|pull up|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
 // Shortcuts that mean the same in nearly every Windows app.
 const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
@@ -76,12 +82,12 @@ function keysOf(text) {
 function dictated(text) {
   const quoted = /^["“](.+)["”]\.?$/s.exec(text);
   if (quoted) return quoted[1];
-  // Whisper ends every phrase with a period.
+  // Speech recognition ends every phrase with a period.
   return words(text).length <= 8 ? text.replace(/(?<!\.)\.$/, '') : text;
 }
 
-function clause(raw, last) {
-  let text = raw.trim().replace(POLITE, '');
+function clause(raw) {
+  let text = raw.trim().replace(POLITE, '').replace(WISH, '').replace(POLITE, '');
   let match;
   if ((match = /^(?:type|enter|write)\s+(?:(?:in|down|out)\s+)?(.+)$/is.exec(text))) {
     if (/^enter\b/i.test(text) && keysOf(text)) return { do: 'press', keys: keysOf(text) };
@@ -92,8 +98,7 @@ function clause(raw, last) {
     if (/^write\b/i.test(text) && words(value).length > 4 && !/^["“]/.test(match[1])) return null;
     return { do: 'type', text: value, ...(field && { target: field[2] }) };
   }
-  text = text.replace(/[.!?]+$/, '');
-  if (last) text = text.replace(TRAILING, '');
+  text = text.replace(/[.!?]+$/, '').replace(/[\s,]+(?:um+|uh+)[\s,.]+/gi, ' ').replace(TRAILING, '');
   if ((match = /^save(?:\s+(?:it|this|that|the (?:file|document|note|notes)))?(?:\s+(?:as|under|with the name|and (?:call|name) it)\s+(.+))?$/i.exec(text))) {
     const name = match[1]?.replace(/^["“]|["”]$/g, '').replace(/\s+dot\s+/gi, '.').trim();
     return { do: 'save', ...(name && { target: name }) };
@@ -105,7 +110,7 @@ function clause(raw, last) {
   if (shortcut) return { do: 'press', keys: shortcut[1] };
   // An address opens in a new tab by itself. Which page a plain name means is for the AI.
   if ((match = /^((?:open|go to)\s+.+?)\s+in\s+(?:a\s+|another\s+)?new tab$/i.exec(text))) {
-    const page = clause(match[1], last);
+    const page = clause(match[1]);
     return page?.do === 'open_site' ? page : null;
   }
   // A tab with a name is found by it. Closing one brings it forward first, so the right one goes.
@@ -130,6 +135,8 @@ function clause(raw, last) {
   if (closing) {
     const rest = text.slice(closing[0].length).trim().replace(/[\s,]+(?:(?:and|but)\s+)?(?:without saving|(?:don.?t|do not) save|discard)(?:\s+(?:it|them|that|anything|(?:the |my )?changes))?$/i, () => { unsaved = 'discard'; return ''; });
     if (/^(?:shut|end)/i.test(text) && (!rest || /^(?:up|it|this|that)$/i.test(rest) && !/down/i.test(closing[0]) || /\b(?:computer|pc|laptop|machine|system|windows|call|meeting|door|light)s?\b/i.test(rest))) return null;
+    // "Quit it" and "quit smoking" are about people.
+    if (/^quit/i.test(text) && /^(?:it|this|that|[a-z]+ing\b.*)$/.test(rest)) return null;
     text = 'close ' + rest;
   }
   if ((match = /^(close|exit|quit|minimi[sz]e|maximi[sz]e|restore)(?:\s+(.+))?$/i.exec(text))) {
@@ -137,7 +144,7 @@ function clause(raw, last) {
     const target = (match[2] ?? '').replace(/^the\s+/i, '').replace(/\s*\b(?:app|application|program|window)$/i, '');
     const more = unsaved && { unsaved };
     if (!target || /^(?:it|this|that)$/i.test(target)) return { do: 'window', change, ...more };
-    if (VAGUE.test(target) || /\b(?:and|or|tab|all|except)\b/i.test(target) || words(target).length > 5) return null;
+    if (VAGUE.test(target) || unnamed(target) || /\b(?:and|or|tab|all|except)\b/i.test(target) || words(target).length > 5) return null;
     return { do: 'window', change, target, ...more };
   }
   // Each press of a volume key is 2 percent.
@@ -149,23 +156,28 @@ function clause(raw, last) {
     return { do: 'wait', seconds: Math.min(30, Number(match[1]) || { a: 1, one: 1, two: 2, three: 3, five: 5, ten: 10 }[match[1].toLowerCase()]) || 1 };
   if ((match = /^scroll\s+(?:all the way\s+)?(?:down\s+|up\s+)?to\s+the\s+(top|bottom|end)$/i.exec(text)))
     return { do: 'scroll', to: match[1].toLowerCase() === 'top' ? 'top' : 'bottom' };
-  if ((match = /^(open|launch|start|run|go to|navigate to|visit|switch to|bring up|focus)(?:\s+up)?\s+(.+)$/i.exec(text))) {
+  if ((match = /^(open|launch|start|run|go to|navigate to|visit|switch to|bring up|pull up|focus(?: on(?= [A-Z]))?)(?:\s+up)?\s+(.+)$/.exec(text.replace(/^\S+/, (verb) => verb.toLowerCase())))) {
     const verb = match[1].toLowerCase();
     const another = /^(?:another|a (?:new|second|fresh))\s+/i;
     const extra = another.test(match[2]);
     match = [match[0], match[2].replace(another, '')];
     const site = address(match[1].replace(/^the\s+(?:website|site|page)\s+/i, ''));
     if (site) return { do: 'open_site', target: site };
-    const target = match[1].replace(/^the\s+/i, '').replace(/\s+(?:app|application|program|window)$/i, '');
+    const target = match[1].replace(/^the\s+/i, '').replace(/\s+again$/, '').replace(/\s+(?:app|application|program|window)$/i, '');
+    // People visit places and start doing things. "Can you run it" and "can you open PDFs" ask what is possible.
+    if (verb === 'visit' || unnamed(target) || /^(?:start|run)$/.test(verb) && /^[a-z]+ing\b/.test(target)) return null;
+    if (/\b(?:can|could) you\b/i.test(raw) && (verb === 'run' || /(?:^|\s)(?:[A-Z]{2,5}s|(?:file|document|link|image|picture|photo|video|app|program|website|page)s)$/.test(target))) return null;
     if (VAGUE.test(match[1]) || VAGUE.test(target) || /\b(?:and|or|then)\b/i.test(target) || words(target).length > 5) return null;
     return { do: 'open_app', target, ...(extra ? { new: true } : !/^(?:open|launch|start|run)$/.test(verb) && { new: false }) };
   }
-  if ((match = /^(?:(?<verb>google)(?! chrome\b)|search(?: on| in)? (?:the )?(?:web|internet|(?<site>google)(?! chrome\b)|online)(?: for)?)\s+(?<words>.+)$/i.exec(text)) ||
+  if ((match = /^(?:(?<verb>google)(?! (?:chrome|maps|docs|drive|sheets|slides|translate|calendar|photos|earth|meet|play)\b)|search(?: on| in)? (?:the )?(?:web|internet|(?<site>google)(?! chrome\b)|online)(?: for)?)\s+(?<words>.+)$/i.exec(text)) ||
       (match = /^search for\s+(?<words>.+?)\s+(?:on|in|using) (?:the )?(?:web|internet|(?<site>google)|online)$/i.exec(text)) ||
       (match = /^search for\s+(?<words>.+?)\s+online$/i.exec(text))) {
     const { words: query, verb, site } = match.groups;
     // "Cats in Chrome" names the browser, or it is part of the search. That needs judgement.
     const last = /\s(?:in|on|using|with|through)\s+(?:my\s+|the\s+)?(.+)$/i.exec(query)?.[1].replace(/\s+browser$/i, '');
+    // "Google was better before" is about Google.
+    if (verb && (/^(?:it|this|that|them|these|those)$/i.test(query) || !/^(?:who|what|when|where|why|which|how)\b/i.test(query) && /(?:^|\s)(?:is|are|was|were|has|does|did)\b/.test(query))) return null;
     if (/ (?:and|then) (?:tell|find|give|show|summari|compare|pick)/i.test(query) || (last && browsers.some((name) => score(last, name) >= 80))) return null;
     return verb || site ? { do: 'open_site', target: 'https://www.google.com/search?q=' + encodeURIComponent(query) } : { do: 'search_web', target: query };
   }
@@ -177,7 +189,7 @@ function clause(raw, last) {
   if ((match = /^(?:press|hit)\s+(.+)$/i.exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]) };
   if ((match = /^(?:click|tap|press|hit|select|choose)(?:\s+on)?\s+(.+)$/i.exec(text))) {
     const named = /^(?:the\s+)?(.+?)(?:\s+(button|link|tab|checkbox|menu item))?$/i.exec(match[1]);
-    if (VAGUE.test(match[1]) || /\b(?:and|or|then|ones?)\b/i.test(named[1]) || words(named[1]).length > 7) return null;
+    if (VAGUE.test(match[1]) || !/^["“]/.test(named[1]) && (SENTENCE.test(named[1]) || /^me\b/.test(named[1])) || /\b(?:and|or|then|ones?)\b/i.test(named[1]) || words(named[1]).length > 7) return null;
     return { do: 'click', target: named[1].replace(/^["“]|["”]$/g, ''), ...(named[2] && { kind: named[2].toLowerCase() }) };
   }
   if ((match = /^scroll\s+(up|down)(?:\s+(a bit|a little|a lot))?$/i.exec(text)))
@@ -185,10 +197,14 @@ function clause(raw, last) {
   return null;
 }
 
-const FILLER = /^(?:(?:um+|uh+|so|like|well|okay|ok|alright|all right|hey)[\s,.]+)+/i;
+const FILLER = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|okay|ok|alright|all right|hey)[\s,.]+)+/i;
+
+// The "and" of "go ahead and open it" does not join two steps.
+const GO_AND = /^((?:(?:(?:can|could|would|will) you|i (?:want|need) you to|please|just|now|let.?s)\s+)*)go (?:ahead )?and\s+/i;
+const begin = (raw) => String(raw).trim().replace(FILLER, '').replace(GO_AND, '$1');
 
 function parseCommand(raw) {
-  let text = String(raw).trim().replace(FILLER, '');
+  let text = begin(raw);
   if (text.length > 400 || /\?\s*$/.test(text) && !/^(?:can|could|would|will) you\b/i.test(text)) return null;
   const steps = [];
   const place = /^(?:please\s+)?in\s+(?:the\s+)?([^,]{2,50}),\s+/i.exec(text);
@@ -198,8 +214,8 @@ function parseCommand(raw) {
     text = text.slice(place[0].length);
   }
   const parts = text.split(SPLIT).filter((part) => part?.trim());
-  for (const [index, part] of parts.entries()) {
-    const found = clause(part, index === parts.length - 1);
+  for (const part of parts) {
+    const found = clause(part);
     if (!found) return null;
     const step = Array.isArray(found) ? found[0] : found;
     // "type rock and roll" could have been cut in two. Only a key press safely follows dictated words.
@@ -214,11 +230,13 @@ function parseCommand(raw) {
 
 // The app or site a sentence begins with. It can be opened before the sentence is finished.
 function openingStep(raw) {
-  const text = String(raw).trim().replace(FILLER, '');
-  if (/\?\s*$/.test(text) || /^(?:google|search)\b/i.test(text)) return null;
+  const text = begin(raw);
+  if (/\?(?:\s|$)/.test(text) || /^(?:google|search)\b/i.test(text)) return null;
   // Whatever follows is still to come, so only the first few words matter here.
-  const [first] = text.split(/\s*,\s*|\s+(?:and|then)\b/i);
-  const step = first ? clause(first, true) : null;
+  const [first] = text.split(/\s*,\s*|[.!]\s+|\s+(?:and|then)\b/i);
+  // "Open Discord and it crashes" tells what happens.
+  if (/^(?:[\s,.!]+(?:and|then)?\s*|\s+)(?:(?:it|that|they)\s+[a-z]+s\b|(?:is|are|was|should|would|does)\s)/i.test(text.slice(first.length))) return null;
+  const step = first ? clause(first) : null;
   if (!['open_app', 'open_site'].includes(step?.do)) return null;
   return step;
 }

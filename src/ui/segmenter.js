@@ -16,6 +16,8 @@ class SpeechSegmenter {
     this.loud = 0;
     this.offered = false;
     this.looked = 0;
+    this.wait = null;
+    this.pauses = (this.pauses ?? 0) + 1;
   }
 
   // At a short pause, what was said so far. Once per pause, and "same" tells later that nothing was added to it.
@@ -27,7 +29,16 @@ class SpeechSegmenter {
     }
     if (!this.speaking || this.offered || this.quiet < this.pause || this.voiced < this.minimum) return null;
     this.offered = true;
+    // What is still on its way about the words before is not about this pause.
+    this.pauses++;
     return this.join();
+  }
+
+  // How long this pause has to last to be the end, once the words are known. Too late when the voice went on.
+  settle(pause, seconds) {
+    const known = pause === this.pauses && this.offered && seconds > 0;
+    if (known) this.wait = seconds;
+    return known;
   }
 
   join() {
@@ -66,9 +77,9 @@ class SpeechSegmenter {
     if (active) {
       this.voiced += seconds;
       this.quiet = 0;
-      this.offered = false;
+      if (this.offered) { this.offered = false; this.wait = null; this.pauses++; }
     } else this.quiet += seconds;
-    if (this.quiet < this.silence && this.length < this.maximum * this.rate) return null;
+    if (this.quiet < (this.wait ?? this.silence) && this.length < this.maximum * this.rate) return null;
 
     const joined = this.voiced >= (voice === undefined ? this.minimum : Math.min(0.2, this.minimum)) ? this.join() : null;
     this.same = this.offered;

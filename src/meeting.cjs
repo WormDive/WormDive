@@ -31,7 +31,7 @@ function lengthText(ms) {
   return minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
 }
 
-// The speech engine drops clips without a voice in them. Noise that passes for a voice still makes Whisper write
+// The speech engine drops clips without a voice in them. Noise that passes for a voice can still make a speech model write
 // what often ended the videos it learned from. The first list is never said in a call. The second one is, so those
 // words only count as invented when the sound does not fit them.
 const INVENTED = [

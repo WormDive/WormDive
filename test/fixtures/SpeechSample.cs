@@ -20,7 +20,13 @@ internal static class SpeechSample
                 for (int part = 0; part < parts.Length; part++)
                 {
                     if (part > 0) command.AppendBreak(TimeSpan.FromMilliseconds(450));
-                    command.AppendText(parts[part]);
+                    // "~" is a moment to think.
+                    string[] thoughts = parts[part].Split('~');
+                    for (int thought = 0; thought < thoughts.Length; thought++)
+                    {
+                        if (thought > 0) command.AppendBreak(TimeSpan.FromMilliseconds(1500));
+                        command.AppendText(thoughts[thought]);
+                    }
                 }
             }
             command.AppendBreak(TimeSpan.FromMilliseconds(2200));

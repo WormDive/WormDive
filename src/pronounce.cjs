@@ -65,8 +65,12 @@ function guess(word) {
   return /[ˈ]/.test(sound) ? sound : sound.replace(/[AIOWYɑæɛɪɔʌɜiuə]/, 'ˈ$&');
 }
 
+// Sounds people make with a closed mouth. They have no vowels, but are not letters to spell out.
+const HUMS = { mm: 'ˈm', mmm: 'ˈmm', mhm: 'əmhˈm', hmm: 'hˈmm', hm: 'hˈm' };
+
 function wordSound(raw, lookup) {
   const word = raw.toLowerCase();
+  if (Object.hasOwn(HUMS, word)) return HUMS[word];
   const known = lookup(word);
   // "IT" and "US" in capitals are letters only when they are not ordinary words.
   if (known) return known;

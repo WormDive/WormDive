@@ -12,13 +12,14 @@ const { startBridge, home } = require('./bridge.cjs');
 const { EFFORTS, listModels, providers, configFor, testProvider } = require('./providers.cjs');
 const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
 const { ProviderRouter } = require('./provider-router.cjs');
+const { pauseFor } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 const { parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, knowBrowsers } = require('./local-commands.cjs');
 const smallTalk = require('./small-talk.cjs');
 const { corrects } = require('./wake-phrase.cjs');
-const { heardOver } = require('./echo.cjs');
+const { heardOver, withoutNods } = require('./echo.cjs');
 const { checkBindings } = require('./bindings.cjs');
 const { ReplyVoice, VOICES } = require('./reply-voice.cjs');
 const { Abilities } = require('./abilities.cjs');
@@ -85,6 +86,7 @@ const settingInput = z.strictObject({
   useMemory: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
+  nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
   cursorTrail: z.boolean().optional(),
@@ -104,7 +106,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, soundNotices: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test in Settings is running.
@@ -121,7 +123,7 @@ const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
 const memory = new Memory(home);
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'soundNotices', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -604,9 +606,15 @@ function previewGlow() {
   renderMarks();
 }
 
+// Small sounds and a hello, unless the user turned them off, or asked for few words.
+function friendly() {
+  if (!settings.nods || !settings.speakReplies) return false;
+  try { return smallTalk.wanted(personality.read()); } catch { return false; }
+}
+
 function sharedState() {
   return {
-    bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
+    bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
     meeting: !!meeting?.on, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
@@ -800,7 +808,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
     throw new Error('The desktop session changed before this request started. Review the draft and send again.');
   }
   const instruction = spoken ? [
-    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for.',
+    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for. If a word makes no sense, take the likely word that sounds like it. Names on the screen help. If it is still unclear and goes into something that gets sent, ask.',
     'When the user dictates a short phrase to type, use lowercase without that final period. Write full sentences, messages, and documents with normal capitals and punctuation. Keep proper names, and follow any case, spelling, or punctuation the user asks for.',
     ...(unsure ? ['It was heard without your name, so it may have been said to someone else. ' + (existing
       ? 'If it could be about this task, such as a correction of a name, a place, or what you understood, follow it. If it is plainly about something else, carry on with the task as if it was not said, and do not mention it.'
@@ -1189,7 +1197,7 @@ function mcpOptions() {
 
 async function finishVoice(id, message) {
   const started = talkEarly?.id === message?.id ? talkEarly.done : null;
-  const text = await voiceInput.finish(id, message?.id, message?.audio, message?.same === true);
+  const text = withoutNods(await voiceInput.finish(id, message?.id, message?.audio, message?.same === true), message?.nodded);
   const early = await started ?? null;
   if (talkEarly?.id === message?.id) talkEarly = null;
   if (text === null) return;
@@ -1225,10 +1233,19 @@ function listenForFollowUp(until = 0) {
   const listening = handsFree;
   const close = () => {
     if (handsFree !== listening || controller.session) return;
-    if (listening.pending || listening.held !== undefined || voiceInput.phase !== 'idle') listening.closing = setTimeout(close, 1000);
+    // Someone who is still talking, or thinking between two words, is heard out.
+    if (listening.pending || listening.held !== undefined || voiceInput.phase !== 'idle' || (Date.now() - (listening.voiceAt ?? 0) < 4500 && Date.now() < listening.followUntil + 60_000)) listening.closing = setTimeout(close, 1000);
     else setHandsFree(false);
   };
   listening.closing = setTimeout(close, Math.max(0, listening.followUntil - Date.now()));
+}
+
+let greetedAt = 0;
+function greet() {
+  if (!friendly() || controller.session || meeting?.on) return;
+  const text = smallTalk.hello({ name: personality.name, wishes: personality.read(), recent: Date.now() - greetedAt < 30 * 60_000 });
+  if (text) send(hud, 'speak-note', text);
+  greetedAt = Date.now();
 }
 
 function setHandsFree(on, temporary = false) {
@@ -1248,7 +1265,7 @@ function setHandsFree(on, temporary = false) {
     localSpeech.prepare();
     bubbleVisible = true;
     if (temporary) renderState(controller.snapshot());
-    else controller.reportError('');
+    else { controller.reportError(''); greet(); }
   } else renderState(controller.snapshot());
 }
 
@@ -1257,7 +1274,10 @@ function understand(text, began, listening) {
   const { wakeWord: name, needName } = settings, following = began < listening.followUntil;
   if (began < listening.awakeUntil) return parseWake(text, true, name);
   if (!following && needName) return parseWake(text, false, name);
-  return parseFollowUp(text, name, following && listening.after ? controller.session ? 'during' : 'done' : '', !needName);
+  const heard = parseFollowUp(text, name, following && listening.after ? controller.session ? 'during' : 'done' : '', !needName);
+  // One word can be the whole answer to what WormDive just asked: "Which app?" "Discord."
+  if (heard.kind === 'ignore' && following && listening.after && asksUser() && /[\p{L}\p{N}]{2}/u.test(text) && !/^\W*(?:u+[hm]+|h*m+|er+m?)\W*$/i.test(text)) return { kind: 'command', text, unsure: true };
+  return heard;
 }
 
 // Open the app or site a sentence starts with while the rest is still being said.
@@ -1278,14 +1298,22 @@ async function startEarly(heard, still) {
   } catch { return null; } finally { controller.end(session, 'Finished', true); }
 }
 
+const OVER = 1.2;
+// Long speech on a slow PC takes a while.
+const recognize = (audio) => localSpeech.transcribe(audio, AbortSignal.timeout(90_000));
 // While WormDive talks, it listens for its name and for "stop", so it can be quiet at once. The whole sentence follows later.
-async function hearOver(audio, over, listening) {
-  if (listening.checking) return;
-  listening.checking = true;
+async function hearOver(audio, over, listening, nodded) {
+  const mark = listening.newest = {}, turn = listening.checking;
+  let done;
+  listening.checking = new Promise((resolve) => { done = resolve; });
   try {
-    const text = await localSpeech.transcribe(audio, AbortSignal.timeout(30_000));
-    if (handsFree === listening && heardOver(text, over, settings.wakeWord)?.ends) send(hud, 'speak', '');
-  } catch { } finally { listening.checking = false; }
+    await turn;
+    if (listening.newest !== mark) return OVER;
+    const text = withoutNods(await recognize(audio), nodded);
+    const own = heardOver(text, over, settings.wakeWord);
+    if (handsFree === listening && own?.ends) send(hud, 'speak', '');
+    return own ? pauseFor(own.text) : OVER;
+  } catch { return OVER; } finally { done(); }
 }
 
 // A follow-up can be said while the reply is still being read, and for as long as usual after it.
@@ -1298,22 +1326,41 @@ function talking(on) {
   const { held } = handsFree;
   delete handsFree.held;
   if (held === undefined || controller.session) return;
-  if (settings.followUps) listenForFollowUp();
-  handsFree.followUntil = Math.max(held === Infinity ? 0 : held, settings.followUps ? handsFree.followUntil : 0);
+  // After a hello there is no task yet that a remark could be about.
+  const more = settings.followUps && handsFree.after;
+  if (more) listenForFollowUp();
+  handsFree.followUntil = Math.max(held === Infinity ? 0 : held, more ? handsFree.followUntil : 0);
 }
 
-async function hearPart(audio, began, listening) {
+// Whether the last thing WormDive said was a question, so that any words can be the answer.
+function asksUser() {
+  const last = controller.messages.findLast(({ role }) => role !== 'event');
+  return last?.role === 'model' && /\?["”’]?\s*$/.test(last.text);
+}
+
+// Returns how many seconds of silence are the end of what is being said.
+async function hearPart(audio, began, listening, nodded) {
   // The words of an earlier pause must not stand in for the whole sentence later.
   listening.part = null;
-  if (listening.pending || controller.session) return;
-  const part = { text: localSpeech.transcribe(audio, AbortSignal.timeout(30_000)).catch(() => null) };
+  // Only the newest pause matters, so older ones that still wait for their turn are left out.
+  const part = {}, turn = listening.recognizing;
   listening.part = part;
+  part.text = (async () => {
+    await turn;
+    return listening.part === part ? withoutNods(await recognize(audio), nodded) : null;
+  })().catch(() => null);
+  listening.recognizing = part.text;
   // Later parts of the same sentence keep what the first one already opened.
   listening.early = Promise.all([listening.early, part.text])
-    .then(([early, text]) => early ?? (text ? startEarly(understand(text, began, listening), () => handsFree === listening) : null)).catch(() => null);
+    .then(([early, text]) => early ?? (text && !listening.pending ? startEarly(understand(text, began, listening), () => handsFree === listening) : null)).catch(() => null);
+  const text = await part.text;
+  if (text === null) return;
+  const heard = understand(text, began, listening);
+  // Talk in the room is not waited for. A name on its own is: the request comes next.
+  return heard.kind === 'ignore' ? pauseFor('') : pauseFor(heard.text ?? text, asksUser());
 }
 
-async function hear({ audio, part = false, same = false, over = '' } = {}) {
+async function hear({ audio, part = false, same = false, over = '', nodded } = {}) {
   const listening = handsFree;
   if (!listening || voiceInput.phase !== 'idle' || listening.pending >= 3) return;
   if (!(audio instanceof ArrayBuffer) || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * MAX_SECONDS * 4)
@@ -1322,8 +1369,8 @@ async function hear({ audio, part = false, same = false, over = '' } = {}) {
   const began = Date.now() - audio.byteLength / 4 / SAMPLE_RATE * 1000;
   // Words said during a sound test are not a request, also when they arrive just after it.
   if (audioTest || began < testedUntil) return;
-  if (part && over) { listening.part = null; return hearOver(audio, over, listening); }
-  if (part) return hearPart(audio, began, listening);
+  if (part && over) { listening.part = null; return hearOver(audio, over, listening, nodded); }
+  if (part) return hearPart(audio, began, listening, nodded);
   listening.pending++;
   const { part: latest, early: opening } = listening;
   listening.part = listening.early = null;
@@ -1332,15 +1379,15 @@ async function hear({ audio, part = false, same = false, over = '' } = {}) {
   let finish;
   listening.last = new Promise((resolve) => { finish = resolve; });
   const { stops } = controller;
-  try { await answerSpeech({ audio, same, over, began, listening, latest, opening, before, stops }); }
+  try { await answerSpeech({ audio, same, over, nodded, began, listening, latest, opening, before, stops }); }
   finally { Promise.resolve(before).then(finish); }
 }
 
-async function answerSpeech({ audio, same, over, began, listening, latest, opening, before, stops }) {
+async function answerSpeech({ audio, same, over, nodded, began, listening, latest, opening, before, stops }) {
   let text, early = null;
   try {
     // Nothing was said after the last pause, so its words are already the whole sentence.
-    text = (same && await latest?.text) || await localSpeech.transcribe(audio, AbortSignal.timeout(30_000));
+    text = (same && await latest?.text) || withoutNods(await recognize(audio), nodded);
     early = await opening ?? null;
   }
   catch (error) {
@@ -1364,7 +1411,8 @@ async function answerSpeech({ audio, same, over, began, listening, latest, openi
   };
   // A paused or running task hears "hold on" and "continue" without the name.
   const plain = heard.text ?? text;
-  const signal = heard.kind === 'command' || began < listening.followUntil ? parseSignal(plain) : null;
+  const last = controller.session ? parseSignal(plain.split(/[.!?]+\s+/).at(-1)) : null;
+  const signal = heard.kind === 'command' || began < listening.followUntil ? parseSignal(plain) ?? (last === 'pause' ? last : null) : null;
   if (signal && !controller.review && obey(signal)) return;
   // A question with choices is about the task itself, so its exact answers count without the name, like any change to the task.
   // Words that were said before the question came up cannot be its answer.
@@ -1559,11 +1607,11 @@ function initializeIpc() {
         talkEarly = null;
         return typeof value === 'string' ? voiceInput.cancel(id, value) : voiceInput.cancel();
       case 'voice-part': {
-        const text = await voiceInput.hearPart(id, value?.id, value?.audio), clip = value?.id;
+        const text = withoutNods(await voiceInput.hearPart(id, value?.id, value?.audio), value?.nodded), clip = value?.id;
         // The same head start as with hands-free. While keys are held to talk, nothing may be pressed or opened yet.
         const still = () => voiceInput.matches(id, clip) && voiceInput.phase === 'recording' && !keysHeld;
         if (text && value.early === true && settings.autoSend && talkEarly?.id !== clip && still() && openingStep(text)) talkEarly = { id: clip, done: startEarly({ kind: 'command', text }, still).catch(() => null) };
-        return text;
+        return typeof text === 'string' ? pauseFor(text, asksUser()) : null;
       }
       case 'voice-finish': return finishVoice(id, value);
       case 'hands-free': return setHandsFree(z.boolean().parse(value));
@@ -1578,7 +1626,9 @@ function initializeIpc() {
         };
         if (!Object.hasOwn(allowed, channel) || !allowed[channel]) return null;
         if (!(audio instanceof ArrayBuffer) || !audio.byteLength || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * 4) throw new Error('Invalid sound.');
-        return voiceWatch.hear(channel, audio, fresh === true);
+        const listening = channel === 'request' ? handsFree : null, voice = await voiceWatch.hear(channel, audio, fresh === true);
+        if (voice && listening) listening.voiceAt = Date.now();
+        return voice;
       }
       case 'voice-discard': voiceDraft.discard(value); controller.update(); return;
       case 'display': return controller.selectDisplay(z.string().parse(value));

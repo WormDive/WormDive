@@ -1,12 +1,37 @@
 const { distance } = require('./match.cjs');
 const { parseCommand } = require('./local-commands.cjs');
 
-// Whisper spells the made-up name several ways.
+// Speech recognition spells the made-up name several ways.
 const NAME = String.raw`(?:worm|warm|wyrm|werm|wurm|orm)[\s-]?(?:dive|dives|dived|dyve|drive|dove)\b`;
 const START = new RegExp(String.raw`^(?:\W*(?:hey|hi|ok|okay|yo|um|uh|so)\b)*\W*` + NAME, 'i');
-const CALLED = new RegExp(String.raw`\b(?:hey|ok|okay)\W+` + NAME, 'i');
+// Also right after another sentence, when there was hardly a pause between them.
+const CALLED = new RegExp(String.raw`(?:\b(?:hey|ok|okay)\W+|[.!?]\s+)` + NAME, 'i');
 const CALL = /^(?:\W*(?:hey|hi|ok|okay|yo|um|uh|so)\b)*\W*|\b(?:hey|ok|okay)\W+/gi;
 const DEFAULT_NAME = 'WormDive';
+// "WormDive is on top" talks about it, for example in a message that is dictated. "WormDive, is it open?" talks to it.
+const HELPER = /^(?:(?<plain>is|was|has|does|did)|(?:will|would|can|could|should|might|must))(?:n.?t)?(?!\p{L})|^(?:won.?t|can.?t)\b/iu;
+const SUBJECT = /^(?:you|u|i|we|he|she|they|it|that|this|there|these|those|then|the|my|your|his|her|our|their|any(?:one|body|thing)|some(?:one|body|thing)|every(?:one|body|thing)|today|tomorrow)\b/i;
+// "WormDive is the best", "WormDive did it": what follows is not who the question is about.
+const NO_SUBJECT = /^(?:it|that|this|there|these|those|everything|anything|something)\W*$|^(?:the|my|your|his|her|our|their) (?:(?:very )?(?:best|worst|only|same|first|most|favou?rite|\w{3,}est)\b|\S+\W*$)/i;
+const DOES_IT = /^(?:it|that|this) (?:all|better|best|well|for|again|every|with|faster|right|too)\b/i;
+// What is said of a thing, never asked of it.
+const TELLS = /^(?:works?|worked|sucks|rocks|wins|looks|needs|keeps|seems|feels|sounds|makes|helps|gets|lets|wants|crashe[sd]|stopped|broke|froze|failed|used to|(?:just|also|always|never|still|really|actually) (?!(?:press|focus|discuss|pass|dismiss|guess|process)\b)\w+(?:s|ed))\b/i;
+function isAbout(rest) {
+  if (/^['’]s\b/i.test(rest)) return true;
+  if (!/^\s/.test(rest)) return false;
+  const said = rest.trim();
+  if (/^(?:or|vs\.?|versus)(?!\p{L})/iu.test(said)) return true;
+  if (/^and\b/i.test(said)) return !/^and,? (?:then|also|please|now|what|who|where|when|why|how|can you|could you|would you|will you)\b/i.test(said) && !CHANGE.test(said);
+  if (TELLS.test(said)) return true;
+  const helper = HELPER.exec(said);
+  if (!helper || /^[^.!?]*\?/.test(said)) return false;
+  const next = said.slice(helper[0].length).trim();
+  // "WormDive did Dan reply"
+  if (/^\p{Lu}\p{L}+ \p{L}/u.test(next)) return false;
+  if (!SUBJECT.test(next)) return true;
+  const { plain } = helper.groups;
+  return !!plain && (NO_SUBJECT.test(next) || (!/^(?:is|was)$/i.test(plain) && DOES_IT.test(next)));
+}
 const letters = (text) => text.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '');
 
 // Where the user's own activation term ends in the text, allowing for a small mishearing of a longer term.
@@ -35,7 +60,7 @@ const STOP = /^(?:please\s+)?(?:stop|cancel|abort|never ?mind|quit it)(?:\s+(?:i
 // Speech without the name is ignored, unless the name was just said on its own.
 function parseWake(raw, awake = false, name = DEFAULT_NAME) {
   const text = raw.trim();
-  const end = calledBy(text, name), match = end >= 0;
+  const end = calledBy(text, name), match = end >= 0 && (/^\W*(?:hey|hi|ok|okay|yo)\b/i.test(text) || !isAbout(text.slice(end)));
   if (!match && !awake) return { kind: 'ignore' };
   const command = (match ? text.slice(end) : text).replace(/^[\s,.:;!?–—-]+/, '').trim();
   if (!/[\p{L}\p{N}]/u.test(command)) return { kind: match ? 'wake' : 'ignore' };
@@ -119,6 +144,14 @@ function isRemark(text, brief) {
   return REMARK.test(plain) || (brief && words <= 4 && plain.split(/\s+/).length > 1 && !/^i\b/i.test(plain));
 }
 
+// Sounds, and words that say nothing alone.
+const SOUNDS = /\b(?:u+[hm]+|h+m+|m+(?:h+m+)?|e+r+m*|a+h+|o+h+|e+h+|huh|ok|okay|alright|so|well|and|but|like|you know|i mean)\b/gi;
+const words = (text) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+const ASKED = /\?|^(?:who|what|when|where|why|which|how|is|are|was|do|does|did|can|could|would|will|should|have|has)\b/i;
+// Whether WormDive is there at all. Nobody asks that and then wants silence.
+const CONTACT = /\b(?:can|do|did) you (?:still )?hear (?:me|that|what i)\b|\bare you (?:still )?(?:there|listening|awake|on|working)\b|^(?:is this|is it|you) (?:thing )?(?:on|working|there|listening)\W*$/i;
+const GREETING = /^\W*(?:hello|hi|hey|good (?:morning|afternoon|evening))(?: there| again)?\W*$/i;
+
 const corrects = (text) => text.trim().split(/\s+/).length <= 40 && CORRECTION.test(text.trim());
 
 // after: a task is running ("during") or has just ended ("done"), so a remark is about that.
@@ -128,6 +161,8 @@ function parseFollowUp(raw, name, after = '', free = false) {
   if (named.kind !== 'ignore') return named;
   const text = raw.trim();
   if (STOP.test(text)) return { kind: 'stop' };
+  // "Not that one. Stop." during a task.
+  if (after === 'during' && STOP.test(text.split(/[.!?]+\s+/).at(-1))) return { kind: 'stop' };
   // Whatever this PC can do without the AI is a request, not talk in the room.
   if (text.split(/\s+/).length <= 40 && parseCommand(text)) return { kind: 'command', text };
   if (CHANGE.test(text) && text.split(/\s+/).length <= 40) return { kind: 'command', text };
@@ -135,8 +170,22 @@ function parseFollowUp(raw, name, after = '', free = false) {
   if (corrects(text)) return { kind: 'command', text };
   if (after && isRemark(text, after === 'done')) return { kind: 'command', text };
   const plain = text.replace(FILLER, '');
-  const other = PRAISE.test(plain) || /\b(?:can you hear me|are you there)\b/i.test(plain) || (!free && AWAY.test(plain));
-  return other || (text.match(/[\p{L}\p{N}]+/gu) ?? []).length < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
+  // "Thanks, now open Discord": the request comes after the kind words.
+  const [, kind, rest] = /^([^,.!;]+)[,.!;]+\s+(.+)$/s.exec(plain) ?? [];
+  if (rest && PRAISE.test(kind)) {
+    const next = parseFollowUp(rest, name, '', free);
+    if (next.kind !== 'ignore') return next.kind === 'command' ? { ...next, text } : next;
+  }
+  if (free) {
+    if (CONTACT.test(plain)) return { kind: 'command', text };
+    const left = words(text.replace(SOUNDS, ' '));
+    if (!left) return { kind: 'ignore' };
+    // One word can be a greeting, a question, or the answer to one.
+    if (GREETING.test(text) || ASKED.test(plain || text) || parseAnswer(text) !== null) return { kind: 'command', text, unsure: true };
+    return PRAISE.test(plain) || left < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
+  }
+  const other = PRAISE.test(plain) || CONTACT.test(plain) || AWAY.test(plain);
+  return other || words(text) < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
 }
 
 const YES = /^(?:yes|yeah|yep|allow|approve|go ahead|do it|confirm)(?:[\s,.]+(?:it|please|that|allow|approve|go ahead|do it|confirm))*\W*$/i;

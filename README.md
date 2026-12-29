@@ -130,6 +130,11 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 **Settings > Developer** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
 
+## Talking to WormDive
+
+- Take your time. WormDive waits longer when a sentence sounds unfinished, such as “I want to say…”, and answers soon after one that is complete. One request can take up to a minute.
+- When you turn on hands-free it says hello, and while you talk it makes small sounds such as “mhm” in your pauses. Turn both off under **Settings > Voice and audio**. To choose the hello yourself, say “greet me with” and your words.
+
 ## Privacy
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
@@ -159,7 +164,7 @@ npm run package
 npm run verify:desktop
 ~~~
 
-**npm start** and **npm run package** download the speech and voice models (about 730 MB) when they are missing.
+**npm start** and **npm run package** download the speech and voice models (about 1 GB) when they are missing.
 
 **npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 

@@ -225,7 +225,7 @@ async function verifyVoice(hud, sample, tap = false) {
   assert.equal(released.session, null);
   assert.equal(released.messages.filter(({ role }) => role === 'user').length,
     initial.messages.filter(({ role }) => role === 'user').length);
-  console.log((tap ? 'One press to talk' : 'Push-to-talk') + ', live mic levels, local Whisper transcription, and no task on release passed.');
+  console.log((tap ? 'One press to talk' : 'Push-to-talk') + ', live mic levels, local speech recognition, and no task on release passed.');
   return draft;
 }
 
@@ -793,7 +793,7 @@ async function verifyFirstUse({ hud, voice, folder }) {
     const released = Date.now();
     console.log('Hide, show, and hold to talk worked from the keyboard. Reply: ' + await answer(1) + ' (' + ((Date.now() - released) / 1000).toFixed(1) + ' s after release)');
     assert.equal(mine().length, 1, 'A new Notepad opened');
-    assert.equal((await written())?.trim().toLowerCase(), 'hi');
+    assert.equal((await written())?.trim().toLowerCase(), 'good morning');
     let count = 1;
     const say = async (text) => {
       await delay(700);
@@ -1348,10 +1348,10 @@ async function verify(folder, sockets) {
     'The weather is very nice today, and the open door is letting the air in.',
     'Now press control A.',
   ]) : process.argv.includes('--early') ? await createSpeechSample(folder, ['Hey WormDive, open Paint | and wait for two seconds and then maximize this window.'])
-    : process.argv.includes('--first-use') ? await createSpeechSample(folder, ['Open Notepad and type hi.']) : handsFree || ['--voice', '--voice-only', '--voice-task'].some((option) => process.argv.includes(option))
+    : process.argv.includes('--first-use') ? await createSpeechSample(folder, ['Open Notepad and type good morning.']) : handsFree || ['--voice', '--voice-only', '--voice-task'].some((option) => process.argv.includes(option))
     ? await createSpeechSample(folder, handsFree ? [
       'The weather is very nice today, and the open door is letting the air in.',
-      'Hey WormDive, switch to Voice Verification and type hands free works.',
+      'Hey WormDive, switch to Voice Verification and ~ type hands free works.',
     ] : [SPOKEN_TASK]) : undefined;
   // Test copies must not talk to whoever is using the PC.
   const args = ['--remote-debugging-port=' + port, '--mute-audio'];

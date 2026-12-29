@@ -5,7 +5,7 @@ WormDive includes or downloads these parts. Each keeps its own license, which th
 | Part | Used for | License | Text |
 | --- | --- | --- | --- |
 | [Electron](https://github.com/electron/electron), with Chromium, Node.js, and FFmpeg | The app itself | MIT and others | `LICENSE.electron.txt` and `LICENSES.chromium.html` next to `WormDive.exe` |
-| [Whisper small.en](https://github.com/openai/whisper), converted by [k2-fsa](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en) | Speech to text | MIT | `resources/voice-model/WHISPER-LICENSE.txt` |
+| [Parakeet TDT 0.6b Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, trained further from [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, converted to 8-bit ONNX by [k2-fsa](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8). WormDive uses it unchanged | Speech to text | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `resources/voice-model/PARAKEET-LICENSE.txt` |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Noticing speech | MIT | `resources/voice-model/SILERO-LICENSE.txt` |
 | [3D-Speaker CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Telling the voices in a meeting apart | Apache 2.0 | The same text as Kokoro |
 | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | The reply voice | Apache 2.0 | `resources/reply-voice/KOKORO-LICENSE.txt` |
