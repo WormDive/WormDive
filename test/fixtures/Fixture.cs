@@ -35,7 +35,7 @@ internal sealed class Fixture : Form
         TopMost = true;
         pad = new Label { Bounds = new Rectangle(44, 60, 580, 216), BorderStyle = BorderStyle.FixedSingle, BackColor = Color.AliceBlue };
         Controls.Add(pad);
-        if (mode == "chase") Chase(); else Game();
+        if (mode == "chase") Chase(); else if (mode == "look") Look(); else Game();
         Shown += delegate { Activate(); };
         var timer = new Timer { Interval = 100 };
         timer.Tick += delegate { Report(); };
@@ -69,6 +69,30 @@ internal sealed class Fixture : Form
             hopping = true;
             if (new Rectangle(spot, sprite.Size).Contains(args.Location)) hits++; else misses++;
         };
+    }
+
+    // As in a game seen through the eyes of its figure: the mouse turns the view, and the target walks around.
+    private void Look()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        Controls.Remove(pad);
+        DoubleBuffered = true;
+        double x = 260, y = 120, turned = 0, tilted = 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Paint += delegate(object sender, PaintEventArgs args) { args.Graphics.FillEllipse(Brushes.Crimson, (float)(ClientSize.Width / 2 + x - turned - 20), (float)(ClientSize.Height / 2 + y - tilted - 20), 40, 40); };
+        var play = new Timer { Interval = 10 };
+        play.Tick += delegate {
+            Point middle = PointToScreen(new Point(ClientSize.Width / 2, ClientSize.Height / 2)), now = Cursor.Position;
+            turned += (now.X - middle.X) * 0.8;
+            tilted += (now.Y - middle.Y) * 0.8;
+            if (now != middle) Cursor.Position = middle;
+            double seconds = clock.ElapsedMilliseconds / 1000.0;
+            x = 260 * Math.Cos(seconds * 0.7); y = 120 * Math.Sin(seconds * 0.9);
+            hops++;
+            if (Math.Abs(x - turned) < 25 && Math.Abs(y - tilted) < 25) hits++; else misses++;
+            Invalidate();
+        };
+        play.Start();
     }
 
     private void Game()

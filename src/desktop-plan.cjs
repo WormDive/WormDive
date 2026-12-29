@@ -1038,9 +1038,25 @@ class DesktopPlan {
       this.controller.require(session, signal);
       const seen = await this.controls(true);
       if (compact(seen.title + ' ' + seen.text).includes(wanted) || visible(seen.controls).some(({ name }) => compact(name).includes(wanted))) return;
-      if (Date.now() >= until) throw new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.');
+      if (Date.now() >= until) throw Object.assign(new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.'), { absent: true });
       await this.pause(session, signal, 400);
     }
+  }
+
+  // Whether the conditions of a step hold. What a step before it opens gets a moment to appear.
+  async applies(session, step, decided, signal) {
+    for (const [text, wanted] of [[step.if, true], [step.unless, false]]) {
+      if (!text) continue;
+      const key = compact(text);
+      if (!decided.has(key)) {
+        decided.set(key, await this.waitFor(session, text, 1.2, signal).then(() => true, (error) => {
+          if (error.absent) return false;
+          throw error;
+        }));
+      }
+      if (decided.get(key) !== wanted) return false;
+    }
+    return true;
   }
 
   // A click may open a dialog or another window. Keys must still go to the app this plan is using.
@@ -1094,7 +1110,8 @@ class DesktopPlan {
   // feed: steps that are still being written. They are done as they come.
   async run(session, steps, signal, feed = null) {
     const completed = [];
-    let pauses = 0;
+    // What was decided about each condition. Steps that follow each other with the same one all go by the first look.
+    let pauses = 0, decided = new Map();
     // The window being worked in. An interrupted step returns there and never continues in another one.
     const note = async () => {
       const now = await this.state().catch(() => null);
@@ -1124,6 +1141,12 @@ class DesktopPlan {
       this.typesNext = after?.do === 'type' && !after.target;
       const began = Date.now();
       try {
+        if (!step.if && !step.unless) decided.clear();
+        else if (!await this.applies(session, step, decided, signal)) {
+          completed.push('left out “' + stepText(step) + '”, because ' + quote(step.if && !decided.get(compact(step.if)) ? step.if : step.unless) + ' is ' + (step.if && !decided.get(compact(step.if)) ? 'not ' : '') + 'in view');
+          plan.shift();
+          continue;
+        }
         if (this.controller.settings?.approvals === 'always' && !ASKS_ITSELF.has(step.do) && !whole.allowed) {
           if (!await this.controller.askReview(session, stepText(step) + '?', signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
           whole.allowed = true;
@@ -1155,6 +1178,12 @@ class DesktopPlan {
             completed.push('typed ' + typedText(whole.text));
             plan.shift();
           } else plan[0] = { step: rest, whole };
+          continue;
+        }
+        // Only a step that has done nothing yet can be left out.
+        if (step.optional && !this.presses && !error.declined && !error.question) {
+          completed.push('could not do “' + stepText(step) + '” and went on: ' + error.message.slice(0, 160));
+          plan.shift();
           continue;
         }
         return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };

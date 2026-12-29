@@ -233,3 +233,20 @@ test('Nous Portal is told which app is asking, and nobody else is', async () => 
     else assert.equal('tags' in task.requests[0], false, provider);
   }
 });
+
+test('A plan decides on this PC what to do about things that may come up', async () => {
+  const run = async (steps) => {
+    const { controller, what } = desktop(), session = { id: 's', mode: 'control', generation: 1, abort: new AbortController(), log: [], windowTargets: new Map() };
+    controller.session = session;
+    controller.require = () => {};
+    const result = await controller.plan.run(session, steps, session.abort.signal);
+    return { result, did: what() };
+  };
+  const both = await run([{ do: 'click', target: 'One', if: 'Two' }, { do: 'click', target: 'Two', unless: 'Two' }, { do: 'click', target: 'Three', if: 'Cookies' }, { do: 'click', target: 'Two', unless: 'Cookies' }]);
+  assert.deepEqual(both.did, [1, 2], JSON.stringify(both.result));
+  assert.equal(both.result.completed.filter((done) => /^left out/.test(done)).length, 2);
+  const skipped = await run([{ do: 'wait', target: 'Never', seconds: 1, optional: true }, { do: 'click', target: 'Nowhere', optional: true }, { do: 'click', target: 'One' }]);
+  assert.deepEqual([skipped.did, skipped.result.stopped], [[1], undefined]);
+  const stopped = await run([{ do: 'wait', target: 'Never', seconds: 1 }, { do: 'click', target: 'One' }]);
+  assert.deepEqual([stopped.did, /did not appear/.test(stopped.result.stopped)], [[], true]);
+});

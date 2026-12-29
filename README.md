@@ -66,6 +66,7 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up. Otherwise the AI looks at the page you use.
 
 - **Plain shapes:** “Draw a heart.” “Draw two small blue stars and a green octagon.” It reads which shape tools your drawing app has and uses those, so every shape the app offers works. Other plain shapes are calculated. “Make it bigger.” “Rotate it 45 degrees.” “Flip it.” “Make the star green.” These change what was just drawn. A whole picture is planned by the AI.
+- **Words in a picture:** “Write "Happy Birthday" in big bold red Comic Sans in Paint.” It types them with the text tool of your drawing app. Then “Change the font to Impact”, “Make it size 40”, “Make it italic and blue”, “Make it say Goodbye”, or “Move the text down”. For a gradient, or in an app without a text tool, it draws the letters itself.
 - **A whole picture:** “Rotate this picture to the left.” “Flip the image.” “Resize the photo to 800 by 600.” The app in front does it with its own commands.
 
 When you name no app, WormDive asks Windows which of your apps suit the work and picks one, such as Paint for drawing. Say “I don’t like Paint”, “use Krita instead”, or “always use Excel for spreadsheets”, and it remembers that. If you turn down everything it has, it tells you once what would still work best and offers a website.
@@ -169,7 +170,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 ## Limits
 
 - Windows blocks control of programs that run as administrator, and of sign-in and permission screens.
-- Reaction to what appears on screen is fast (about 10 milliseconds) when WormDive knows what to watch for. Decisions by the AI take seconds, so it is not suited to fast competitive games. Some games forbid automation.
+- Reaction to what appears on screen is fast (about 10 milliseconds) when WormDive knows what to watch for. It can also turn the camera toward something, which is meant for games you play alone. Decisions by the AI take seconds, so it is not suited to fast competitive games. Some games forbid automation.
 - Web searches through an API key cost about 1 cent each. You can turn them off.
 
 ## Develop
@@ -197,7 +198,7 @@ To publish a new version:
 | Folder | Contents |
 | --- | --- |
 | src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI |
-| native | The Windows helper for input, capture, and reading controls |
+| native | The Windows helper for input, capture, and reading controls. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | test, scripts | Tests, builds, and downloads |
 

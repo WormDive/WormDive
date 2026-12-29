@@ -928,7 +928,7 @@ internal static class Desktop
         public string When, Do;
         public Rectangle Area;
         public Color Wanted;
-        public int Tolerance, Cooldown, Hold, Fired;
+        public int Tolerance, Cooldown, Hold, Fired, Speed;
         public double Share;
         public bool AtMatch, Down;
         public Point Target;
@@ -1045,6 +1045,15 @@ internal static class Desktop
                     Share = Convert.ToDouble(source["share"]) / 100, AtMatch = !source.ContainsKey("atX"),
                 };
                 if (!rule.AtMatch) rule.Target = PointAt(bounds, source, "atX", "atY");
+                else if (rule.Do == "turn")
+                {
+                    // Games look at the middle of their window.
+                    Rect inner;
+                    var corner = new Point();
+                    if (!GetClientRect(window, out inner) || !ClientToScreen(window, ref corner)) throw new InvalidOperationException("The window closed.");
+                    rule.Target = new Point(corner.X + inner.right / 2, corner.Y + inner.bottom / 2);
+                }
+                rule.Speed = source.ContainsKey("speed") ? Int(source, "speed") : 40;
                 if (source.ContainsKey("color")) rule.Wanted = ColorTranslator.FromHtml((string)source["color"]);
                 else if (source.ContainsKey("colorX")) rule.Wanted = ColorAt(PointAt(bounds, source, "colorX", "colorY"));
                 if (source.ContainsKey("keys")) foreach (object value in (System.Collections.IEnumerable)source["keys"])
@@ -1074,6 +1083,16 @@ internal static class Desktop
                     bool met = Met(rule, out match);
                     if (rule.Do == "hold") { if (met != rule.Down) { Press(rule, met); if (met) { rule.Fired++; total++; } } continue; }
                     if (!met || rule.Down || Clock.ElapsedMilliseconds < rule.Next) continue;
+                    if (rule.Do == "turn")
+                    {
+                        int right = match.X - rule.Target.X, down = match.Y - rule.Target.Y;
+                        CheckControl(version);
+                        // Part of the way each time, so that it does not swing past the target.
+                        if (Math.Abs(right) > 2 || Math.Abs(down) > 2) Send(Mouse(Part(right, rule.Speed), Part(down, rule.Speed), 0, 1));
+                        // The game has to show the last turn before the next one is worked out.
+                        rule.Next = Clock.ElapsedMilliseconds + 16;
+                        continue;
+                    }
                     if (rule.Do == "press") { Press(rule, true); rule.Release = Clock.ElapsedMilliseconds + rule.Hold; }
                     else
                     {
@@ -1121,6 +1140,13 @@ internal static class Desktop
         foreach (Rule rule in rules) counts.Add(rule.Fired);
         double seconds = Math.Max(1, Clock.ElapsedMilliseconds - began) / 1000.0;
         return new { reactions = counts, checksPerSecond = (int)Math.Round(checks / seconds), seconds = Math.Round(seconds, 1), ended = ended };
+    }
+
+    private static int Part(int distance, int speed)
+    {
+        int part = (int)Math.Round(distance * speed / 100.0);
+        if (part == 0 && Math.Abs(distance) > 2) part = Math.Sign(distance);
+        return Math.Max(-120, Math.Min(120, part));
     }
 
     private static string Pressable(Point point)
@@ -2116,6 +2142,8 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect area);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect area);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
