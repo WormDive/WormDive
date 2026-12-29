@@ -165,6 +165,24 @@ async function createSpeechSample(folder, phrases = []) {
 const unique = (folder) => folder.split(/[\\/]/).at(-1).split('-').at(-1);
 const SPOKEN_TASK = 'Switch to Voice Verification and type voice test complete.';
 
+// A loud fan next to the microphone. It goes on after the words, so only the voice tells when someone has finished.
+const addFan = (hud) => hud.evaluate(`(() => {
+  const { openMicrophone } = window.wormdiveSound;
+  window.wormdiveSound.openMicrophone = async () => {
+    const stream = await openMicrophone();
+    const context = new AudioContext(), out = context.createMediaStreamDestination(), fan = context.createBufferSource();
+    fan.buffer = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
+    const samples = fan.buffer.getChannelData(0);
+    for (let i = 0, value = 0; i < samples.length; i++) samples[i] = 0.35 * (value = 0.97 * value + 0.03 * (Math.random() * 2 - 1));
+    fan.loop = true;
+    fan.connect(out);
+    fan.start();
+    context.createMediaStreamSource(stream).connect(out);
+    return out.stream;
+  };
+  return true;
+})()`);
+
 // tap: one short press, so the mouse and keyboard stay free, and the end is found by itself.
 async function verifyVoice(hud, sample, tap = false) {
   const readState = () => hud.evaluate('window.wormdive.call("state")');
@@ -177,6 +195,7 @@ async function verifyVoice(hud, sample, tap = false) {
   })()`);
   const release = () => hud.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
   await hud.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+  const pressed = Date.now();
   if (tap) await release();
   await eventually('Push-to-talk is recording', async () => (await readState()).voicePhase === 'recording');
   await eventually('The live mic meter sees the speech sample', () => hud.evaluate(
@@ -188,6 +207,11 @@ async function verifyVoice(hud, sample, tap = false) {
     assert.equal(held.session, null);
     assert.equal(held.voicePhase, 'recording');
     await release();
+  } else {
+    await eventually('Talk ends by itself although a fan is running', async () => (await readState()).voicePhase !== 'recording', 20_000);
+    const seconds = (Date.now() - pressed - sample.duration) / 1000;
+    assert.ok(seconds < 3, 'Talk ended ' + seconds.toFixed(1) + ' s after the recording');
+    console.log('With a loud fan, Talk ended ' + ((Date.now() - pressed) / 1000).toFixed(1) + ' s after the press. The sample lasts ' + (sample.duration / 1000).toFixed(1) + ' s, with 2.2 s of silence at its end.');
   }
   const draft = await eventually('Released speech becomes a local transcript', async () => {
     const current = await readState();
@@ -429,6 +453,7 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
     localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   }) + ')');
   assert.equal((await readState()).handsFree, false, 'Listening is off until the user turns it on');
+  await addFan(hud);
   await hud.evaluate('window.wormdive.voiceMode("control")');
   await click(hud, '#hud-listen');
   await eventually('The bubble shows that it is listening', () => hud.evaluate(
@@ -534,7 +559,25 @@ async function verifyAudioSettings(panel) {
   assert.equal(await panel.evaluate(listen), 'NotAllowedError', 'Settings can only listen during a test');
   await panel.evaluate('document.querySelector("#microphone-device").selectedIndex = 1; document.querySelector("#speaker-device").selectedIndex = 1; true');
   await press('test-microphone');
-  await eventually('The microphone test hears the stand-in sound', async () => await note() === 'WormDive hears you.', 9000);
+  await eventually('Beeps are sound, but not a voice', async () => /^There is sound, but no voice/.test(await note()), 9000);
+  await press('test-microphone');
+  await panel.evaluate(`(async () => {
+    const { samples, rate } = await window.wormdive.call('voice-audio', { text: 'Hello there, can you hear me well today?' });
+    const { openMicrophone } = window.wormdiveSound;
+    window.wormdiveSound.openMicrophone = async () => {
+      window.wormdiveSound.openMicrophone = openMicrophone;
+      const context = new AudioContext(), out = context.createMediaStreamDestination(), voice = context.createBufferSource();
+      voice.buffer = context.createBuffer(1, samples.length, rate);
+      voice.buffer.copyToChannel(samples, 0);
+      voice.loop = true;
+      voice.connect(out);
+      voice.start();
+      return out.stream;
+    };
+    return true;
+  })()`);
+  await press('test-microphone');
+  await eventually('The microphone test hears a voice', async () => await note() === 'WormDive hears you.', 9000);
   await picture('-audio');
   await press('test-microphone');
   assert.equal(await panel.evaluate(listen), 'NotAllowedError', 'Listening ends with the test');
@@ -559,7 +602,8 @@ async function verifyAudioSettings(panel) {
   await panel.evaluate('const area = document.querySelector("#problem-area"); area.value = "plugins"; area.dispatchEvent(new Event("change")); true');
   await eventually('Plugins have a list of their own', async () => !(await entries()).length && await panel.evaluate('!document.querySelector("#problem-empty").hidden'));
   await panel.evaluate('window.confirm = () => true; area.value = "app"; area.dispatchEvent(new Event("change")); true');
-  await eventually('The list of the app is back', async () => (await entries()).length === 3);
+  // It can hold more, such as a shortcut that another copy of WormDive already uses.
+  await eventually('The list of the app is back', async () => (await entries()).some((row) => /out of worms/.test(row)));
   await panel.evaluate('document.querySelector("#clear-problems").click(); true');
   await delay(300);
   await panel.evaluate('window.wormdive.call("report", "")');
@@ -1052,6 +1096,14 @@ async function verifyMeeting({ folder, hud, source }) {
       window.realSound = { label: stream.getAudioTracks()[0].getSettings().deviceId, pictures: stream.getVideoTracks().length };
       stream.getTracks().forEach((track) => track.stop());
       const context = new AudioContext(), out = context.createMediaStreamDestination();
+      // Someone in the call has a noisy room.
+      const room = context.createBufferSource();
+      room.buffer = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
+      const noise = room.buffer.getChannelData(0);
+      for (let i = 0, value = 0; i < noise.length; i++) noise[i] = 0.15 * (value = 0.97 * value + 0.03 * (Math.random() * 2 - 1));
+      room.loop = true;
+      room.connect(out);
+      room.start();
       window.playAll = () => {
         let at = context.currentTime + 0.5;
         for (const { rate, audio } of window.played) {
@@ -1163,6 +1215,7 @@ async function verify(folder, sockets) {
     }) + ')');
     await verifyVoice(hud, voice);
     await hud.evaluate('window.wormdive.call("state").then((state) => window.wormdive.call("voice-discard", state.voiceDraft?.id))');
+    await addFan(hud);
     await verifyVoice(hud, voice, true);
     return;
   }

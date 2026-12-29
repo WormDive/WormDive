@@ -1,4 +1,5 @@
 // Splits a live 16 kHz stream into utterances. Loudness is judged against the room's own noise level.
+// Where a speech detector says whether there is a voice, that decides when someone has finished.
 class SpeechSegmenter {
   constructor({ rate = 16000, preRoll = 0.4, silence = 0.8, minimum = 0.35, maximum = 15, pause = 0.28 } = {}) {
     Object.assign(this, { rate, preRoll, silence, minimum, maximum, pause });
@@ -36,13 +37,15 @@ class SpeechSegmenter {
     return joined;
   }
 
-  push(chunk) {
+  // voice: what the detector says about the newest sound, or undefined.
+  push(chunk, voice) {
     let sum = 0;
     for (const value of chunk) sum += value * value;
     const energy = Math.sqrt(sum / chunk.length);
     const seconds = chunk.length / this.rate;
     const threshold = Math.max(0.006, this.floor * (this.speaking ? 2 : 3));
-    const active = energy > threshold;
+    // The detector answers a little late, so loudness can also begin an utterance. It cannot keep one going.
+    const active = this.speaking ? voice ?? energy > threshold : voice || energy > threshold;
     this.level = energy;
     // Fall to a quieter room quickly and rise to a noisier one slowly, so steady noise stops counting as speech.
     this.floor += (energy - this.floor) * Math.min(1, seconds * (energy < this.floor ? 4 : this.speaking ? 0.04 : 0.25));
@@ -67,9 +70,16 @@ class SpeechSegmenter {
     } else this.quiet += seconds;
     if (this.quiet < this.silence && this.length < this.maximum * this.rate) return null;
 
-    const joined = this.voiced >= this.minimum ? this.join() : null;
+    const joined = this.voiced >= (voice === undefined ? this.minimum : Math.min(0.2, this.minimum)) ? this.join() : null;
     this.same = this.offered;
+    const { chunks } = this;
     this.reset();
+    // Words can begin right as a noise ends, so its last moment stays.
+    if (!joined) for (const part of chunks.reverse()) {
+      if (this.length + part.length > this.preRoll * this.rate) break;
+      this.chunks.unshift(part);
+      this.length += part.length;
+    }
     return joined;
   }
 }

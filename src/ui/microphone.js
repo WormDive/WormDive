@@ -10,25 +10,29 @@
   const rate = 16000;
   const recordingLimit = 16000;
   // A short press keeps recording, so the mouse and keyboard are free while talking. It ends with the words or the next press.
-  const TAP = 350, PAUSE = 1400, NOTHING_SAID = 8000;
+  const TAP = 350, PAUSE = 1200, NOTHING_SAID = 8000;
   let clip;
   let timer;
   let level = 0;
+  let talking = false;
   let state;
 
   function render() {
     if (clip?.analyser && clip.id && !clip.releasing) {
       level = sound.levelOf(clip.analyser);
       api.voiceLevel(clip.id, level);
-      const now = performance.now();
+      const now = performance.now(), { voice } = clip.watch;
       clip.listening ??= now;
-      if (level > 2) { clip.loud = (clip.loud ?? 0) + 1; clip.last = now; }
-      // One click of the mouse is not speech yet.
-      if (clip.free && clip.loud >= 4 ? now - clip.last > PAUSE : clip.free && now - clip.listening > NOTHING_SAID) finish(clip.loud >= 4);
-    }
+      // A fan, a keyboard, or music can be loud all the time. Only a voice keeps the recording going.
+      talking = voice ?? level > 2;
+      if (talking) { clip.heard = (clip.heard ?? 0) + 1; clip.last = now; }
+      // By loudness alone, one click of the mouse is not speech yet.
+      if (clip.heard >= (voice === undefined ? 4 : 2)) clip.said = true;
+      if (clip.free && (clip.said ? now - clip.last > PAUSE : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
+    } else talking = level > 2;
     bars.push(level);
-    monitor.classList.toggle('speaking', level > 2);
-    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? 'Start with “' + state.wakeWord + '”' : state.followListening ? state.temporaryListening || state.session ? 'Listening for changes' : 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : level > 2 ? 'Sound detected' : 'Recording';
+    monitor.classList.toggle('speaking', talking);
+    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? 'Start with “' + state.wakeWord + '”' : state.followListening ? state.temporaryListening || state.session ? 'Listening for changes' : 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
     if (label.textContent !== status) label.textContent = status;
   }
 
@@ -63,6 +67,7 @@
   function stopMedia(current) {
     clearTimeout(current.timeout);
     if (current.recorder?.state === 'recording') current.recorder.stop();
+    current.node?.disconnect();
     closeTracks(current.stream);
     current.context?.close().catch(() => {});
   }
@@ -81,7 +86,7 @@
   async function begin(pointer) {
     if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [] };
+    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], watch: sound.voiceWatch() };
     clip = current;
     try {
       current.id = await api.call('voice-start');
@@ -96,7 +101,12 @@
       current.context = new AudioContext({ sampleRate: rate });
       current.analyser = current.context.createAnalyser();
       current.analyser.fftSize = 256;
-      current.context.createMediaStreamSource(stream).connect(current.analyser);
+      const source = current.context.createMediaStreamSource(stream);
+      source.connect(current.analyser);
+      current.node = current.context.createScriptProcessor(1024, 1, 1);
+      current.node.onaudioprocess = ({ inputBuffer }) => { if (!current.releasing) current.watch.hear(inputBuffer.getChannelData(0)); };
+      source.connect(current.node);
+      current.node.connect(current.context.destination);
       const recorder = new MediaRecorder(stream);
       current.recorder = recorder;
       current.encoded = new Promise((resolve) => {

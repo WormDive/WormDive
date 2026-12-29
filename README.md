@@ -11,7 +11,7 @@ WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens
 
 A small dark bar opens at the top of the screen. Its buttons are icons. Point at one to see what it does:
 
-- **Microphone**: click and talk. It ends when you stop talking, and your mouse and keyboard stay free. You can also hold it down while you talk.
+- **Microphone**: click and talk. It ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free. You can also hold it down while you talk.
 - **People**: write down a meeting
 - **Ear**: turn hands-free on or off
 - **Gear**: open the WormDive window, with your activity, **History**, and **Settings**

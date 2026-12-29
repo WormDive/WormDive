@@ -33,11 +33,14 @@
       });
       current.context = new AudioContext({ sampleRate: rate });
       const segmenter = new window.SpeechSegmenter({ rate });
+      const watch = window.wormdiveSound.voiceWatch();
       current.node = current.context.createScriptProcessor(1024, 1, 1);
       current.node.onaudioprocess = ({ inputBuffer }) => {
         if (capture !== current) return;
-        if (blocked) { segmenter.reset(); return; }
-        const speech = segmenter.push(inputBuffer.getChannelData(0).slice());
+        if (blocked) { segmenter.reset(); watch.restart(); return; }
+        const samples = inputBuffer.getChannelData(0).slice();
+        watch.hear(samples);
+        const speech = segmenter.push(samples, watch.voice);
         // WormDive's own voice can reach the microphone. The main process gets the words, so it can tell them apart.
         const over = window.wormdiveSpeech?.during((speech?.length ?? segmenter.length) / rate) ?? '';
         window.dispatchEvent(new CustomEvent('hands-free-level', { detail: Math.min(100, Math.round(320 * segmenter.level)) }));

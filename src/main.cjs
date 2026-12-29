@@ -35,6 +35,7 @@ const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
 const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech } = require('./local-speech.cjs');
+const { VoiceWatch } = require('./voice-watch.cjs');
 const getForegroundWindow = user32.func('uintptr_t __stdcall GetForegroundWindow()');
 const setForegroundWindow = user32.func('int __stdcall SetForegroundWindow(uintptr_t window)');
 const allowSetForegroundWindow = user32.func('int __stdcall AllowSetForegroundWindow(uint32_t processId)');
@@ -111,7 +112,7 @@ function testSound(on) {
   if (on) send(hud, 'speak', '');
 }
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
-let voiceInput, localSpeech, abilities;
+let voiceInput, localSpeech, voiceWatch, abilities;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
@@ -1302,7 +1303,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1389,6 +1390,16 @@ function initializeIpc() {
       case 'utterance':
         if (id !== hud.webContents.id) throw new Error('Unrecognized voice source.');
         return hear(value);
+      case 'voice-watch': {
+        const { channel, audio, fresh } = value ?? {};
+        const allowed = {
+          request: voiceInput.canRecord(id) || (handsFree && id === hud.webContents.id), test: audioTest && id === panel.webContents.id,
+          microphone: meeting.on && id === hud.webContents.id, desktop: meeting.on && id === hud.webContents.id,
+        };
+        if (!Object.hasOwn(allowed, channel) || !allowed[channel]) return null;
+        if (!(audio instanceof ArrayBuffer) || !audio.byteLength || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * 4) throw new Error('Invalid sound.');
+        return voiceWatch.hear(channel, audio, fresh === true);
+      }
       case 'voice-discard': voiceDraft.discard(value); controller.update(); return;
       case 'display': return controller.selectDisplay(z.string().parse(value));
       case 'session': case 'review': return respond(action, value);
@@ -1455,6 +1466,7 @@ async function started() {
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
+  voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
   replyVoice = new ReplyVoice(app.isPackaged ? path.join(process.resourcesPath, 'reply-voice') : path.join(__dirname, '..', 'build', 'reply-voice'));
   voiceInput = new VoiceInput((audio, signal) => localSpeech.transcribe(audio, signal));
   voiceInput.on('change', () => controller.setVoicePhase(voiceInput.phase));
@@ -1655,6 +1667,7 @@ else {
     clearTimeout(glowPreview);
     abilities?.dispose().catch(() => {});
     localSpeech?.close();
+    voiceWatch?.close();
     meetings?.stop().catch(() => {});
     replyVoice?.close();
     providerCheck?.abort();

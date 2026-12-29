@@ -29,9 +29,9 @@
     }
 
     // "now" is when the chunk ended. The times of a piece are those of its audio, with the short silence around the words.
-    push(chunk, now) {
+    push(chunk, now, voice) {
       const { segmenter } = this;
-      const speech = segmenter.push(chunk);
+      const speech = segmenter.push(chunk, voice);
       if (speech) return this.piece(speech, now);
       if (!segmenter.speaking || segmenter.length + chunk.length <= this.maximum * this.rate) return null;
 
@@ -205,6 +205,7 @@
       stream.getAudioTracks()[0].addEventListener('ended', () => { if (wanted()) open(current, source); });
       capture.clock = new SampleClock();
       capture.segmenter = new MeetingSegmenter();
+      capture.watch = window.wormdiveSound.voiceWatch(source);
       capture.heard = Date.now();
       // It plays nothing, so it must not stall when the speakers are unplugged.
       capture.context = new AudioContext({ sampleRate: RATE, sinkId: { type: 'none' } });
@@ -218,10 +219,12 @@
         // WormDive's own voice is not part of the meeting.
         if (window.wormdiveSpeech?.active && (source === 'microphone' || isPlain(capture))) {
           deliver(current, source, capture.segmenter.finish(now));
+          capture.watch.restart();
           return;
         }
         if (source === 'desktop') current.echo.hear(chunk, now);
-        const utterance = capture.segmenter.push(chunk, now);
+        capture.watch.hear(chunk);
+        const utterance = capture.segmenter.push(chunk, now, capture.watch.voice);
         current.onLevel?.(source, Math.min(100, Math.round(320 * capture.segmenter.level)));
         deliver(current, source, utterance);
       };

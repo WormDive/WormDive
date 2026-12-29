@@ -121,3 +121,21 @@ test('what the microphone hears from the speakers is an echo, and what the user 
   const { found: [piece] } = feed(new MeetingSegmenter(), user, (_, now) => alone.hear(new Float32Array(BLOCK), now));
   assert.equal(alone.isEcho(piece), false, 'The desktop was silent');
 });
+
+test('with a speech detector, noise in a meeting ends a piece and is not one itself', () => {
+  const segmenter = new MeetingSegmenter();
+  const found = [];
+  let now = 0;
+  const run = (seconds, voice) => {
+    for (let i = 0; i < seconds * 16000 / 1024; i++) {
+      const piece = segmenter.push(Float32Array.from({ length: 1024 }, (_, n) => 0.2 * Math.sin(n * 0.3)), now += 64, voice);
+      if (piece) found.push(piece.audio.length / 16000);
+    }
+  };
+  run(20, false);
+  assert.deepEqual(found, []);
+  run(2, true);
+  run(20, false);
+  assert.equal(found.length, 1);
+  assert.ok(found[0] > 2 && found[0] < 4, String(found[0]));
+});

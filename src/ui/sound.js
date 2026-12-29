@@ -62,6 +62,24 @@ window.wormdiveSound = (() => {
     return Math.min(100, Math.round(320 * Math.sqrt(squares / samples.length)));
   }
 
+  // Whether the newest sound is a voice: true, false, or undefined while that is not known.
+  function voiceWatch(channel = 'request') {
+    let fresh = true, waiting = 0, voice;
+    const watch = {
+      get voice() { return waiting > 8 ? undefined : voice; },
+      restart() { fresh = true; voice = undefined; },
+      async hear(samples) {
+        waiting++;
+        const audio = samples.slice().buffer, first = fresh;
+        fresh = false;
+        const heard = await api.call('voice-watch', { channel, audio, fresh: first }).catch(() => null);
+        waiting--;
+        if (!fresh) voice = heard ?? undefined;
+      },
+    };
+    return watch;
+  }
+
   // Bars that move from right to left, one for each level.
   function meter(canvas, count = 24) {
     const draw = canvas.getContext('2d');
@@ -89,5 +107,5 @@ window.wormdiveSound = (() => {
     };
   }
 
-  return { list, find, openMicrophone, useSpeaker, play, levelOf, meter };
+  return { list, find, openMicrophone, useSpeaker, play, levelOf, voiceWatch, meter };
 })();

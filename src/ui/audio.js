@@ -47,9 +47,9 @@ const audioPage = (() => {
   }
 
   // Both tests show their sound in the same bars. "connect" returns the source of the sound.
-  async function start(button, note, connect, watch) {
+  async function start(button, note, connect, watch, options) {
     stop(note);
-    const current = { context: new AudioContext() };
+    const current = { context: new AudioContext(options) };
     test = current;
     byId(button).textContent = 'Stop';
     try {
@@ -77,16 +77,23 @@ const audioPage = (() => {
   }
 
   function testMicrophone() {
-    let heard = 0;
+    let heard = 0, voiced = 0;
+    const watch = sound.voiceWatch('test');
     return start('test-microphone', 'Say something.', async (current) => {
       current.stream = await sound.openMicrophone(value('audioinput'));
       current.stream.getTracks()[0].addEventListener('ended', () => { if (test === current) stop('The microphone was disconnected.'); });
-      return current.context.createMediaStreamSource(current.stream);
+      const source = current.context.createMediaStreamSource(current.stream);
+      const node = current.context.createScriptProcessor(1024, 1, 1);
+      node.onaudioprocess = ({ inputBuffer }) => { if (test === current) watch.hear(inputBuffer.getChannelData(0)); };
+      source.connect(node);
+      node.connect(current.context.destination);
+      return source;
     }, (level, time) => {
       if (level > 4) heard++;
-      byId('sound-note').textContent = heard > 5 ? 'WormDive hears you.' : time > 5000 ? 'No sound yet. Check that the microphone is not muted, or choose another one.' : 'Say something.';
+      if (watch.voice ?? level > 4) voiced++;
+      byId('sound-note').textContent = voiced > 5 ? 'WormDive hears you.' : time > 5000 && heard > 5 ? 'There is sound, but no voice yet. Speak louder, or choose another microphone.' : time > 5000 ? 'No sound yet. Check that the microphone is not muted, or choose another one.' : 'Say something.';
       if (time > 60_000) stop('The test ended after a minute.');
-    });
+    }, { sampleRate: 16000 });
   }
 
   async function play(button, text) {
