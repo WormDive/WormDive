@@ -147,3 +147,36 @@ test('disabling fallback and ordinary provider errors keep execution on the sele
     assert.deepEqual(seen, ['primary']);
   }
 });
+
+test('without a backup, another AI goes on only when the user agrees', async () => {
+  const run = async (answer, status = 429) => {
+    const pool = makePool(false), backup = pool.accounts.pop(), seen = [], asked = [];
+    const router = new ProviderRouter();
+    const options = {
+      pool, controller: { observe: async () => ({ text: {}, image: 'frame' }) },
+      session: { mode: 'guide' }, prompt: 'Guide', signal: new AbortController().signal, progress: { remaining: 48, effects: [] },
+      offer: async (account, error) => { asked.push([account.id, error.limit]); return answer ? [backup] : null; },
+      onAccount: (account, previous) => seen.push([account.id, previous?.limit]),
+      fetcher: async (_url, { headers }) => headers.authorization.endsWith('backup') ? completed()
+        : Response.json({ error: { code: status === 429 ? 'insufficient_quota' : 'other', message: 'test response' } }, { status }),
+    };
+    const result = await router.run(options).catch((error) => error.message);
+    return { result, seen, asked, router, options };
+  };
+  const yes = await run(true);
+  assert.equal(yes.result, 'Done');
+  assert.deepEqual(yes.asked, [['primary', 'quota']]);
+  assert.deepEqual(yes.seen, [['primary', undefined], ['backup', 'quota']]);
+  // The next request goes straight to the one that works, without a question.
+  assert.equal(await yes.router.run(yes.options), 'Done');
+  assert.equal(yes.asked.length, 1);
+  assert.equal(yes.seen.length, 3);
+
+  const no = await run(false);
+  assert.match(no.result, /API 429/);
+  assert.doesNotMatch(no.result, /Nothing else/);
+  assert.deepEqual(no.seen, [['primary', undefined]]);
+
+  assert.deepEqual((await run(true, 401)).asked, [['primary', 'unavailable']]);
+  assert.deepEqual((await run(true, 422)).asked, [], 'A mistake in the request is no reason to switch');
+});
