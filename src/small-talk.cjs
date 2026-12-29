@@ -23,7 +23,7 @@ function pick(list, random = Math.random) {
 }
 
 const FILLER = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|alright|please|just|actually)[\s,.]+)+/i;
-const ASKED = /^(?:(?:can|could|would|will) you|i (?:want|need) you to)\s+(?:(?:please|maybe|just|like)\s+)*/i;
+const ASKED = /^(?:(?:can|could|would|will) you|(?:why don.?t|how about) (?:you|we)(?! (?:like|love|know|have|want|think|feel|talk|answer|work|understand|hear|remember)\b)|i (?:want|need) you to)\s+(?:(?:please|maybe|just|like)\s+)*/i;
 // Words to WormDive itself: a greeting, thanks, how it is, what it likes, or a joke.
 const TO_IT = new RegExp('^(?:' + [
   String.raw`(?:hi|hello|hey|bye|goodbye|thanks|thank you|good (?:morning|afternoon|evening|night)|nice to|what.?s up|never ?mind)\b`,

@@ -33,7 +33,9 @@ function scoreWords(query, name) {
   const extra = Math.min(15, (have.length - wanted.length) * 3);
   if (wanted.every((word) => have.includes(word))) return 90 - Math.max(0, extra);
   // "VS Code" is Visual Studio Code: a short word can be the initials of neighbouring words.
-  const initials = (word) => have.some((_, i) => word.length > 1 && have.slice(i, i + word.length).map((part) => part[0]).join('') === word);
+  const letters = (word) => have.some((_, i) => word.length > 1 && have.slice(i, i + word.length).map((part) => part[0]).join('') === word);
+  // "DMs" is Direct Messages.
+  const initials = (word) => letters(word) || word.length > 2 && word.endsWith('s') && letters(word.slice(0, -1));
   if (wanted.every((word) => have.includes(word) || initials(word))) return 82;
   if (a.length >= 3 && wanted.every((word) => have.some((part) => part.startsWith(word)))) return 72 - Math.max(0, extra);
   // Speech recognition splits and misspells names.

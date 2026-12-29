@@ -16,7 +16,7 @@ const { pauseFor } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 const { parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
-const { parseCommand, openingStep, knowBrowsers } = require('./local-commands.cjs');
+const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const smallTalk = require('./small-talk.cjs');
 const { corrects } = require('./wake-phrase.cjs');
 const { heardOver, withoutNods } = require('./echo.cjs');
@@ -869,7 +869,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   }
   attempt.local = !!local;
   // The app or site a request begins with is opened while the AI is still thinking about the rest.
-  const opening = !existing && !local && !early && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? openingStep(text) : null;
+  const opening = !existing && !local && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? leadingSteps(text).slice(early ? 1 : 0) : [];
   run = attempt;
   bubbleVisible = true;
   session.request = [session.request, text].filter(Boolean).join('\n');
@@ -906,7 +906,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         ? 'Continue from the current desktop state. A newer instruction adds to the earlier ones unless it changes or replaces them, so finish everything still open. The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')
         : instruction;
       if (!unsure) chat(session, text, context.includes('model: '), AbortSignal.any([signal, talk.signal]));
-      if (opening) startOpening(opening, session, attempt);
+      if (opening.length) startOpening(opening, session, attempt);
       const [extra, before] = await Promise.all([abilities.forTask(session, signal), existing ? '' : recall()]);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
@@ -965,12 +965,14 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
 // New text must not run on from what an earlier task left in the window.
 const heldBefore = (done) => /^switched to/.test(done ?? '') ? ' It was open before and may hold earlier work, so look before you type or draw in it, or open a new one with new set to true.' : '';
 
-function startOpening(step, session, attempt) {
-  session.opening = '“' + step.target + '”';
+function startOpening(steps, session, attempt) {
+  session.opening = steps.map(({ target }) => '“' + target + '”').join(', then ');
   // A change to the task lets the opening finish, or it would be opened a second time.
-  session.head = controller.runTool(session, 'run_plan', { steps: [step] }, session.abort.signal, true).then(({ text }) => {
+  session.head = controller.runTool(session, 'run_plan', { steps }, session.abort.signal, true).then(({ text }) => {
     attempt.progress.effects.push(...(text.completed ?? []).map((done) => 'WormDive already ' + done + '.'));
-    return text.stopped || text.declined ? 'WormDive could not open it. ' + (text.stopped ?? 'The user declined.') : 'WormDive ' + text.completed.join(', ') + '.' + heldBefore(text.completed[0]);
+    const done = text.completed?.length ? 'WormDive ' + text.completed.join(', ') + '.' + heldBefore(text.completed[0]) : '';
+    if (!text.stopped && !text.declined) return done;
+    return (done && done + ' ') + 'WormDive could not open “' + steps[text.completed?.length ?? 0]?.target + '”. ' + (text.stopped ?? 'The user declined.');
   }).catch((error) => 'WormDive could not open it. ' + error.message).finally(() => { session.opening = null; });
 }
 
@@ -1291,7 +1293,7 @@ async function startEarly(heard, still) {
   const session = controller.start('This PC', heard.text.slice(0, 145), 'control');
   session.early = true;
   try {
-    const { text: result } = await controller.runTool(session, 'run_plan', { steps: [step] }, session.abort.signal, true);
+    const { text: result } = await controller.runTool(session, 'run_plan', { steps: [{ ...step, away: true }] }, session.abort.signal, true);
     if (result.stopped || result.declined) return null;
     const { foreground } = await controller.plan.state();
     return { step, done: result.completed[0], fresh: !windows.some(({ handle }) => handle === foreground) };

@@ -1024,7 +1024,9 @@ class Controller extends EventEmitter {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
     if (!tool) throw new Error('Unknown desktop tool.');
-    const input = tool.schema.parse(raw ?? {});
+    // Only WormDive's own steps, which are sure, say whether a place is inside the app or must not be clicked yet.
+    const own = sure && raw.steps ? raw.steps.map(({ inside, away }) => ({ inside, away })) : null;
+    const input = tool.schema.parse(own ? { ...raw, steps: raw.steps.map(({ inside, away, ...step }) => step) } : raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
     if (!['say', 'write_file'].includes(name)) this.see(session);
     if (name === 'observe') {
@@ -1163,7 +1165,7 @@ class Controller extends EventEmitter {
           this.require(session, signal);
           this.pump();
         }
-        return { text: await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal, feed) };
+        return { text: await this.plan.run(session, input.steps.map((step, i) => ({ ...step, sure, ...own?.[i] })), signal, feed) };
       }
       if (target) {
         await this.focusWindow(session, target, signal);

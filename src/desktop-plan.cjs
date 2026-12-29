@@ -228,6 +228,20 @@ class DesktopPlan {
     return FIELDS.has(focused?.kind) && await this.native.request('caret', { foreground: window.handle }).catch(() => null) !== '';
   }
 
+  // "Go to my DMs" can mean a place in the app in front: a tab, a link, or a button with that name.
+  async goInside(session, step, signal) {
+    let spot;
+    try { spot = await this.find(session, step.target, { sure: 82, seconds: step.inside ? 2 : 0 }, signal); }
+    catch { this.controller.require(session, signal); return null; }
+    return this.clickOn(session, step, spot, signal);
+  }
+
+  async clickOn(session, step, { control, seen }, signal) {
+    await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
+    await this.settled(session, signal);
+    return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
+  }
+
   async openApp(session, name, step, signal) {
     const { sure } = step;
     const { best: likely, choices } = await this.resolveApp(name);
@@ -344,6 +358,7 @@ class DesktopPlan {
   }
 
   async find(session, target, { kind, fields, sure, seconds = 5 }, signal) {
+    const least = !sure ? 60 : sure === true ? 84 : sure;
     let revealed = false, across = false, seen;
     for (const until = Date.now() + seconds * 1000; ;) {
       this.controller.require(session, signal);
@@ -355,14 +370,14 @@ class DesktopPlan {
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
       const best = !fields && solid.length ? solid : top;
-      if (best.length === 1 && best[0].score >= (sure ? 84 : 60)) return { control: best[0].item, seen };
+      if (best.length === 1 && best[0].score >= least) return { control: best[0].item, seen };
       if (best.length > 1) throw new Error(best.length + ' controls match ' + quote(target) + ': ' + best.slice(0, 6).map(({ item }) => {
         const { x, y } = at(item, seen.bounds);
         return item.kind + ' ' + quote(item.name) + ' at ' + x + ',' + y;
       }).join('; ') + '. Use its exact position instead.');
       // The window may lie across two displays, with this control on the other one.
       const [beside] = across ? [] : rank(target, usable.filter((control) => control.elsewhere));
-      if (beside?.score >= (sure ? 84 : 60) && await this.controller.followDisplay(session, beside.item.elsewhere)) { across = true; continue; }
+      if (beside?.score >= least && await this.controller.followDisplay(session, beside.item.elsewhere)) { across = true; continue; }
       const [below] = rank(target, usable.filter((control) => control.hidden && !control.elsewhere));
       if (below?.score >= 80 && !revealed) {
         revealed = true;
@@ -439,16 +454,21 @@ class DesktopPlan {
       for (const name of names) if (step[name] === undefined) throw new Error('A ' + step.do + ' step needs ' + name + '.');
     };
     switch (step.do) {
-      case 'open_app': need('target'); return this.openApp(session, target, step, signal);
+      case 'open_app': {
+        need('target');
+        if (step.sure && step.new === false && !step.away) {
+          const known = !step.inside && ((await this.openWindows(target)).length || (await this.resolveApp(target)).best?.score >= 88);
+          const went = !known && await this.goInside(session, step, signal);
+          if (went) return went;
+        }
+        return this.openApp(session, target, step, signal);
+      }
       case 'open_site': need('target'); return this.openSite(session, target, signal, step.browser);
       case 'search_web': need('target');
         return this.searchWeb(session, target, signal, step.browser);
       case 'click': {
         need('target');
-        const { control, seen } = await this.find(session, target, step, signal);
-        await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
-        await this.settled(session, signal);
-        return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
+        return this.clickOn(session, step, await this.find(session, target, step, signal), signal);
       }
       case 'type': {
         need('text');

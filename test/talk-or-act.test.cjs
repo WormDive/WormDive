@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseCommand, openingStep } = require('../src/local-commands.cjs');
+const { parseCommand, openingStep, leadingSteps } = require('../src/local-commands.cjs');
 const { kindOf, startWords } = require('../src/small-talk.cjs');
 const { configFor, runProvider } = require('../src/providers.cjs');
 
@@ -140,4 +140,26 @@ test('Only what points at the screen gets a picture up front', async () => {
   };
   for (const text of ['What’s the capital of France?', 'Is it going to rain this weekend', 'Tell me a joke that is funny', 'I think that movie was great', 'What’s a good game to play', 'Open Discord']) assert.equal(await looks(text), 0, text);
   for (const text of ['What does this button do?', 'What is that?', 'What do you see', 'What’s wrong here', 'Click it', 'It’s too dark']) assert.equal(await looks(text), 1, text);
+});
+
+test('Everyday requests run without the AI, however they are put', () => {
+  const discord = { do: 'open_app', target: 'Discord' }, there = { ...discord, new: false };
+  for (const text of ['Why don\'t you open Discord?', 'Why don’t you go ahead and open up Discord for me?', 'Why don\'t you get an open uh Discord for me?', 'How about we open Discord?',
+    'Can we open Discord real quick?', 'I need Discord open.', 'Get Discord up for me.', 'Open my Discord if it\'s not already open.']) assert.deepEqual(parseCommand(text), [discord], text);
+  for (const text of ['Go back to Discord.', 'Head over to Discord.', 'Hop on Discord.', 'Take me to Discord', 'Go into Discord.']) assert.deepEqual(parseCommand(text), [there], text);
+  assert.deepEqual(parseCommand('Open notepad for me real quick and just write hi.'), [{ do: 'open_app', target: 'notepad' }, { do: 'type', text: 'hi' }]);
+  assert.deepEqual(parseCommand('Can you type hello?'), [{ do: 'type', text: 'hello' }]);
+  assert.deepEqual(parseCommand('Okay, so go ahead and like click on Dan at the top left there'), [{ do: 'click', target: 'Dan' }]);
+  const place = (target) => ({ do: 'open_app', target, new: false, inside: true });
+  assert.deepEqual(parseCommand('Hello, why don\'t you go ahead and uh bring up Discord for me? Um and then why don\'t you go to my DMs? Go to Dan.'), [there, place('DMs'), place('Dan')]);
+});
+
+test('The steps before the hard part run while the AI thinks', () => {
+  const targets = (text) => leadingSteps(text).map(({ target }) => target);
+  assert.deepEqual(targets('Open Discord, go to my DMs and send Dan a message'), ['Discord', 'DMs']);
+  assert.deepEqual(targets('Open Paint and draw me a quick picture.'), ['Paint']);
+  assert.deepEqual(targets('Open Discord. No wait, go to Slack'), ['Discord'], 'A change of mind waits for the AI');
+  assert.deepEqual(targets('Open Notepad and click Save and close'), ['Notepad'], 'Only going somewhere is done early');
+  assert.deepEqual(targets('What is Discord? Go to my DMs'), []);
+  assert.deepEqual(targets('Why don’t you like Discord?'), []);
 });

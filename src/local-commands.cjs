@@ -6,15 +6,20 @@ let browsers = [];
 // Turn a plain spoken command into plan steps without a model. The targets are whatever the person named:
 // they are looked up among the real apps, windows, and controls when the step runs.
 // Anything that needs judgement returns null and goes to the model.
-const POLITE = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|alright|all right|please|now|then|and|also|okay|ok|hey|(?:can|could|would|will) you(?: maybe| possibly)?|i want you to|i need you to|i.?d like you to|just|quickly|real quick)[\s,]+)+/i;
-const TRAILING = /(?:[\s,]+(?:please|for me|(?:right )?now|thanks|thank you|(?:real|really) (?:quick|fast)|quickly|if you (?:can|could|would)|would you|will you|um+|uh+))+$/i;
+// "Why don't you open Discord?" and "how about we open Discord?" are requests, whatever the question mark says.
+const SUGGEST = String.raw`(?:why don.?t (?:you|we)|how about (?:you|we)|(?:can|could) we)`;
+const ASKS = new RegExp(String.raw`^\W*(?:(?:can|could|would|will) you|${SUGGEST})\b`, 'i');
+const POLITE = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|alright|all right|please|now|then|and|also|okay|ok|hey|(?:can|could|would|will) you(?: maybe| possibly)?|why don.?t (?:you|we)|how about (?:you|we)|maybe|i want you to|i need you to|i.?d like you to|just|quickly|real quick)[\s,]+)+/i;
+const TRAILING = /(?:[\s,]+(?:please|for me|(?:right )?now|thanks|thank you|(?:real|really) (?:quick|fast)|quickly|if you (?:can|could|would)|if (?:it|they)(?:.s| is|.re| are)(?: not|n.t)(?: already)? open(?: already| yet)?|would you|will you|um+|uh+))+$/i;
 // "I want to open Discord" is a request. "I want to go to Rome" is not one for this PC.
-const WISH = /^(?:i (?:want|need|would like) to|i.?d like to|i wanna|let.?s|(?:can|could) we)\s+(?:just\s+)?(?=(?:open|launch|pull up|close|minimi[sz]e|maximi[sz]e|scroll|search|undo)\b|go to (?:\S+(?:\.| dot )[a-z]{2,}\S*)$)/i;
+const WISH = /^(?:i (?:want|need|would like) to|i.?d like to|i wanna|let.?s|(?:can|could) we)\s+(?:just\s+)?(?=(?:open|launch|pull up|bring up|close|minimi[sz]e|maximi[sz]e|scroll|search|undo)\b|go to (?:\S+(?:\.| dot )[a-z]{2,}\S*)$)/i;
 // Speech recognition writes names with capitals, so these small words mean that a sentence goes on, not that an app is called so.
 const SENTENCE = /(?:^|\s)(?:is|are|was|were|am|isn.t|aren.t|wasn.t|has|have|had|does|did|doesn.t|will|would|should|could|can|can.t|won.t)\b|\s(?:sounds?|looks?|feels?|seems?|takes?|makes?|keeps?|gets?|needs?|means?|sucks?|crash(?:es|ed)?|freezes|works|said|says|went|got)\b|[.?!;]\s/;
-const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|around|but|no|not|enough|more|me|us|him|her|your|his|their|our|bed|sleep|work|school|college|church|hell|heaven|jail)\b|\s(?:in|on|at|with|without|from|about|than|if|when|while|because|before|after|until|i|you|he|she|we|they|me|her|him|us|today|tonight|tomorrow|yesterday|someday|later|sometimes?|next (?:week|month|year)|every (?:day|time)|maybe|instead|anymore)\b|(?:^|\s)(?:i|you|he|she|it|we|they|that|there)['’](?:s|m|re|ve|d|ll)\b/;
+const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|around|but|no|not|enough|more|me|us|him|her|your|his|their|our|bed|sleep|work|school|college|church|hell|heaven|jail)\b|\s(?:in|on|at|with|without|from|about|than|if|when|while|because|before|after|until|i|you|he|she|we|they|me|her|him|us|today|tonight|tomorrow|yesterday|someday|later|sometimes?|next (?:week|month|year)|every (?:day|time)|maybe|instead|anymore|automatically|by default|by itself)\b|(?:^|\s)(?:i|you|he|she|it|we|they|that|there)['’](?:s|m|re|ve|d|ll)\b/;
 const unnamed = (target) => SENTENCE.test(target) || ASIDE.test(target);
-const VERB = '(?:open|launch|start|run|go to|navigate to|visit|switch to|bring up|pull up|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
+// All the ways to say where to go.
+const GO = 'go (?:back |over |in)?to|navigate to|head (?:back |over )?to|jump (?:back |over )?to|hop (?:over to|onto|on|into)|take me (?:back )?to|bring me (?:back )?to|switch (?:back |over )?to|bring up|pull up';
+const VERB = '(?:open|launch|start|run|' + GO + '|visit|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
 // Shortcuts that mean the same in nearly every Windows app.
 const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
@@ -31,7 +36,11 @@ const SHORTCUTS = [
   [/^(?:play|pause|resume)(?: the| my)? (?:music|song|video|track|media)$/, ['MediaPlayPause']], [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this|the) (?:song|track)$/, ['MediaNextTrack']],
   [/^(?:play )?(?:the )?(?:previous|last) (?:song|track)$/, ['MediaPreviousTrack']], [/^go back$/, ['Menu', 'Left']], [/^go forward$/, ['Menu', 'Right']],
 ];
-const SPLIT = new RegExp(String.raw`\s*(?:,\s*and then|,\s*then|,\s*and|,|\band then|\bthen|\band)\s+(?=(?:please\s+)?${VERB}\b)`, 'i');
+// What people say before the verb: "and then why don't you go ahead and open".
+const LEAD = String.raw`(?:(?:please|just|also|now|so|like|maybe|um+|uh+|okay|ok|and|then|can you|could you|${SUGGEST}|i want you to|i need you to|go (?:ahead )?(?:and|an))[\s,]+)*`;
+const SPLIT = new RegExp(String.raw`\s*(?:,\s*and then|,\s*then|,\s*and|,|\band then|\bthen|\band|(?<=[.!?]))\s+(?=${LEAD}${VERB}\b)`, 'i');
+// Where one step can end when what follows is not understood.
+const LOOSE = /\s*(?:[,.!?;]\s+(?:(?:and|then|but)\s+)*|\s(?:and then|then|and|but)\s+)/i;
 const COMPOSE = /^(?:a|an|the|my|some|something|in|up|out|about|this|that|it|what|whatever)\b|\b(?:poem|essay|story|summary|summari[sz]e|paragraph|e-?mail|letter|message|reply|response|code|list of|about|answer)\b/i;
 const VAGUE = /^(?:it|this|that|these|those|one|them|there|here|something|anything|everything|my|a|an|some|any|all|another|the (?:first|second|third|last|next|other|same|right|best|latest|newest))\b/i;
 const KEYS = {
@@ -86,13 +95,20 @@ function dictated(text) {
   return words(text).length <= 8 ? text.replace(/(?<!\.)\.$/, '') : text;
 }
 
+const OPEN = new RegExp(String.raw`^(open|launch|start|run|${GO}|visit|focus(?: on(?= [A-Z]))?)(?:\s+up)?\s+(.+)$`);
+
 function clause(raw) {
-  let text = raw.trim().replace(POLITE, '').replace(WISH, '').replace(POLITE, '');
+  let text = raw.trim(), before;
+  do { before = text; text = text.replace(POLITE, '').replace(GO_AND, '').replace(WISH, ''); } while (text !== before);
   let match;
+  // "I need Discord open" and "get Discord up". A name is written with a capital.
+  if ((match = /^(?:i (?:want|need)|get|have) (?:me )?(?:the |my )?([A-Z0-9][^,.?!]{1,40}?) (?:up|open|opened|running|up and running)$/.exec(text.replace(/[.!?]+$/, '').replace(TRAILING, '').replace(/^\S+/, (verb) => verb.toLowerCase())))) text = 'open ' + match[1];
   if ((match = /^(?:type|enter|write)\s+(?:(?:in|down|out)\s+)?(.+)$/is.exec(text))) {
     if (/^enter\b/i.test(text) && keysOf(text)) return { do: 'press', keys: keysOf(text) };
     const field = FIELD.exec(match[1].replace(/[.!]$/, ''));
-    const value = dictated(field ? field[1] : match[1]);
+    // The question mark of "can you type hello?" is not part of the text.
+    const said = field ? field[1] : match[1];
+    const value = dictated(ASKS.test(raw) && !/^(?:who|what|when|where|why|which|how|is|are|do|does|did|can|could|will|would)\b/i.test(said) ? said.replace(/\?$/, '') : said);
     if (COMPOSE.test(value) && !/^["“]/.test(match[1])) return null;
     // "Write" often means compose. Only a short phrase is clearly meant word for word.
     if (/^write\b/i.test(text) && words(value).length > 4 && !/^["“]/.test(match[1])) return null;
@@ -156,17 +172,19 @@ function clause(raw) {
     return { do: 'wait', seconds: Math.min(30, Number(match[1]) || { a: 1, one: 1, two: 2, three: 3, five: 5, ten: 10 }[match[1].toLowerCase()]) || 1 };
   if ((match = /^scroll\s+(?:all the way\s+)?(?:down\s+|up\s+)?to\s+the\s+(top|bottom|end)$/i.exec(text)))
     return { do: 'scroll', to: match[1].toLowerCase() === 'top' ? 'top' : 'bottom' };
-  if ((match = /^(open|launch|start|run|go to|navigate to|visit|switch to|bring up|pull up|focus(?: on(?= [A-Z]))?)(?:\s+up)?\s+(.+)$/.exec(text.replace(/^\S+/, (verb) => verb.toLowerCase())))) {
+  if ((match = OPEN.exec(text.replace(/^\S+/, (verb) => verb.toLowerCase())))) {
     const verb = match[1].toLowerCase();
     const another = /^(?:another|a (?:new|second|fresh))\s+/i;
     const extra = another.test(match[2]);
     match = [match[0], match[2].replace(another, '')];
     const site = address(match[1].replace(/^the\s+(?:website|site|page)\s+/i, ''));
     if (site) return { do: 'open_site', target: site };
-    const target = match[1].replace(/^the\s+/i, '').replace(/\s+again$/, '').replace(/\s+(?:app|application|program|window)$/i, '');
+    // "My DMs" and "my downloads" are names. "My latest invoice" has to be worked out.
+    match[1] = match[1].replace(/^my\s+(?!(?:latest|newest|last|recent|first|next|other|old|new|best|favou?rite|own|current)\b)/i, '');
+    const target = match[1].replace(/^the\s+/i, '').replace(/\b([b-df-hj-np-tv-z]{2,3})['’]s$/i, '$1s').replace(/\s+again$/, '').replace(/\s+(?:app|application|program|window)$/i, '');
     // People visit places and start doing things. "Can you run it" and "can you open PDFs" ask what is possible.
     if (verb === 'visit' || unnamed(target) || /^(?:start|run)$/.test(verb) && /^[a-z]+ing\b/.test(target)) return null;
-    if (/\b(?:can|could) you\b/i.test(raw) && (verb === 'run' || /(?:^|\s)(?:[A-Z]{2,5}s|(?:file|document|link|image|picture|photo|video|app|program|website|page)s)$/.test(target))) return null;
+    if (/\b(?:(?:can|could) (?:you|we)|why don.?t (?:you|we))\b/i.test(raw) && (verb === 'run' || /^(?:open|launch|start)$/.test(verb) && /(?:^|\s)(?:[A-Z]{2,5}s|(?:file|document|link|image|picture|photo|video|app|program|website|page)s)$/.test(target))) return null;
     if (VAGUE.test(match[1]) || VAGUE.test(target) || /\b(?:and|or|then)\b/i.test(target) || words(target).length > 5) return null;
     return { do: 'open_app', target, ...(extra ? { new: true } : !/^(?:open|launch|start|run)$/.test(verb) && { new: false }) };
   }
@@ -188,6 +206,8 @@ function clause(raw) {
   if ((match = new RegExp('^(?:press|hit)\\s+(.+?)\\s+(?:(twice)|' + NUMBER + '\\s+times)$', 'i').exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]), count: countOf(match[2] ?? match[3]) };
   if ((match = /^(?:press|hit)\s+(.+)$/i.exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]) };
   if ((match = /^(?:click|tap|press|hit|select|choose)(?:\s+on)?\s+(.+)$/i.exec(text))) {
+    // Where it is only helps a person. The name has to fit exactly one thing anyway.
+    match[1] = match[1].replace(/(?:\s+(?:up|down|over))?(?:\s+(?:at|in|on) the (?:very )?(?:(?:top|bottom|left|right|upper|lower|side|corner|hand)[\s-]*)+)?(?:\s+(?:up |over |down )?there)?$/i, '') || match[1];
     const named = /^(?:the\s+)?(.+?)(?:\s+(button|link|tab|checkbox|menu item))?$/i.exec(match[1]);
     if (VAGUE.test(match[1]) || !/^["“]/.test(named[1]) && (SENTENCE.test(named[1]) || /^me\b/.test(named[1])) || /\b(?:and|or|then|ones?)\b/i.test(named[1]) || words(named[1]).length > 7) return null;
     return { do: 'click', target: named[1].replace(/^["“]|["”]$/g, ''), ...(named[2] && { kind: named[2].toLowerCase() }) };
@@ -197,15 +217,23 @@ function clause(raw) {
   return null;
 }
 
+// The "and" of "go ahead and open it" does not join two steps. Speech recognition often hears "get an open".
+const LEADING_GO = String.raw`^((?:(?:(?:can|could|would|will) you|${SUGGEST}|i (?:want|need) you to|please|just|now|let.?s)\s+)*)(?:go (?:ahead )?(?:and|an)|get (?:and|an)(?=\s+(?:uh+\s+|um+\s+)?${VERB}\b))\s+`;
+const GO_AND = new RegExp(LEADING_GO, 'i');
 const FILLER = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|okay|ok|alright|all right|hey)[\s,.]+)+/i;
 
-// The "and" of "go ahead and open it" does not join two steps.
-const GO_AND = /^((?:(?:(?:can|could|would|will) you|i (?:want|need) you to|please|just|now|let.?s)\s+)*)go (?:ahead )?and\s+/i;
-const begin = (raw) => String(raw).trim().replace(FILLER, '').replace(GO_AND, '$1');
+const EMPTY = /^\W*(?:(?:um+|uh+|and|then|so|like|okay|ok|yeah|please|thanks)\b\W*)*$/i;
+const NOISE = /^(?:(?:um+|uh+|and|then|also|so|okay|ok|well|yeah|hey|hello|hi)[\s,.]+)+/i;
+const begin = (raw) => String(raw).trim().replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
+
+// "Open Discord and go to settings" means the settings in Discord, when there are any.
+function inside(before, step, part) {
+  if (['open_app', 'open_site'].includes(before?.do) && step.do === 'open_app' && step.new === false && /\b(?:go|head|jump|hop|take|bring)\b/i.test(part)) step.inside = true;
+}
 
 function parseCommand(raw) {
   let text = begin(raw);
-  if (text.length > 400 || /\?\s*$/.test(text) && !/^(?:can|could|would|will) you\b/i.test(text)) return null;
+  if (text.length > 400 || /\?\s*$/.test(text) && !ASKS.test(text.split(/[.!?]\s+/).at(-1).replace(NOISE, ''))) return null;
   const steps = [];
   const place = /^(?:please\s+)?in\s+(?:the\s+)?([^,]{2,50}),\s+/i.exec(text);
   if (place) {
@@ -213,12 +241,14 @@ function parseCommand(raw) {
     steps.push({ do: 'open_app', target: place[1].replace(/\s+(?:app|window)$/i, ''), new: false });
     text = text.slice(place[0].length);
   }
-  const parts = text.split(SPLIT).filter((part) => part?.trim());
+  const parts = text.split(SPLIT).filter((part) => part?.trim() && !EMPTY.test(part));
   for (const part of parts) {
+    if (/\?\s*$/.test(part) && !ASKS.test(part.replace(NOISE, ''))) return null;
     const found = clause(part);
     if (!found) return null;
     const step = Array.isArray(found) ? found[0] : found;
     // "type rock and roll" could have been cut in two. Only a key press safely follows dictated words.
+    inside(steps.at(-1), step, part);
     if (steps.at(-1)?.do === 'type' && !['press', 'save'].includes(step.do)) return null;
     // "Close it and save" is about the question the app asks when it closes.
     const closing = steps.at(-1)?.change === 'close' && steps.at(-1);
@@ -231,9 +261,9 @@ function parseCommand(raw) {
 // The app or site a sentence begins with. It can be opened before the sentence is finished.
 function openingStep(raw) {
   const text = begin(raw);
-  if (/\?(?:\s|$)/.test(text) || /^(?:google|search)\b/i.test(text)) return null;
+  if (/\?(?:\s|$)/.test(text) && !ASKS.test(text) || /^(?:google|search)\b/i.test(text)) return null;
   // Whatever follows is still to come, so only the first few words matter here.
-  const [first] = text.split(/\s*,\s*|[.!]\s+|\s+(?:and|then)\b/i);
+  const [first] = text.split(/\s*,\s*|[.!?]\s+|\s+(?:and|then)\b/i);
   // "Open Discord and it crashes" tells what happens.
   if (/^(?:[\s,.!]+(?:and|then)?\s*|\s+)(?:(?:it|that|they)\s+[a-z]+s\b|(?:is|are|was|should|would|does)\s)/i.test(text.slice(first.length))) return null;
   const step = first ? clause(first) : null;
@@ -241,4 +271,24 @@ function openingStep(raw) {
   return step;
 }
 
-module.exports = { parseCommand, openingStep, address, knowBrowsers: (names) => { browsers = names; } };
+// The steps a request begins with, as far as they are understood. They run while the AI works out the rest.
+function leadingSteps(raw) {
+  const first = openingStep(raw);
+  if (!first) return [];
+  const steps = [first];
+  const rest = begin(raw);
+  // "Open Discord. No wait, Slack." Only the first step is certain then.
+  if (/\b(?:wait|actually|no|never ?mind|instead|unless|don.?t|do not|not)\b/i.test(rest.replace(new RegExp(SUGGEST, 'gi'), ''))) return steps;
+  const parts = rest.split(LOOSE).filter((part) => part?.trim());
+  for (const part of parts.slice(1, 6)) {
+    if (EMPTY.test(part)) continue;
+    const step = clause(part);
+    // Going somewhere can be done early. Whatever changes something waits for the whole request.
+    if (!['open_app', 'open_site'].includes(step?.do)) break;
+    inside(steps.at(-1), step, part);
+    steps.push(step);
+  }
+  return steps;
+}
+
+module.exports = { parseCommand, openingStep, leadingSteps, address, knowBrowsers: (names) => { browsers = names; } };

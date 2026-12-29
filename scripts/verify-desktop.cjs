@@ -924,7 +924,7 @@ async function verifyLocalTools({ folder, panel, hud }) {
       const body = JSON.parse(source);
       calls++;
       const last = body.messages.at(-1).role === 'user' && calls % 2 === 1 ? null : body.messages.findLast(({ role }) => role === 'tool')?.content;
-      if (last) results.push(JSON.parse(last));
+      if (last) results.push(JSON.parse(last.split('\n').at(-1)), ...(last.includes('\n') ? [JSON.parse(last.split('\n')[0])] : []));
       else {
         // This model writes slowly, as real ones do.
         assert.equal(body.stream, true);
@@ -970,6 +970,15 @@ async function verifyLocalTools({ folder, panel, hud }) {
   assert.equal(target.text.replace(/\.$/, ''), 'local tools work', 'The menu selected the old text and typing replaced it');
   assert.equal(calls, 0);
   console.log('A spoken-style command in a named window ran in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s with no model call.');
+
+  // "Go to" can mean a place in the app, and people ask for things in roundabout ways.
+  const named = target.title.replace(/\.txt.*/, '');
+  began = Date.now();
+  reply = await ask("Hey, why don't you go ahead and uh bring up " + named + ' for me? Um and then why don\'t you go to Format?');
+  assert.match(reply, /switched to .*clicked “Format”/i, reply);
+  assert.equal(calls, 0);
+  console.log('A roundabout request ran in ' + ((Date.now() - began) / 1000).toFixed(1) + ' s with no model call.');
+  testWindows.press(27); testWindows.press(27);
 
   // Use an app the user does not have open, because this check closes it again.
   const choices = [['Calculator', 'Seven', 'Calculator'], ['Character Map', 'Select', 'charmap']];
@@ -1028,6 +1037,13 @@ async function verifyLocalTools({ folder, panel, hud }) {
   } finally { if (/rubellus|\/search/i.test(front())) testWindows.press(17, 87); }
   await delay(900);
 
+  // Everything up to the part that needs the AI happens while the AI is still writing.
+  plan = [{ do: 'press', keys: ['Escape'] }];
+  await ask('Go to ' + named + ', go to Format and tidy it up a bit');
+  assert.match(JSON.stringify(results.at(-1)), /clicked “Format”/, 'The AI hears what is already done');
+  console.log('Two steps ran while the AI was thinking about the third.');
+  testWindows.press(27);
+
   // The model asks for nothing. WormDive itself stops before unsaved work is thrown away.
   await target.focus();
   await delay(700);
@@ -1039,7 +1055,7 @@ async function verifyLocalTools({ folder, panel, hud }) {
     assert.equal(target.open, true);
     await answerQuestion('Allow');
   });
-  assert.ok(results[1].performed && !results[1].stopped, JSON.stringify(results[1]).slice(0, 600));
+  assert.ok(results.at(-1).performed && !results.at(-1).stopped, JSON.stringify(results.at(-1)).slice(0, 600));
   await eventually('The Notepad closed', () => !target.open);
   assert.equal(await readFile(target.file, 'utf8'), 'Old words that go away.');
   console.log('Discarding unsaved text waited for approval although the model never asked for it.');
