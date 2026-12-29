@@ -18,6 +18,7 @@ const { otherName, parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoi
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const { quiet, secret } = require('./pc-words.cjs');
+const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
 const { FileWork } = require('./file-work.cjs');
 const { Downloads } = require('./downloads.cjs');
 const { Copies } = require('./copies.cjs');
@@ -146,7 +147,9 @@ let providerCheck;
 let bubbleVisible = true;
 let composing = false;
 let showingReply = false;
-let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies;
+let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies, choices;
+// The kind of work and the app of the last request that needed one, for "I don't like this app".
+let chosen = null;
 let theirMouse;
 let meetings, meeting, meetingWindow;
 let reply, replyHeight = 80, replySpot = 'top';
@@ -950,6 +953,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         const answer = await runLocally(local, session, attempt, signal, early?.done);
         if (run !== attempt || signal.aborted) return;
         attempt.local = false;
+        if (local.some(({ target }) => target === 'shape')) chosen = { kind: 'draw', app: 'Paint', at: Date.now() };
         if (answer) {
           attempt.answer = answer;
           onAccepted();
@@ -966,10 +970,21 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         : instruction;
       if (!unsure) chat(session, text, context.includes('model: '), AbortSignal.any([signal, talk.signal]));
       if (opening.length) startOpening(opening, session, attempt);
+      const wish = unsure || session.mode !== 'control' ? {} : await chooseApp(text, session, attempt, signal, { opening, existing, early });
+      if (run !== attempt || signal.aborted) return;
+      if (wish.answer) {
+        await session.head;
+        attempt.answer = wish.answer;
+        onAccepted();
+        controller.message('model', wish.answer);
+        showReply();
+        controller.end(session, 'Finished', true);
+        return;
+      }
       const [extra, before] = await Promise.all([abilities.forTask(session, signal), existing ? '' : recall()]);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, wish.note].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted,
         onAccount(account, previous) {
           attempt.account = account.id;
@@ -1033,6 +1048,38 @@ function startOpening(steps, session, attempt) {
     if (!text.stopped && !text.declined) return done;
     return (done && done + ' ') + 'WormDive could not open “' + steps[text.completed?.length ?? 0]?.target + '”. ' + (text.stopped ?? 'The user declined.');
   }).catch((error) => 'WormDive could not open it. ' + error.message).finally(() => { session.opening = null; });
+}
+
+// Which app does the work when the request names none, and what the user thinks of the last choice.
+// Gives a note for the AI, or an answer when nothing is left to do.
+async function chooseApp(text, session, attempt, signal, { opening, existing, early }) {
+  const recent = chosen && Date.now() - chosen.at < 600_000 ? chosen : null;
+  const learned = await choices.learn(text, recent).catch(() => null);
+  const kind = learned?.kind ?? (existing ? null : kindOf(text));
+  if (!kind) {
+    const work = workOf(text), app = opening[0]?.target ?? early?.step.target;
+    if (work && app) chosen = { kind: work, app, at: Date.now() };
+    return {};
+  }
+  const { label, opens } = KINDS[kind];
+  // A wish for the future, with no work that it could change.
+  if (learned && (!recent || recent.kind !== kind || /\b(?:from now on|always)\b/i.test(text) && !existing))
+    return { answer: 'Okay, I’ll ' + (learned.use ? 'use ' + learned.use : 'not use ' + learned.avoid) + ' for ' + label + ' from now on.' };
+  let picked = await choices.pick(kind);
+  if (picked.denied) {
+    const { text: question, best, choices: answers } = choices.question(kind, picked.denied);
+    const answer = await controller.askReview(session, question, signal, { choices: answers });
+    if (!answer || answer === 'Never mind') return { answer: 'Okay, I’ll leave it.' };
+    choices.accept(kind, answer === 'Use a website' ? null : best);
+    picked = await choices.pick(kind);
+  }
+  if (picked.app) chosen = { kind, app: picked.app, at: Date.now() };
+  if (picked.app && opens && !opening.length && !early && !(session.opened && !learned) && settings.localFirst && settings.approvals !== 'always') {
+    await session.head;
+    startOpening([{ do: 'open_app', target: picked.app }], session, attempt);
+  }
+  const note = [choices.note(kind), picked.app && opens && 'Use ' + picked.app + ' for this.', learned && 'The user has just changed the app for the last request. Do that request again there, and leave the first attempt as it is.'].filter(Boolean).join(' ');
+  return { note };
 }
 
 // The task before this one, so that "make it bigger" means something, however long ago it ended.
@@ -1835,6 +1882,8 @@ async function started() {
   });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
+  choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name), onProblem: (text) => { problems.note('app', text); } });
+  controller.plan.choices = choices;
   loads = new Downloads({ folder: app.getPath('downloads'), ring });
   copies = new Copies({
     count: () => native.request('copied'), read: () => clipboard.readText(), write: (text) => clipboard.writeText(text),

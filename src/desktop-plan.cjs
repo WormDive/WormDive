@@ -1,3 +1,4 @@
+const { figures, largest, stamped } = require('./shapes.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
@@ -340,9 +341,46 @@ class DesktopPlan {
     return 'searched the web for ' + quote(query);
   }
 
+  // One plain shape in the largest empty place of the canvas, without an AI.
+  async drawShape(session, step, signal) {
+    const app = step.app ?? (await this.choices?.pick('draw'))?.app;
+    if (!/^(?:microsoft )?paint$/i.test(app ?? '')) throw new Error('A plain shape is only drawn in Paint without you, and the user has another choice.');
+    session.opened = true;
+    const { controller } = this;
+    for (const again of [false, true]) {
+      await this.openApp(session, app, again ? { sure: true, new: true } : { sure: true }, signal);
+      const front = await this.ready(session);
+      await this.native.request('window', { window: front.foreground, change: 'maximize', generation: session.generation });
+      await this.pause(session, signal, 500);
+      const { controls } = await this.controls(false, false), named = (pattern) => controls.find(({ name, hidden, elsewhere }) => !hidden && !elsewhere && pattern.test(name.trim()))?.name;
+      const tools = { pencil: named(/^pencil$/i), brush: named(/^brush(?:es)?$/i), bucket: named(/^fill(?: with color)?$/i), mixer: named(/^edit colou?rs?$/i) };
+      if (!tools.pencil || !tools.mixer) throw new Error('The buttons of Paint have other names here.');
+      const frame = await this.ready(session), across = 80, down = 50, { width, height } = frame.bounds;
+      const points = Array.from({ length: across * down }, (_, index) => ({ x: Math.round((index % across + 0.5) * width / across), y: Math.round((Math.floor(index / across) + 0.5) * height / down) }));
+      const colors = await this.native.request('colors', { display: controller.display, points });
+      const room = largest(Array.from({ length: down }, (_, y) => colors.slice(y * across, (y + 1) * across).map((color) => /ffffff$/i.test(color))));
+      // Half a cell on each side can already lie beside the canvas.
+      const box = { x: (room.x + 0.5) * width / across, y: (room.y + 0.5) * height / down, width: (room.width - 1) * width / across, height: (room.height - 1) * height / down };
+      const side = Math.min(box.width, box.height) * step.size;
+      if (Math.min(box.width, box.height) < Math.min(width, height) * 0.25) continue;
+      const left = box.x + (box.width - side) / 2, top = box.y + (box.height - side) / 2, x = (value) => value * 1000 / (width - 1), y = (value) => value * 1000 / (height - 1);
+      const draw = (shapes) => controller.drawPicture(session, frame, { area: { x: x(left), y: y(top), toX: x(left + side), toY: y(top + side) }, width: 100, height: 100, shapes, ...tools }, signal);
+      const ready = stamped(step, hexOf);
+      let drawn = ready && await draw(ready);
+      // Without such a tool nothing was drawn, so the outline is drawn instead.
+      if (!drawn || drawn.missing) drawn = await draw(figures(step, hexOf));
+      if (drawn.warning) throw new Error(drawn.warning);
+      return 'drew a ' + step.color + ' ' + step.shape + ' in Paint';
+    }
+    throw new Error('No empty canvas was found in Paint.');
+  }
+
   // Spotify when it is installed, and else the first video that a search finds.
   async playMusic(session, { text, app }, signal) {
     if (!text) throw new Error('Name what to play.');
+    const liked = await this.choices?.pick('music'), kept = this.choices?.of('music');
+    if (!app && kept?.use && !/^spotify/i.test(liked?.app ?? '')) throw new Error('The user prefers ' + kept.use + ' for music. Play it there.');
+    if (!app && (liked?.site || kept?.avoid.some((name) => /^spotify/i.test(name)))) app = 'youtube';
     const spotify = app !== 'youtube' && (await this.resolveApp('Spotify')).best?.score >= 88;
     if (app === 'spotify' && !spotify) throw new Error('The Spotify app is not installed.');
     // A backslash in front makes this search engine go straight to the first result.
@@ -692,6 +730,7 @@ class DesktopPlan {
       case 'pc': {
         need('target');
         if (target === 'search') return this.searchHere(session, step.text, signal);
+        if (target === 'shape') return this.drawShape(session, step, signal);
         if (target === 'music') return this.playMusic(session, step, signal);
         if (target === 'earlier') {
           await this.pc.copies.use(step.amount ?? 1);

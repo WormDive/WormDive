@@ -1,3 +1,4 @@
+const { shapeOf } = require('./shapes.cjs');
 const { fileWork } = require('./file-work.cjs');
 const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
 
@@ -200,7 +201,8 @@ function music(text) {
 }
 
 function pcWords(text) {
-  const files = fileWork(text);
+  const files = fileWork(text), shape = shapeOf(text);
+  if (shape) return pc('shape', shape);
   const found = files ? pc('files', { work: files }) : fact(text) ?? match(RULES, text) ?? music(text) ?? search(text);
   if (found) return found;
   const page = /^(?:open|show(?: me)?|go to|bring up|pull up) (?:the |my )?(.+?)s? settings$/i.exec(text) ?? /^(?:open|show(?: me)?|go to) settings for (?:the |my )?(.+?)s?$/i.exec(text);

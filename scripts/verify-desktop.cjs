@@ -929,7 +929,7 @@ async function verifyEveryday({ folder, panel, hud }) {
     let source = '';
     for await (const chunk of request) source += chunk;
     response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ choices: [{ message: { content: 'NEEDED THE AI: ' + JSON.stringify(JSON.parse(source).messages.at(-1).content).slice(-900) } }] }));
+    response.end(JSON.stringify({ choices: [{ message: { content: 'NEEDED THE AI: ' + JSON.stringify([JSON.parse(source).messages.at(-1).content].flat().map((part) => part.text ?? part).filter((part) => typeof part === 'string')).slice(-900) } }] }));
   });
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'everyday-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
@@ -939,6 +939,8 @@ async function verifyEveryday({ folder, panel, hud }) {
   const shown = (await native.request('displays')).find(({ primary }) => primary).bounds;
   const say = async (text, pattern) => {
     await delay(500);
+    // Somebody who starts to use the PC must not lose text to this check.
+    if (/^(?:delete|select everything|type|paste)/i.test(text)) assert.equal(String(testWindows.front()), String(two.handle), 'Another window came to the front, so “' + text + '” was not sent');
     const began = Date.now();
     await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
     const reply = await eventually('Finished: ' + text, async () => {
@@ -954,7 +956,18 @@ async function verifyEveryday({ folder, panel, hud }) {
     await delay(150);
     return reply;
   };
+  const shapes = async () => {
+    // A plain shape, with friendly words in front and no app named.
+    const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
+    const painting = new Set(paints());
+    try {
+      await say('Yo, what’s up? Draw a heart.', /drew a red heart in Paint/);
+      await say('Draw a small blue star', /drew a blue star in Paint/);
+      if (process.env.WORMDIVE_QA_CAPTURE) execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save("' + process.env.WORMDIVE_QA_CAPTURE + '-shapes.png")']);
+    } finally { for (const id of paints()) if (!painting.has(id)) execFileSync('taskkill', ['/f', '/pid', id]); }
+  };
   try {
+    if (process.env.WORMDIVE_QA_ONLY === 'shapes') return await shapes();
     const names = [one, two].map(({ title }) => title.replace(/\.txt.*/, ''));
     await say('Put ' + names[0] + ' on the left and ' + names[1] + ' on the right', /left.*right/);
     const [a, b] = [(await window(one)).area, (await window(two)).area];
@@ -1047,6 +1060,8 @@ async function verifyEveryday({ folder, panel, hud }) {
       await eventually('The ear in the bar reacts to the mouse', async () => (await readState()).handsFree !== before, 4000);
     }
     console.log('The bar reacts to the mouse after it was hidden.');
+
+    await shapes();
 
     // Files, in a folder of this test.
     const place = join(folder, 'Everyday Files');

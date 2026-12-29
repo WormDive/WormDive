@@ -21,7 +21,7 @@ const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|ar
 const unnamed = (target) => SENTENCE.test(target) || ASIDE.test(target);
 // All the ways to say where to go.
 const GO = 'go (?:back |over |in)?to|navigate to|head (?:back |over )?to|jump (?:back |over )?to|hop (?:over to|onto|on|into)|take me (?:back )?to|bring me (?:back )?to|switch (?:back |over )?to|bring up|pull up';
-const VERB = '(?:open|launch|start|run|' + GO + '|visit|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click|hide|snap|drag|highlight|rename|bold|italici[sz]e|underline|paste|delete the|center|split|hover|unmaximi[sz]e|unminimi[sz]e|bring back|lock (?:the|my|this)|restart (?:the|my|this)|empty the|dim|raise|lower the|lower my|increase the|decrease the|pause|resume|make (?:it|this|that|a new)|put (?:it|this|that|the window))';
+const VERB = '(?:open|launch|start|run|' + GO + '|visit|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click|hide|snap|drag|highlight|rename|bold|italici[sz]e|underline|paste|delete the|center|split|hover|unmaximi[sz]e|unminimi[sz]e|bring back|lock (?:the|my|this)|restart (?:the|my|this)|empty the|dim|raise|lower the|lower my|increase the|decrease the|pause|resume|draw|make (?:it|this|that|a new)|put (?:it|this|that|the window))';
 // Shortcuts that mean the same in nearly every Windows app.
 const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
@@ -239,7 +239,9 @@ const EMPTY = /^\W*(?:(?:um+|uh+|and|then|so|like|okay|ok|yeah|please|thanks)\b\
 const NOISE = /^(?:(?:um+|uh+|and|then|also|so|okay|ok|well|yeah|hey|hello|hi)[\s,.]+)+/i;
 // People also call it by another name: "Skydive, open Paint". Only before something to do, so "Computer Management" stays a name.
 const CALLED = new RegExp(String.raw`^(?:(?:hey|hi|hello|ok|okay|yo|um+|uh+|so)[\s,.]+)*(?:[a-z]{3,8}[\s-]?dive|computer|assistant|jarvis|alexa|siri|cortana|buddy|bro|dude|man)[\s,.:!]+(?=${LEAD}${VERB}\b)`, 'i');
-const begin = (raw) => String(raw).trim().replace(CALLED, '').replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
+// "Yo, what's up? Draw a heart." The words before the request are only friendly.
+const SMALL_TALK = new RegExp(String.raw`^(?:(?:yo|hey|hi|hello|so|okay|ok|well|alright|man|bro|dude|buddy|computer|assistant|[a-z]{3,8}[\s-]?dive)[\s,.!?]+)*(?:what.?s (?:up|good|going on|new|happening)|how(?:.s| is) it going|how (?:are |)(?:you|ya)(?: doing)?|good (?:morning|afternoon|evening)|(?:nice|good) to (?:see|meet) you|long time no see|sup|wassup)(?: today)?(?:,? (?:man|bro|dude|buddy|my (?:man|friend)))?(?:[\s,]*[,.!?]+\s*|\s+(?=${LEAD}${VERB}\b))(?=\S)`, 'i');
+const begin = (raw) => String(raw).trim().replace(CALLED, '').replace(SMALL_TALK, '').replace(CALLED, '').replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
 
 // "Open Discord and go to settings" means the settings in Discord, when there are any.
 function inside(before, step, part) {
@@ -280,6 +282,8 @@ function parseCommand(raw) {
     const step = Array.isArray(found) ? found[0] : found;
     // "Open Discord and go to sound settings" means those of Discord.
     if (step.do === 'pc' && (place || steps.some((before) => ['open_app', 'open_site'].includes(before.do)) && OF_AN_APP.has(step.target))) return null;
+    // "Open Krita and draw a heart" is not about Paint.
+    if (step.target === 'shape' && steps.some((before) => before.do !== 'open_app' || !/^(?:ms |microsoft )?paint$/i.test(before.target))) return null;
     // Nothing can follow when the PC is locked or offline, and words after a search have no clear place.
     const last = steps.at(-1);
     if (last?.do === 'pc' && (['lock', 'sleep', 'restart', 'shutdown', 'signout'].includes(last.target) || last.target === 'wifi' && last.change === 'off' || last.target === 'search' && step.do === 'type')) return null;

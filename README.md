@@ -65,6 +65,10 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Older copies:** “What did I copy earlier?” “Paste what I copied before that.”
 - **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up. Otherwise the AI looks at the page you use.
 
+- **Plain shapes:** “Draw a heart.” “Draw a small blue star.” It uses Paint. A whole picture is planned by the AI.
+
+When you name no app, WormDive picks one on your PC that suits the work, such as Paint for drawing. Say “I don’t like Paint”, “use Krita instead”, or “always use Excel for spreadsheets”, and it remembers that. If you turn down everything it has, it tells you once what would still work best and offers a website.
+
 Whatever needs a choice, an answer, or a closer look goes to the AI, such as “search for the best laptop under $500”. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
 
 WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go. It also carries out the first steps of a plan while the AI is still writing the later ones, if the AI service sends its answer piece by piece.
@@ -155,6 +159,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
+- The apps you like and turn down are stored in **app-choices.json** in the data folder.
 - “Play … on YouTube” finds the video through DuckDuckGo.
 - API keys are encrypted with Windows credential protection.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
