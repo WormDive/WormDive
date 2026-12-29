@@ -57,14 +57,62 @@ const parseSignal = (text) => SIGNALS.find(([, words]) => words.test(text.trim()
 
 // During a task and just after it, a change can be spoken without the name. Ordinary talk in the room is still ignored.
 const CHANGE = new RegExp('^(?:(?:ok|okay|yes|yeah|no|nope|actually|wait|hold on|and|also|now|then|next|instead|please|can you|could you|would you)[\\s,.]+)*' +
-  '(?:open|close|quit|minimi[sz]e|maximi[sz]e|refresh|reload|wait|launch|start|go|navigate|visit|switch|bring|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|look up|find|show|move|drag|put|add|remove|delete|change|make|set|turn|use|try|do|undo|redo|save|copy|paste|cut|send|reply|play|pause|skip|mute|zoom|resize|rename|download|upload|print|draw|highlight|circle|explain|read|tell me|translate|summari[sz]e|fill|check|uncheck|increase|decrease|continue|keep going|finish|repeat)\\b', 'i');
+  '(?:open|close|quit|minimi[sz]e|maximi[sz]e|refresh|reload|wait|launch|start|go|navigate|visit|switch|bring|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|look up|find|show|move|drag|put|add|remove|delete|change|make|set|turn|use|try|do(?! (?:you|we|they|i)\\b)|undo|redo|save|copy|paste|cut|send|reply|play|pause|skip|mute|zoom|resize|rename|download|upload|print|draw|highlight|circle|explain|read|tell me|translate|summari[sz]e|fill|check|uncheck|increase|decrease|continue|keep going|finish|repeat)\\b', 'i');
 
-function parseFollowUp(raw, name) {
+// What people say about something that was just made: "You can do better", "Needs a touch-up", "Polish it", "The edges are rough".
+// Nobody can list the words for that, so a short remark counts by its form, unless it is plainly about something else.
+const FILLER = /^(?:(?:ok|okay|yes|yeah|no|nope|nah|eh|well|hey|hmm+|um+|uh+|oh|so|and|but|come on|actually|honestly|really|seriously|almost|close|please|maybe|just|i (?:think|feel like|guess|know|mean)|kind of|kinda|sort of)\b[\s,.!?]*)+/i;
+const ELSEWHERE = new RegExp([
+  // Other people, and what the speaker does or has.
+  String.raw`\b(?:he|she|(?<!can |could |should )we|us|our|my(?! favou?rite)|mine|his|her|him|mom|dad|mum|honey|babe|guys|everyone|somebody|someone)\b(?!.s (?:improve|try|fix|make))`,
+  String.raw`^i(?:.m| am|.ll| will|.ve| have)? (?!.*\b(?:it|that|this|better|more|expected|happy|impressed|want|like)\b)`,
+  String.raw`^i(?:.m| am) (?:going|coming|done|leaving|on my way|hungry|tired)\b`, String.raw`\bi (?:need|have|got) to\b`,
+  // Thanks, praise, and letting it be.
+  String.raw`^(?:thanks?|thank you|hello|hi|bye|good(?: job| morning| night| work)?|great|nice|perfect|awesome|wow|cool|sweet|excellent|beautiful|welcome)\b(?!.*\b(?:but|could|should|not|except|though)\b)`,
+  String.raw`\b(?:love|loved|got|forget|leave|told|see|said|heard|guess|believe|know) (?:it|that|this|you)\W*$`,
+  String.raw`^(?:it|that|this|they|looks?|it.s|that.s)\b(?:.s)?(?: \w+)? (?:really |so |pretty |very |much )?(?:great|good|nice|perfect|awesome|amazing|beautiful|fine|fun|cool|lovely|funny)\b(?!.*\b(?:but|enough|except|though)\b)(?<!n.t \w+)(?<!not \w+)`,
+  // Times and places.
+  String.raw`\b(?:today|tonight|tomorrow|yesterday|o.clock|this (?:morning|evening|afternoon|week|weekend)|later|at (?:home|school|work)|dinner|lunch|breakfast|weather)\b`,
+  // Questions to a person, and words to someone in the room.
+  String.raw`^(?:are|do|did|have|does|will|where|who|when) (?!you (?:sure|certain)\b|(?:it|that|this|better|again|more|another|a|the)\b)`,
+  String.raw`^(?:what|how) (?:time|are|was|were|do (?!you mean)|did (?!you (?:make|do|draw|write|leave|change|find|get)))`,
+  String.raw`^let.?s go\b|^let me know\b|^is (?:that|this|it) your\b(?!.*\bbest\b)|\b(?:raining|snowing)\b|^the \w+ (?:is|are) (?!missing|overlapping|touching|showing)\w+ing\W*$`,
+  String.raw`^(?:you.re|you are) (?:welcome|right|late|funny)\b|^you (?:want|know|hungry|okay|ok)\b|^can you (?:hear|see) me\b`,
+].join('|'), 'i');
+const THING = String.raw`(?:it|that|this|these|those|them|one)\b`;
+const REMARK = new RegExp('^(?:' + [
+  // About the result, or about who made it.
+  THING + String.raw`|(?:it|that|this|they|there|you)(?:.s|.re|.d|.ve)?\b|your \w+`, String.raw`something(?:.s| is| looks| feels| seems)\b`,
+  // A part of it: "The left side is uneven".
+  String.raw`(?:the|its)(?: \w+){1,3}(?:.s| is| are| isn.t| aren.t| looks?| feels?| seems?| could| should| needs?| doesn.t| don.t)\b(?! (?:here|there|at|in|on|coming|going|ready|over)\b)(?:[\s,]+\S+){1,6}\W*$`,
+  // Without a subject: "Needs shading", "Looks unfinished", "Could use more".
+  String.raw`(?:needs?|looks?|feels?|seems?|could|should|would|missing|lacks?|not|is that|is this|is it|(?:can|could|let).?s? (?:we|us|it|you|that)?)\b`,
+  // Something to do with it: "Polish it", "Clean up the lines", "Take another pass".
+  String.raw`(?:\w+ing |\w+ )?\w+(?: (?:up|out|down|off|on|into|for|with|to))? (?:` + THING + String.raw`|(?:the|some|another|a) \w+)`,
+  String.raw`(?:another|one more|once more|do|go|step|up|turn|give|take|keep|work)\b`,
+  String.raw`i\b.*\b(?:hoping|it|that|this|better|more|expected|happy|impressed|like the|liked|get|meant|[a-z]{3,}er)\b`,
+  // A question about it.
+  String.raw`(?:why|what|how|which|are you (?:sure|certain))\b`,
+  // One or two words alone: "Higher quality", "Too plain", "Bit rough".
+  String.raw`(?:an? |some )?(?:(?:few|much|way|lot|bit|little|even|far|slightly|with|too|very|more|less|better|worse|bad|ugly|boring|meh|lazy|sloppy|rough|messy|plain|wrong)\b|[a-z]{3,}(?:er|ier)\b(?! (?:is|was|are|has)\b))`,
+].join('|') + ')', 'i');
+// brief: also a few words of any form, such as "Next song" or "Full screen".
+function isRemark(text, brief) {
+  const words = text.split(/\s+/).length;
+  if (words > 16) return false;
+  if (/^\W*(?:meh|seriously|really|is that (?:it|all)|that.s it)\W*(?:that.s it\W*)?\?*$/i.test(text) && /meh|\?/i.test(text)) return true;
+  const plain = text.replace(FILLER, '');
+  if (ELSEWHERE.test(plain)) return false;
+  return REMARK.test(plain) || (brief && words <= 4 && plain.split(/\s+/).length > 1 && !/^i\b/i.test(plain));
+}
+
+// after: a task is running ("during") or has just ended ("done"), so a remark is about that.
+function parseFollowUp(raw, name, after = '') {
   const named = parseWake(raw, false, name);
   if (named.kind !== 'ignore') return named;
   const text = raw.trim();
   if (STOP.test(text)) return { kind: 'stop' };
-  return CHANGE.test(text) && text.split(/\s+/).length <= 40 ? { kind: 'command', text } : { kind: 'ignore' };
+  return (CHANGE.test(text) && text.split(/\s+/).length <= 40) || (after && isRemark(text, after === 'done')) ? { kind: 'command', text } : { kind: 'ignore' };
 }
 
 const YES = /^(?:yes|yeah|yep|allow|approve|go ahead|do it|confirm)(?:[\s,.]+(?:it|please|that|allow|approve|go ahead|do it|confirm))*\W*$/i;

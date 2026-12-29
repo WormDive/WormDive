@@ -17,6 +17,12 @@
   let talking = false;
   let state;
 
+  // It ends by itself, so the bar tells when.
+  function left(until) {
+    const seconds = Math.ceil((until - Date.now()) / 1000);
+    return seconds > 0 && seconds < 100 ? ' (' + seconds + ' s)' : '';
+  }
+
   function render() {
     if (clip?.analyser && clip.id && !clip.releasing) {
       level = sound.levelOf(clip.analyser);
@@ -32,7 +38,7 @@
     } else talking = level > 2;
     bars.push(level);
     monitor.classList.toggle('speaking', talking);
-    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? 'Start with “' + state.wakeWord + '”' : state.followListening ? state.temporaryListening || state.session ? 'Listening for changes' : 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
+    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? 'Start with “' + state.wakeWord + '”' : state.followListening ? state.session ? 'Say a change any time' : state.temporaryListening ? 'Say a change' + left(state.followUntil) : 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
     if (label.textContent !== status) label.textContent = status;
   }
 

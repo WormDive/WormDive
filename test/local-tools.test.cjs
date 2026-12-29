@@ -92,6 +92,18 @@ test('Changes can be spoken during a task without the name, and room talk is ign
   assert.equal(parseAnswer('open the door'), null);
 });
 
+test('After a task, a remark about it is a request, whatever the task was', () => {
+  for (const text of [
+    'You can do better.', 'Hey, you can do better than that.', 'Needs a touch-up', 'Polish it', 'Clean up the edges', 'It looks too plain.', 'The left side is uneven', 'Is that the best you can do?', 'I don’t like it.', 'More detail please',
+    'Too formal', 'A bit shorter', 'There’s a typo', 'You left out the milk', 'Wrong tab', 'Not that one', 'Next page', 'Something cheaper', 'A bit louder', 'Next song', 'Full screen', 'On the other screen',
+    'Wrong folder', 'Call it groceries', 'Are you sure?', 'Why did you do that?', 'What else?', 'In more detail', 'Get rid of it', 'Nothing happened', 'I liked the first one better', 'You clicked the wrong thing',
+  ]) assert.equal(parseFollowUp(text, undefined, 'done').kind, 'command', text);
+  for (const text of ['The weather is very nice today.', 'I told him we would be late.', 'Dinner is ready.', 'What time is it?', 'My brother is older than me.', 'I like pizza.', 'Thank you.', 'That’s perfect, thanks.', 'Good job', 'I love it',
+    'Got it', 'Do you want pizza tonight?', 'Let’s go to the store', 'She is running late.', 'I have to go.', 'The baby is sleeping.'])
+    assert.equal(parseFollowUp(text, undefined, 'done').kind, 'ignore', text);
+  assert.equal(parseFollowUp('That looks too plain').kind, 'ignore', 'Without a task there is nothing to remark on');
+});
+
 function desktop({ controls = [], apps = [], windows = [], focused = null, element = null } = {}) {
   const log = [];
   const native = Object.assign(new EventEmitter(), {

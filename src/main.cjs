@@ -593,7 +593,7 @@ function previewGlow() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -662,6 +662,8 @@ function keepOnTop() {
 }
 
 function renderState(state) {
+  // Something can still finish while WormDive quits and its windows are already gone.
+  if (hud.isDestroyed()) return;
   const shared = { ...state, ...sharedState() };
   send(panel, 'state', shared);
   const attention = state.review || state.waiting;
@@ -1078,6 +1080,8 @@ function listenForFollowUp() {
   if (!handsFree && controller.session?.spoken) setHandsFree(true, true);
   if (!handsFree) return;
   clearTimeout(handsFree.closing);
+  // From here on, a remark is about a task. When hands-free was only just turned on, there is nothing to remark on.
+  handsFree.after = true;
   handsFree.followUntil = controller.session ? Infinity : Date.now() + FOLLOW_UP_TIME;
   if (controller.session || !handsFree.temporary) return;
   const listening = handsFree;
@@ -1112,7 +1116,7 @@ function setHandsFree(on, temporary = false) {
 // Everything here stays on the PC until a phrase addressed to WormDive is found.
 function understand(text, began, listening) {
   return began < listening.awakeUntil ? parseWake(text, true, settings.wakeWord) :
-    began < listening.followUntil ? parseFollowUp(text, settings.wakeWord) : parseWake(text, false, settings.wakeWord);
+    began < listening.followUntil ? parseFollowUp(text, settings.wakeWord, listening.after && (controller.session ? 'during' : 'done')) : parseWake(text, false, settings.wakeWord);
 }
 
 // Open the app or site a sentence starts with while the rest is still being said.
@@ -1220,7 +1224,8 @@ async function answerSpeech({ audio, same, over, began, listening, latest, openi
   if (controller.session?.paused && heard.kind === 'command' && parseWake(text, false, settings.wakeWord).kind === 'ignore') return;
   if (heard.kind === 'ignore') {
     // Never leave a likely command unanswered without saying why.
-    if (parseFollowUp(text, settings.wakeWord).kind !== 'command') return;
+    const addressed = began < listening.followUntil && text.trim().split(/\s+/).length > 1;
+    if (!addressed && parseFollowUp(text, settings.wakeWord).kind !== 'command') return;
     listening.missedUntil = Date.now() + 6000;
     renderState(controller.snapshot());
     setTimeout(() => renderState(controller.snapshot()), 6050);

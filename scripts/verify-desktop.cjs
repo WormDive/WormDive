@@ -1000,17 +1000,8 @@ async function verifyLocalTools({ folder, panel, hud }) {
 const encode = ({ samples, rate }) => ({ rate, audio: Buffer.from(Int16Array.from(samples, (value) => Math.max(-1, Math.min(1, value)) * 32767).buffer).toString('base64') });
 
 // The hardest case: loud speakers next to the microphone, and no echo cancellation at all.
-async function verifyTalkOver({ panel, hud }) {
-  const { ReplyVoice } = require('../src/reply-voice.cjs');
-  const voices = new ReplyVoice(join(root, 'build', 'reply-voice'));
-  const lines = {};
-  for (const [name, text] of Object.entries({ quiet: 'Be quiet.', ask: 'Hey WormDive, what do you remember?' })) lines[name] = encode(await voices.say(text, 'adam'));
-  voices.close();
-  const readState = () => panel.evaluate('window.wormdive.call("state")');
-  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
-    provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
-    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
-  }) + ')');
+// The microphone hears what window.user(name) says, and WormDive's own voice from the speakers.
+async function standInMicrophone(hud, lines) {
   await hud.evaluate('window.lines = ' + JSON.stringify(lines) + `;
     const room = new AudioContext(), microphone = room.createMediaStreamDestination();
     window.wormdiveSound.openMicrophone = async () => microphone.stream.clone();
@@ -1035,6 +1026,74 @@ async function verifyTalkOver({ panel, hud }) {
       return buffer.duration;
     };
     room.resume().then(() => true)`);
+}
+
+async function sayings(phrases) {
+  const { ReplyVoice } = require('../src/reply-voice.cjs');
+  const voices = new ReplyVoice(join(root, 'build', 'reply-voice')), lines = {};
+  for (const [name, text] of Object.entries(phrases)) lines[name] = encode(await voices.say(text, 'adam'));
+  voices.close();
+  return lines;
+}
+
+// After a finished task, an opinion about it is the next request, with the microphone button and without.
+async function verifyAgain({ panel, hud }) {
+  const lines = await sayings({ first: 'What do you remember?', better: 'Hey, you can do better than that.', nicer: 'The quality could be a lot better.', weather: 'The weather is very nice today.' });
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const asked = [];
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    asked.push(source);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'I made it nicer.' } }] }));
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'again-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+  }) + ')');
+  await standInMicrophone(hud, lines);
+  await hud.evaluate('window.wormdive.voiceMode("control")');
+  const label = () => hud.evaluate('document.querySelector(".mic-monitor").hidden ? "" : document.querySelector(".mic-state").textContent');
+  const replies = async () => (await readState()).messages.filter(({ role }) => role === 'model').length;
+  const talk = async (name) => {
+    await click(hud, '#hud-mic');
+    await eventually('Recording', async () => (await readState()).voicePhase === 'recording');
+    await delay(300);
+    const length = await hud.evaluate('window.user("' + name + '")'), began = Date.now();
+    await eventually('Talk ends', async () => (await readState()).voicePhase !== 'recording', 20_000);
+    return (Date.now() - began) / 1000 - length;
+  };
+  const arrives = (count, what) => eventually(what, async () => asked.length === count && await replies() === count + 1 && !(await readState()).session, 15_000)
+    .catch(async (error) => { const { messages, error: shown, voicePhase, handsFree } = await readState(); throw new Error(error.message + ' ' + JSON.stringify({ label: await label(), messages, shown, voicePhase, handsFree, asked: asked.length })); });
+  await talk('first');
+  await eventually('The first answer', async () => await replies() === 1, 15_000);
+  const late = await talk('better');
+  await arrives(1, 'With the microphone button, the opinion reaches the AI');
+  assert.match(asked[0], /you can do better than that/i);
+  await eventually('It is quiet again', () => hud.evaluate('!window.wormdiveSpeech.active'), 8000);
+  await delay(600);
+  assert.match(await label(), /^Say a change \(\d+ s\)$/);
+  if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-again.png', Buffer.from((await hud.send('Page.captureScreenshot')).data, 'base64'));
+  console.log('Pressed again after a task, Talk ended ' + late.toFixed(1) + ' s after the words. The bar then says: ' + await label());
+  await hud.evaluate('window.user("weather")');
+  await delay(4000);
+  assert.equal(asked.length, 1, 'Talk in the room stays private');
+  assert.match(await label(), /^Start with/, 'The bar says why nothing happened');
+  await hud.evaluate('window.user("nicer")');
+  await arrives(2, 'Without a button, the opinion reaches the AI');
+  assert.match(asked[1], /quality could be a lot better/i);
+  console.log('An opinion about the last task became the next request, and talk about the weather did not.');
+}
+
+async function verifyTalkOver({ panel, hud }) {
+  const lines = await sayings({ quiet: 'Be quiet.', ask: 'Hey WormDive, what do you remember?' });
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+  }) + ')');
+  await standInMicrophone(hud, lines);
   await click(hud, '#hud-listen');
   await eventually('Hands-free is on', async () => (await readState()).handsFree);
   await delay(500);
@@ -1160,7 +1219,7 @@ async function verify(folder, sockets) {
     ] : [SPOKEN_TASK]) : undefined;
   // Test copies must not talk to whoever is using the PC.
   const args = ['--remote-debugging-port=' + port, '--mute-audio'];
-  if (['--settings-only', '--meeting', '--talk-over'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
+  if (['--settings-only', '--meeting', '--talk-over', '--again'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
   if (voice) args.push('--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + voice.audio + '%noloop');
   const appProcess = start(executablePath, [...(packaged ? [] : ['.']), ...args], env, ['ignore', 'ignore', 'pipe']);
   appProcess.stderr.on('data', (data) => {
@@ -1197,6 +1256,10 @@ async function verify(folder, sockets) {
   }
   if (process.argv.includes('--first-use')) {
     await verifyFirstUse({ hud, voice, folder });
+    return;
+  }
+  if (process.argv.includes('--again')) {
+    await verifyAgain({ panel, hud });
     return;
   }
   if (process.argv.includes('--talk-over')) {

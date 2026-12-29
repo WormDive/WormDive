@@ -194,6 +194,7 @@ const instructions = [
   'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable.',
   'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   'Work in as few calls as you can. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, plain words, the result first. Never list steps, tool names, keys, or coordinates.',
+  'When the user judges the last result instead of naming a change, such as “you can do better” or “better quality”, that is a request to improve it. Look at the result, find what is weakest in it, and redo it clearly better with more care and detail, in place of the old one and with what the user asked for unchanged. The same goes for any short remark after a task, such as “too formal”, “wrong tab”, or “a bit louder”: take it as a change to what was just done. If a remark clearly has nothing to do with the task or this PC, someone else was meant: do nothing and answer in a few words. Do not only apologize, ask what they mean, or repeat what you did.',
   'If you cannot complete or verify the task, report the current state clearly.',
 ].join(' ');
 
