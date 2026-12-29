@@ -8,7 +8,7 @@ const updatePage = (() => {
     const { phase, latest, available, error, packaged, progress = 0 } = view;
     const busy = phase !== 'idle';
     for (const badge of document.querySelectorAll('[data-update-badge]')) badge.hidden = !available;
-    byId('update-title').textContent = available ? 'A new version is ready' : 'Updates';
+    byId('update-title').hidden = !available;
     byId('update-current').textContent = view.version;
     byId('update-latest').textContent = latest?.version ?? (view.checked ? 'None released yet' : '–');
     byId('update-progress').hidden = !busy;

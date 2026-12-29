@@ -131,7 +131,7 @@ const gamePage = (() => {
 
   function render() {
     byId('game-list').replaceChildren(...view.games.map(card));
-    if (!view.games.length) byId('game-list').append(make('p', 'No games yet.', 'muted'));
+    if (!view.games.length) byId('game-list').append(make('p', 'No games yet.', 'empty'));
     byId('teach-game').hidden = !view.trains;
     byId('game-plugin').hidden = view.trains;
     byId('add-game').disabled = !!view.running;
@@ -141,7 +141,7 @@ const gamePage = (() => {
       box.append(about, button('Download', () => act({ what: 'get', id: game.id }), { name: game.name }));
       return box;
     }));
-    if (!view.shared.games.length) byId('shared-games').append(make('p', view.shared.error || 'Nothing here yet. You can be the first to share one.', 'muted'));
+    if (!view.shared.games.length) byId('shared-games').append(make('p', view.shared.error || 'Nothing here yet. You can be the first to share one.', view.shared.error ? 'muted' : 'empty'));
   }
 
   // raw: the answer is not the page itself.
@@ -181,6 +181,7 @@ const gamePage = (() => {
     if (!handle || !name) { byId('game-note').textContent = 'Choose the window of the game and give it a name.'; return; }
     if (await act({ what: 'add', handle, name }, true)) { byId('game-name').value = ''; act({ what: 'list' }); }
   });
+  byId('get-game-training').addEventListener('click', () => { openTab('plugins'); openPart('store'); });
   byId('check-games').addEventListener('click', () => act({ what: 'check' }));
   on('games-changed', refresh);
   return { load: () => { shown = true; act({ what: 'list' }); windows(); } };

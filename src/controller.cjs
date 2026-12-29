@@ -1294,7 +1294,7 @@ class Controller extends EventEmitter {
       const said = await this.hearing.words(input.seconds ?? 30);
       this.require(session, signal);
       session.log?.push('went over what was said on this PC');
-      return { text: { said: said || '(nobody talked)', ...(this.hearing.unclear && { note: 'The speech program could not make this out. It may be a language it does not know. The user can add more languages under Voice.' }) } };
+      return { text: { said: said || '(nobody talked)', ...(this.hearing.unclear && { note: 'The speech program could not make this out. It may be a language it does not know. The user can add more languages under Plugins, Languages.' }) } };
     }
     if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {

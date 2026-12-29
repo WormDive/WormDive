@@ -39,7 +39,7 @@ To set it up:
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
 - With a plan, WormDive starts your own unmodified Codex or Claude Code and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
 - Claude's terms allow people to use their own Claude Code with their own account. They do not allow an app to offer Claude plan sign-in to its users. Check with Anthropic before you publish a version of WormDive that includes this connection.
-- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **About** and paste it into that program. WormDive asks you before each such session, and they never get full access.
+- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Connections** and paste it into that program. WormDive asks you before each such session, and they never get full access.
 
 ## What you can say
 
@@ -140,7 +140,7 @@ It is off until you turn it on. While it is on, the bar shows a speaker button. 
 
 Without a language, your Windows language is used. The words are recognized on this PC. The lines in another language go to the AI you chose, as text only, in small requests without the screen or the chat. Lines that are clearly in your language are not sent.
 
-WormDive understands English and 24 other European languages. **Voice > More languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others. It is used only when the first one does not understand.
+WormDive understands English and 24 other European languages. **Plugins > Languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others. It is used only when the first one does not understand, and there you also choose which of its languages to listen for.
 
 ### Recording sound
 
@@ -196,7 +196,7 @@ This is for single-player games that are played with the keyboard, have a fairly
 
 ### Plugins and macros
 
-**Plugins** lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
+**Plugins** lists what is installed. **Get more** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
 **Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
@@ -236,7 +236,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - API keys and the logins of your connections are encrypted with Windows credential protection. A login goes only to the server it was entered for, never to the AI, and WormDive removes it from what the server sends back. What you ask for from a connection, such as the text of an email, does go to the AI you chose. The names, addresses, and settings of connections, and the people you agreed to write to, are in **connections.json** in the data folder, unencrypted. Old versions of files replaced on a server are in **replaced-on-servers** there.
 - To find the mail servers for your address, WormDive asks Thunderbird’s public list and your provider. It sends only the part after the @.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
-- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
+- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **History** turns it off.
 
 ## Limits
 

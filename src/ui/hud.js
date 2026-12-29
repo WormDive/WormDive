@@ -100,6 +100,12 @@ promptBox.addEventListener('keydown', (event) => {
 window.addEventListener('blur', () => {
   if (state?.composing && !promptBox.value.trim()) call('close-compose');
 });
+// An example from the window. What was typed already stays.
+api.on('fill', (text) => {
+  if (promptBox.value.trim() || promptBox.readOnly) return;
+  promptBox.value = text;
+  promptBox.dispatchEvent(new Event('input'));
+});
 api.on('state', render);
 window.addEventListener('voice-error', (event) => showError(new Error(event.detail)));
 api.call('state').then((value) => { if (!state) render(value); }).catch(showError);

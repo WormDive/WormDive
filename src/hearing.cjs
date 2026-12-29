@@ -64,7 +64,7 @@ class Hearing {
     }
     const words = await this.words(seconds);
     // What the included model makes of an unknown language is not worth reading.
-    if (this.unclear) return 'Somebody talked, but I could not make it out. It may be a language that I do not know yet. You can add more languages under Voice.';
+    if (this.unclear) return 'Somebody talked, but I could not make it out. It may be a language that I do not know yet. You can add more languages under Plugins, Languages.';
     if (words && translate) {
       const to = translate === 'own' ? this.own() : translate, name = languageName(to);
       try {

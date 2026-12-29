@@ -6,7 +6,7 @@ const memoryPage = (() => {
   function render(items) {
     byId('memory-list').replaceChildren(...items.map(({ id, text, learned }) => {
       const row = document.createElement('li');
-      const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'plain', textContent: 'Remove' });
+      const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'plain remove', textContent: 'Remove' });
       remove.setAttribute('aria-label', 'Remove “' + text + '”');
       remove.addEventListener('click', () => act({ what: 'remove', id }));
       row.append(Object.assign(document.createElement('span'), { textContent: text + (learned ? ' (noticed)' : '') }), remove);

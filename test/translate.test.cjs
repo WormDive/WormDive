@@ -10,7 +10,7 @@ const { AnyLanguage } = require('../src/local-speech.cjs');
 const { Hearing } = require('../src/hearing.cjs');
 const { parseCommand } = require('../src/local-commands.cjs');
 const { Meetings } = require('../src/meeting.cjs');
-const { MoreLanguages } = require('../src/more-languages.cjs');
+const { MoreLanguages, ADDED, fits } = require('../src/more-languages.cjs');
 const { ProviderRouter } = require('../src/provider-router.cjs');
 const { askOnce } = require('../src/providers.cjs');
 const { languageCode, languageIn, translate } = require('../src/translate.cjs');
@@ -84,7 +84,7 @@ test('What was said is translated, and an unknown language is not passed on as n
   answer = async () => { throw new Error('No connection.'); };
   assert.match(await made.answer({ sure: true, translate: 'en' }), /Mañana.*could not translate it\. No connection/);
   heard = { text: 'Pas un dosinkeo', sure: false };
-  assert.match(await made.answer({ sure: true }), /more languages under Voice/);
+  assert.match(await made.answer({ sure: true }), /more languages under Plugins/);
 });
 
 test('The second speech model is only used when the first one is not sure', async () => {
@@ -100,6 +100,25 @@ test('The second speech model is only used when the first one is not sure', asyn
   installed = false;
   assert.deepEqual(await hear(), { text: 'first nonsense', sure: false, known: 'first' });
   assert.deepEqual(second, [48000]);
+  speech.close();
+});
+
+test('Only the added languages somebody chose are listened for', async () => {
+  const korean = '내일 아침에 보고서를 보내야 합니다', japanese = '明日の朝、報告書を送ります', chinese = '明天早上我们要发送报告';
+  const turkish = 'Yarın sabah bütün müşterilere raporu göndermemiz gerekiyor, lütfen unutmayın.';
+  for (const text of [korean, japanese, chinese, turkish, ENGLISH, SPANISH, '', '12:30']) assert.ok(fits(text, ADDED), text);
+  assert.deepEqual([korean, japanese, chinese, turkish, ENGLISH, SPANISH].map((text) => fits(text, ['ja'])), [false, true, true, false, true, true]);
+  assert.deepEqual([korean, japanese, chinese, turkish].map((text) => fits(text, ['tr'])), [false, false, false, true]);
+  let chosen = ['ja'], heard = 0;
+  const speech = new AnyLanguage({ hear: async () => ({ parts: [{ text: 'nonsense', sure: false, first: 0, last: 32000 }] }), close() {} }, { folder: '', installed: () => true, chosen: () => chosen });
+  speech.more = { hear: async () => { heard++; return { text: korean }; }, close() {} };
+  const hear = () => speech.hear(new Float32Array(40000).buffer, new AbortController().signal);
+  assert.deepEqual(await hear(), { text: 'nonsense', sure: false, known: '' });
+  chosen = ['ko'];
+  assert.equal((await hear()).text, korean);
+  chosen = [];
+  assert.equal((await hear()).text, 'nonsense');
+  assert.equal(heard, 2);
   speech.close();
 });
 

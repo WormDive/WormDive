@@ -41,17 +41,30 @@ const connectionPage = (() => {
   const input = (name) => byId('connection-' + name);
   const note = (text) => { byId('connection-note').textContent = text; };
 
+  // One small picture for each kind
+  const SHAPES = {
+    api: ['M8 5 3 12l5 7M16 5l5 7-5 7M13.5 4l-3 16'],
+    files: ['M4 4h16v7H4zM4 13h16v7H4z', 'M7.5 7.5h.01M7.5 16.5h.01'],
+    mail: ['M3 5.5h18v13H3z', 'm3.5 6.5 8.5 7 8.5-7'],
+  };
+  function icon(kind) {
+    const SVG = 'http://www.w3.org/2000/svg', made = document.createElementNS(SVG, 'svg');
+    for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', class: 'kind', 'aria-hidden': 'true' })) made.setAttribute(name, value);
+    for (const d of SHAPES[kind]) { const path = document.createElementNS(SVG, 'path'); path.setAttribute('d', d); made.append(path); }
+    return made;
+  }
+
   function renderList() {
     byId('connection-list').replaceChildren(...items.map((item) => {
       const button = (label, act) => {
-        const made = make('button', { type: 'button', className: 'plain', textContent: label });
+        const made = make('button', { type: 'button', className: label === 'Remove' ? 'plain remove' : 'plain', textContent: label });
         made.setAttribute('aria-label', label + ' “' + item.name + '”');
         made.addEventListener('click', act);
         return made;
       };
       const where = { api: item.url, files: item.host + (item.folder ? ', ' + item.folder : ''), mail: item.address }[item.kind];
       const about = make('span', {}, item.name, make('small', { className: 'muted', textContent: ' ' + KINDS[item.kind].title + ', ' + where + (item.readOnly ? ', only looks' : '') + (item.problem ? '. ' + item.problem : '') }));
-      return make('li', {}, about, button('Edit', () => edit(item)), button('Remove', () => remove(item)));
+      return make('li', {}, icon(item.kind), about, button('Edit', () => edit(item)), button('Remove', () => remove(item)));
     }));
     byId('connection-empty').hidden = items.length > 0;
   }
@@ -178,6 +191,7 @@ const connectionPage = (() => {
     } catch (error) { note(errorText(error)); }
   }
 
+  for (const button of document.querySelectorAll('[data-connect]')) button.prepend(icon(button.dataset.connect));
   for (const button of document.querySelectorAll('[data-connect]')) button.addEventListener('click', () => edit({ kind: button.dataset.connect }));
   const editor = byId('connection-editor');
   editor.addEventListener('input', () => { ready(); showFields(); });

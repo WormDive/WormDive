@@ -4,6 +4,7 @@ const audioPage = (() => {
   const sound = window.wormdiveSound;
   const byId = (id) => document.getElementById(id);
   const meter = sound.meter(byId('sound-meter'), 60);
+  const tell = (text) => { byId('sound-note').textContent = byId('voice-note').textContent = text; };
   const lists = { audioinput: byId('microphone-device'), audiooutput: byId('speaker-device') };
   let test = null;
 
@@ -43,7 +44,8 @@ const audioPage = (() => {
     meter.clear();
     byId('test-microphone').textContent = 'Test microphone';
     byId('test-speaker').textContent = 'Test speakers';
-    byId('sound-note').textContent = note;
+    byId('try-voice').textContent = 'Play a sample';
+    tell(note);
   }
 
   // Both tests show their sound in the same bars. "connect" returns the source of the sound.
@@ -111,7 +113,7 @@ const audioPage = (() => {
     });
     if (!current) return;
     await sound.play(current.context, source);
-    if (test === current) stop('Did you hear it? If not, choose other speakers or turn up the volume.');
+    if (test === current) stop(button === 'try-voice' ? '' : 'Did you hear it? If not, choose other speakers or turn up the volume.');
   }
 
   byId('test-microphone').addEventListener('click', () => {
@@ -120,7 +122,9 @@ const audioPage = (() => {
   byId('test-speaker').addEventListener('click', () => {
     if (byId('test-speaker').textContent === 'Stop') stop(); else play('test-speaker', 'Hi, this is WormDive. If you can hear me, your speakers work.');
   });
-  byId('try-voice').addEventListener('click', () => play('test-speaker', 'Hi, this is how I sound.'));
+  byId('try-voice').addEventListener('click', () => {
+    if (byId('try-voice').textContent === 'Stop') stop(); else play('try-voice', 'Hi, this is how I sound.');
+  });
   // A test goes on with the newly chosen microphone.
   lists.audioinput.addEventListener('change', () => { if (test?.stream) testMicrophone(); });
   lists.audiooutput.addEventListener('change', () => { if (test && !test.stream) stop(); });

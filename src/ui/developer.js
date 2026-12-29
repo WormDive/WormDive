@@ -1,8 +1,8 @@
-// The messages on the About page: what went wrong in WormDive or in plugins, newest first.
+// Troubleshooting on the About page: what went wrong in WormDive or in plugins, newest first.
 const developerPage = (() => {
   const { call, on } = window.wormdive;
   const byId = (id) => document.getElementById(id);
-  const area = byId('problem-area'), list = byId('problem-list'), note = byId('problem-note');
+  const areas = [...byId('problem-area').querySelectorAll('[data-area]')], area = { value: 'app' }, list = byId('problem-list'), note = byId('problem-note');
   const make = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
   let waiting;
 
@@ -29,7 +29,11 @@ const developerPage = (() => {
     } catch (error) { note.textContent = errorText(error); }
   }
 
-  area.addEventListener('change', () => act('list'));
+  for (const button of areas) button.addEventListener('click', () => {
+    area.value = button.dataset.area;
+    for (const other of areas) other.setAttribute('aria-pressed', other === button);
+    act('list');
+  });
   byId('copy-problems').addEventListener('click', () => act('copy', 'Copied.'));
   byId('clear-problems').addEventListener('click', () => {
     if (window.confirm('Delete this list?')) act('clear');

@@ -11,7 +11,9 @@ const comparePage = (() => {
   const average = ({ price }) => (3 * price.input + price.output) / 4;
   const money = (value) => value === 0 ? 'Free' : '$' + (value < 0.1 ? value.toFixed(3) : value.toFixed(2));
   const charts = {};
-  let all = [], sort = { by: 'rating', down: true };
+  let all = [], sort = { by: 'rating', down: true }, everything = false;
+  // The company stands above the list already.
+  const shortName = ({ name }) => name.replace(/^[^:]+: /, '');
 
   const isCurrent = ({ company, id }) => byId('family').value === company && chosenModel() === id;
 
@@ -32,7 +34,7 @@ const comparePage = (() => {
   function row(model) {
     const element = document.createElement('tr');
     const cell = (text, className = '') => { const td = Object.assign(document.createElement('td'), { textContent: text, className }); element.append(td); return td; };
-    cell(model.name).append(Object.assign(document.createElement('small'), { textContent: model.category }));
+    cell(shortName(model)).append(...(model.category === 'Other models' ? [] : [Object.assign(document.createElement('small'), { textContent: model.category })]));
     cell(model.rating ?? '–', 'number');
     cell(model.price ? money(model.price.input) : '–', 'number');
     cell(model.price ? money(model.price.output) : '–', 'number');
@@ -58,7 +60,7 @@ const comparePage = (() => {
     if (!picked.length) return;
     byId('compare-count').textContent = known.length > picked.length ? 'The first ' + picked.length + ' of ' + known.length + ' models, in the order of the table.' : '';
     byId('compare-legend').hidden = !picked.some(({ images }) => images === false);
-    const names = picked.map((model) => (model.name.replace(/^[^:]+: /, '') + (isCurrent(model) ? ' (yours)' : '')).split(' '));
+    const names = picked.map((model) => (shortName(model) + (isCurrent(model) ? ' (yours)' : '')).split(' '));
     bars('compare-rating', picked, names.map(() => ''), ({ rating }) => rating ?? 0, (rating) => rating || 'Not rated');
     bars('compare-price', picked, names, (model) => +average(model).toFixed(4), money);
   }
@@ -111,7 +113,12 @@ const comparePage = (() => {
 
   function render() {
     const models = shown();
-    byId('compare-table').querySelector('tbody').replaceChildren(...models.map(row));
+    // Models without a rating wait behind a button, unless somebody looks for something.
+    const looking = everything || byId('compare-category').value || byId('compare-find').value.trim() || !models.some(({ rating }) => rating);
+    const listed = looking ? models : models.filter((model) => model.rating || isCurrent(model)), more = models.length - listed.length;
+    byId('compare-table').querySelector('tbody').replaceChildren(...listed.map(row));
+    byId('compare-more').hidden = !more;
+    byId('compare-more').textContent = 'Show ' + more + (more === 1 ? ' model' : ' models') + ' without a rating';
     byId('compare-table').hidden = !models.length;
     for (const button of document.querySelectorAll('[data-sort]'))
       button.parentElement.setAttribute('aria-sort', button.dataset.sort !== sort.by ? 'none' : sort.down ? 'descending' : 'ascending');
@@ -135,6 +142,8 @@ const comparePage = (() => {
     } catch (error) { note.textContent = errorText(error); }
   }
 
+  byId('compare-more').addEventListener('click', () => { everything = true; render(); });
+  byId('compare-company').addEventListener('input', () => { everything = false; });
   for (const id of ['compare-company', 'compare-category', 'compare-find']) byId(id).addEventListener('input', render);
   for (const button of document.querySelectorAll('[data-sort]')) button.addEventListener('click', () => {
     sort = { by: button.dataset.sort, down: sort.by === button.dataset.sort ? !sort.down : button.dataset.sort === 'rating' };

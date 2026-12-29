@@ -56,7 +56,7 @@ const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech, AnyLanguage } = require('./local-speech.cjs');
 const { Recorder, SOURCES, saved } = require('./recorder.cjs');
-const { MoreLanguages } = require('./more-languages.cjs');
+const { MoreLanguages, ADDED } = require('./more-languages.cjs');
 const { LANGUAGES, languageIn, languageName, translate } = require('./translate.cjs');
 const { VoiceWatch } = require('./voice-watch.cjs');
 const getForegroundWindow = user32.func('uintptr_t __stdcall GetForegroundWindow()');
@@ -111,6 +111,7 @@ const settingInput = z.strictObject({
   recentSound: z.boolean().optional(),
   meetingLanguage: z.string().max(12).optional(),
   recordingFrom: z.enum(['both', 'pc', 'microphone']).optional(),
+  listenFor: z.array(z.enum(ADDED)).max(ADDED.length).optional(),
   nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
@@ -131,7 +132,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -697,6 +698,7 @@ async function record(act, source) {
 }
 
 // The language of the user's Windows
+const languagesView = () => ({ ...moreLanguages.view, languages: ADDED.map((code) => [code, languageName(code)]).sort((a, b) => a[1].localeCompare(b[1])), chosen: settings.listenFor });
 const ownLanguage = () => new Intl.Locale(app.getPreferredSystemLanguages()[0] ?? app.getLocale() ?? 'en').language;
 
 // Lines in another language. This is a small request of its own, without the screen or the chat.
@@ -1958,7 +1960,12 @@ function initializeIpc() {
       case 'remove-account': return deleteAccount(value);
       case 'show': return showPanel();
       case 'hide': return closeComposer({ hideDashboard: true });
-      case 'compose': return openComposer();
+      case 'compose': {
+        const text = z.string().max(200).optional().parse(value ?? undefined);
+        await openComposer();
+        if (text) send(hud, 'fill', text);
+        return;
+      }
       case 'report': return controller.reportError(z.string().max(1000).parse(value));
       case 'close-compose': return closeComposer();
       case 'dismiss-reply':
@@ -1972,11 +1979,12 @@ function initializeIpc() {
       // Blocked, missing, or muted sound is told once, with the Windows settings one click away.
       case 'microphone-result': return void soundAccess.microphone({ ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
       case 'languages': {
-        const act = z.enum(['view', 'download', 'cancel', 'remove']).parse(value);
+        const act = z.union([z.enum(['view', 'download', 'cancel', 'remove']), z.strictObject({ chosen: z.array(z.enum(ADDED)).max(ADDED.length) })]).parse(value);
+        if (act.chosen) persistSettings({ ...settings, listenFor: [...new Set(act.chosen)] });
         if (act === 'download') moreLanguages.download();
         if (act === 'cancel') await moreLanguages.cancel();
         if (act === 'remove') { anyLanguage.rest(); meeting.now?.speech.rest(); await moreLanguages.remove(); }
-        return moreLanguages.view;
+        return languagesView();
       }
       case 'recording': {
         const input = Recording.parse(value);
@@ -2178,8 +2186,9 @@ async function started() {
     changed: () => { tellTray(); renderState(controller.snapshot()); }, problem: (error) => controller.reportError(error.message),
   });
   recorder.recover().catch(() => {});
-  moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: (view) => send(panel, 'languages', view) });
-  anyLanguage = new AnyLanguage(localSpeech, { folder: moreLanguages.folder, installed: () => moreLanguages.installed });
+  moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: () => send(panel, 'languages', languagesView()) });
+  const more = { folder: moreLanguages.folder, installed: () => moreLanguages.installed, chosen: () => settings.listenFor };
+  anyLanguage = new AnyLanguage(localSpeech, more);
   try { meaning = new Meaning(app.isPackaged ? path.join(process.resourcesPath, 'meaning') : path.join(__dirname, '..', 'build', 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); }
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
@@ -2219,7 +2228,7 @@ async function started() {
   meetings.on('update', (update) => send(meetingWindow, 'meeting', update));
   meeting = new MeetingListener({
     meetings, look: (request) => native.request('talking', request), 
-    speech: () => new AnyLanguage(new LocalSpeech(modelDir), { folder: moreLanguages.folder, installed: () => moreLanguages.installed }),
+    speech: () => new AnyLanguage(new LocalSpeech(modelDir), more),
     prints: () => new VoicePrints(path.join(modelDir, 'voices.onnx')), listen: (on) => send(hud, 'listen', on),
     changed: () => { tellTranslationCost(); renderState(controller.snapshot()); },
   });

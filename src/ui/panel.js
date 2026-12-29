@@ -38,7 +38,7 @@ function render(next) {
   document.body.classList.toggle('active', !!next.session);
   byId('sharing').textContent = next.session
     ? next.session.mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control'
-    : next.preview ? 'Local preview on' : 'Screen sharing off';
+    : next.preview ? 'Preview on this PC only' : 'Your screen is not shared';
   byId('stop').hidden = !next.session && next.voicePhase === 'idle' && !next.waiting;
   byId('clear').hidden = !next.marks.length;
   byId('preview-off').hidden = !next.preview;
@@ -57,7 +57,10 @@ function render(next) {
     byId('empty-preview').hidden = false;
   }
   byId('preview').hidden = !!next.preview || !!next.session;
-  byId('preview-label').textContent = next.preview || next.session ? 'Waiting for the desktop…' : 'Screen preview is off';
+  const watching = !!next.preview || !!next.session;
+  byId('preview-label').textContent = watching ? 'Waiting for the desktop…' : '';
+  byId('preview-label').hidden = !watching;
+  document.querySelector('.workspace').classList.toggle('watching', watching);
   if (next.error) report(new Error(next.error));
   else report();
   const newMessages = JSON.stringify(next.messages);
@@ -88,7 +91,7 @@ function render(next) {
 function renderPrefs(next, editingProvider = next.provider) {
   preferences = next;
   setChanged(false);
-  if (byId('ask-keys')) byId('ask-keys').textContent = ' (' + next.shortcut.replace('Control', 'Ctrl').replaceAll('+', ' + ') + ')';
+  if (byId('ask-keys')) byId('ask-keys').textContent = ' (' + keyBoxes.text(next.shortcut) + ')';
   const selector = byId('provider');
   byId('family').replaceChildren(...new Set(Object.values(next.profiles).map(({ family }) => family)).values().map((name) => new Option(name)));
   byId('family').value = next.profiles[editingProvider].family;
@@ -100,8 +103,8 @@ function renderPrefs(next, editingProvider = next.provider) {
   const active = group.accounts.find(({ id }) => id === group.active);
   byId('model-label').textContent = [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning'].filter(Boolean).join(' · ');
   byId('speed').value = next.speed;
-  byId('shortcut').value = next.shortcut;
-  for (const [id, name] of Object.entries(bindingFields)) byId(id).value = next.bindings[name];
+  keyBoxes.show(byId('shortcut'), next.shortcut);
+  for (const [id, name] of Object.entries(bindingFields)) keyBoxes.show(byId(id), next.bindings[name]);
   byId('wake-word').value = next.wakeWord;
   byId('wake-word').disabled = !next.needName;
   byId('bubble-position').value = next.bubblePosition;
@@ -257,7 +260,6 @@ function renderAccount() {
   byId('client-field').hidden = !group.client;
   byId('accounts').hidden = !!group.client;
   byId('remove-key-field').hidden = !account?.savedKey;
-  if (group.accounts.length > 1) byId('accounts').open = true;
   for (const option of byId('backup').options) option.disabled = option.value === provider;
   if (byId('backup').value === provider) byId('backup').value = '';
   byId('fallback-order').hidden = !!group.client || !byId('fallback-enabled').checked;
@@ -320,6 +322,8 @@ function openPart(name) {
   const part = byId('part-' + name);
   for (const other of part.parentElement.querySelectorAll(':scope > .part')) other.hidden = other !== part;
   for (const button of part.parentElement.querySelectorAll('[data-part]')) button.setAttribute('aria-pressed', button.dataset.part === name);
+  document.querySelector('.preferences-body').scrollTop = 0;
+  if (part.id !== 'part-sound' && part.id !== 'part-speaking') audioPage.stop();
   loadPage();
   showSaveBar();
 }
@@ -371,7 +375,6 @@ async function save(test) {
   if (wrong) {
     openTab(wrong.closest('.tab').id.slice(4));
     if (wrong.closest('.part')) openPart(wrong.closest('.part').id.slice(5));
-    if (wrong.closest('details')) wrong.closest('details').open = true;
     wrong.reportValidity();
     return;
   }
@@ -387,11 +390,11 @@ async function save(test) {
       priority: byId('priority').valueAsNumber, includeInFallback: byId('include-fallback').checked,
       fallbackEnabled: byId('fallback-enabled').checked,
       model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, base: byId('base').value, key: byId('key').value,
-      removeKey: byId('remove-key').checked, speed: byId('speed').value, shortcut: byId('shortcut').value,
+      removeKey: byId('remove-key').checked, speed: byId('speed').value, shortcut: keyBoxes.read(byId('shortcut')),
       // Unchanged text is left out, so it cannot undo what was changed by voice or in the file meanwhile.
       ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), approvals: document.querySelector('input[name=approvals]:checked').value, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
       glowColor: byId('glow-color').value, glowStrength: byId('glow-strength').value, bubblePosition: byId('bubble-position').value, replyVoice: byId('reply-voice').value, ...audioPage.chosen, wakeWord: byId('wake-word').value,
-      bindings: Object.fromEntries(Object.entries(bindingFields).map(([id, name]) => [name, byId(id).value])),
+      bindings: Object.fromEntries(Object.entries(bindingFields).map(([id, name]) => [name, keyBoxes.read(byId(id))])),
     });
     renderPrefs(next);
     result.textContent = test ? await api.call('test', provider) : 'Saved.';
@@ -418,16 +421,30 @@ function spentText({ calls, spent: { input, output, cached, pictures, tools = 0,
     (input - every > 500 ? ' About ' + count(input - every) + ' were earlier steps and what was on the screen' + (pictures ? ', with ' + pictures + (pictures === 1 ? ' picture' : ' pictures') : '') + '.' : '');
 }
 
+function dayName(time) {
+  const day = new Date(time), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 86_400_000);
+  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : day.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', ...(day.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}
+
+let historyEntries = [];
 async function showHistory() {
   const entries = await call('history');
   if (!entries) return;
+  historyEntries = entries;
+  renderHistory();
+}
+
+function renderHistory() {
+  const words = byId('history-find').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const entries = historyEntries.filter(({ request, result = '', steps = [] }) => words.every((word) => (request + ' ' + result + ' ' + steps.join(' ')).toLowerCase().includes(word)));
   const line = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  byId('history-list').replaceChildren(...entries.map((entry) => {
+  let day;
+  byId('history-list').replaceChildren(...entries.flatMap((entry) => {
     const row = document.createElement('details');
     row.className = 'history-entry';
     const title = line('summary', entry.request);
-    title.append(line('small', [new Date(entry.time).toLocaleString(), entry.status, entry.seconds + ' s',
-      entry.calls ? entry.calls + (entry.calls === 1 ? ' model call' : ' model calls') : 'no AI used'].join(' · ')));
+    title.append(line('small', [new Date(entry.time).toLocaleTimeString([], { timeStyle: 'short' }), entry.status, entry.seconds + ' s',
+      !entry.calls ? 'no AI used' : 'used AI ' + (entry.calls === 1 ? 'once' : entry.calls + ' times')].join(' · ')));
     row.append(title);
     if (entry.steps?.length) row.append(line('p', 'Did: ' + entry.steps.join(', ') + '.'));
     if (entry.result) row.append(line('p', entry.result));
@@ -435,17 +452,22 @@ async function showHistory() {
     const keep = Object.assign(line('button', 'Save as macro'), { type: 'button' });
     keep.addEventListener('click', async () => {
       await openTab('plugins');
+      openPart('store');
       await pluginPage.load();
       if (!pluginPage.canMacro()) return;
+      openPart('macros');
       pluginPage.edit({ name: entry.request.slice(0, 60), steps: entry.request.split('\n').filter(Boolean) });
     });
     row.append(keep);
-    return row;
+    const before = day;
+    day = dayName(entry.time);
+    return day === before ? [row] : [Object.assign(line('h3', day), { className: 'day' }), row];
   }));
-  if (!entries.length) byId('history-list').append(line('p', 'Finished tasks will be listed here.'));
-  byId('clear-history').disabled = !entries.length;
+  if (!entries.length) byId('history-list').append(Object.assign(line('p', words.length ? 'No task has these words.' : 'Finished tasks will be listed here.'), { className: 'empty' }));
+  byId('clear-history').disabled = !historyEntries.length;
 }
 
+byId('history-find').addEventListener('input', renderHistory);
 byId('clear-history').addEventListener('click', async () => {
   if (!window.confirm('Delete the saved task history from this PC?')) return;
   await call('clear-history');
@@ -463,10 +485,15 @@ document.querySelector('.tabs').addEventListener('keydown', (event) => {
 });
 for (const button of document.querySelectorAll('[data-part]')) button.addEventListener('click', () => openPart(button.dataset.part));
 // These boxes belong to something that is kept at once, or only choose what is shown.
-const NOT_SAVED = '#part-compare, #part-visual, #tab-plugins, #tab-games, #dictionary, #problem-area, #memory-text, #tab-connections';
+const NOT_SAVED = '#part-compare, #part-visual, #part-recording, #tab-plugins, #tab-games, #dictionary, #history-find, #memory-text, #tab-connections';
 for (const event of ['input', 'change']) form.addEventListener(event, ({ target }) => { if (!target.closest(NOT_SAVED)) setChanged(true); });
 new MutationObserver(showSaveBar).observe(byId('settings-result'), { childList: true, characterData: true, subtree: true });
 byId('discard-settings').addEventListener('click', () => { byId('settings-result').textContent = ''; renderPrefs(preferences); });
+// The longer explanations open to the side with room, and close like a menu.
+for (const help of document.querySelectorAll('.help')) help.addEventListener('toggle', () => help.classList.toggle('right', help.getBoundingClientRect().left < 370));
+document.addEventListener('click', ({ target }) => { for (const help of document.querySelectorAll('.help[open]')) if (!help.contains(target)) help.open = false; });
+document.addEventListener('keydown', ({ key }) => { if (key === 'Escape') for (const help of document.querySelectorAll('.help[open]')) { help.open = false; help.firstElementChild.focus(); } });
+for (const example of document.querySelectorAll('[data-example]')) example.addEventListener('click', () => call('compose', example.textContent));
 window.addEventListener('focus', refreshSettings);
 form.addEventListener('submit', (event) => { event.preventDefault(); save(false); });
 byId('test-provider').addEventListener('click', () => save(true));

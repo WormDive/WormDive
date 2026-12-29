@@ -15,7 +15,7 @@ const recipePage = (() => {
       const row = document.createElement('li'), about = document.createElement('span');
       about.append(item.name, Object.assign(document.createElement('small'), { className: 'muted', textContent: item.say ? item.means ? ' means “' + item.means + '”' : ' goes to the AI' : ' ' + item.steps + (item.steps === 1 ? ' step, ' : ' steps, ') + state(item) }));
       const button = (label, what) => {
-        const made = Object.assign(document.createElement('button'), { type: 'button', className: 'plain', textContent: label });
+        const made = Object.assign(document.createElement('button'), { type: 'button', className: what === 'remove' ? 'plain remove' : 'plain', textContent: label });
         made.setAttribute('aria-label', label + ' “' + item.name + '”');
         made.addEventListener('click', () => act(item.say ? { what, say: item.say } : { what, id: item.id }));
         return made;

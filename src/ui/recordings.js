@@ -1,4 +1,4 @@
-// What a recording contains, and where the files are, on the Voice page.
+// What a recording contains, and where the files are, on the Voice page, Recording.
 (() => {
   const { call } = window.wormdive;
   const from = document.getElementById('recording-from'), note = document.getElementById('recording-note');

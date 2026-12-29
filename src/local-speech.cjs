@@ -1,5 +1,6 @@
 const { Worker } = require('node:worker_threads');
 const { join } = require('node:path');
+const { ADDED, fits } = require('./more-languages.cjs');
 
 // languages: the folder of the optional model for more languages. It then does the work instead of the included one.
 class LocalSpeech {
@@ -76,11 +77,12 @@ const REST = 2 * 60_000, MARGIN = 4000;
 
 // Hears the languages of the included model, which is quick, and the others with the optional one, if it is there.
 class AnyLanguage {
-  constructor(speech, { folder, installed }) { Object.assign(this, { speech, folder, installed, busy: 0 }); }
+  // chosen: the added languages to listen for.
+  constructor(speech, { folder, installed, chosen = () => ADDED }) { Object.assign(this, { speech, folder, installed, chosen, busy: 0 }); }
 
   // { text, sure, known }: known is the part of the text that was surely understood.
   async hear(audio, signal) {
-    const copy = this.installed() ? audio.slice(0) : null, { parts } = await this.speech.hear(audio, signal, true);
+    const copy = this.installed() && this.chosen().length ? audio.slice(0) : null, { parts } = await this.speech.hear(audio, signal, true);
     const open = parts.filter(({ sure }) => !sure);
     if (open.length && copy) await this.again(open, new Float32Array(copy), signal);
     const join = (list) => list.map(({ text }) => text).filter(Boolean).join(' ');
@@ -93,7 +95,10 @@ class AnyLanguage {
     try {
       this.more ??= new LocalSpeech(this.speech.modelDir, this.folder);
       for (const part of parts) {
-        part.text = (await this.more.hear(samples.slice(Math.max(0, part.first - MARGIN), part.last + MARGIN).buffer, signal)).text;
+        const { text } = await this.more.hear(samples.slice(Math.max(0, part.first - MARGIN), part.last + MARGIN).buffer, signal);
+        // A language nobody chose is a wrong guess.
+        if (!fits(text, this.chosen())) continue;
+        part.text = text;
         part.sure = true;
       }
     } finally {

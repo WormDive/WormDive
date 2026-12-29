@@ -51,20 +51,22 @@ const pluginPage = (() => {
     if (await act('download', { id: offer.id, fingerprint: offer.mark })) say(offer.name + ' ' + offer.version + (offer.installed ? ' is up to date.' : ' is installed.'));
   }
 
-  function accessOf(lines, open) {
+  function accessOf(lines) {
     const access = make('details'), list = make('ul');
-    access.open = open;
     list.append(...lines.map((line) => make('li', line)));
     access.append(make('summary', 'What it can do'), list);
     return access;
   }
 
-  // The click on Download also allows what is listed here, so the list is open.
+  // What is not allowed yet says what it can do without a click.
+  const allows = (lines) => make('p', lines.join(' '), 'hint allows');
+
+  // The click on Download also allows what is listed here.
   function storeCard(offer) {
     const card = make('article', '', 'card'), head = make('div', '', 'tab-head');
     head.append(heading(offer, 'Version ' + offer.version + ', ' + size(offer.size)));
-    if (offer.progress === null && !offer.needs) head.append(button('Download', () => download(offer), 'primary'));
-    card.append(head, make('p', offer.description), ...state(offer), accessOf(offer.access, true));
+    if (offer.progress === null && !offer.needs) head.append(button('Download', () => download(offer)));
+    card.append(head, make('p', offer.description), ...state(offer), allows(offer.access));
     return card;
   }
 
@@ -76,14 +78,13 @@ const pluginPage = (() => {
     if (offer && offer.progress === null && !offer.needs) tools.append(button('Update to ' + offer.version, () => download(offer), 'primary'));
     if (plugin.enabled) tools.append(button('Turn off', () => act('enable', { id: plugin.id, enabled: false })));
     else if (!plugin.problem) tools.append(button('Allow and turn on', () => act('enable', { id: plugin.id, enabled: true, fingerprint: plugin.fingerprint }), 'primary'));
-    tools.append(button('Remove', () => { if (window.confirm('Remove the plugin “' + plugin.name + '”? Its files are deleted from the plugins folder.')) act('remove', { id: plugin.id }); }, 'plain'));
+    tools.append(button('Remove', () => { if (window.confirm('Remove the plugin “' + plugin.name + '”? Its files are deleted from the plugins folder.')) act('remove', { id: plugin.id }); }, 'plain remove'));
     head.append(title, tools);
     card.append(head, make('p', plugin.description));
     if (offer) card.append(...state(offer));
     if (plugin.problem) card.append(make('p', plugin.problem, 'error'));
     if (plugin.changed) card.append(make('p', 'Its files changed since you allowed it. Check it and turn it on again.', 'error'));
-    // Anything not yet allowed shows what it can do without a click.
-    card.append(accessOf(plugin.access, !plugin.enabled));
+    card.append(plugin.enabled ? accessOf(plugin.access) : allows(plugin.access));
     for (const server of plugin.servers) if (server.problem) card.append(make('p', server.name + ': ' + server.problem, 'error'));
     return card;
   }
@@ -99,28 +100,28 @@ const pluginPage = (() => {
     const tools = make('div', '', 'account-actions');
     tools.append(running ? button('Stop', () => act('stop-macro')) : button('Run', () => act('run-macro', { id: macro.id })),
       button('Edit', () => edit(macro), 'plain'),
-      button('Delete', () => { if (window.confirm('Delete the macro “' + macro.name + '”?')) act('remove-macro', { id: macro.id }); }, 'plain'));
+      button('Delete', () => { if (window.confirm('Delete the macro “' + macro.name + '”?')) act('remove-macro', { id: macro.id }); }, 'plain remove'));
     card.append(about, tools);
     return card;
   }
 
   function lessonCard({ id, app, task, way }) {
-    const card = make('article', '', 'card tab-head'), about = make('div');
-    about.append(make('strong', task), make('span', app && ' ' + app, 'muted'), make('p', way));
-    card.append(about, button('Delete', () => act('remove-lesson', { id: String(id) }), 'plain'));
+    const card = make('li'), about = make('span');
+    about.append(task, make('small', (app && ' ' + app + ': ') + ' ' + way, 'muted'));
+    card.append(about, button('Delete', () => act('remove-lesson', { id: String(id) }), 'plain remove'));
     return card;
   }
 
   function wordCard({ id, say, means }) {
-    const card = make('article', '', 'card tab-head'), about = make('div');
-    about.append(make('strong', say), make('p', means));
-    card.append(about, button('Delete', () => act('remove-word', { id: String(id) }), 'plain'));
+    const card = make('li'), about = make('span');
+    about.append(say, make('small', ' means ' + means, 'muted'));
+    card.append(about, button('Delete', () => act('remove-word', { id: String(id) }), 'plain remove'));
     return card;
   }
 
   function render() {
     byId('plugin-list').replaceChildren(...view.plugins.map(pluginCard));
-    if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Download one below, or add your own.', 'muted'));
+    if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Choose “Get more”, or add your own file.', 'empty'));
     const more = view.store.plugins.filter(({ installed }) => !installed);
     byId('store-list').replaceChildren(...more.map(storeCard));
     byId('store-note').textContent = view.store.error || (!view.store.checked ? 'Looking for plugins…' : more.length ? '' : 'You have every plugin there is.');
@@ -128,13 +129,14 @@ const pluginPage = (() => {
     byId('lessons').hidden = !view.features.includes('learning');
     byId('clear-lessons').disabled = !view.lessons.length;
     byId('lesson-list').replaceChildren(...[...view.lessons].reverse().map(lessonCard));
-    if (!view.lessons.length) byId('lesson-list').append(make('p', 'Nothing yet. Notes appear here when WormDive finds out what works in your apps.', 'muted'));
+    if (!view.lessons.length) byId('lesson-list').append(make('p', 'Nothing yet. Notes appear here when WormDive finds out what works in your apps.', 'empty'));
     byId('dictionary').hidden = !view.features.includes('dictionary');
     byId('word-list').replaceChildren(...[...view.words].reverse().map(wordCard));
     const on = view.features.includes('macros');
-    byId('macros').hidden = !on;
+    byId('open-part-macros').hidden = !on;
+    if (!on && !byId('part-macros').hidden) openPart('installed');
     byId('macro-list').replaceChildren(...view.macros.map(macroCard));
-    if (on && !view.macros.length) byId('macro-list').append(make('p', 'No macros yet.', 'muted'));
+    if (on && !view.macros.length) byId('macro-list').append(make('p', 'No macros yet.', 'empty'));
   }
 
   function showBadge() { for (const badge of document.querySelectorAll('[data-plugin-badge]')) badge.hidden = !view.store.updates; }
