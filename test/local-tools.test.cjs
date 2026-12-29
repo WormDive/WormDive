@@ -228,6 +228,30 @@ test('Opening an app leaves its open windows alone, and switching to it uses the
   assert.ok(!kinds(typed).includes('action'));
 });
 
+test('Suggestions over the next field are closed, and nothing is typed while the cursor is elsewhere', async () => {
+  const city = box('City', 0, 0, { kind: 'field' }), note = box('Note', 0, 40, { kind: 'field' }), entry = { ...box('Paris', 20, 35, { kind: 'item' }), height: 30 };
+  const start = (follows) => {
+    const run = desktop({ controls: [city, note] }), ask = run.native.request;
+    let held = city, open = true;
+    run.native.request = async function (method, fields) {
+      if (method === 'focused') return held;
+      if (method === 'elementAt') return open ? entry : note;
+      const result = await ask.call(this, method, fields);
+      if (method === 'action' && fields.action.keys?.[0] === 'Escape') open = false;
+      if (method === 'action' && fields.action.type === 'click' && follows && !open) held = note;
+      return result;
+    };
+    return run;
+  };
+  const good = start(true);
+  // The name may come with the word for what it is.
+  assert.equal((await good.plan([{ do: 'type', target: 'Note field', text: 'hi' }])).performed, true);
+  assert.deepEqual(good.log.map(([, { action }]) => action.type), ['press', 'click', 'type']);
+  const stuck = start(false);
+  assert.match((await stuck.plan([{ do: 'type', target: 'Note', text: 'hi' }])).stopped, /stayed in “City”.*nothing was typed/);
+  assert.ok(!stuck.log.some(([, fields]) => fields.action?.type === 'type'));
+});
+
 test('A plan stops instead of guessing', async () => {
   const twins = await desktop({ controls: [box('Open', 0, 0), box('Open', 0, 200)] }).plan([{ do: 'click', target: 'Open' }]);
   assert.equal(twins.performed, false);

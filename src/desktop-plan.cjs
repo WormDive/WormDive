@@ -17,6 +17,7 @@ const placedText = (change, name) => change === 'bigger' || change === 'smaller'
 const SHELL = /^Program Manager$/;
 const { sendMessage } = require('./messages.cjs');
 const FIELDS = new Set(['field', 'document', 'dropdown']);
+const LISTED = new Set(['item', 'option', 'menu item']);
 const quote = (text) => '“' + text + '”';
 const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
 const listNames = (items, count = 8) => items.slice(0, count).map(({ name, kind }) => (kind ? kind + ' ' : '') + quote(name)).join(', ');
@@ -155,6 +156,15 @@ function needsSpace(before, text) {
 }
 
 // Everything in this class runs on the PC. It works from the names Windows reports for any app or web page.
+// Whether this is something else than the control, and not a part of it or around it. Without places nobody knows.
+function elsewhere(a, b) {
+  if (!(a?.width > 0 && a.height > 0 && b?.width > 0 && b.height > 0)) return false;
+  const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x), down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  // An entry of a list over the control is not part of it.
+  if (LISTED.has(a.kind) && a.kind !== b.kind) return true;
+  return across <= 0 || down <= 0 || across * down < Math.min(a.width * a.height, b.width * b.height) / 2;
+}
+
 // One of several controls with the same name: the one that belongs to something else, or by its number from top to bottom.
 function oneOf(found, controls, near, which) {
   const row = found.toSorted(({ item: a }, { item: b }) => Math.abs(a.y - b.y) > Math.min(a.height, b.height) / 2 ? a.y - b.y : a.x - b.x);
@@ -266,7 +276,30 @@ class DesktopPlan {
     return this.clickOn(session, step, spot, signal);
   }
 
+  // Suggestions below a field that was just used can lie over the next one. A click would only close them, or choose one.
+  async uncover(session, { control, seen }, signal) {
+    const [held, top] = await Promise.all([this.native.request('focused').catch(() => null), this.controller.under(at(control, seen.bounds), seen).catch(() => null)]);
+    if (!FIELDS.has(held?.kind) || !elsewhere(held, control) || !elsewhere(top, control)) return;
+    await this.press(session, seen, { type: 'press', keys: ['Escape'] }, signal);
+    this.controller.require(session, signal);
+  }
+
+  // Puts the cursor into a field, and makes sure that it is there before anything is typed.
+  async enter(session, spot, signal) {
+    const { control, seen } = spot;
+    await this.uncover(session, spot, signal);
+    for (let tries = 0; ; tries++) {
+      await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
+      await this.pause(session, signal, 120);
+      // Some apps do not say where the cursor is. Then the click has to be enough.
+      const held = await this.native.request('focused').catch(() => null);
+      if (!(FIELDS.has(held?.kind) || LISTED.has(held?.kind)) || !elsewhere(held, control)) return;
+      if (tries) throw new Error('The cursor stayed in ' + quote(held.name || 'another field') + ' instead of ' + quote(control.name) + ', so nothing was typed.');
+    }
+  }
+
   async clickOn(session, step, { control, seen }, signal) {
+    await this.uncover(session, { control, seen }, signal);
     await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
     await this.settled(session, signal);
     return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
@@ -557,7 +590,10 @@ class DesktopPlan {
       seen = await this.controls(false, !across);
       const usable = seen.controls.filter((control) => (fields ? FIELDS.has(control.kind) : control.kind !== 'document') && (!kind || control.kind === kind));
       const shown = visible(usable);
-      const found = rank(target, shown);
+      let found = rank(target, shown);
+      // “Note field” is the field called Note, unless something really has the longer name.
+      const short = target.replace(/^the\s+|\s+(?:(?:text|input|search|check) ?)?(?:field|box|button|link|tab|checkbox|option|dropdown|menu)$/gi, '');
+      if (short && short !== target && !(found[0]?.score >= least)) found = rank(short, shown);
       // A clickable control beats a picture or a field with the same name.
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
@@ -691,8 +727,7 @@ class DesktopPlan {
         let frame;
         if (target) {
           const { control, seen } = await this.find(session, target, { ...step, fields: true }, signal);
-          await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
-          await this.pause(session, signal, 120);
+          await this.enter(session, { control, seen }, signal);
         }
         frame = await this.ready(session);
         if (!target && !step.replace && !step.joined) this.lead = await this.spaceBefore(frame, step.text);

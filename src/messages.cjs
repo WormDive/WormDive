@@ -38,8 +38,7 @@ async function sendMessage(plan, session, step, signal) {
       else if (!ready) throw new Error('No field for a message is in view. Open the chat first, or name the field with target.');
     }
     if (control) {
-      await plan.press(session, seen, { type: 'click', ...plan.at(control, seen.bounds), count: 1, named: true, control }, signal);
-      await plan.pause(session, signal, 150);
+      await plan.enter(session, { control, seen }, signal);
       field = { ...control, ...await native.request('focused').catch(() => null) };
       frame = await plan.ready(session);
     }
