@@ -138,6 +138,21 @@ test('a picture is taken only when it is needed', async () => {
   assert.equal(pictures(opening.requests[0]), 0);
 });
 
+test('the names in front come with the task, and an AI that takes small steps is shown the quicker way', async () => {
+  const plan = { state: async () => ({ title: 'Notes', app: 'notepad' }), read: async () => ({ window: 'Notes', controls: ['button “Save” 10,10'] }) };
+  const first = async (prompt) => { const task = run([done], { prompt, plan }); await task.result; return JSON.stringify(task.requests[0].input); };
+  assert.match(await first('Make my notes bold'), /button “Save”/);
+  for (const other of ['Open Calculator and add 2 and 3', 'How are you today?']) assert.doesNotMatch(await first(other), /button “Save”/);
+  const step = (x) => () => call('click', { x, y: 1, frameId: 'f' });
+  const slow = run([step(1), step(200), step(400), done], { plan });
+  await slow.result;
+  const outputs = slow.requests.at(-1).input.filter(({ type }) => type === 'function_call_output').map(({ output }) => JSON.stringify(output));
+  assert.deepEqual(outputs.map((text) => /run_plan with these names/.test(text)), [false, true, false]);
+  const stopped = run([() => call('run_plan', { steps: [{ do: 'undo' }] }), done], { plan, runTool: async () => ({ text: { performed: false, stopped: 'No control.' } }) });
+  await stopped.result;
+  assert.match(JSON.stringify(stopped.requests[1].input.at(-1)), /inView.*Save/);
+});
+
 test('the last action can carry the reply, which saves a turn, but only when it worked', async () => {
   const ending = () => call('run_plan', { steps: [{ do: 'undo' }], reply: 'Okay, that’s undone.' });
   const good = run([ending]);
@@ -146,4 +161,6 @@ test('the last action can carry the reply, which saves a turn, but only when it 
   const failed = run([ending, done], { runTool: async () => ({ text: { performed: false, stopped: 'No window.' } }) });
   assert.equal(await failed.result, 'Done');
   assert.equal(failed.requests.length, 2);
+  const typed = run([() => call('type_text', { frameId: 'f', text: 'a', reply: 'It’s in there.' })]);
+  assert.equal(await typed.result, 'It’s in there.');
 });

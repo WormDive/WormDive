@@ -62,6 +62,13 @@ test('OpenAI Responses only includes the latest image and sends a tool result wi
   assert.match(body.input[1].output[1].image_url, /latest$/);
 });
 
+test('Claude reads what it already saw from the cache, and the mark never sits on a picture', () => {
+  const history = [{ text: 'task', image: 'a' }, { raw: [{ type: 'tool_use', id: 'c', name: 'observe', input: {} }] }, { results: [{ id: 'c', text: 'seen', image: 'b' }] }];
+  const { messages } = prepare(configFor('anthropic', {}, 'k'), history, 'system', []);
+  const marked = messages.flatMap(({ content }) => content).flatMap((part) => part.content ?? part).filter((part) => part.cache_control);
+  assert.deepEqual(marked.map(({ type, text }) => [type, text]), [['text', 'seen']]);
+});
+
 test('a cancelled response cannot run input', async () => {
   const abort = new AbortController();
   const config = configFor('nous', { model: 'test-model' }, 'test-key');

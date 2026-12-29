@@ -1178,7 +1178,8 @@ class Controller extends EventEmitter {
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
     if (!tool) throw new Error('Unknown desktop tool.');
     // WormDive's own steps, which are sure, can say more than those of a model.
-    const input = sure ? raw : tool.schema.parse(raw ?? {});
+    // The reply is for whoever runs the tool, not part of an input.
+    const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
     if (!['say', 'write_file'].includes(name)) this.see(session);
     if (name === 'observe') {

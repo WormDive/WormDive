@@ -155,6 +155,23 @@ function needsSpace(before, text) {
 }
 
 // Everything in this class runs on the PC. It works from the names Windows reports for any app or web page.
+// One of several controls with the same name: the one that belongs to something else, or by its number from top to bottom.
+function oneOf(found, controls, near, which) {
+  const row = found.toSorted(({ item: a }, { item: b }) => Math.abs(a.y - b.y) > Math.min(a.height, b.height) / 2 ? a.y - b.y : a.x - b.x);
+  if (!near) return row[which - 1] ? [row[which - 1]] : found;
+  const beside = rank(near, visible(controls).filter((control) => control.kind !== 'document' && !found.some(({ item }) => item === control)));
+  if (!(beside[0]?.score >= 60)) return found;
+  const middle = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
+  // How far apart two areas are. What is in the same line belongs together more than what is above or below it.
+  const gap = (a, b) => {
+    const [ax, ay] = middle(a), [bx, by] = middle(b), across = Math.max(0, Math.abs(ax - bx) - (a.width + b.width) / 2), down = Math.max(0, Math.abs(ay - by) - (a.height + b.height) / 2);
+    return across + down * 4 + Math.abs(ay - by) / 100;
+  };
+  const marks = beside.filter(({ score }) => score === beside[0].score).map(({ item }) => item);
+  const near1 = row.map((entry) => ({ entry, far: Math.min(...marks.map((mark) => gap(entry.item, mark))) })).sort((a, b) => a.far - b.far);
+  return near1[0].far < near1[1].far ? [near1[0].entry] : found;
+}
+
 class DesktopPlan {
   constructor(controller, { openAddress, beforeLaunch } = {}) {
     this.controller = controller;
@@ -314,7 +331,8 @@ class DesktopPlan {
     session.focusedProcess = state.process;
     // A window that was there before still belongs to the user.
     if (!known.has(state.foreground)) this.owned.set(state.foreground, { process: state.process, session });
-    await this.pause(session, signal, 500);
+    // A step that looks for something in the new window waits for it anyway.
+    await this.pause(session, signal, this.looksNext ? 150 : 500);
     await this.followActive(session);
     return 'opened ' + name;
   }
@@ -528,7 +546,7 @@ class DesktopPlan {
     if (this.controller.displays.length > 1) await this.follow(session, await this.state());
   }
 
-  async find(session, target, { kind, fields, sure, seconds = 5 }, signal) {
+  async find(session, target, { kind, fields, sure, near, which, seconds = 5 }, signal) {
     const least = !sure ? 60 : sure === true ? 84 : sure;
     let revealed = false, across = false, seen;
     for (const until = Date.now() + seconds * 1000; ;) {
@@ -540,13 +558,14 @@ class DesktopPlan {
       // A clickable control beats a picture or a field with the same name.
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
-      const best = !fields && solid.length ? solid : top;
+      let best = !fields && solid.length ? solid : top;
+      if (best.length > 1 && best[0].score >= least && (near || which)) best = oneOf(best, seen.controls, near, which);
       if (best.length === 1 && best[0].score >= least) this.hit = best[0].item.kind;
       if (best.length === 1 && best[0].score >= least) return { control: best[0].item, seen };
       if (best.length > 1) throw new Error(best.length + ' controls match ' + quote(target) + ': ' + best.slice(0, 6).map(({ item }) => {
         const { x, y } = at(item, seen.bounds);
         return item.kind + ' ' + quote(item.name) + ' at ' + x + ',' + y;
-      }).join('; ') + '. Use its exact position instead.');
+      }).join('; ') + '. Say which one: near with the name of what it belongs to, or which with its number from top to bottom. A click with a position works too.');
       // The window may lie across two displays, with this control on the other one.
       const [beside] = across ? [] : rank(target, usable.filter((control) => control.elsewhere));
       if (beside?.score >= least && await this.controller.followDisplay(session, beside.item.elsewhere)) { across = true; continue; }
@@ -1154,6 +1173,7 @@ class DesktopPlan {
       const after = plan[1]?.step ?? feed?.peek();
       this.answersNext = ['click', 'unsaved', 'press'].includes(after?.do);
       this.typesNext = after?.do === 'type' && !after.target;
+      this.looksNext = ['click', 'type', 'wait'].includes(after?.do) && !!after.target;
       const began = Date.now();
       try {
         if (!step.if && !step.unless) decided.clear();

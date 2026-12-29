@@ -232,6 +232,13 @@ test('A plan stops instead of guessing', async () => {
   const twins = await desktop({ controls: [box('Open', 0, 0), box('Open', 0, 200)] }).plan([{ do: 'click', target: 'Open' }]);
   assert.equal(twins.performed, false);
   assert.match(twins.stopped, /2 controls match/);
+  // Saying what it belongs to, or its number, settles it in the same call.
+  const list = () => desktop({ controls: [box('Plan.docx', 0, 200), box('Open', 300, 200), box('Trip.docx', 0, 0), box('Open', 300, 0)] });
+  const clicked = async (step) => { const task = list(), result = await task.plan([{ do: 'click', target: 'Open', ...step }]); return result.stopped ?? task.log.find(([kind]) => kind === 'action')[1].action.y; };
+  const [top, low] = [await clicked({ which: 1 }), await clicked({ which: 2 })];
+  assert.ok(top < low);
+  assert.deepEqual([await clicked({ near: 'Trip' }), await clicked({ near: 'Plan.docx' })], [top, low]);
+  for (const wrong of [{ which: 3 }, { near: 'Budget' }]) assert.match(await clicked(wrong), /2 controls match/);
   const apps = await desktop({ apps: [{ id: 'a', name: 'Studio One' }, { id: 'b', name: 'Studio Two' }] }).plan([{ do: 'open_app', target: 'studio' }]);
   assert.match(apps.stopped, /Several apps match/);
   const moved = desktop();
