@@ -14,6 +14,10 @@ const LEFT = /\bleft\b|counter|anti-?clockwise|\b270\b|\bccw\b/i;
 const turns = (name, { turn, flip }) => flip ? /flip|mirror/i.test(name) && new RegExp(flip, 'i').test(name) :
   turn === 180 ? /rotat|turn/i.test(name) && /180/.test(name) : /rotat|turn/i.test(name) && !/180|flip/i.test(name) && (turn < 0 ? LEFT.test(name) : !LEFT.test(name) && /right|clockwise|\b90\b|\bcw\b/i.test(name));
 
+const TEXT = /^(?:horizontal )?(?:text|type)(?: tool| box)?$|^(?:add|insert) text$/i;
+const FIELDS = { size: /^(?:font |text )?size$/i, font: /^(?:font(?: family| name)?|typeface)$/i };
+const STYLES = { bold: /^bold$/i, italic: /^italics?$/i, underline: /^underlined?$/i, strike: /^strike ?(?:through|out)$/i };
+
 class OwnTools {
   // list: what is on the screen now. press and escape: one click or Escape in the window that was in front then.
   // front: only which window is in front, which is much quicker to find out than the list.
@@ -114,6 +118,74 @@ class OwnTools {
     return !!tool;
   }
 
+  async textTool() {
+    if (this.absent.has('text')) return false;
+    const seen = await this.look(), tool = visible(seen).find(({ name, kind }) => kind !== 'tab' && TEXT.test(name));
+    if (!tool) { this.absent.add('text'); return false; }
+    await this.press(tool, seen);
+    this.known = null;
+    return true;
+  }
+
+  // The fields for font and size, once the app shows them.
+  async textFields() {
+    for (const until = Date.now() + 1500; ;) {
+      const seen = await this.look(true), field = (pattern) => seen.controls.find(({ kind, name, hidden, elsewhere }) => kind === 'field' && !hidden && !elsewhere && pattern.test(name));
+      const found = { seen, size: field(FIELDS.size), font: field(FIELDS.font) };
+      if (found.size || Date.now() > until) return found;
+      await this.wait(80);
+    }
+  }
+
+  // Enters a font or a size in its field. False when the app does not take it.
+  async enter(what, value, { keys, type }) {
+    const wanted = String(value).toLowerCase();
+    for (let tries = 0; tries < 3; tries++) {
+      const { [what]: field, seen } = await this.textFields();
+      if (!field) return false;
+      if (field.value?.toLowerCase() === wanted) return true;
+      await this.press(field, seen);
+      await keys('ControlKey', 'A');
+      await type(String(value));
+      // What the field added on its own is still selected.
+      await keys('Delete');
+      await keys('Return');
+      await this.wait(120);
+    }
+    const { [what]: field } = await this.textFields();
+    return field?.value?.toLowerCase() === wanted;
+  }
+
+  // Turns bold, italic, and the like on or off. colors: what is on the screen at some places. False when a wanted one is missing.
+  async styles(wanted, seen, colors) {
+    const list = Object.entries(STYLES).map(([style, pattern]) => ({ style, button: visible(seen).find(({ name }) => pattern.test(name)) }));
+    if (list.some(({ style, button }) => wanted[style] && !button)) return false;
+    const there = list.filter(({ button }) => button);
+    if (!there.length) return true;
+    // Not every app says whether a button is on, but one that is on has another background than those that are off.
+    // Most buttons that are off look like the bar around them.
+    const shades = await colors(there.flatMap(({ button: { x, y, width } }) => [{ x: x + 3, y: y + 3 }, { x: x + width / 2, y: y - 2 }]).map(({ x, y }) => ({ x: Math.round(x), y: Math.round(y) })));
+    const back = shades.filter((_, index) => index % 2 === 0), most = (list) => list.toSorted((a, b) => list.filter((shade) => shade === b).length - list.filter((shade) => shade === a).length)[0];
+    const bar = most(shades.filter((_, index) => index % 2)), off = back.includes(bar) || new Set(back).size === 1 && there.length > 1 && Object.values(this.styled ?? {}).filter(Boolean).length === there.length ? bar : most(back);
+    for (const [index, { style, button }] of there.entries()) if ((button.on ?? back[index] !== off) !== !!wanted[style]) await this.press(button, seen);
+    this.styled = wanted;
+    return true;
+  }
+
+  // The app can show other buttons while text is written. This brings a tool back into view.
+  async back(tool) {
+    const find = (seen) => tool && visible(seen).find(({ name, kind, x, y }) => name === tool.name && kind === tool.kind && x === tool.x && y === tool.y);
+    let seen = await this.look(true);
+    const tabs = visible(seen).filter(({ kind }) => kind === 'tab').sort((a, b) => /^home$/i.test(b.name) - /^home$/i.test(a.name));
+    for (const tab of tabs.slice(0, 4)) {
+      if (find(seen)) break;
+      await this.press(tab, seen);
+      await this.wait(150);
+      seen = await this.look(true);
+    }
+    return !tool || !!find(seen);
+  }
+
   // Picks a shape tool by one of its names.
   async shape(names) {
     const key = names.join();
@@ -207,4 +279,4 @@ class OwnTools {
   }
 }
 
-module.exports = { OwnTools };
+module.exports = { OwnTools, visible };

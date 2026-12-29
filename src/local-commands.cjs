@@ -1,6 +1,6 @@
 const { words, score } = require('./match.cjs');
 const { everyday } = require('./everyday.cjs');
-const { pcWords, reminder, fact } = require('./pc-words.cjs');
+const { textOf, pcWords, reminder, fact } = require('./pc-words.cjs');
 
 // Names of the installed browsers, as soon as they are known.
 let browsers = [];
@@ -105,6 +105,10 @@ function clause(raw) {
   let match;
   // "I need Discord open" and "get Discord up". A name is written with a capital.
   if ((match = /^(?:i (?:want|need)|get|have) (?:me )?(?:the |my )?([A-Z0-9][^,.?!]{1,40}?) (?:up|open|opened|running|up and running)$/.exec(text.replace(/[.!?]+$/, '').replace(TRAILING, '').replace(/^\S+/, (verb) => verb.toLowerCase())))) text = 'open ' + match[1];
+  // Words for a picture are written with the text tool of the drawing app.
+  const lettering = textOf(text);
+  if (lettering === null) return null;
+  if (lettering) return { do: 'pc', target: 'shape', ...lettering };
   if ((match = /^(?:type|enter|write)\s+(?:(?:in|down|out)\s+)?(.+)$/is.exec(text))) {
     if (/^enter\b/i.test(text) && keysOf(text)) return { do: 'press', keys: keysOf(text) };
     const field = FIELD.exec(match[1].replace(/[.!]$/, ''));

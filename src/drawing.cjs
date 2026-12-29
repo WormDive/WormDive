@@ -257,4 +257,7 @@ function colorFields(controls) {
   return { whole: fields.find(({ name }) => /^hex/i.test(name)), parts: ['red', 'green', 'blue'].map((name) => fields.find((entry) => entry.name.toLowerCase().startsWith(name))) };
 }
 
-module.exports = { figure, colorFields, box, letterGroups, MIXER, flatten, inside, outside, rows, shade, colorControl, hexOf };
+// A color between two others. part: 0 is the first, 1 the second.
+const blend = (from, to, part) => '#' + [0, 2, 4].map((at) => { const [a, b] = [from, to].map((color) => parseInt(hexOf(color).slice(at, at + 2), 16)); return Math.round(a + (b - a) * part).toString(16).padStart(2, '0'); }).join('');
+
+module.exports = { blend, figure, colorFields, box, letterGroups, MIXER, flatten, inside, outside, rows, shade, colorControl, hexOf };

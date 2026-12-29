@@ -384,7 +384,7 @@ internal static class Desktop
         var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
         foreach (AutomationProperty property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty,
             AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HelpTextProperty,
-            AutomationElement.AutomationIdProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty })
+            AutomationElement.AutomationIdProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty, TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty })
             cache.Add(property);
         foreach (IntPtr root in WithPopups(window))
         {
@@ -425,7 +425,10 @@ internal static class Desktop
                 if (name.Length == 0 && !field) continue;
                 object value = (field || wantLinks && kind == "link") && !info.IsPassword ? element.GetCachedPropertyValue(ValuePattern.ValueProperty, true) : null;
                 string text = value as string;
-                found.Add(new { name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId,
+                // Whether a button such as Bold is on. Null when the app does not say.
+                object toggled = element.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true), selected = element.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
+                object on = toggled is ToggleState ? (ToggleState)toggled == ToggleState.On : selected is bool ? selected : null;
+                found.Add(new { on = on, name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId,
                     x = visible.X, y = visible.Y, width = visible.Width, height = visible.Height,
                     hidden = info.IsOffscreen || visible.Width < 3 || visible.Height < 3, elsewhere = elsewhere,
                     link = kind == "link" ? text : null, value = text == null || kind == "link" ? null : text.Length > 100 ? text.Substring(0, 100) : text });
@@ -1666,16 +1669,21 @@ internal static class Desktop
         FontFamily family = null;
         foreach (FontFamily known in FontFamily.Families)
             if (String.Equals(known.Name, name, StringComparison.OrdinalIgnoreCase)) family = known;
+        // People say Comic Sans for Comic Sans MS.
+        if (family == null && name != null && name.Length > 3) foreach (FontFamily known in FontFamily.Families)
+            if (known.Name.StartsWith(name + " ", StringComparison.OrdinalIgnoreCase) && (family == null || known.Name.Length < family.Name.Length)) family = known;
         bool found = family != null;
         if (!found) family = new FontFamily("Segoe UI");
         FontStyle style = request.ContainsKey("bold") && (bool)request["bold"] ? FontStyle.Bold : FontStyle.Regular;
         foreach (FontStyle other in new[] { FontStyle.Regular, FontStyle.Bold, FontStyle.Italic }) if (!family.IsStyleAvailable(style)) style = other;
+        foreach (var part in new Dictionary<string, FontStyle> { { "italic", FontStyle.Italic }, { "underline", FontStyle.Underline }, { "strike", FontStyle.Strikeout } })
+            if (request.ContainsKey(part.Key) && (bool)request[part.Key] && family.IsStyleAvailable(style | part.Value)) style |= part.Value;
         var path = new StringBuilder();
         using (var shape = new GraphicsPath())
         using (var format = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center })
         {
             shape.AddString((string)request["text"], family, (int)style, 200, new PointF(0, 0), format);
-            if (shape.PointCount == 0) return new { path = "", found = found };
+            if (shape.PointCount == 0) return new { path = "", found = found, name = family.Name };
             PointF[] points = shape.PathPoints;
             byte[] types = shape.PathTypes;
             for (int i = 0; i < points.Length; i++)
@@ -1689,7 +1697,7 @@ internal static class Desktop
                 if ((types[i] & 128) != 0) path.Append('Z');
             }
         }
-        return new { path = path.ToString(), found = found };
+        return new { path = path.ToString(), found = found, name = family.Name };
     }
 
     // The parts of level lines that do not have the given color yet.
@@ -2036,6 +2044,8 @@ internal static class Desktop
 
     private static Input Key(ushort key, ushort scan, uint flags)
     {
+        // Many games read the place of the key on the keyboard, not its meaning.
+        if (scan == 0 && (flags & 4) == 0) scan = (ushort)MapVirtualKey(key, 0);
         return new Input { type = 1, data = new InputData { keyboard = new KeyInput {
             key = key, scan = scan, flags = flags, extra = new UIntPtr(Marker) } } };
     }
@@ -2123,6 +2133,7 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint kind);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] data, int size);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int type, Hook hook, IntPtr module, uint thread);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);

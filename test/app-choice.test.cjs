@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { AppChoice, kindOf } = require('../src/app-choice.cjs');
-const { largest, shapeOf, shapeEdit, pictureWork, layout, told, known } = require('../src/shapes.cjs');
+const { largest, shapeOf, textOf, shapeEdit, pictureWork, layout, told, known } = require('../src/shapes.cjs');
 const { parseCommand, leadingSteps } = require('../src/local-commands.cjs');
 
 test('Friendly words before a request do not hide it', () => {
@@ -114,4 +114,38 @@ test('The app in front turns and resizes a whole picture', () => {
   for (const [text, wanted] of [['Rotate this picture', { turn: 90 }], ['rotate the image to the left', { turn: -90 }], ['turn the photo upside down', { turn: 180 }], ['rotate the picture 270 degrees', { turn: -90 }], ['mirror my drawing', { flip: 'horizontal' }],
     ['flip the canvas vertically', { flip: 'vertical' }], ['resize the image to 50%', { percent: 50 }], ['make the picture half the size', { percent: 50 }], ['resize the photo to 800 x 600', { width: 800, height: 600 }]]) assert.deepEqual(pictureWork(text), wanted, text);
   for (const text of ['rotate the picture a bit', 'make the picture nicer', 'resize the window to 50%', 'flip a coin', 'turn the picture into a poster']) assert.equal(pictureWork(text), null, text);
+});
+
+test('Words for a picture come with their font, size, and style', () => {
+  const text = (said) => textOf(said)?.items[0], look = (said) => { const { name, text: words, count, fill, size, ...rest } = text(said); return [words, size, rest]; };
+  assert.deepEqual(look('Write "Happy Birthday" in big bold red letters in Paint'), ['Happy Birthday', 1, { color: 'red', bold: true }]);
+  assert.deepEqual(look('write "Hi" in Comic Sans, size 72, bold red in Paint'), ['Hi', 0.7, { color: 'red', points: 72, font: 'Comic Sans', bold: true }]);
+  assert.deepEqual(look('add the text Hello World in italic underlined blue to the picture'), ['Hello World', 0.7, { color: 'blue', italic: true, underline: true }]);
+  assert.deepEqual(look('draw the words "Good night" with a gradient from red to blue'), ['Good night', 0.7, { color: 'red', toColor: 'blue' }]);
+  assert.deepEqual(look('add the title Life in the City in the font Times New Roman to my drawing'), ['Life in the City', 0.7, { color: 'black', font: 'Times New Roman' }]);
+  assert.equal(textOf('add the text "Hello" to the picture').here, true);
+  assert.equal(textOf('write "Hi" in Krita').app, 'Krita');
+  for (const said of ['write hello', 'type "hi" in Notepad', 'write "hi" in red', 'write a story about a dog', 'add a cat to the picture', 'put the picture on my desktop', 'draw a heart', 'type my name in the search box']) assert.equal(textOf(said), undefined, said);
+  for (const said of ['write "Hi" in wobbly letters in Paint', 'write a poem in Paint']) assert.equal(textOf(said), null, said + ' is for the AI, and is not typed out');
+  assert.deepEqual(look('Write "Hello Worms" in bold italic red Comic Sans in Paint'), ['Hello Worms', 0.7, { font: 'Comic Sans', color: 'red', bold: true, italic: true }]);
+});
+
+test('Written words are changed afterwards', () => {
+  const items = textOf('write "Hello" in red in Paint').items, edit = (said) => shapeEdit(said, items)?.[0];
+  assert.equal(edit('change the font to Impact').font, 'Impact');
+  assert.equal(edit('make it size 40').points, 40);
+  assert.equal(edit('change the font size to 24').points, 24);
+  assert.equal(edit('make the font bigger').size, 0.7 * 1.35);
+  assert.equal(shapeEdit('make it bigger', [{ ...items[0], points: 40 }])[0].points, 54);
+  assert.deepEqual([edit('make it bold and italic').bold, edit('make it bold and italic').italic], [true, true]);
+  assert.equal(shapeEdit('make it not bold', [{ ...items[0], bold: true }])[0].bold, false);
+  assert.equal(edit('underline it').underline, true);
+  assert.equal(edit('make the text blue').color, 'blue');
+  assert.equal(edit('make it a gradient from red to blue').toColor, 'blue');
+  assert.equal(edit('change it to say Goodbye Sam').text, 'Goodbye Sam');
+  assert.equal(edit('move the text down').down, 0.35);
+  for (const said of ['make it better', 'make it funnier', 'change the window', 'make it a house', 'turn it off']) assert.equal(edit(said), undefined, said);
+  assert.equal(shapeEdit('change the font to Impact', shapeOf('draw a heart').items), null);
+  const [shape] = layout({ items: edit('make it size 40') && shapeEdit('make it size 40', items) }, 800, 600, []);
+  assert.deepEqual([shape.text, shape.points, shape.color], ['Hello', 40, '#' + shape.color.slice(1)]);
 });

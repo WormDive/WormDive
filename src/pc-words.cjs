@@ -1,4 +1,4 @@
-const { shapeOf, pictureWork } = require('./shapes.cjs');
+const { shapeOf, textOf, pictureWork } = require('./shapes.cjs');
 const { fileWork } = require('./file-work.cjs');
 const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
 
@@ -225,4 +225,4 @@ const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_O
 // What is on the clipboard can be a password, so no AI gets to read it.
 const secret = (steps) => !!steps?.some(({ target }) => target === 'clipboard' || target === 'copies');
 
-module.exports = { secret, needsName, pcWords, reminder, fact, quiet, ACTS };
+module.exports = { textOf, secret, needsName, pcWords, reminder, fact, quiet, ACTS };

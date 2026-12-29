@@ -965,20 +965,35 @@ async function verifyEveryday({ folder, panel, hud }) {
     const painting = new Set(paints());
     try {
       await say('Yo, what’s up? Draw a heart.', /drew a red heart in Paint/);
-      if (process.env.WORMDIVE_QA_ONLY !== 'turns') {
+      if (!['turns', 'text'].includes(process.env.WORMDIVE_QA_ONLY)) {
       await say('Draw a small blue star', /drew a blue star in Paint/);
       await say('Draw a lightning bolt, a green octagon and two left arrows', /drew a gold lightning, a green octagon and two blue left arrows in Paint/);
       }
+      if (process.env.WORMDIVE_QA_ONLY !== 'text') {
       await say('Draw an upside-down purple triangle', /drew an upside-down purple triangle in Paint/);
       await say('Make it bigger', /changed the drawing to an upside-down purple triangle/);
       await say('Rotate it 45 degrees to the left', /changed the drawing to a tilted purple triangle/);
+      }
+      const written = async (text, pattern) => {
+        const reply = await say(text, pattern);
+        if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-text' + ++texts + '.jpg', Buffer.from((await native.request('capture', { display: (await native.request('displays')).find(({ primary }) => primary).id, maxWidth: 1400, pixels: 1_100_000 })).data, 'base64'));
+        return reply;
+      };
+      let texts = 0;
+      await written('Write "Hello Worms" in bold italic red Comic Sans in Paint', /drew the text “Hello Worms” in red in Paint/);
+      await written('Change the font to Impact', /changed the drawing/);
+      await written('Make it size 40', /changed the drawing/);
+      await written('Make it underlined and blue', /in blue in Paint/);
+      await written('Make it say Bye', /the text “Bye”/);
+      if (process.env.WORMDIVE_QA_ONLY !== 'text') {
       await say('Flip the picture horizontally', /flipped the picture horizontally/);
       await say('Resize the picture to 600 by 400', /resized the picture to 600 by 400/);
+      }
       if (process.env.WORMDIVE_QA_CAPTURE) execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save("' + process.env.WORMDIVE_QA_CAPTURE + '-shapes.png")']);
     } finally { for (const id of paints()) if (!painting.has(id)) execFileSync('taskkill', ['/f', '/pid', id]); }
   };
   try {
-    if (['shapes', 'turns'].includes(process.env.WORMDIVE_QA_ONLY)) return await shapes();
+    if (['shapes', 'turns', 'text'].includes(process.env.WORMDIVE_QA_ONLY)) return await shapes();
     const names = [one, two].map(({ title }) => title.replace(/\.txt.*/, ''));
     await say('Put ' + names[0] + ' on the left and ' + names[1] + ' on the right', /left.*right/);
     const [a, b] = [(await window(one)).area, (await window(two)).area];

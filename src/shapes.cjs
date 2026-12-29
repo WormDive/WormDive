@@ -114,7 +114,95 @@ function shapeOf(text) {
   return { items, ...(app && { app }) };
 }
 
-const told = ({ items }) => items.map(({ name, color, count, turn }) => {
+const STYLED = [[/^bold(?:ed)?$/, 'bold'], [/^italics?$/, 'italic'], [/^underlined?$/, 'underline'], [/^(?:strike ?through|crossed out)$/, 'strike']];
+// "in big bold red letters, size 40" as { size, bold, color, points }. Null when some of it means something else.
+function look(text) {
+  const found = {};
+  let rest = ' ' + text.replace(/[,.!]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const take = (pattern, use) => { rest = rest.replace(pattern, (...parts) => { const kept = use(...parts); return kept === false ? parts[0] : ' '; }); };
+  const two = (_, from, to) => { if (!hexOf(from.toLowerCase()) || !hexOf(to.toLowerCase())) return false; found.color = from.toLowerCase(); found.toColor = to.toLowerCase(); };
+  take(/ (?:with |in |as )?(?:an? )?(?:color |colour )?(?:gradient|fade|fading|faded) (?:from )?([a-z]+(?: [a-z]+)?) (?:to|into) ([a-z]+(?: [a-z]+)?)(?= )/i, two);
+  take(/ (?:with |in |as )?an? ([a-z]+(?: [a-z]+)?) to ([a-z]+(?: [a-z]+)?) gradient(?= )/i, two);
+  take(/ (?:at |in |with )?(?:a )?(?:font )?size (?:of )?(\d{1,3})(?: ?(?:points?|pt|px))?(?= )/i, (_, points) => { found.points = Number(points); });
+  take(/ (?:at |in )?(\d{1,3})[ -]?(?:points?|pt)(?= )/i, (_, points) => { found.points = Number(points); });
+  take(/ (?:in|with|using) (?:the )?font ([\p{L}\d][\p{L}\d ]{1,40}?)(?= (?:in|with|and|at|size) | $)/iu, (_, font) => { found.font = font; });
+  take(/ (?:in|with|using) (?:the |an? )?([\p{L}\d][\p{L}\d ]{1,40}?) font(?= )/iu, (_, font) => { found.font = font; });
+  let left = rest.trim().split(' ').filter(Boolean);
+  const other = [];
+  while (left.length) {
+    const two = left.slice(0, 2).join(' ').toLowerCase(), one = left[0].toLowerCase(), size = SIZES.find(([pattern]) => pattern.test(one));
+    const style = STYLED.find(([pattern]) => pattern.test(one)) ?? (left.length > 1 && STYLED.find(([pattern]) => pattern.test(two)));
+    if (style) { found[style[1]] = true; left = left.slice(style[0].test(one) ? 1 : 2); }
+    else if (size) { found.size = size[1]; left = left.slice(1); }
+    else if (left.length > 1 && hexOf(two)) { found.color = two; left = left.slice(2); }
+    else if (hexOf(one)) { found.color = one; left = left.slice(1); }
+    else { if (!/^(?:in|with|and|as|letters?|text|writing|font|color|colour|colou?red)$/.test(one)) other.push(left[0]); left = left.slice(1); }
+  }
+  // "In Comic Sans" names a font. The app or Windows says whether there is one.
+  if (other.length && !found.font && other.length < 5 && other.every((word) => /^[A-Z\d]/.test(word)) && rest.includes(' ' + other.join(' ') + ' ')) found.font = other.splice(0).join(' ');
+  if (other.length || found.points === 0 || found.points > 500 || found.points < 4) return null;
+  return found;
+}
+
+const drawsIn = (app) => { const { KINDS: { draw } } = require('./app-choice.cjs'); return draw.named.test(app) || draw.apps.some((name) => compact(name) === compact(app)); };
+// Words for a picture: 'write "Happy Birthday" in big red letters in Paint'. Undefined when they are for a text field, null when they need the AI.
+function textOf(text) {
+  let said = text.trim().replace(/[.!]+$/, ''), app, here = false;
+  const verb = /^(write|type|add|put|draw|paint|insert|letter)(?: (?:me|us))? (?:in )?/i.exec(said);
+  if (!verb) return undefined;
+  said = said.slice(verb[0].length);
+  const where = / (?:in|on|onto|to|into|using|with) (?:(?:the|my|this) (?:picture|drawing|canvas|image|painting)|(?:ms |microsoft )?([\p{L}\d](?:(?! (?:in|on|to|with|using) )[\p{L}\d. ]){1,30}))$/iu;
+  for (let match; (match = where.exec(said)) && (!match[1] || drawsIn(match[1]));) {
+    if (match[1]) app = match[1]; else here = true;
+    said = said.slice(0, match.index);
+  }
+  // "Add bold red text saying hi" has the look in front.
+  const noun = /^(?:the |an? |some )?((?:[\w-]+ ){0,4}?)(?:words?|text|title|caption|phrase|heading)(?: (?:saying|that says|reading|called))? /i.exec(said);
+  if (!app && !here && !(noun && /^(?:draw|paint|letter)$/i.test(verb[1]))) return undefined;
+  const front = noun ? look(noun[1]) : {};
+  if (!front) return null;
+  if (noun) said = said.slice(noun[0].length);
+  const quoted = /^["“']([^"”]+?)["”'](?=$|[ ,])(.*)$/.exec(said);
+  let words = quoted?.[1], rest = quoted?.[2] ?? '';
+  if (!quoted) {
+    if (!noun && !/^(?:write|type)$/i.test(verb[1])) return undefined;
+    // "Write a poem" means to think of one.
+    if (!noun && /^(?:an?|the|some|my|your|something) /i.test(said)) return null;
+    // Without quotation marks, the look begins at the first "in" or "with" after which everything is one.
+    const cut = [...said.matchAll(/,? (?:in|with|using|at|size) /gi)].find(({ index }) => { const found = look(said.slice(index)); return found && Object.keys(found).length; });
+    words = cut ? said.slice(0, cut.index) : said;
+    rest = cut ? said.slice(cut.index) : '';
+    if (words.split(/\s+/).length > 12) return null;
+  }
+  const style = look(rest);
+  if (!style || !words.trim() || words.length > 120) return null;
+  return { items: [{ name: 'text', text: words.trim(), count: 1, size: 0.7, fill: true, color: 'black', ...front, ...style }], ...(app && { app }), ...(here && { here }) };
+}
+
+// "Change the font to Impact", "make it size 40", "make it say goodbye". Null when it is about something else.
+function textEdit(raw, items) {
+  if (!items.some(({ text }) => text)) return null;
+  const said = raw.trim().replace(/^(?:(?:now|okay|ok|and|then|can you|could you|please|actually|no)[\s,]+)+/i, '').replace(/[\s,]*(?:please)?[.!?]*$/i, '');
+  const change = (what) => items.map((entry) => entry.text ? { ...entry, ...what } : entry), IT = '(?:it|this|that|them|the (?:text|words?|letters|writing|title|caption))';
+  const is = (source) => new RegExp('^' + source + '$', 'iu').exec(said);
+  let found;
+  if (found = is('(?:make ' + IT + ' say|(?:change|edit|update) (?:it|the (?:text|words?|title|caption)) to(?: say)?) ["“]?(.{1,120}?)["”]?')) return hexOf(found[1].toLowerCase()) ? null : change({ text: found[1] });
+  if (found = is('(?:change|set|switch|make) (?:the |its )?font(?: style)? (?:to |into )?(?!size|bigger|smaller|larger)([\\p{L}\\d][\\p{L}\\d ]{1,40})')) return change({ font: found[1] });
+  if (found = is('(?:(?:change|set|make) (?:the |its )?(?:font |text )?size (?:to |of )?|(?:make|set) ' + IT + ' (?:to )?(?:font )?size )(\\d{1,3})(?: ?(?:points?|pt|px))?')) return found[1] >= 4 && found[1] <= 500 ? change({ points: Number(found[1]) }) : null;
+  if (found = is('make (?:the |its )?font (bigger|larger|smaller)')) return textEdit('make it ' + found[1], items) ?? change(resized(items.find(({ text }) => text), found[1] === 'smaller' ? 1 / 1.35 : 1.35));
+  if (found = is('(?:(?:make|put) ' + IT + ' (?:not|no longer) |(?:remove|take off|turn off|undo) (?:the )?|un)(bold|italics?|underlined?|strike ?through)(?: ' + IT + ')?')) return change({ [STYLED.find(([pattern]) => pattern.test(found[1].toLowerCase()))[1]]: false });
+  if (found = is('(?:bold|italicize|underline|strike through|cross out) ' + IT)) return change({ [/^b/i.test(said) ? 'bold' : /^i/i.test(said) ? 'italic' : /^u/i.test(said) ? 'underline' : 'strike']: true });
+  if (found = is('(?:make|put|set|give|write) ' + IT + ' (?:in )?(.+)')) {
+    const style = look(found[1]);
+    // One plain color for a text that had two.
+    if (style && Object.keys(style).length && !style.size) return change({ ...(style.color && { toColor: undefined }), ...style });
+  }
+  return null;
+}
+const resized = (entry, by) => entry.points ? { points: Math.max(4, Math.min(500, Math.round(entry.points * by))) } : { size: Math.max(0.08, Math.min(1, entry.size * by)) };
+
+const told = ({ items }) => items.map(({ name, text, color, toColor, count, turn }) => {
+  if (text) return 'the text “' + text + '” in ' + color + (toColor ? ' to ' + toColor : '');
   const one = (Math.abs(turn) === 180 ? 'upside-down ' : turn ? 'tilted ' : '') + color + ' ' + (name === 'smiley' ? 'smiley face' : name);
   return count > 1 ? COUNT[count] + ' ' + one + (/(?:s|x|sh|ch)$/.test(one) ? 'es' : 's') : (/^[aeiou]/.test(one) ? 'an ' : 'a ') + one;
 }).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -157,7 +245,15 @@ function layout({ items }, width, height, tools) {
   const all = items.flatMap((entry) => Array(entry.count).fill(entry));
   const columns = Math.min(all.length, Math.max(1, Math.round(Math.sqrt(all.length * width / height)))), rows = Math.ceil(all.length / columns);
   const cell = Math.min(width / columns, height / rows), shapes = [];
-  for (const [index, { name, size, fill, color, turn = 0, flip, right = 0, down = 0 }] of all.entries()) {
+  for (const [index, { name, text, size, fill, color, turn = 0, flip, right = 0, down = 0, ...type }] of all.entries()) {
+    if (text) {
+      if (turn % 360 || flip) return null;
+      const row = Math.floor(index / columns), here = Math.min(columns, all.length - row * columns), wide = width / here * size, high = height / rows * size * 0.6;
+      const x = Math.max(0, Math.min(width - wide, width * (index % columns + 0.5) / here - wide / 2 + right * cell)), y = Math.max(0, Math.min(height - high, height * (row + 0.5) / rows - high / 2 + down * cell));
+      const { font, bold, italic, underline, strike, points, toColor } = type;
+      shapes.push({ text, box: { x, y, toX: x + wide, toY: y + high }, font, bold, italic, underline, strike, points, color: '#' + hexOf(color), ...(toColor && { toColor: '#' + hexOf(toColor) }), fill: true });
+      continue;
+    }
     const side = cell * size * (all.length > 1 ? 0.9 : 1), row = Math.floor(index / columns), here = Math.min(columns, all.length - row * columns);
     const x = Math.max(0, Math.min(width - side, width * (index % columns + 0.5) / here - side / 2 + right * cell)), y = Math.max(0, Math.min(height - side, height * (row + 0.5) / rows - side / 2 + down * cell));
     const paint = { color: '#' + hexOf(color), fill }, own = MORE[name] ? null : toolFor(name, tools), path = pathOf(name);
@@ -176,11 +272,13 @@ function layout({ items }, width, height, tools) {
 const LESS = /^(?:a (?:little|bit|tiny bit|little bit|touch)|slightly|some)$/, MUCH = /^(?:much|a lot|way|far|lots)$/;
 // "Make it bigger", "rotate the star to the left", or "make it green", right after shapes were drawn. Null when it says anything else.
 function shapeEdit(text, items) {
+  const written = textEdit(text, items);
+  if (written) return written;
   const said = text.toLowerCase().trim().replace(/['’]/g, '').replace(/^(?:(?:now|okay|ok|and|then|can you|could you|please|actually|no)[\s,]+)+/, '').replace(/[\s,]*(?:please)?[.!?]*$/, '');
-  const names = [...new Set(items.flatMap(({ name }) => [name, name + 's', ...Object.keys(SAME).filter((other) => SAME[other] === name)]))].map((name) => name.replace(/[^\w -]/g, ''));
+  const names = [...new Set(items.flatMap(({ name }) => [name, name + 's', ...(name === 'text' ? ['words', 'letters', 'writing', 'font', 'title', 'caption'] : []), ...Object.keys(SAME).filter((other) => SAME[other] === name)]))].map((name) => name.replace(/[^\w -]/g, ''));
   const WHAT = '(?<what>it|this|that|them|these|those|(?:the|that|my) (?:shapes?|drawing|' + names.join('|') + '))';
   const is = (source) => new RegExp('^' + source + '$').exec(said)?.groups;
-  const chosen = ({ what }) => items.map(({ name }) => ({ name, on: !/^(?:the|that|my) (?!shapes?$|drawing$)/.test(what) || single(what.replace(/^\w+ /, '')) === name || SAME[what.replace(/^\w+ /, '')] === name }));
+  const chosen = ({ what }) => items.map(({ name }) => ({ name, on: !/^(?:the|that|my) (?!shapes?$|drawing$)/.test(what) || name === 'text' && /(?:text|words|letters|writing|font|title|caption)$/.test(what) || single(what.replace(/^\w+ /, '')) === name || SAME[what.replace(/^\w+ /, '')] === name }));
   const HOW = '(?:(?<how>a little bit|a tiny bit|a little|a bit|a touch|slightly|some|much|a lot|way|far|lots) )?', LATE = '(?: (?<late>a little bit|a little|a bit|slightly|some|a lot))?';
   const amount = ({ how, late }, little, usual, much) => LESS.test(how ?? late ?? '') ? little : MUCH.test(how ?? late ?? '') ? much : usual;
   let found, change;
@@ -205,8 +303,8 @@ function shapeEdit(text, items) {
   else return null;
   const on = chosen(found);
   return items.map((entry, index) => !on[index].on ? entry : { ...entry,
-    ...(change.size && { size: Math.max(0.08, Math.min(1, entry.size * change.size)) }), ...(change.turn && { turn: ((entry.turn ?? 0) + change.turn) % 360 }),
-    ...(change.flip && { flip: entry.flip === change.flip ? undefined : change.flip }), ...(change.color && { color: change.color }), ...(change.fill !== undefined && { fill: change.fill }),
+    ...(change.size && resized(entry, change.size)), ...(change.turn && { turn: ((entry.turn ?? 0) + change.turn) % 360 }),
+    ...(change.flip && { flip: entry.flip === change.flip ? undefined : change.flip }), ...(change.color && { color: change.color, ...(entry.toColor && { toColor: undefined }) }), ...(change.fill !== undefined && { fill: change.fill }),
     ...(change.right && { right: (entry.right ?? 0) + change.right }), ...(change.down && { down: (entry.down ?? 0) + change.down }) });
 }
 
@@ -243,4 +341,4 @@ function largest(rows) {
   return best;
 }
 
-module.exports = { shapeOf, shapeEdit, pictureWork, layout, largest, told, toolFor, known };
+module.exports = { shapeOf, textOf, shapeEdit, pictureWork, layout, largest, told, toolFor, known };

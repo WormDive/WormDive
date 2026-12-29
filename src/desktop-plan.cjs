@@ -398,8 +398,9 @@ class DesktopPlan {
   // Plain shapes in the largest empty place of the canvas, in whichever drawing app the user has, without an AI.
   async drawShape(session, step, signal) {
     const { controller, shape: last } = this;
-    const app = step.again ? last?.app : step.app ?? (await this.choices?.pick('draw'))?.app;
+    const app = step.again || step.here && last ? last?.app : step.app ?? (await this.choices?.pick('draw'))?.app;
     if (!app) throw new Error('No drawing app was chosen.');
+    if (step.here && !last) throw new Error('Which picture is meant can only be seen on the screen.');
     // The shapes that were just drawn make way for the changed ones, which stays sharper than stretching them.
     if (step.again) {
       const now = await this.ready(session);
@@ -424,7 +425,12 @@ class DesktopPlan {
       const room = largest(Array.from({ length: down }, (_, y) => colors.slice(y * across, (y + 1) * across).map((color) => /ffffff$/i.test(color))));
       // Half a cell on each side can already lie beside the canvas.
       const box = step.again ? last.box : { x: (room.x + 0.5) * width / across, y: (room.y + 0.5) * height / down, width: (room.width - 1) * width / across, height: (room.height - 1) * height / down };
-      if (Math.min(box.width, box.height) < Math.min(width, height) * 0.25) continue;
+      const words = step.items.every(({ text }) => text);
+      if (!step.again && (words ? box.width < width * 0.12 || box.height < height * 0.06 : Math.min(box.width, box.height) < Math.min(width, height) * 0.25)) {
+        // Words for a picture belong in that one, not on an empty canvas.
+        if (step.here) break;
+        continue;
+      }
       let offered = known.get(frame.app);
       if (!offered) {
         offered = await controller.ownTools(session, frame, signal).names();

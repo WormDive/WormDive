@@ -2,8 +2,8 @@ const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
-const { figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
-const { OwnTools } = require('./own-tools.cjs');
+const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
+const { OwnTools, visible: visibleControls } = require('./own-tools.cjs');
 const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
@@ -642,16 +642,21 @@ class Controller extends EventEmitter {
   }
 
   // Text becomes shapes made of its letters, so any paint program can show it in any font.
-  async lettering({ text, font, bold, box: place, color }, signal) {
-    const { path, found } = await this.native.request('letters', { text, bold: !!bold, ...(font && { font }) });
+  async lettering({ text, font, bold, italic, underline, strike, points, box: place, color, toColor }, signal, dots = 1) {
+    const { path, found, name } = await this.native.request('letters', { text, bold: !!bold, italic: !!italic, underline: !!underline, strike: !!strike, ...(font && { font }) });
     signal?.throwIfAborted();
     if (!path) throw new Error('The text has no letters that can be drawn.');
     const lines = flatten(path, 1), size = box(lines);
-    const scale = Math.min((place.toX - place.x) / (size.right - size.left), (place.toY - place.y) / (size.bottom - size.top));
+    // A size in points is meant exactly. The letters come at 200 pixels.
+    const scale = points ? points * 96 / 72 / 200 / dots : Math.min((place.toX - place.x) / (size.right - size.left), (place.toY - place.y) / (size.bottom - size.top));
     if (!(scale > 0)) throw new Error('The box for the text is empty. toX and toY are its lower right corner.');
     const left = place.x + (place.toX - place.x - (size.right - size.left) * scale) / 2, top = place.y + (place.toY - place.y - (size.bottom - size.top) * scale) / 2;
     const placed = lines.map((line) => line.map(({ x, y }) => ({ x: left + (x - size.left) * scale, y: top + (y - size.top) * scale })));
-    return { found, shapes: letterGroups(placed).map((group) => ({ lines: group, color, fill: true })) };
+    const groups = letterGroups(placed);
+    // A gradient goes from letter to letter, in a few steps, because every color has to be mixed.
+    const steps = Math.min(6, groups.length) - 1, order = toColor ? groups.map((group) => box(group).left).toSorted((a, b) => a - b) : [];
+    const shade = (group) => !toColor || steps < 1 ? color : blend(color, toColor, Math.round(order.indexOf(box(group).left) / (groups.length - 1) * steps) / steps);
+    return { found, name, lines: placed, em: 200 * scale, lead: size.top * scale, shapes: groups.map((group) => ({ lines: group, color: shade(group), fill: true })) };
   }
 
   // The shape tools and brushes of the app in front.
@@ -698,11 +703,14 @@ class Controller extends EventEmitter {
         continue;
       }
       if (!shape.box) throw new Error('Shape ' + (index + 1) + ': a text needs a box. Nothing was drawn.');
-      const written = await this.lettering(shape, signal).catch((error) => { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); });
+      if (shape.toColor && !(hexOf(shape.color ?? '') && hexOf(shape.toColor))) throw new Error('Shape ' + (index + 1) + ': a gradient needs color and toColor. Nothing was drawn.');
+      const written = await this.lettering(shape, signal, scale).catch((error) => { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); });
       if (shape.font && !written.found) missing.add(shape.font);
-      shapes.push(...written.shapes);
+      // The app's own text tool comes first. The outlines of the letters are for apps without one, and for gradients.
+      if (shape.toColor || /[\r\n]/.test(shape.text)) shapes.push(...written.shapes);
+      else shapes.push({ ...shape, fill: true, written, lines: written.lines });
     }
-    const pictures = shapes.map(({ path, lines: ready }, index) => {
+    const trace = ({ path, lines: ready }, index) => {
       try {
         const lines = (ready ?? flatten(path, scale)).map((line) => line.map(({ x, y }) => ({
           x: Math.max(room.x, Math.min(room.x + room.width, left + x * scale)), y: Math.max(room.y, Math.min(room.y + room.height, top + y * scale)),
@@ -710,7 +718,8 @@ class Controller extends EventEmitter {
         if (!lines.length) throw new Error('It draws nothing.');
         return lines;
       } catch (error) { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); }
-    });
+    };
+    const pictures = shapes.map(trace);
     // The color and tool buttons stay where they are, so they are looked up once.
     const { controls } = await this.native.request('controls', { display: this.display, text: false });
     this.require(session, signal);
@@ -922,6 +931,65 @@ class Controller extends EventEmitter {
       }
       return false;
     };
+    // Writes with the text tool of the app, in its own font and size. False when the app has none that can be used, and then nothing is left of it.
+    const write = async ({ text, points, written, ...wants }, lines, wanted) => {
+      const want = box(lines), em = written.em * scale, wide = want.right - want.left, high = want.bottom - want.top;
+      const from = { x: Math.max(room.x, want.left - 4), y: Math.max(room.y, want.top - written.lead * scale - 3) };
+      // Room to the right and below, so that the text stays on one line.
+      const to = { x: Math.min(room.x + room.width, want.right + Math.max(16, em * 0.6)), y: Math.min(room.y + room.height, from.y + Math.max(24, em * 1.7)) };
+      if (to.x - from.x < wide + 8 || to.y - from.y < em * 1.25 || em < 8) return false;
+      if (!await own.textTool()) return false;
+      holding = null;
+      const inner = { x: from.x + 3, y: from.y + 3, width: to.x - from.x - 6, height: to.y - from.y - 6 }, gap = Math.max(1, Math.sqrt(inner.width * inner.height / 8000));
+      const grid = Array.from({ length: Math.floor(inner.height / gap) }, (_, row) => Array.from({ length: Math.floor(inner.width / gap) }, (_, column) => ({ x: Math.round(inner.x + column * gap), y: Math.round(inner.y + row * gap) }))).flat();
+      const before = await calmColors(grid), goal = shown ?? (wanted && hexOf(wanted) ? '#' + hexOf(wanted) : null);
+      const ink = async () => {
+        for (const until = Date.now() + 600; ;) {
+          const now = await colorsAt(grid), marks = grid.filter((_, index) => now[index] !== before[index] && (!goal || near(now[index], goal, 100)));
+          if (marks.length > 3) return box([marks]);
+          if (Date.now() >= until) return null;
+          await delay(60, undefined, { signal: session.abort.signal });
+        }
+      };
+      const keys = (...names) => act({ type: 'press', keys: names }, 60), type = (words) => act({ type: 'type', text: words }, 60), hands = { keys, type };
+      const inside = () => act({ type: 'click', count: 1, named: true, control: { name: 'text', kind: 'field' }, ...place({ x: from.x + 8, y: from.y + Math.min(14, em / 2) }) }, 80);
+      await act({ type: 'draw', strokes: [[from, to].map(place)], ...place(from) }, 150);
+      const fields = await own.textFields();
+      // Windows apps count in points. The result is measured, so another unit or a zoomed canvas is put right.
+      let number = points ?? Math.max(1, Math.round(em * 0.75)), good = false;
+      if (fields.size && (!fields.font && !wants.font || await own.enter('font', written.name, hands)) && await own.enter('size', number, hands) && await own.styles(wants, await own.look(true), colorsAt)) {
+        const clear = visibleControls(await own.look()).find(({ name }) => /^transparent(?: background)?$/i.test(name));
+        if (clear) await press(clear);
+        await inside();
+        await type(text);
+        let found = await ink();
+        const ratio = found && wide / (found.right - found.left);
+        if (found && !points && Math.abs(ratio - 1) > 0.1 && ratio > 0.25 && ratio < 4) {
+          number = Math.max(1, Math.round(number * ratio));
+          await inside();
+          await keys('ControlKey', 'A');
+          await own.enter('size', number, hands);
+          await inside();
+          found = await ink();
+        }
+        // Text on two lines, or cut off, is much narrower than it should be.
+        good = !!found && (points || found.right - found.left > wide * 0.75) && found.bottom - found.top < Math.max(high * 1.8, em * 1.3);
+      }
+      if (good) {
+        // Another tool puts the text into the picture.
+        const other = tools.pencil ?? tools.brush ?? tools.bucket;
+        if (other && await own.back(other)) { await press(other); holding = other; }
+        else await own.textTool();
+        if (await ink()) return true;
+      } else {
+        await keys('Escape');
+        await own.back(tools.pencil ?? tools.brush ?? tools.bucket);
+      }
+      own.absent.add('text');
+      for (let undone = 0; undone < 5 && (await colorsAt(grid)).some((shade, index) => shade !== before[index]); undone++) await act({ type: 'press', keys: ['ControlKey', 'Z'] }, 250);
+      if ((await calmColors(grid)).some((shade, index) => shade !== before[index])) throw new Error('The text came out wrong and could not be undone.');
+      return false;
+    };
     const absent = new Set();
     // Shapes that spilled when they were poured are filled with the brush or pencil instead.
     const careful = new Set(), freehand = new Set();
@@ -933,7 +1001,14 @@ class Controller extends EventEmitter {
         this.status = 'Drawing, ' + Math.round(index / shapes.length * 100) + '%';
         this.update();
         if (wanted && color !== wanted) { shown = await pick(wanted); color = wanted; }
-        const { tool: asks, stamp: exact, size, fill } = shapes[index];
+        const { tool: asks, stamp: exact, size, fill, written } = shapes[index];
+        if (written) {
+          if (await write(shapes[index], lines, wanted)) { index++; continue; }
+          const letters = written.shapes.map((part) => ({ ...part, color: part.color ?? wanted ?? undefined }));
+          pictures.splice(index, 1, ...letters.map(trace));
+          shapes.splice(index, 1, ...letters);
+          continue;
+        }
         if (exact) {
           const { left, right, top, bottom } = box(lines);
           if (!await stamp(lines, { names: [asks], from: { x: left, y: top }, to: { x: right, y: bottom } }, !!fill, wanted, true)) absent.add(asks);
