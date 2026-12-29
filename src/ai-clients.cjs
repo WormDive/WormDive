@@ -6,6 +6,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 
+const { acpDriver, answerTools } = require('./ai-acp.cjs');
+
 const env = (name) => process.env[name] ?? '';
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -29,6 +31,28 @@ const clients = {
     ],
     // An API key in the environment would be billed instead of the user's plan.
     hidden: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|MODEL)|CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_.*)$/,
+  },
+  // Programs with args speak the Agent Client Protocol, see ai-acp.cjs.
+  opencode: {
+    name: 'OpenCode', program: 'opencode', args: ['acp'], signIn: 'Run “opencode auth login” in a terminal once and sign in there.', signInArgs: ['auth', 'login'],
+    // It has free models of other companies even without a sign-in. So it is never chosen for somebody: who gets to see the screen is the user's choice.
+    note: 'OpenCode is ready. The name of each model begins with the company that gets your requests and screens. Models of accounts that you connected there may cost money.',
+    places: () => [
+      path.join(env('USERPROFILE'), '.opencode', 'bin', 'opencode.exe'),
+      path.join(env('APPDATA'), 'npm', 'node_modules', '{@opencode/cli,opencode-ai}', 'bin', 'opencode.exe'),
+    ],
+    hidden: /^OPENCODE_(?:CONFIG_CONTENT|PERMISSION|SERVER_.*|PASSWORD)$/,
+    takesSystem: true,
+    // Only for this one start, on top of the user's own settings, which stay as they are. Everything it could do by itself is off.
+    // Version 1 reads agent and permission, and version 2 agents and permissions.
+    settings: ({ system, webSearch }) => {
+      const allowed = ['wormdive_*', ...(webSearch ? ['websearch', 'webfetch'] : [])];
+      const permission = Object.fromEntries([['*', 'deny'], ...allowed.map((name) => [name, 'allow'])]);
+      const permissions = [{ action: '*', resource: '*', effect: 'deny' }, ...allowed.map((action) => ({ action, resource: '*', effect: 'allow' }))];
+      // Its helper that names each chat would send every request to the model a second time.
+      const agent = { mode: 'primary', description: 'Uses the desktop for WormDive', ...(system && { prompt: system }) };
+      return { OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission, agent: { wormdive: { ...agent, permission }, title: { disable: true } }, default_agent: 'wormdive', share: 'disabled' }) };
+    },
   },
 };
 
@@ -107,7 +131,7 @@ class Link {
 
   answer(id, error, value) {
     const waiting = this.waiting.get(String(id));
-    if (error) waiting?.reject(new Error(error));
+    if (error) waiting?.reject(error instanceof Error ? error : new Error(error));
     else waiting?.resolve(value);
   }
 
@@ -266,17 +290,7 @@ const codex = {
 // Claude Code's stream format. Its tools are an MCP server answered over the same pipe.
 const claude = {
   open(options, args, onMessage = () => {}, tools = [], onTool) {
-    const mcp = async ({ id, method, params }) => {
-      if (method === 'initialize') return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'wormdive', version } };
-      if (method === 'tools/list') return { tools: tools.map(({ name, description, schema }) => ({ name, description, inputSchema: schema })) };
-      if (method === 'tools/call') {
-        const result = await onTool(params.name, params.arguments ?? {});
-        // The task is over, so Claude is not asked to say it again.
-        if (result.last) { link.last?.(); return new Promise(() => {}); }
-        return { isError: !!result.error, content: [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', mimeType: result.mime ?? 'image/jpeg', data: result.image }] : [])] };
-      }
-      return {};
-    };
+    const mcp = (message) => answerTools(message, { tools, onTool, onLast: () => link.last?.() });
     const link = new Link('claude', options.program, [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
@@ -380,15 +394,16 @@ const claude = {
 
 // The program shows its own sign-in in its own window. WormDive has no part in it.
 function openClient(kind, chosen) {
-  const { command, args } = findClient(kind, chosen);
+  const start = findClient(kind, chosen), { command } = start, args = [...start.args, ...(clients[kind].signInArgs ?? [])];
   spawn('cmd.exe', ['/d', '/c', 'start', '""', '"' + command + '"', ...args.map((arg) => '"' + arg + '"')], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: env('USERPROFILE') || undefined }).unref();
 }
 
 const drivers = { codex, claude };
+for (const [kind, { args }] of Object.entries(clients)) if (args) drivers[kind] = acpDriver(kind, { Link, clients, problem, LEVELS });
 const inspectClient = (kind, options) => drivers[kind].inspect(options);
 const runClient = (kind, options, task) => drivers[kind].run(options, task);
 
 const drawWithClient = (options, task) => codex.draw(options, task);
 function hasClient(kind, chosen) { try { return !!findClient(kind, chosen); } catch { return false; } }
 
-module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, drawWithClient, hasClient };
+module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, drawWithClient, hasClient, acpDriver, Link };

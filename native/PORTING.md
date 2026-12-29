@@ -26,7 +26,7 @@ The two rules that keep the user safe belong in every helper: it stops at once w
 ## What has to change in `src`
 
 - `main.cjs` names the helper `WormDiveNative.exe` and calls `user32.dll` directly. `bridge.cjs` keeps its files in `LOCALAPPDATA`.
-- `ai-clients.cjs` looks for Codex and Claude Code in Windows folders, and opens their sign-in with `cmd.exe`.
+- `ai-clients.cjs` looks for Codex, Claude Code, and OpenCode in Windows folders, and opens their sign-in with `cmd.exe`.
 - `browsers.cjs` and `desktop-plan.cjs` expect programs that end in `.exe`, and Explorer as the app for files.
 - `pc.cjs` and `sound-access.cjs` open pages of Windows Settings and read the registry.
 - `file-work.cjs` and `updater.cjs` use PowerShell and the `tar.exe` of Windows.

@@ -9,10 +9,11 @@ const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
 const { followMessages, readAnswer, EarlyPlan } = require('./answer-stream.cjs');
 
-// The first two use a program the user already has and the plan signed in there. The rest use an API key.
+// Those with client use a program the user already has and the plan signed in there. The rest use an API key.
 const providers = {
   codex: { label: 'ChatGPT', family: 'OpenAI', method: 'ChatGPT plan (Codex)', model: '', base: '', client: 'codex' },
   claude: { label: 'Claude', family: 'Claude', method: 'Claude plan (Claude Code)', model: '', base: '', client: 'claude' },
+  opencode: { label: 'OpenCode', family: 'OpenCode', method: 'Installed program', model: '', base: '', client: 'opencode', mayCost: true },
   openai: { label: 'OpenAI', family: 'OpenAI', method: 'API key', model: 'gpt-5.4', base: 'https://api.openai.com/v1', key: 'OPENAI_API_KEY', format: 'responses', search: { search_context_size: 'low' } },
   anthropic: { label: 'Claude API', family: 'Claude', method: 'API key', model: 'claude-sonnet-5-6', base: 'https://api.anthropic.com/v1', key: 'ANTHROPIC_API_KEY', format: 'messages', search: {} },
   google: {
@@ -72,7 +73,7 @@ function configFor(provider, profile, key) {
   if (!Object.hasOwn(providers, provider)) throw new Error('Select an AI provider.');
   const defaults = providers[provider];
   const model = (profile.model ?? defaults.model).trim();
-  if (defaults.client) return { ...defaults, model, effort: profile.effort || '', program: profile.base?.trim() || '' };
+  if (defaults.client) return { ...defaults, model, effort: profile.effort || '', ...(profile.blind && { blind: true }), program: profile.base?.trim() || '' };
   if (!model) throw new Error('Enter the exact API model ID for ' + defaults.label + '.');
   let base;
   try { base = new URL(provider === 'compatible' ? profile.base : defaults.base); }
@@ -414,7 +415,7 @@ async function testProvider(config, image, signal, fetcher) {
   if (config.client) {
     let color = '';
     await runClient(config.client, { ...config, signal }, {
-      system: 'Inspect the attached image and use the tool.', tools, text: history[0].text, image, mime: 'image/png', webSearch: false,
+      system: 'Inspect the attached image and use the tool.', tools, text: config.blind ? 'Call check_image with the color blue.' : history[0].text, ...(!config.blind && { image, mime: 'image/png' }), webSearch: false,
       onTool: async (_name, args) => { color = args?.color ?? ''; return { text: 'Thank you.' }; }, onText() {}, onUsage() {},
     });
     if (!/\bblue\b/i.test(color)) throw new Error('The model did not use the image check. Choose another model.');
@@ -713,7 +714,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(system), request: tokensOf(history[0].text) };
-  if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first: history[0], onResponse });
+  if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse,
+    system: system + (config.blind ? BLIND_NOTE : ''), tools: config.blind ? tools.filter(({ name }) => !NEEDS_SIGHT.has(name)) : tools });
   const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });
   let broken = 0;
   while (budget.remaining > 0) {

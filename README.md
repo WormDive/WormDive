@@ -33,13 +33,15 @@ To set it up:
 | DeepSeek | API key | API billing |
 | Meta AI | API key | API billing |
 | Nous Portal | API key | API billing, with a free model |
+| OpenCode | The OpenCode program on this PC | The accounts and models that you connected in OpenCode, or its free models |
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
 - **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. With **Nothing, stop and tell me**, WormDive asks when it happens whether another AI that you have set up may go on, and says when that one may charge for requests.
 - **AI > Compare models** shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
 - A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
-- With a plan, WormDive starts your own unmodified Codex or Claude Code and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
+- With a plan or OpenCode, WormDive starts your own unmodified Codex, Claude Code, or OpenCode and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
+- OpenCode passes your requests and screens on to the company whose model you choose there. That is why WormDive never chooses it by itself.
 - Claude's terms allow people to use their own Claude Code with their own account. They do not allow an app to offer Claude plan sign-in to its users. Check with Anthropic before you publish a version of WormDive that includes this connection.
 - Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Connections** and paste it into that program. WormDive asks you before each such session, and they never get full access.
 
