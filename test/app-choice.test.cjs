@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { AppChoice, kindOf } = require('../src/app-choice.cjs');
-const { largest, shapeOf, layout, told, known } = require('../src/shapes.cjs');
+const { largest, shapeOf, shapeEdit, pictureWork, layout, told, known } = require('../src/shapes.cjs');
 const { parseCommand, leadingSteps } = require('../src/local-commands.cjs');
 
 test('Friendly words before a request do not hide it', () => {
@@ -86,4 +86,32 @@ test('Other people have other apps', async () => {
   assert.equal((await make(['Excel', 'Gridly'], { '.xlsx': ['Excel', 'Gridly'] }, ['Gridly']).pick('sheet')).app, 'Gridly', 'The user chose it for these files');
   assert.equal((await make(['ChatGPT'], { '.xlsx': ['ChatGPT'] }, ['ChatGPT']).pick('sheet')).app, null);
   assert.deepEqual(await make(['Inkpot'], { '.kra': ['Inkpot'] }).kindFor('Inkpot'), 'draw');
+});
+
+test('Shapes are turned, and changed after they were drawn', () => {
+  const items = shapeOf('draw a red star and a blue circle').items, first = (text) => shapeEdit(text, items)?.[0], second = (text) => shapeEdit(text, items)?.[1];
+  assert.equal(shapeOf('draw an upside down triangle').items[0].turn, 180);
+  assert.equal(shapeOf('draw a square rotated 45 degrees').items[0].turn, 45);
+  assert.equal(shapeOf('draw a heart tilted to the left').items[0].turn, -20);
+  assert.equal(first('make it bigger').size, 0.7 * 1.35);
+  assert.ok(first('now make them a lot smaller please').size < 0.45);
+  assert.equal(first('make it twice as big').size, 1);
+  assert.equal(first('rotate it').turn, 90);
+  assert.equal(first('rotate it 30 degrees counterclockwise').turn, -30);
+  assert.equal(first('turn it upside down').turn, 180);
+  assert.equal(first('flip it').flip, 'horizontal');
+  assert.equal(first('make it dark green').color, 'dark green');
+  assert.equal(first('move it to the left a little').right, -0.15);
+  assert.deepEqual([first('make the circle yellow').color, second('make the circle yellow').color], ['red', 'yellow']);
+  for (const text of ['make it better', 'turn it off', 'turn it up', 'make the window bigger', 'move it to the other screen', 'make it a house', 'close it', 'flip the page', 'rotate the screen']) assert.equal(shapeEdit(text, items), null, text);
+  const [upright] = layout({ items: [{ ...items[0], name: 'arrow' }] }, 100, 100, []), [turned] = layout({ items: [{ ...items[0], name: 'arrow', turn: 90 }] }, 100, 100, []);
+  assert.notEqual(upright.path, turned.path);
+  assert.deepEqual(layout({ items: [{ name: 'gear', count: 1, size: 1, color: 'red', fill: true, turn: 90 }] }, 100, 100, ['Gear'])[0].after, { turn: 90, flip: undefined });
+  assert.equal(layout({ items: [{ name: 'gear', count: 1, size: 1, color: 'red', fill: true, turn: 30 }] }, 100, 100, ['Gear']), null, 'Only the AI can do that');
+});
+
+test('The app in front turns and resizes a whole picture', () => {
+  for (const [text, wanted] of [['Rotate this picture', { turn: 90 }], ['rotate the image to the left', { turn: -90 }], ['turn the photo upside down', { turn: 180 }], ['rotate the picture 270 degrees', { turn: -90 }], ['mirror my drawing', { flip: 'horizontal' }],
+    ['flip the canvas vertically', { flip: 'vertical' }], ['resize the image to 50%', { percent: 50 }], ['make the picture half the size', { percent: 50 }], ['resize the photo to 800 x 600', { width: 800, height: 600 }]]) assert.deepEqual(pictureWork(text), wanted, text);
+  for (const text of ['rotate the picture a bit', 'make the picture nicer', 'resize the window to 50%', 'flip a coin', 'turn the picture into a poster']) assert.equal(pictureWork(text), null, text);
 });

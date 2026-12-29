@@ -60,9 +60,20 @@ const SIZES = [[/^(?:small|little|tiny|mini)$/, 0.4], [/^(?:big|large|huge|giant
 // These make it more than plain shapes next to each other.
 const MORE_THAN = /\b(?:with|of|on|in|at|to|from|around|over|under|inside|that|which|who|like|my|your|his|her|their|the|this|better|another|next|near|by|for|and)\b/;
 
-// "two small blue stars" as { name, count, size, color, fill }.
+const degrees = (amount, way) => (amount ? Number(amount) : 90) * (/^(?:left|counter|anti)/i.test(way ?? '') ? -1 : 1);
+// How far a shape is turned, in degrees to the right, and the words without that.
+function turned(text) {
+  let turn = 0;
+  const rest = text.replace(/\bupside[ -]?down\b/, () => { turn = 180; return ''; }).replace(/\bsideways\b/, () => { turn = 90; return ''; })
+    .replace(/\b(?:(?:rotated|turned|tilted) )?(?:by )?(\d{1,3}) ?(?:degrees?|°)(?: (?:to the )?(left|right|clockwise|counter-?clockwise|anti-?clockwise))?(?: (?:rotated|turned|tilted))?/, (_, amount, way) => { turn = degrees(amount, way); return ''; })
+    .replace(/\b(?:tilted|slanted|crooked)(?: to the (left|right))?\b/, (_, way) => { turn = degrees(20, way); return ''; }).replace(/\b(?:rotated|turned)\b/, () => { turn ||= 45; return ''; });
+  return { turn, rest: turn ? rest.replace(/\s+/g, ' ').replace(/ ,|,$/g, '').trim() : text };
+}
+
+// "two small blue stars" as { name, count, size, color, fill, turn }.
 function item(text) {
-  let rest = text.toLowerCase().replace(/['’]/g, '').trim(), count = 1, size = 0.7, fill = true, color = null;
+  const { turn, rest: said } = turned(text.toLowerCase().replace(/['’]/g, '').replace(/\bthat(?:s| is) (?=upside|sideways|rotated|turned|tilted)/, '').trim());
+  let rest = said.replace(/^an (?=[^aeiou])/, 'a '), count = 1, size = 0.7, fill = true, color = null;
   rest = rest.replace(/^(?:the )?outline of (?=an? )/, () => { fill = false; return ''; });
   const tail = /^(.+) in ([a-z ]+)$/.exec(rest);
   if (tail && hexOf(tail[2])) { rest = tail[1]; color = tail[2]; }
@@ -85,7 +96,7 @@ function item(text) {
   name = SAME[name] ?? name;
   if (!name || left.length > 4 || MORE_THAN.test(name)) return null;
   const drawable = pathOf(name) || name.endsWith('callout') || /^(?:right|left|up|down) arrow$/.test(name) || [...known.values()].some((tools) => toolFor(name, tools));
-  return drawable ? { name, count, size, fill, color: color ?? COLORS[name.split(' ').at(-1)] ?? 'blue' } : null;
+  return drawable ? { name, count, size, fill, color: color ?? COLORS[name.split(' ').at(-1)] ?? 'blue', ...(turn && { turn }) } : null;
 }
 
 const ASK = /^(?:draw|paint|sketch|doodle|make)(?: (?:me|us))? (.+?)(?: (?:in|on|with|using) (?:ms |microsoft )?((?!(?:that|this|it|an?|the|my|your|some|lots?|one|two|three|\d+)\b)(?:(?! in )[\w.+ ]){2,30}))?$/i;
@@ -103,10 +114,31 @@ function shapeOf(text) {
   return { items, ...(app && { app }) };
 }
 
-const told = ({ items }) => items.map(({ name, color, count }) => {
-  const one = color + ' ' + (name === 'smiley' ? 'smiley face' : name);
+const told = ({ items }) => items.map(({ name, color, count, turn }) => {
+  const one = (Math.abs(turn) === 180 ? 'upside-down ' : turn ? 'tilted ' : '') + color + ' ' + (name === 'smiley' ? 'smiley face' : name);
   return count > 1 ? COUNT[count] + ' ' + one + (/(?:s|x|sh|ch)$/.test(one) ? 'es' : 's') : (/^[aeiou]/.test(one) ? 'an ' : 'a ') + one;
 }).join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+// Turns and mirrors one of the paths above around its middle.
+function pose(path, turn = 0, flip) {
+  if (!turn && !flip) return path;
+  const angle = turn * Math.PI / 180, [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+  let at = [0, 0];
+  const put = (x, y) => {
+    at = [x, y];
+    const right = (flip === 'horizontal' ? 100 - x : x) - 50, down = (flip === 'vertical' ? 100 - y : y) - 50;
+    return (50 + right * cos - down * sin).toFixed(2) + ' ' + (50 + right * sin + down * cos).toFixed(2);
+  };
+  return path.replace(/([MLHVCAZ])([^MLHVCAZ]*)/g, (_, letter, rest) => {
+    const values = (rest.match(/-?[\d.]+/g) ?? []).map(Number);
+    if (letter === 'H') return 'L' + put(values[0], at[1]);
+    if (letter === 'V') return 'L' + put(at[0], values[0]);
+    if (letter === 'A') return 'A' + [values[0], values[1], values[2] + turn, values[3], flip ? 1 - values[4] : values[4], put(values[5], values[6])].join(' ');
+    const pairs = [];
+    for (let index = 0; index < values.length; index += 2) pairs.push(put(values[index], values[index + 1]));
+    return letter + pairs.join(' ');
+  });
+}
 
 // Moves and scales one of the paths above.
 const place = (path, x, y, side) => path.replace(/([MLHVCAZ])([^MLHVCAZ]*)/g, (_, letter, rest) => {
@@ -125,17 +157,75 @@ function layout({ items }, width, height, tools) {
   const all = items.flatMap((entry) => Array(entry.count).fill(entry));
   const columns = Math.min(all.length, Math.max(1, Math.round(Math.sqrt(all.length * width / height)))), rows = Math.ceil(all.length / columns);
   const cell = Math.min(width / columns, height / rows), shapes = [];
-  for (const [index, { name, size, fill, color }] of all.entries()) {
+  for (const [index, { name, size, fill, color, turn = 0, flip, right = 0, down = 0 }] of all.entries()) {
     const side = cell * size * (all.length > 1 ? 0.9 : 1), row = Math.floor(index / columns), here = Math.min(columns, all.length - row * columns);
-    const x = width * (index % columns + 0.5) / here - side / 2, y = height * (row + 0.5) / rows - side / 2;
-    const paint = { color: '#' + hexOf(color), fill }, tool = MORE[name] ? null : toolFor(name, tools), path = pathOf(name);
+    const x = Math.max(0, Math.min(width - side, width * (index % columns + 0.5) / here - side / 2 + right * cell)), y = Math.max(0, Math.min(height - side, height * (row + 0.5) / rows - side / 2 + down * cell));
+    const paint = { color: '#' + hexOf(color), fill }, own = MORE[name] ? null : toolFor(name, tools), path = pathOf(name);
+    // A shape tool draws only upright. The app can turn the result by a quarter, and any other angle needs the outline.
+    const posed = !!(turn % 360 || flip), tool = posed && path ? null : own;
+    if (posed && !path && turn % 90) return null;
     if (tool) {
       const wide = TALL.test(tool) ? 0.62 : 1, high = FLAT.test(tool) && !['circle', 'square'].includes(name) ? 0.62 : 1;
-      shapes.push({ tool, box: { x: x + side * (1 - wide) / 2, y: y + side * (1 - high) / 2, toX: x + side * (1 + wide) / 2, toY: y + side * (1 + high) / 2 }, ...paint });
-    } else if (path) shapes.push({ path: place(path, x, y, side), ...paint }, ...(MORE[name] ?? []).map((part) => ({ path: place(part, x, y, side), color: '#000000', fill: true })));
+      shapes.push({ tool, box: { x: x + side * (1 - wide) / 2, y: y + side * (1 - high) / 2, toX: x + side * (1 + wide) / 2, toY: y + side * (1 + high) / 2 }, ...paint, ...(posed && { after: { turn: turn % 360, flip } }) });
+    } else if (path) shapes.push({ path: place(pose(path, turn, flip), x, y, side), ...paint }, ...(MORE[name] ?? []).map((part) => ({ path: place(pose(part, turn, flip), x, y, side), color: '#000000', fill: true })));
     else return null;
   }
   return shapes;
+}
+
+const LESS = /^(?:a (?:little|bit|tiny bit|little bit|touch)|slightly|some)$/, MUCH = /^(?:much|a lot|way|far|lots)$/;
+// "Make it bigger", "rotate the star to the left", or "make it green", right after shapes were drawn. Null when it says anything else.
+function shapeEdit(text, items) {
+  const said = text.toLowerCase().trim().replace(/['’]/g, '').replace(/^(?:(?:now|okay|ok|and|then|can you|could you|please|actually|no)[\s,]+)+/, '').replace(/[\s,]*(?:please)?[.!?]*$/, '');
+  const names = [...new Set(items.flatMap(({ name }) => [name, name + 's', ...Object.keys(SAME).filter((other) => SAME[other] === name)]))].map((name) => name.replace(/[^\w -]/g, ''));
+  const WHAT = '(?<what>it|this|that|them|these|those|(?:the|that|my) (?:shapes?|drawing|' + names.join('|') + '))';
+  const is = (source) => new RegExp('^' + source + '$').exec(said)?.groups;
+  const chosen = ({ what }) => items.map(({ name }) => ({ name, on: !/^(?:the|that|my) (?!shapes?$|drawing$)/.test(what) || single(what.replace(/^\w+ /, '')) === name || SAME[what.replace(/^\w+ /, '')] === name }));
+  const HOW = '(?:(?<how>a little bit|a tiny bit|a little|a bit|a touch|slightly|some|much|a lot|way|far|lots) )?', LATE = '(?: (?<late>a little bit|a little|a bit|slightly|some|a lot))?';
+  const amount = ({ how, late }, little, usual, much) => LESS.test(how ?? late ?? '') ? little : MUCH.test(how ?? late ?? '') ? much : usual;
+  let found, change;
+  if ((found = is('(?:make|draw) ' + WHAT + ' ' + HOW + '(?<way>bigger|larger|smaller|tinier)' + LATE)) || (found = is('(?<way>enlarge|shrink) ' + WHAT + LATE))) {
+    const by = amount(found, 1.15, 1.35, 1.8);
+    change = { size: /^(?:b|l|e)/.test(found.way) ? by : 1 / by };
+  } else if (found = is('(?:make|draw) ' + WHAT + ' (?<way>twice|three times|half)(?: as| the)? (?:big|large|size)')) change = { size: { twice: 2, 'three times': 3, half: 0.5 }[found.way] };
+  else if (found = is('(?:turn|flip) ' + WHAT + ' (?:upside[ -]?down)')) change = { turn: 180 };
+  else if (found = is('(?:turn|lay|put) ' + WHAT + ' (?:sideways|on its side)')) change = { turn: 90 };
+  else if (found = is('(?:rotate|turn|spin|tilt) ' + WHAT + LATE + '(?: by)?(?: (?<amount>\\d{1,3}) ?(?:degrees?|°))?(?: (?:to the )?(?<way>left|right|clockwise|counter-?clockwise|anti-?clockwise))?')) {
+    // "Turn it" alone could mean many things.
+    if (/^turn/.test(said) && !found.amount && !found.way) return null;
+    change = { turn: degrees(found.amount ?? (/^tilt/.test(said) || found.late ? 20 : 90), found.way) };
+  } else if (found = is('(?:flip|mirror) ' + WHAT + '(?: (?<way>horizontally|vertically|over|sideways))?')) change = { flip: /^v|^over/.test(found.way ?? '') ? 'vertical' : 'horizontal' };
+  else if (found = is('move ' + WHAT + LATE + ' (?:to the |over to the )?(?<way>left|right|up|down)(?<more> a (?:little|bit|lot)| more| some)?')) {
+    const by = /little|bit/.test((found.late ?? '') + found.more) ? 0.15 : /lot/.test((found.late ?? '') + found.more) ? 0.7 : 0.35;
+    change = { [/left|right/.test(found.way) ? 'right' : 'down']: /left|up/.test(found.way) ? -by : by };
+  } else if ((found = is('(?:make|paint|color|colour|turn) ' + WHAT + ' (?<color>[a-z ]+)')) && hexOf(found.color)) change = { color: found.color };
+  else if ((found = is('change (?:the color|the colour|its color|(?:the )?color of ' + WHAT + ') to (?<color>[a-z ]+)')) && hexOf(found.color)) { change = { color: found.color }; found.what ??= 'it'; }
+  else if (found = is('(?:make ' + WHAT + ' (?:an outline|hollow|empty)|(?:just|only) the outline)')) { change = { fill: false }; found.what ??= 'it'; }
+  else if (found = is('(?:fill ' + WHAT + '(?: in)?|make ' + WHAT.replace('what', 'other') + ' (?:solid|filled))')) { change = { fill: true }; found.what ??= found.other; }
+  else return null;
+  const on = chosen(found);
+  return items.map((entry, index) => !on[index].on ? entry : { ...entry,
+    ...(change.size && { size: Math.max(0.08, Math.min(1, entry.size * change.size)) }), ...(change.turn && { turn: ((entry.turn ?? 0) + change.turn) % 360 }),
+    ...(change.flip && { flip: entry.flip === change.flip ? undefined : change.flip }), ...(change.color && { color: change.color }), ...(change.fill !== undefined && { fill: change.fill }),
+    ...(change.right && { right: (entry.right ?? 0) + change.right }), ...(change.down && { down: (entry.down ?? 0) + change.down }) });
+}
+
+const PICTURE = '(?:the|this|my) (?:whole |entire )?(?:picture|image|photo|canvas|drawing|painting)';
+// "Rotate this picture to the left" and "resize the image to 50%", which the app in front can do itself.
+function pictureWork(text) {
+  const said = text.toLowerCase().trim().replace(/[\s.!?]+$/, ''), is = (source) => { const match = new RegExp('^' + source.replaceAll('PICTURE', PICTURE) + '$').exec(said); return match && (match.groups ?? {}); };
+  let found;
+  if (is('(?:turn|flip|rotate) PICTURE upside[ -]?down')) return { turn: 180 };
+  if (found = is('(?:rotate|turn) PICTURE(?: by)?(?: (?<amount>90|180|270) ?(?:degrees?|°))?(?: (?:to the )?(?<way>left|right|clockwise|counter-?clockwise|anti-?clockwise))?')) {
+    const turn = degrees(found.amount, found.way);
+    return { turn: Math.abs(turn) === 180 ? 180 : turn === 270 ? -90 : turn === -270 ? 90 : turn };
+  }
+  if (found = is('(?:flip|mirror) PICTURE(?: (?<way>horizontally|vertically|over))?')) return { flip: /^[vo]/.test(found.way ?? '') ? 'vertical' : 'horizontal' };
+  if (found = is('(?:resize|scale|shrink|enlarge|make) PICTURE (?:down |up )?(?:to )?(?<percent>\\d{1,3}) ?(?:%|percent)')) return Number(found.percent) >= 1 && Number(found.percent) <= 500 ? { percent: Number(found.percent) } : null;
+  if (is('(?:resize|scale|shrink|make) PICTURE (?:to )?half(?: (?:the|its|as)(?: size| big| large)?)?')) return { percent: 50 };
+  if (is('(?:resize|scale|enlarge|make) PICTURE (?:to )?(?:double|twice)(?: (?:the|its|as)(?: size| big| large)?)?')) return { percent: 200 };
+  if (found = is('(?:resize|scale|make) PICTURE (?:to )?(?<width>\\d{1,5}) ?(?:x|by|×) ?(?<height>\\d{1,5})(?: pixels)?')) return { width: Number(found.width), height: Number(found.height) };
+  return null;
 }
 
 // The largest empty rectangle in rows of yes and no, in cells.
@@ -153,4 +243,4 @@ function largest(rows) {
   return best;
 }
 
-module.exports = { shapeOf, layout, largest, told, toolFor, known };
+module.exports = { shapeOf, shapeEdit, pictureWork, layout, largest, told, toolFor, known };

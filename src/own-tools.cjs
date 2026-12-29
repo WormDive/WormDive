@@ -9,6 +9,11 @@ const OTHER = /\b(?:pencil|pen|brush|marker|crayon|eraser?|text|select(?:ion)?|l
 const OUTLINE = /^(?:shape )?outline$/i, FILL = /^(?:shape )?fill$/i, NONE = /^(?:no|none|without)\b/i, SOLID = /^solid\b/i;
 const SIZE = /^(?:brush |line |stroke )?(?:size|thickness|width)$/i, SECOND = /^(?:colou?r ?2|secondary colou?r|background colou?r)$/i;
 
+const LEFT = /\bleft\b|counter|anti-?clockwise|\b270\b|\bccw\b/i;
+// Whether a menu entry or button turns or mirrors in the wanted way.
+const turns = (name, { turn, flip }) => flip ? /flip|mirror/i.test(name) && new RegExp(flip, 'i').test(name) :
+  turn === 180 ? /rotat|turn/i.test(name) && /180/.test(name) : /rotat|turn/i.test(name) && !/180|flip/i.test(name) && (turn < 0 ? LEFT.test(name) : !LEFT.test(name) && /right|clockwise|\b90\b|\bcw\b/i.test(name));
+
 class OwnTools {
   // list: what is on the screen now. press and escape: one click or Escape in the window that was in front then.
   // front: only which window is in front, which is much quicker to find out than the list.
@@ -88,6 +93,25 @@ class OwnTools {
       if (!more) break;
     }
     return [...found];
+  }
+
+  // Turns or mirrors what is selected, or else the whole picture, with the app's own command.
+  async turn(change) {
+    const seen = await this.look(true), fits = (entries) => entries.find(({ name }) => name && turns(name, change));
+    const direct = fits(visible(seen));
+    if (direct) { await this.press(direct, seen); return true; }
+    for (const opener of [/^(?:rotate|flip)\b/i, /^(?:image|transform|arrange|edit)$/i]) {
+      const button = visible(seen).find(({ name }) => opener.test(name));
+      if (button && await this.choose(button, seen, fits)) return true;
+    }
+    return false;
+  }
+
+  // Selects a rectangle of the picture. False when the app has no such tool.
+  async selects() {
+    const seen = await this.look(true), tool = [/^rectang\w+ (?:select|marquee)/i, /^select(?:ion)?(?: tool)?$/i].map((pattern) => visible(seen).find(({ name }) => pattern.test(name))).find(Boolean);
+    if (tool) await this.press(tool, seen);
+    return !!tool;
   }
 
   // Picks a shape tool by one of its names.

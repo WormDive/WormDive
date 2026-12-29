@@ -1,4 +1,4 @@
-const { layout, largest, told, known } = require('./shapes.cjs');
+const { layout, largest, told, known, shapeEdit } = require('./shapes.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
@@ -341,17 +341,79 @@ class DesktopPlan {
     return 'searched the web for ' + quote(query);
   }
 
+  // The new shapes when a request changes the ones that were just drawn. Nothing else may have happened since.
+  shapeChange(text, last) {
+    const { shape } = this;
+    return shape && last === shape.request && Date.now() - shape.at < 900_000 ? shapeEdit(text, shape.items) : null;
+  }
+
+  // Turns, mirrors, or resizes the picture in front with the commands of its app.
+  async changePicture(session, step, signal) {
+    const { controller } = this, frame = await this.ready(session);
+    if (step.turn || step.flip) {
+      if (!await controller.ownTools(session, frame, signal).turn(step)) throw new Error('The app in front has no command by name for that.');
+      this.presses++;
+      return step.flip ? 'flipped the picture ' + (step.flip === 'vertical' ? 'vertically' : 'horizontally') : 'turned the picture ' + (step.turn === 180 ? 'upside down' : step.turn < 0 ? 'to the left' : 'to the right');
+    }
+    const listed = async () => (await this.controls(false, false)).controls.filter(({ hidden, elsewhere }) => !hidden && !elsewhere);
+    const press = async (control) => { const now = await this.state(); await this.press(session, now, { type: 'click', ...at(control, now.bounds), count: 1, named: true, control }, signal); };
+    const before = await listed(), opener = before.find(({ name, kind }) => /^(?:resize|scale|image size)\b/i.test(name) && kind !== 'document');
+    if (!opener) throw new Error('The app in front has no button for the size of the picture.');
+    await press(opener);
+    const field = (list, pattern) => list.find(({ name, kind }) => kind === 'field' && pattern.test(name)), WIDTH = /^(?:horizontal|width)\b/i, HEIGHT = /^(?:vertical|height)\b/i;
+    let now;
+    for (const until = Date.now() + 3000; !field(now = await listed(), WIDTH);) {
+      if (Date.now() > until) throw new Error('The app did not show where to enter the size.');
+      await this.pause(session, signal, 100);
+    }
+    const unit = now.find(({ name, kind }) => ['option', 'button'].includes(kind) && (step.percent ? /^percent(?:age)?$/i : /^pixels?$/i).test(name));
+    if (unit) await press(unit);
+    const enter = async (pattern, value) => {
+      await press(field(await listed(), pattern));
+      await this.press(session, await this.state(), { type: 'press', keys: ['ControlKey', 'A'] }, signal);
+      await this.press(session, await this.state(), { type: 'type', text: String(value) }, signal);
+    };
+    const wanted = step.percent ? [step.percent, step.percent] : [step.width, step.height];
+    const both = async () => { await enter(WIDTH, wanted[0]); if (field(now, HEIGHT)) await enter(HEIGHT, wanted[1]); };
+    const shows = (list, pattern, value) => { const { value: text } = field(list, pattern) ?? {}; return text === undefined || Number(text) === value; };
+    await both();
+    // While the proportions are locked, the second number changes the first one.
+    if (!shows(await listed(), WIDTH, wanted[0])) {
+      const lock = now.find(({ name, kind }) => kind === 'checkbox' && /aspect|proportion|constrain|ratio/i.test(name));
+      if (!lock) throw new Error('The app keeps the proportions, so it cannot have exactly that size.');
+      await press(lock);
+      await both();
+      if (!shows(await listed(), WIDTH, wanted[0])) throw new Error('The app did not take that size.');
+    }
+    const done = (await listed()).find(({ name, kind }) => kind === 'button' && /^(?:ok|apply|done|resize)$/i.test(name) && !before.some((old) => old.name === name));
+    // A click on the button can go through to the canvas under it, so Enter comes first.
+    await this.press(session, await this.state(), { type: 'press', keys: ['Return'] }, signal, 400);
+    if (field(await listed(), WIDTH)) {
+      if (!done) throw new Error('The size is entered, but there is no button to confirm it.');
+      await press(done);
+    }
+    return 'resized the picture to ' + (step.percent ? step.percent + ' percent' : step.width + ' by ' + step.height);
+  }
+
   // Plain shapes in the largest empty place of the canvas, in whichever drawing app the user has, without an AI.
   async drawShape(session, step, signal) {
-    const app = step.app ?? (await this.choices?.pick('draw'))?.app;
+    const { controller, shape: last } = this;
+    const app = step.again ? last?.app : step.app ?? (await this.choices?.pick('draw'))?.app;
     if (!app) throw new Error('No drawing app was chosen.');
-    const { controller } = this;
+    // The shapes that were just drawn make way for the changed ones, which stays sharper than stretching them.
+    if (step.again) {
+      const now = await this.ready(session);
+      if (now.foreground !== last.window) throw new Error('Another window is in front now.');
+      if (await controller.undoPicture(session, now, signal) !== 'undid the whole picture') throw new Error('The picture was changed since.');
+    }
     for (const again of [false, true]) {
-      await this.openApp(session, app, again ? { sure: true, new: true } : { sure: true }, signal);
+      if (!step.again) await this.openApp(session, app, again ? { sure: true, new: true } : { sure: true }, signal);
       session.opened = session.drawnIn = app;
       const front = await this.ready(session);
-      await this.native.request('window', { window: front.foreground, change: 'maximize', generation: session.generation });
-      await this.pause(session, signal, 500);
+      if (!step.again) {
+        await this.native.request('window', { window: front.foreground, change: 'maximize', generation: session.generation });
+        await this.pause(session, signal, 500);
+      }
       const { controls } = await this.controls(false, false);
       const named = (...patterns) => patterns.map((pattern) => controls.find(({ name, hidden, elsewhere }) => !hidden && !elsewhere && pattern.test(name.trim()))?.name).find(Boolean);
       const tools = { pencil: named(/^(?:pencil|pen)(?: tool)?$/i, /\bpencil\b/i), brush: named(/^(?:paint ?)?brush(?:es)?(?: tool)?$/i), bucket: named(/^(?:flood |bucket )?fill(?: with colou?r| tool)?$/i, /\bbucket\b/i), mixer: named(/^edit colou?rs?$/i) };
@@ -361,7 +423,7 @@ class DesktopPlan {
       const colors = await this.native.request('colors', { display: controller.display, points });
       const room = largest(Array.from({ length: down }, (_, y) => colors.slice(y * across, (y + 1) * across).map((color) => /ffffff$/i.test(color))));
       // Half a cell on each side can already lie beside the canvas.
-      const box = { x: (room.x + 0.5) * width / across, y: (room.y + 0.5) * height / down, width: (room.width - 1) * width / across, height: (room.height - 1) * height / down };
+      const box = step.again ? last.box : { x: (room.x + 0.5) * width / across, y: (room.y + 0.5) * height / down, width: (room.width - 1) * width / across, height: (room.height - 1) * height / down };
       if (Math.min(box.width, box.height) < Math.min(width, height) * 0.25) continue;
       let offered = known.get(frame.app);
       if (!offered) {
@@ -382,9 +444,22 @@ class DesktopPlan {
         drawn = await draw(left);
       }
       if (drawn.warning) throw new Error(drawn.warning);
-      return 'drew ' + told(step) + ' in ' + app;
+      for (const { after, box: part } of shapes) if (after) await this.turnPart(session, frame, { x: box.x + part.x, y: box.y + part.y, toX: box.x + part.toX, toY: box.y + part.toY }, after, signal);
+      this.shape = { items: step.items, app, box, window: frame.foreground, request: session.request, at: Date.now() };
+      return (step.again ? 'changed the drawing to ' : 'drew ') + told(step) + ' in ' + app;
     }
     throw new Error('No empty canvas was found in ' + app + '.');
+  }
+
+  // Selects one part of the picture and turns or mirrors it with the app's own command.
+  async turnPart(session, frame, { x, y, toX, toY }, { turn, flip }, signal) {
+    const own = this.controller.ownTools(session, frame, signal), { width, height } = frame.bounds, place = (right, down) => ({ x: right * 1000 / (width - 1), y: down * 1000 / (height - 1) });
+    if (!await own.selects()) throw new Error('The app has no selection tool by name.');
+    const from = place(x - 4, y - 4), to = place(toX + 4, toY + 4);
+    await this.press(session, frame, { type: 'draw', strokes: [[from, to]], ...from }, signal, 150);
+    for (const change of [turn && { turn: Math.abs(turn) === 180 ? 180 : Math.abs(turn) === 270 ? -turn / 3 : turn }, flip && { flip }]) if (change && !await own.turn(change)) throw new Error('The app has no command by name for that.');
+    // More was done since the picture was drawn, so it can no longer be taken back as a whole.
+    this.controller.picture = null;
   }
 
   // Spotify when it is installed, and else the first video that a search finds.
@@ -743,6 +818,7 @@ class DesktopPlan {
         need('target');
         if (target === 'search') return this.searchHere(session, step.text, signal);
         if (target === 'shape') return this.drawShape(session, step, signal);
+        if (target === 'picture') return this.changePicture(session, step, signal);
         if (target === 'music') return this.playMusic(session, step, signal);
         if (target === 'earlier') {
           await this.pc.copies.use(step.amount ?? 1);

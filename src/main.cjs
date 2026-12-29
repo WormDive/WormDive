@@ -830,7 +830,9 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   const generation = controller.generation;
   const isMcp = existing?.source === 'MCP client';
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
-  const understood = settings.localFirst && !unsure ? parseCommand(text) : null, known = quiet(understood);
+  // "Make it bigger" is about the shapes that were just drawn, and else about a window.
+  const changed = settings.localFirst && !unsure && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
+  const understood = changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : settings.localFirst && !unsure ? parseCommand(text) : null, known = quiet(understood);
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
