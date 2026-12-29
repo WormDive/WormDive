@@ -366,7 +366,7 @@ async function offerBackup(session, pool, account, error, tried, signal) {
     // A plan or a server on this PC first, since a key may cost money for each request.
     .filter(({ accounts }) => accounts.length).sort((a, b) => !!providers[b.id].client - !!providers[a.id].client || (b.id === 'compatible') - (a.id === 'compatible')).slice(0, 3);
   if (!ready.length) return null;
-  const { label } = providers[account.provider ?? from], name = ({ id }) => providers[id].label, one = ready.length === 1;
+  const { label } = providers[account.provider ?? from], name = ({ id }) => providers[id].label.replace(/^Your /, 'your '), one = ready.length === 1;
   const why = error.limit === 'quota' ? ' has run out' : error.limit === 'rate' ? ' is at its limit' : ' is not available';
   const costs = ready.filter(({ id }) => providers[id].key && id !== 'compatible').map(name);
   const answer = await controller.askReview(session, label + why + ' right now. ' + (one ? 'Should I go on with ' + name(ready[0]) + '?' : 'Which AI should I go on with?') + (costs.length ? ' ' + costs.join(' and ') + ' may charge for each request.' : ''),
