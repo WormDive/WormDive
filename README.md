@@ -63,7 +63,7 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Many files at once:** “Move all PDFs from downloads to documents.” “Sort my downloads by type.” “Zip the pictures on my desktop.” It never replaces a file, and “put the files back” undoes a move.
 - **Waiting for you:** “Tell me when my download is done.”
 - **Older copies:** “What did I copy earlier?” “Paste what I copied before that.”
-- **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up. Otherwise the AI looks at the page you use.
+- **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up, and mail also from a mailbox you added under **Connections**. Otherwise the AI looks at the page you use.
 
 - **Plain shapes:** “Draw a heart.” “Draw two small blue stars and a green octagon.” It reads which shape tools your drawing app has and uses those, so every shape the app offers works. Other plain shapes are calculated. “Make it bigger.” “Rotate it 45 degrees.” “Flip it.” “Make the star green.” These change what was just drawn. A whole picture is planned by the AI.
 - **Words in a picture:** “Write "Happy Birthday" in big bold red Comic Sans in Paint.” It types them with the text tool of your drawing app. Then “Change the font to Impact”, “Make it size 40”, “Make it italic and blue”, “Make it say Goodbye”, or “Move the text down”. In an app without a text tool, it draws the letters itself.
@@ -89,6 +89,16 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 - **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
+
+### Connections
+
+Under **Connections** you can add APIs, file servers, and email accounts. Then ask for the result, such as “upload the new photos to my website”, “how many orders came in today?”, or “answer the last email from Sam”. WormDive talks to the server directly instead of clicking through a website, which is quicker and uses less of your AI.
+
+- **API**: any web API with a key, a name and password, or no login. Its address has to start with https://, except on your own network.
+- **File server**: SFTP, FTPS, or FTP. The first time, WormDive shows the key of an SFTP server and sends your login only after you accept it. If the key changes later, it stops. Before it replaces a file on the server, it keeps the old version on this PC for about a month, up to 100 MB per file.
+- **Email**: reading over IMAP and sending over SMTP. WormDive looks up the servers for your address. Many providers want an app password. Microsoft has turned off passwords for most of its accounts, so use the Outlook app or website for those. Mail that WormDive removes goes to the trash.
+
+**Test** tries a connection before you save it. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
 
 ### What it may do on its own
 
@@ -198,7 +208,8 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.
 - “Play … on YouTube” finds the video through DuckDuckGo.
-- API keys are encrypted with Windows credential protection.
+- API keys and the logins of your connections are encrypted with Windows credential protection. A login goes only to the server it was entered for, never to the AI, and WormDive removes it from what the server sends back. What you ask for from a connection, such as the text of an email, does go to the AI you chose. The names, addresses, and settings of connections, and the people you agreed to write to, are in **connections.json** in the data folder, unencrypted. Old versions of files replaced on a server are in **replaced-on-servers** there.
+- To find the mail servers for your address, WormDive asks Thunderbird’s public list and your provider. It sends only the part after the @.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
 - History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
 

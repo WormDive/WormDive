@@ -49,6 +49,8 @@ const { Personality, parsePersonality } = require('./personality.cjs');
 const { openClient } = require('./ai-clients.cjs');
 const { describe, explain } = require('./reply-text.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
+const { Connections } = require('./connections.cjs');
+const { settingsFor } = require('./connect-mail.cjs');
 const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech } = require('./local-speech.cjs');
@@ -296,14 +298,17 @@ function panelShortcut(next) {
   shortcut = next;
 }
 
+// Only this Windows account can open it again.
+function encrypt(text) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows credential encryption is unavailable.');
+  return safeStorage.encryptString(text).toString('base64');
+}
+
 function saveSettings(raw) {
   const input = settingInput.parse(raw);
   const look = () => JSON.stringify(['screenGlow', 'cursorGlow', 'cursorTrail', 'glowColor', 'glowStrength'].map((name) => settings[name]));
   const before = look(), microphone = settings.microphone.id;
-  const group = savedAccount(input.provider, providerProfiles(input.provider, settings.profiles), input, (key) => {
-    if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows credential encryption is unavailable.');
-    return safeStorage.encryptString(key).toString('base64');
-  });
+  const group = savedAccount(input.provider, providerProfiles(input.provider, settings.profiles), input, encrypt);
   persistSettings({
     ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, shortcut: input.shortcut,
     approvals: input.approvals, ...Object.fromEntries(SWITCHES.map((name) => [name, input[name] ?? settings[name]])),
@@ -1320,6 +1325,20 @@ function answerHere(answer, request, spoken) {
   controller.update();
 }
 
+async function manageConnections(raw) {
+  const { what, id, connection, trusted, address } = z.strictObject({
+    what: z.enum(['list', 'test', 'save', 'remove', 'mail-servers']), id: z.string().max(40).optional(), connection: z.record(z.string(), z.unknown()).optional(),
+    trusted: z.string().regex(/^SHA256:[\w+/]{43}$/).optional(), address: z.string().max(254).optional(),
+  }).parse(raw);
+  const { connections } = controller;
+  if (what === 'test') return connections.test(connection, AbortSignal.timeout(60_000), trusted);
+  if (what === 'mail-servers') return settingsFor(address);
+  if (what === 'save') connections.save(connection, trusted);
+  if (what === 'remove') connections.remove(id);
+  controller.update();
+  return connections.list();
+}
+
 async function manageRecipes(raw) {
   const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
   if (what === 'remove' && say) meaning?.drop(say);
@@ -1919,6 +1938,7 @@ function initializeIpc() {
       case 'clear-history': controller.activity.clear(); return history.clear();
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
+      case 'connections': return manageConnections(value);
       case 'games': return manageGames(value);
       case 'personality': return personality.read();
       case 'open-personality': {
@@ -2094,6 +2114,10 @@ async function started() {
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
   controller.commands = new Commands({ home: app.getPath('home'), resolve: (folder) => controller.files.resolve(folder) });
+  controller.connections = new Connections({
+    file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
+    local: (file) => controller.files.resolve(file), downloads: app.getPath('downloads'), kept: path.join(app.getPath('userData'), 'replaced-on-servers'),
+  });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
   choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name),
@@ -2111,7 +2135,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    native, reminders, loads, copies, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
     open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
     folder,
   });
@@ -2270,6 +2294,7 @@ else {
   app.on('before-quit', () => {
     quitting = true;
     controller?.activity?.save();
+    controller?.connections?.close();
     globalShortcut.unregisterAll();
     controller?.emergencyStop();
     clearInterval(cursorTimer);

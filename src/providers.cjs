@@ -30,7 +30,7 @@ const thorough = (effort) => ['high', 'xhigh', 'max'].includes(effort);
 const imageUrl = (data, mime = 'image/jpeg') => 'data:' + mime + ';base64,' + data;
 const imageSource = (data, mime = 'image/jpeg') => ({ type: 'base64', media_type: mime, data });
 const definitions = Object.entries(desktopTools).map(([name, { description, schema, type }]) => ({
-  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item', 'run_command'].includes(name),
+  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item', 'run_command', 'use_connection'].includes(name),
 }));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
@@ -41,14 +41,16 @@ const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use 
 // If that guess is wrong, the AI still reaches them through one small tool, without a change to the list.
 // alike: tells whether the request is about the same as some examples, in whatever words.
 function chooseTools(tools, words, alike = () => false) {
-  const away = Object.values(special).filter(({ fits, like }) => !fits.test(words) && !alike(like));
+  // A group whose tools the user has not set up is not mentioned at all.
+  const known = Object.values(special).filter((group) => group.tools.some((name) => tools.some((tool) => tool.name === name)));
+  const away = known.filter(({ fits, like }) => !fits.test(words) && !alike(like));
   const spare = tools.filter(({ name }) => away.some((group) => group.tools.includes(name)));
-  if (!spare.length) return { tools, spare, note: Object.values(special).map(({ note }) => ' ' + note).join('') };
+  if (!spare.length) return { tools, spare, note: known.map(({ note }) => ' ' + note).join('') };
   return {
-    spare, note: Object.values(special).filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
+    spare, note: known.filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
     tools: [...tools.filter((tool) => !spare.includes(tool)), {
       name: 'more_tools', description: 'More tools, for special work. ' + Object.entries(special).filter(([, group]) => away.includes(group) && group.tools.some((name) => spare.some((tool) => tool.name === name)))
-        .map(([kind, group]) => ({ drawing: 'To draw or paint', games: 'For games and fast movement' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
+        .map(([kind, group]) => ({ connections: 'For the APIs, servers, and mailboxes of the user', drawing: 'To draw or paint', games: 'For games and fast movement' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
     }],
   };
@@ -513,6 +515,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       }
       if (name === 'write_file') budget.effects.push('Saved the file ' + value.text.path + '.');
       if (name === 'run_command' && args?.command) budget.effects.push('Ran the command “' + args.command.slice(0, 200) + '”' + (value.text.performed ? value.text.warning ? '. ' + value.text.warning : '.' : ', but the user declined it.'));
+      if (name === 'use_connection' && value.text.did) budget.effects.push(value.text.did + (value.text.declined ? ' The user declined it.' : value.text.warning ? ' ' + value.text.warning : ''));
       if (name === 'confirm') {
         budget.effects.push(value.text?.approved ? value.text.answer ? 'The user chose “' + value.text.answer + '”.' : 'The user approved a specific confirmation. Ask again if its scope is unclear.' :
           'The user denied a confirmation. Respect the denial.');
@@ -641,8 +644,9 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands)), [context, prompt].join('\n'),
-    (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
+  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'use_connection' || controller.connections?.items.length)),
+    // A connection can have any name, so that name is enough to bring its tool.
+    [context, prompt, controller.connections?.named(prompt) ? 'API' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.
   const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
@@ -658,7 +662,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.
   const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
   const programs = tools.some(({ name }) => name === 'run_command') ? await controller.commands.about().catch(() => '') : '';
-  const history = [{ text: [context, prompt, today, programs, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
+  const connected = tools.some(({ name }) => name === 'use_connection') ? controller.connections.about() : '';
+  const history = [{ text: [context, prompt, today, programs, connected, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
   const system = instructions + about + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
     ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');

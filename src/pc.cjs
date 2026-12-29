@@ -5,7 +5,7 @@ const os = require('node:os');
 const { lasting } = require('./when.cjs');
 const { runs } = require('./files.cjs');
 const { fileWork } = require('./file-work.cjs');
-const { calendar, mail } = require('./outlook.cjs');
+const { calendar, mail, unread } = require('./outlook.cjs');
 const { rank } = require('./match.cjs');
 
 // What the PC itself can do, without a click and without an AI.
@@ -136,7 +136,7 @@ class Pc {
       case 'watch': return this.loads.watch();
       case 'copies': return this.copies.list();
       case 'calendar': return calendar((script) => this.shell(script), /^(?:today|tomorrow|week)$/.test(text) ? text : 'today');
-      case 'mail': return mail((script) => this.shell(script));
+      case 'mail': { const own = await this.unread?.(); return own ? unread(own) : mail((script) => this.shell(script)); }
       case 'memory': return 'This PC has ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory, and ' + Math.round(os.freemem() / 2 ** 30) + ' GB of it is free.';
       case 'processor': return 'The processor is ' + os.cpus()[0].model.trim().replace(/\s+/g, ' ') + '.';
       case 'name': return 'This PC is called ' + os.hostname() + '.';

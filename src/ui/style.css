@@ -226,6 +226,7 @@ body.overlay { background: transparent; overflow: hidden; }
   .top, .settings-actions { padding-inline: 14px; }
   .workspace { gap: 10px; }
 }
+@media (max-width: 740px) { .tabs button { padding: 0 6px !important; font-size: 13px; } }
 @media (max-width: 960px) {
   .top { gap: 8px; }
   .top .brand { flex: 0 0 auto; }
@@ -284,6 +285,8 @@ input[type="color"] { width: 100%; height: 37px; padding: 4px; cursor: pointer; 
 .problems .problem-text { margin: 3px 0 0; white-space: pre-wrap; user-select: text; }
 .card .memory { list-style: none; margin: 0; padding: 0; }
 .memory li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.memory li > span:first-child { flex: 1; min-width: 0; }
+#connection-more[open] > summary { margin-bottom: 9px; }
 .devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .devices label { min-width: 0; }
 .devices select { width: 100%; text-overflow: ellipsis; }

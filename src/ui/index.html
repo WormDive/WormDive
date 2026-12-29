@@ -16,6 +16,7 @@
   <script src="updates.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
+  <script src="connections.js" defer></script>
   <script src="games.js" defer></script>
   <script src="audio.js" defer></script>
   <script src="developer.js" defer></script>
@@ -28,6 +29,7 @@
       <button type="button" role="tab" id="open-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
       <button type="button" role="tab" id="open-history" data-tab="history" aria-controls="tab-history" aria-selected="false" tabindex="-1">History</button>
       <button type="button" role="tab" id="open-ai" data-tab="ai" aria-controls="tab-ai" aria-selected="false" tabindex="-1">AI</button>
+      <button type="button" role="tab" id="open-connections" data-tab="connections" aria-controls="tab-connections" aria-selected="false" tabindex="-1">Connections</button>
       <button type="button" role="tab" id="open-controls" data-tab="controls" aria-controls="tab-controls" aria-selected="false" tabindex="-1">Controls</button>
       <button type="button" role="tab" id="open-voice" data-tab="voice" aria-controls="tab-voice" aria-selected="false" tabindex="-1">Voice</button>
       <button type="button" role="tab" id="open-personal" data-tab="personal" aria-controls="tab-personal" aria-selected="false" tabindex="-1">Personal</button>
@@ -186,6 +188,40 @@
             </table>
           </div>
           <p id="compare-note" class="hint" role="status"></p>
+          </div>
+        </section>
+        <section class="tab" id="tab-connections" role="tabpanel" aria-labelledby="open-connections" hidden>
+          <div class="card group">
+            <h3>Your connections</h3>
+            <p class="hint">Add an API, a file server, or your email, and then just ask: “upload the new photos to my website” or “answer the last email from Sam”. WormDive does it directly, without opening a website or an app.</p>
+            <ul id="connection-list" class="memory"></ul>
+            <p id="connection-empty" class="hint">Nothing yet.</p>
+            <div id="connection-add" class="account-actions">
+              <button type="button" data-connect="api">Add API</button>
+              <button type="button" data-connect="files">Add file server</button>
+              <button type="button" data-connect="mail">Add email</button>
+            </div>
+            <div id="connection-editor" class="group" hidden>
+              <h3 id="connection-title"></h3>
+              <div id="connection-fields" class="two-columns"></div>
+              <p id="connection-hint" class="hint"></p>
+              <details id="connection-more">
+                <summary id="connection-more-title"></summary>
+                <div id="connection-more-fields" class="two-columns"></div>
+              </details>
+              <label>What it is for (optional) <input id="connection-about" maxlength="300" placeholder="Orders and products of my shop"></label>
+              <label class="check"><input id="connection-read-only" type="checkbox"> Only look, never change or send anything</label>
+              <div class="account-actions">
+                <button type="button" id="connection-save" class="primary">Save</button>
+                <button type="button" id="connection-test">Test</button>
+                <button type="button" id="connection-cancel" class="plain">Cancel</button>
+              </div>
+            </div>
+            <p id="connection-note" class="hint" role="status"></p>
+          </div>
+          <div class="card group">
+            <h3>Your logins</h3>
+            <p class="hint">Windows encrypts them for your account on this PC, and they go only to the server they belong to. The AI never gets them. It does see what a server sends back when you ask for something, such as an email. Deleting always asks first, and so does the first email to somebody you did not name. Everything else follows the approval setting under Controls.</p>
           </div>
         </section>
         <section class="tab" id="tab-controls" role="tabpanel" aria-labelledby="open-controls" hidden>

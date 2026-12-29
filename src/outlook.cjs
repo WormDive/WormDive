@@ -33,8 +33,12 @@ async function mail(shell) {
   const said = await shell(MAIL);
   if (said === 'none') throw new Error(ELSEWHERE.replace('ONE', 'mailbox'));
   const [{ count }, ...latest] = JSON.parse(said);
+  return unread({ count, latest });
+}
+
+function unread({ count, latest }) {
   if (!count) return 'You have no unread emails.';
   return 'You have ' + (count === 1 ? 'one unread email' : count + ' unread emails') + '. ' + (count > latest.length ? 'The latest are ' : count === 1 ? 'It is ' : 'They are ') + latest.map(({ from, subject }) => 'from ' + (from || 'an unknown sender') + ', “' + (subject || 'no subject') + '”').join('; ') + '.';
 }
 
-module.exports = { calendar, mail };
+module.exports = { calendar, mail, unread };

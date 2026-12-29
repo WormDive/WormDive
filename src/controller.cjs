@@ -1201,6 +1201,38 @@ class Controller extends EventEmitter {
     return result;
   }
 
+  // Uses an API, a file server, or a mailbox of the user. Looking goes ahead, and the rest follows the approval setting.
+  async useConnection(session, input, signal) {
+    if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+    if (!this.connections) throw new Error('There are no connections here.');
+    const either = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
+    const { name } = this.connections.find(input.connection, input.act), what = input.act.replace('_', ' ');
+    const outside = this.settings.approvals === 'always' || session.source === 'MCP client';
+    session.byHand = true;
+    this.status = 'Using ' + name;
+    this.update();
+    const plan = await this.connections.plan(input, either);
+    this.require(session, signal);
+    const text = plan.text || what + (input.path ? ' ' + input.path : '') + (input.id ? ' ' + input.id : '');
+    const did = 'In “' + name + '”: ' + text.split('\n\n')[0].replace(/\s*\n\s*/g, ', ').slice(0, 300) + '.';
+    if (plan.risk !== 'read' || outside) {
+      // A message could tell the AI to pass something on to a stranger. So an address that neither the user nor an earlier yes named is always asked about.
+      const said = (session.request ?? '').toLowerCase(), strangers = (plan.people ?? []).filter((one) => !said.includes(one) && !this.connections.knows(plan.item, one));
+      const must = plan.risk === 'delete' || strangers.length > 0;
+      const ask = { read: 'Look this up in “' + name + '”?', send: 'Send this from “' + name + '”?', delete: 'This cannot be undone. Do it in “' + name + '”?', change: 'Do this in “' + name + '”?' }[plan.risk];
+      if (!await this.askReview(session, ask + '\n\n' + text, signal, { must, long: true }))
+        return { performed: false, declined: true, did, reason: 'User declined. Do not retry it or do the same in another way.' };
+      this.require(session, signal);
+      if (strangers.length) this.connections.know(plan.item, strangers);
+    }
+    this.status = 'Using ' + name;
+    this.update();
+    const result = await plan.run();
+    this.require(session, signal);
+    session.log?.push('used “' + name + '”: ' + what + (input.path ? ' ' + input.path.split('?')[0].slice(0, 80) : ''));
+    return { ...result, ...(plan.risk !== 'read' && { did }) };
+  }
+
   async runTool(session, name, raw, signal, sure = false, feed = null) {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
@@ -1209,7 +1241,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file', 'run_command'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command', 'use_connection'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1254,6 +1286,7 @@ class Controller extends EventEmitter {
       return { text: { saved: true, path } };
     }
     if (name === 'run_command') return { text: await this.runCommand(session, input, signal) };
+    if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);
       return { text: { shown: true } };
