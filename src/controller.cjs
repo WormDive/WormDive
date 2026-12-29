@@ -2,7 +2,8 @@ const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
-const { flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
+const { figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
+const { OwnTools } = require('./own-tools.cjs');
 const { DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank } = require('./match.cjs');
@@ -608,7 +609,13 @@ class Controller extends EventEmitter {
     const shapes = [], missing = new Set();
     for (const [index, shape] of asked.entries()) {
       if (!shape.text) {
-        if (!shape.path) throw new Error('Shape ' + (index + 1) + ' needs a path or a text. Nothing was drawn.');
+        if (shape.tool && shape.box && !shape.path) {
+          const { x, y, toX, toY } = shape.box;
+          if (!(toX > x && toY > y)) throw new Error('Shape ' + (index + 1) + ': its box is empty. toX and toY are its lower right corner. Nothing was drawn.');
+          shapes.push({ ...shape, stamp: true, path: 'M' + x + ' ' + y + 'H' + toX + 'V' + toY + 'H' + x + 'Z' });
+          continue;
+        }
+        if (!shape.path) throw new Error('Shape ' + (index + 1) + ' needs a path, a text, or a tool with a box. Nothing was drawn.');
         shapes.push(shape);
         continue;
       }
@@ -669,7 +676,7 @@ class Controller extends EventEmitter {
     for (let index = 0; index < edges.length; index += Math.max(1, Math.ceil(edges.length / 3000))) grid.push({ x: Math.round(edges[index].x), y: Math.round(edges[index].y) });
     const drawn = { window: frame.foreground, display: this.display, grid, before: await this.native.request('colors', { display: this.display, points: grid }), changes: 0 };
     this.picture = drawn;
-    let color = null, holding = null, mixes = mixer ? 3 : 0;
+    let color = null, shown = null, holding = null, mixes = mixer ? 3 : 0;
     const mix = async (hex) => {
       try { return await this.mixColor(session, frame, hex, named(mixer), signal); }
       catch {
@@ -682,12 +689,24 @@ class Controller extends EventEmitter {
     const pick = async (wanted) => {
       const hex = hexOf(wanted), choices = [...buttons, ...await swatches()];
       const exact = hex && choices.find(({ name }) => name === '#' + hex);
-      if (!exact && hex && mixes && await mix(hex)) return;
+      if (!exact && hex && mixes && await mix(hex)) return '#' + hex;
       const control = exact || colorControl(wanted, choices);
       if (!control) throw new Error('No color matches “' + wanted + '”.');
       await press(control);
+      return /^#[0-9a-f]{6}$/i.test(control.name) ? control.name.toLowerCase() : null;
     };
     const colorsAt = (points) => points.length ? this.native.request('colors', { display: this.display, points }) : [];
+    // A menu or window that fades out still lies over the canvas for a moment.
+    const calmColors = async (points) => {
+      let last = await colorsAt(points);
+      for (const until = Date.now() + 1200; points.length && Date.now() < until;) {
+        await delay(70, undefined, { signal: session.abort.signal });
+        const now = await colorsAt(points);
+        if (now.every((shade, index) => shade === last[index])) break;
+        last = now;
+      }
+      return last;
+    };
     // Whether the last shape stayed inside its outline. If not, it is undone step by step.
     const contained = async (points, before) => {
       const spilled = async () => (await colorsAt(points)).some((shade, index) => shade !== before[index]);
@@ -749,11 +768,89 @@ class Controller extends EventEmitter {
     };
     const hold = async (tool) => {
       if (!tool || holding === tool) return;
-      await press(tool);
+      // The brush button takes the brush that was used last, which may be a crayon by now.
+      if (tool === tools.brush && own.brush) await own.plainBrush();
+      else await press(tool);
       holding = tool;
     };
+    const own = new OwnTools({
+      // An open menu is in front, but its entries are listed with those of the app.
+      list: async () => {
+        const [seen, { foreground, process }] = await Promise.all([this.native.request('controls', { display: this.display, text: false }), this.native.request('state', { display: this.display })]);
+        return { ...seen, foreground, process };
+      },
+      front: async () => (await this.native.request('state', { display: this.display })).foreground,
+      press: async (control, seen, spot = { x: control.x + control.width / 2, y: control.y + control.height / 2 }) => {
+        // An open menu can be a window of its own.
+        const where = { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process };
+        if (!await this.input(session, where, { type: 'click', count: 1, named: true, control, ...place({ x: spot.x - bounds.x, y: spot.y - bounds.y }) }, signal, 120)) throw new Error('The user declined.');
+      },
+      escape: async (seen) => { await this.input(session, { ...frame, foreground: seen.foreground ?? frame.foreground, process: seen.process ?? frame.process }, { type: 'press', keys: ['Escape'] }, signal, 100); },
+      wait: (ms) => delay(ms, undefined, { signal: session.abort.signal }),
+      check: () => this.require(session, signal),
+      brush: tools.brush, bucket: tools.bucket,
+    });
+    const near = (shade, goal, slack) => [1, 3, 5].every((at) => Math.abs(parseInt(shade.slice(at, at + 2), 16) - parseInt(goal.slice(at, at + 2), 16)) <= slack);
+    // Draws with a shape tool of the app: exact curves and clean edges. False when the app has no such tool or drew something else, and then nothing is left of it.
+    const stamp = async (lines, { names, from, to }, filled, wanted, exact) => {
+      const tool = await own.shape(names);
+      if (!tool) return false;
+      holding = null;
+      const solid = await own.fill(filled, names.includes('line'));
+      if (filled && !solid && !exact) return false;
+      const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      const spots = exact ? [middle] : filled ? inside(lines).filter(({ room }) => room >= 2.5).slice(0, 60) : lines.flatMap((line) => line.filter((_, index) => index % Math.ceil(line.length / 40) === 0));
+      if (!spots.length) return false;
+      const outer = outside(lines, room, true);
+      const watched = exact ? Array.from({ length: 400 }, (_, index) => ({ x: from.x + (to.x - from.x) * (index % 20 + 0.5) / 20, y: from.y + (to.y - from.y) * (Math.floor(index / 20) + 0.5) / 20 })) : spots;
+      const all = [...outer, ...watched], before = await calmColors(all), goal = shown ?? (wanted && hexOf(wanted) ? '#' + hexOf(wanted) : null);
+      const right = (now) => {
+        if (outer.some((_, index) => now[index] !== before[index])) return false;
+        const inner = now.slice(outer.length), old = before.slice(outer.length);
+        const done = (shade, index) => goal ? near(shade, goal, shown ? 14 : 90) : shade !== old[index];
+        if (exact) {
+          // Its form is not known, but whatever changed has the color.
+          const changed = inner.flatMap((shade, index) => shade === old[index] ? [] : [done(shade, index)]);
+          return changed.length ? changed.filter(Boolean).length >= changed.length * (filled && !solid ? 0 : 0.75) : !!goal && inner.every(done);
+        }
+        // The middle of an outline can lie half a pixel beside the line.
+        return inner.filter(done).length >= inner.length * (filled ? 1 : 0.7);
+      };
+      for (const [turn, button] of (filled && solid ? own.buttons() : ['left']).entries()) {
+        if (turn) await own.shape(names);
+        await act({ type: 'draw', button, strokes: [[from, to].map(place)], ...place(from) }, 60);
+        // The shape stays movable until another tool is picked.
+        holding = null;
+        await hold(tools.pencil ?? tools.brush ?? tools.bucket);
+        if (!holding) await own.shape(names);
+        let now;
+        for (const until = Date.now() + 400; ;) {
+          now = await colorsAt(all);
+          if (right(now) || Date.now() >= until) break;
+          await delay(50, undefined, { signal: session.abort.signal });
+        }
+        if (right(now)) {
+          if (filled && solid) own.worked(button);
+          else if (filled) await pour([middle], goal);
+          return true;
+        }
+        for (let undone = 0; undone < 5 && now.some((shade, index) => shade !== before[index]); undone++) {
+          const last = now.join();
+          await act({ type: 'press', keys: ['ControlKey', 'Z'] }, 80);
+          // One step too many would take the shape before it too.
+          for (const until = Date.now() + 600; ;) {
+            now = await colorsAt(all);
+            if (now.join() !== last || Date.now() >= until) break;
+            await delay(40, undefined, { signal: session.abort.signal });
+          }
+        }
+        if (now.some((shade, index) => shade !== before[index])) throw new Error('A shape came out wrong and could not be undone.');
+      }
+      return false;
+    };
+    const absent = new Set();
     // Shapes that spilled when they were poured are filled with the brush or pencil instead.
-    const careful = new Set();
+    const careful = new Set(), freehand = new Set();
     for (let index = 0, tries = 0; index < shapes.length;) {
       const lines = pictures[index], began = Date.now();
       const wanted = shapes.slice(0, index + 1).findLast((shape) => shape.color)?.color ?? null;
@@ -761,11 +858,33 @@ class Controller extends EventEmitter {
         await this.waitForFollowUp(session, signal);
         this.status = 'Drawing, ' + Math.round(index / shapes.length * 100) + '%';
         this.update();
-        if (wanted && color !== wanted) { await pick(wanted); color = wanted; }
+        if (wanted && color !== wanted) { shown = await pick(wanted); color = wanted; }
+        const { tool: asks, stamp: exact, size, fill } = shapes[index];
+        if (exact) {
+          const { left, right, top, bottom } = box(lines);
+          if (!await stamp(lines, { names: [asks], from: { x: left, y: top }, to: { x: right, y: bottom } }, !!fill, wanted, true)) absent.add(asks);
+          index++;
+          continue;
+        }
+        if (asks) {
+          holding = null;
+          // Wide or grainy strokes may go beyond the outline, so nothing is checked.
+          if (await own.pickBrush(asks, size)) {
+            await stroke(fill ? shade(rows(lines, 6), 12) : lines);
+            index++;
+            continue;
+          }
+          absent.add(asks);
+        }
+        const form = !careful.has(index) && !freehand.has(index) && figure(lines, fill);
+        if (form) {
+          if (await stamp(lines, form, !!fill, wanted)) { index++; continue; }
+          freehand.add(index);
+        }
         const spots = shapes[index].fill ? inside(lines) : [];
         const outline = lines.map((line) => shapes[index].fill ? [...line, line[0]] : line);
         const pours = tools.bucket && !careful.has(index) && spots[0]?.room >= 4;
-        const around = outside(lines, room, shapes[index].fill), before = await colorsAt(around);
+        const around = outside(lines, room, shapes[index].fill), before = await calmColors(around);
         if (pours || !tools.brush) {
           await hold(tools.pencil);
           await stroke(outline);
@@ -791,9 +910,10 @@ class Controller extends EventEmitter {
         color = holding = null;
       }
     }
-    drawn.after = await colorsAt(grid);
+    await own.restore().catch(() => this.require(session, signal));
+    drawn.after = await calmColors(grid);
     session.log?.push('drew a picture of ' + asked.length + ' shapes');
-    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
+    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
   }
 
   // Takes back everything the last picture changed, one step of the app at a time. Null when something else was changed since.

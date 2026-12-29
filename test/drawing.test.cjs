@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/controller.cjs');
-const { flatten, inside, outside, rows, shade, colorControl } = require('../src/drawing.cjs');
+const { figure, flatten, inside, outside, rows, shade, colorControl } = require('../src/drawing.cjs');
 
 const near = (a, b, slack = 0.6) => assert.ok(Math.abs(a - b) <= slack, a + ' is not ' + b);
 
@@ -42,11 +42,17 @@ test('Colors are found by name or by the nearest shade', () => {
 });
 
 // A small paint program: a pencil that covers 1 pixel, a brush that covers 3, and a fill that spreads like the real one.
-function paintProgram({ lose = () => false } = {}) {
+// With own, it also has shapes, which are filled with the second color, or with the first one by the right button.
+function paintProgram({ lose = () => false, own = false, broken = false } = {}) {
   const size = 240, white = '#ffffff';
   const bounds = { x: 0, y: 0, width: size, height: size };
   const names = ['Pencil', 'Brush', 'Fill', '#24407a', '#f2b84b', '#aa2222'];
   const controls = names.map((name, index) => ({ name, kind: 'button', x: index * 20, y: 0, width: 16, height: 16 }));
+  const extra = (list, y) => list.map((name, index) => ({ name, kind: 'item', x: index * 30, y, width: 26, height: 3 }));
+  if (own) controls.push(...extra(['Oval', 'Rectangle', 'Triangle', 'Heart', 'Outline', 'Shape fill', 'Color 2'], 16));
+  const settings = { Outline: 'Solid color', 'Shape fill': 'No fill' };
+  let menu = null;
+  const inForm = { Oval: (x, y) => (x * 2 - 1) ** 2 + (y * 2 - 1) ** 2 <= 1, Rectangle: () => true, Triangle: (x, y) => Math.abs(x - 0.5) <= y / 2, Heart: (x, y) => Math.abs(x - 0.5) <= (1 - y) / 2 };
   let pixels = Array(size * size).fill(white), tool = 'Pencil', color = '#000000', count = 0;
   const undo = [], used = { undone: 0, poured: 0 };
   const dot = (x, y, reach) => {
@@ -59,7 +65,9 @@ function paintProgram({ lose = () => false } = {}) {
     if (action.type === 'click') {
       const { x, y } = at(action);
       if (y < 20) {
-        const { name } = controls.find((control) => x >= control.x && x <= control.x + control.width);
+        const { name } = [...menu?.entries ?? [], ...controls].find((control) => x >= control.x && x <= control.x + control.width && y >= control.y && y <= control.y + control.height);
+        if (menu) { settings[menu.name] = name; menu = null; return; }
+        if (name in settings && own) { menu = { name, entries: extra([name === 'Outline' ? 'No outline' : 'No fill', 'Solid color'], 8).map((entry) => ({ ...entry, x: entry.x + 150 })) }; return; }
         if (name.startsWith('#')) color = name; else tool = name;
         return;
       }
@@ -75,6 +83,14 @@ function paintProgram({ lose = () => false } = {}) {
       return;
     }
     for (const stroke of action.strokes) {
+      if (inForm[tool]) {
+        undo.push([...pixels]);
+        used.stamped = (used.stamped ?? 0) + 1;
+        const [from, to] = stroke.map(at), shade = action.button === 'right' ? color : white;
+        for (let y = from.y; y <= to.y; y++) for (let x = from.x; x <= to.x; x++)
+          if (settings['Shape fill'] === 'Solid color' && inForm[tool]((x - from.x) / (to.x - from.x), (y - from.y) / (to.y - from.y))) pixels[y * size + x] = broken ? '#123456' : shade;
+        continue;
+      }
       if (tool === 'Pencil' && lose(++count)) continue;
       undo.push([...pixels]);
       stroke.map(at).forEach((point, index, line) => {
@@ -88,8 +104,8 @@ function paintProgram({ lose = () => false } = {}) {
     arm() {},
     async request(method, fields) {
       if (method === 'displays') return [{ id: '1', name: 'Test', primary: true, bounds, scale: 1 }];
-      if (method === 'state') return { foreground: '7', process: 70, title: 'Paint', app: 'paint', bounds, display: '1' };
-      if (method === 'controls') return { foreground: '7', title: 'Paint', app: 'paint', bounds, controls, display: '1', text: '' };
+      if (method === 'state') return { foreground: menu ? '8' : '7', process: 70, title: 'Paint', app: 'paint', bounds, display: '1' };
+      if (method === 'controls') return { foreground: '7', title: 'Paint', app: 'paint', bounds, controls: [...controls, ...menu?.entries ?? []], display: '1', text: '' };
       if (method === 'colors') return fields.points.map(({ x, y }) => pixels[Math.round(y) * size + Math.round(x)]);
       if (method === 'unpainted') return fields.rows.flatMap(({ y, from, to }) => {
         const missed = [];
@@ -100,7 +116,7 @@ function paintProgram({ lose = () => false } = {}) {
       return method === 'idle' ? 60_000 : true;
     },
   });
-  return { native, bounds, used, color: (x, y) => pixels[y * size + x] };
+  return { native, bounds, used, settings, color: (x, y) => pixels[y * size + x] };
 }
 
 async function paint(program, shapes) {
@@ -170,7 +186,7 @@ test('Words in a picture are drawn inside their box', async () => {
   assert.equal(program.color(120, 124), '#24407a');
   assert.equal(program.color(60, 124), '#ffffff');
   await assert.rejects(paint(paintProgram(), [{ text: 'I', color: '#24407a' }]), /needs a box/);
-  await assert.rejects(paint(paintProgram(), [{ color: '#24407a' }]), /needs a path or a text/);
+  await assert.rejects(paint(paintProgram(), [{ color: '#24407a' }]), /needs a path, a text, or a tool with a box/);
 });
 
 test('A drawing area beyond the canvas is reported instead of painted again and again', async () => {
@@ -197,4 +213,39 @@ test('Undo takes back a whole picture, but not after something else was changed'
   await controller.input(session, frame, { type: 'click', x: 167, y: 251, count: 1, control: { name: 'canvas', kind: 'document' } });
   assert.equal(await controller.undoPicture(session, frame), null);
   controller.stop('Done');
+});
+
+test('Exact forms are told apart from freehand ones', () => {
+  const name = (path, filled = true) => figure(flatten(path), filled)?.names[0] ?? null;
+  assert.equal(name('M85 50A35 35 0 1 1 15 50A35 35 0 1 1 85 50Z'), 'oval');
+  assert.equal(name('M0 0H100V60H0Z'), 'rectangle');
+  assert.equal(name('M50 0L100 80H0Z'), 'triangle');
+  assert.equal(name('M0 0L60 90H0Z'), 'right triangle');
+  assert.equal(name('M50 0L100 50L50 100L0 50Z'), 'diamond');
+  assert.equal(name('M0 0L90 40', false), 'line');
+  for (const path of ['M0 50A50 50 0 0 1 100 50Z', 'M20 0L100 80H0Z', 'M0 10L50 0L100 10V60H0Z', 'M0 0H100V60H0ZM20 20H40V40H20Z', 'M0 0H4V4H0Z']) assert.equal(name(path), null, path);
+  assert.equal(name('M0 0Q50 30 90 0', false), null);
+});
+
+test('A picture uses the shapes of the app, and leaves its settings as they were', async () => {
+  const program = paintProgram({ own: true });
+  const result = await paint(program, [
+    { path: 'M20 20H220V200H20Z', color: '#24407a', fill: true },
+    { path: 'M170 110A50 50 0 1 1 70 110A50 50 0 1 1 170 110Z', color: '#f2b84b', fill: true },
+    { tool: 'Heart', box: { x: 180, y: 30, toX: 210, toY: 60 }, color: '#aa2222', fill: true },
+    { tool: 'Cloud', box: { x: 30, y: 30, toX: 60, toY: 60 }, color: '#aa2222', fill: true },
+  ]);
+  assert.match(result.missing, /Cloud/);
+  assert.equal(program.color(120, 134), '#f2b84b');
+  assert.equal(program.color(30, 60), '#24407a');
+  assert.equal(program.color(195, 60), '#aa2222');
+  assert.equal(program.used.stamped, 3);
+  assert.equal(program.used.poured, 0);
+  assert.deepEqual(program.settings, { Outline: 'Solid color', 'Shape fill': 'No fill' });
+});
+
+test('A shape tool that draws something else is taken back, and the shape is drawn by hand', async () => {
+  const program = paintProgram({ own: true, broken: true });
+  await paint(program, PICTURE);
+  checkPicture(program);
 });

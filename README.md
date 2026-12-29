@@ -47,7 +47,7 @@ Nothing is set up per app. WormDive uses what Windows reports about windows and 
 
 - “Open Notepad and type a shopping list for tacos, then save it to my desktop.”
 - “Find the budget spreadsheet I changed last week and open it.”
-- “Drag these files into the Photos folder.” “Draw a fox in the snow in Paint.” It plans the picture as shapes, mixes the colors, writes words in the font you like, and paints it with the mouse, usually in a minute or two.
+- “Drag these files into the Photos folder.” “Draw a fox in the snow in Paint.” It plans the picture as shapes, mixes the colors, uses the app’s own shape tools and brushes where they give a cleaner result, writes words in the font you like, and paints it with the mouse, usually in a minute or two.
 - “Open Discord and join the voice channel in my server.”
 - “Look up the three best rated air fryers and write a comparison in a markdown file.”
 

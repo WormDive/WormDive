@@ -176,6 +176,36 @@ function shade(found, slack = 0) {
   return done;
 }
 
+// Shapes that apps have tools for, by what the tools are usually called. Corners are shares of the box around the shape.
+const FIGURES = [
+  { names: ['rectangle', 'square'], corners: [[0, 0], [1, 0], [1, 1], [0, 1]] },
+  { names: ['diamond', 'rhombus'], corners: [[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]] },
+  { names: ['triangle'], corners: [[0.5, 0], [1, 1], [0, 1]] },
+  { names: ['right triangle'], corners: [[0, 0], [1, 1], [0, 1]] },
+];
+
+// What an app could draw better with a tool of its own: the names of that tool, and from where to where to drag. Null for freehand forms.
+function figure(lines, filled) {
+  if (lines.length !== 1) return null;
+  const [line] = lines, first = line[0], last = line.at(-1);
+  const closed = filled || Math.hypot(last.x - first.x, last.y - first.y) < 1;
+  if (!closed) {
+    const length = Math.hypot(last.x - first.x, last.y - first.y);
+    return length >= 8 && line.every(({ x, y }) => distance([[first, last]], x, y) < 0.8) ? { names: ['line', 'straight line'], from: first, to: last } : null;
+  }
+  const { left, right, top, bottom } = box(lines), width = right - left, height = bottom - top;
+  if (width < 8 || height < 8) return null;
+  const drag = { from: { x: left, y: top }, to: { x: right, y: bottom } };
+  const sides = edges(lines);
+  const points = [...line, ...sides.map(([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }))];
+  if (points.every(({ x, y }) => Math.abs(Math.hypot((x - left) / width * 2 - 1, (y - top) / height * 2 - 1) - 1) * Math.min(width, height) / 2 < 1.2)) return { names: ['oval', 'ellipse', 'circle'], ...drag };
+  for (const { names, corners } of FIGURES) {
+    const ideal = corners.map(([x, y]) => ({ x: left + x * width, y: top + y * height }));
+    if (points.every(({ x, y }) => distance(edges([ideal]), x, y) < 1.2) && ideal.every((corner) => line.some(({ x, y }) => Math.hypot(x - corner.x, y - corner.y) < 1.5))) return { names, ...drag };
+  }
+  return null;
+}
+
 // Ordinary names of colors, as paint programs label them.
 const rgbOf = (hex) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
 
@@ -227,4 +257,4 @@ function colorFields(controls) {
   return { whole: fields.find(({ name }) => /^hex/i.test(name)), parts: ['red', 'green', 'blue'].map((name) => fields.find((entry) => entry.name.toLowerCase().startsWith(name))) };
 }
 
-module.exports = { colorFields, box, letterGroups, MIXER, flatten, inside, outside, rows, shade, colorControl, hexOf };
+module.exports = { figure, colorFields, box, letterGroups, MIXER, flatten, inside, outside, rows, shade, colorControl, hexOf };
