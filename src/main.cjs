@@ -182,9 +182,9 @@ async function chooseFirstProvider() {
 }
 
 async function managePlugins(raw) {
-  const { what, id, macro, enabled, fingerprint } = z.object({
-    what: z.enum(['list', 'check', 'download', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro', 'remove-lesson', 'clear-lessons']),
-    id: z.string().max(80).optional(), macro: z.unknown().optional(), enabled: z.boolean().optional(), fingerprint: z.string().max(100).optional(),
+  const { what, id, macro, word, enabled, fingerprint } = z.object({
+    what: z.enum(['list', 'check', 'download', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro', 'remove-lesson', 'clear-lessons', 'save-word', 'remove-word']),
+    id: z.string().max(80).optional(), macro: z.unknown().optional(), word: z.strictObject({ say: z.string().max(300), means: z.string().max(1000) }).optional(), enabled: z.boolean().optional(), fingerprint: z.string().max(100).optional(),
   }).parse(raw);
   const { plugins, macros, store } = abilities;
   // The list comes at once, and what is new follows by itself.
@@ -208,6 +208,8 @@ async function managePlugins(raw) {
   if (what === 'stop-macro') macros.stop();
   if (what === 'remove-lesson') await abilities.lessons.remove(Number(id));
   if (what === 'clear-lessons') await abilities.lessons.clear();
+  if (what === 'save-word') abilities.dictionary.add(word ?? {});
+  if (what === 'remove-word') abilities.dictionary.remove(Number(id));
   return abilities.view();
 }
 
@@ -874,7 +876,23 @@ async function chat(session, request, after, signal) {
 }
 
 // unsure: heard without the name, and it may have been said to someone else.
-async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone }) {
+async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, onDone }) {
+  const dictionary = abilities?.dictionary, taught = !unsure && dictionary?.taught(said);
+  if (taught && !controller.waiting) {
+    const { say, means } = dictionary.add(taught), answer = 'Got it. “' + say + '” means “' + means + '” from now on.';
+    controller.message('user', said);
+    onAccepted();
+    controller.message('model', answer);
+    if (controller.session) controller.session.said = { text: answer };
+    else { bubbleVisible = true; showReply(); }
+    if (spoken ? settings.speakReplies : settings.speakTyped) send(hud, 'speak', answer);
+    send(panel, 'plugins-changed', null);
+    renderState(controller.snapshot());
+    onDone({ answer });
+    return;
+  }
+  // From here on, the user's own words are what they stand for. The chat shows what was said.
+  const text = dictionary?.meant(said) ?? said;
   // An app that is still being opened for a sentence in progress gives way to a finished request.
   if (controller.session?.early) controller.end(controller.session, 'Finished', true);
   const existing = controller.session;
@@ -883,13 +901,13 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
   // "Make it bigger" is about the shapes that were just drawn, and else about a window.
   const changed = settings.localFirst && !unsure && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
-  const understood = changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : settings.localFirst && !unsure ? parseCommand(text) : null, known = quiet(understood);
+  const understood = changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : settings.localFirst && !unsure ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null, known = quiet(understood);
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
     const answer = await Promise.all(understood.map((step) => controller.plan.pc.do(step))).then((said) => said.join(' '), () => null);
     if (answer !== null) {
-    controller.message('user', text);
+    controller.message('user', said);
     onAccepted();
     controller.message('model', answer, secret(understood));
     if (existing) existing.said = { text: answer };
@@ -908,7 +926,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
   if (early && local && (early.fresh || local[0].new === false || local[1]?.do !== 'type' || local[1].target)) local.shift();
-  if (!existing && mode === 'guide' && settings.localFirst && parseCommand(text))
+  if (!existing && mode === 'guide' && settings.localFirst && understood)
     throw new Error('Guide mode only shows you how. Choose Control to let WormDive do it.');
   if (!existing && !local) {
     const problems = pool.accounts.map((account) => { try { pool.resolve(account); } catch (error) { return error; } });
@@ -936,7 +954,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   if (isMcp) {
     renewControl(existing);
     existing.steering.push(instruction);
-    controller.message('user', text);
+    controller.message('user', said);
     onAccepted();
     return;
   }
@@ -961,7 +979,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   if (more && existing.working?.plan.length) {
     (existing.added ??= []).push(...more);
     existing.request += '\n' + text;
-    controller.message('user', text);
+    controller.message('user', said);
     onAccepted();
     onDone({});
     return;
@@ -997,7 +1015,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   // What is said right after a dictated message is often the rest of it.
   if (spoken && dictates(text)) session.dictatedUntil = Date.now() + 8000;
   session.progress = attempt.progress;
-  controller.message('user', text);
+  controller.message('user', said);
   if (speaksFor(session)) replyVoice.prepare();
   const listenedUntil = handsFree?.held ?? handsFree?.followUntil ?? 0;
   // Also for typed requests: while a task runs, a change can be said at any time and nothing counts down.
@@ -1071,7 +1089,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
           await session.head;
           if (run !== attempt || signal.aborted) return;
           session.dismissed = { until: listenedUntil };
-          const said = controller.messages.findLast((entry) => entry.role === 'user' && entry.text === text);
+          const said = controller.messages.findLast((entry) => entry.role === 'user' && entry.text === said);
           controller.messages = controller.messages.filter((entry) => entry !== said);
           controller.chat.remove(text);
           reportUsage(attempt.progress);
@@ -2177,7 +2195,7 @@ async function started() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
   await refresh();
   abilities = new Abilities({
-    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'), lessonFile: path.join(home, 'lessons.json'),
+    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'), lessonFile: path.join(home, 'lessons.json'), wordFile: path.join(home, 'words.json'),
     guide: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'), 'plugins', 'README.md'),
     // A test profile can use a list of its own.
     store: { source: process.env.WORMDIVE_HOME && process.env.WORMDIVE_PLUGIN_LIST || require('../package.json').plugins, version: app.getVersion() },

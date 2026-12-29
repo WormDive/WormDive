@@ -377,6 +377,15 @@
           <div class="tab-head"><h3>What WormDive learned</h3><button type="button" id="clear-lessons" class="plain">Delete all</button></div>
           <div id="lesson-list"></div>
         </div>
+        <div id="dictionary" hidden>
+          <h3>Your words</h3>
+          <div class="two-columns">
+            <label>When I say <input id="word-say" maxlength="60" placeholder="lab"></label>
+            <label>I mean <input id="word-means" maxlength="200" placeholder="Visual Studio Code"></label>
+          </div>
+          <button type="button" id="add-word">Add</button>
+          <div id="word-list"></div>
+        </div>
         <div id="macros" hidden>
         <div class="tab-head"><h3>Macros</h3><button type="button" id="new-macro">New macro</button></div>
         <div id="macro-list"></div>

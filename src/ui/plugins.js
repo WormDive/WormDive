@@ -2,7 +2,7 @@
 const pluginPage = (() => {
   const byId = (id) => document.getElementById(id);
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  let view = { plugins: [], store: { plugins: [] }, lessons: [], macros: [], running: null };
+  let view = { plugins: [], store: { plugins: [] }, lessons: [], words: [], macros: [], running: null };
   let editing = null;
 
   const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -111,6 +111,13 @@ const pluginPage = (() => {
     return card;
   }
 
+  function wordCard({ id, say, means }) {
+    const card = make('article', '', 'card tab-head'), about = make('div');
+    about.append(make('strong', say), make('p', means));
+    card.append(about, button('Delete', () => act('remove-word', { id: String(id) }), 'plain'));
+    return card;
+  }
+
   function render() {
     byId('plugin-list').replaceChildren(...view.plugins.map(pluginCard));
     if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Download one below, or add your own.', 'muted'));
@@ -122,6 +129,8 @@ const pluginPage = (() => {
     byId('clear-lessons').disabled = !view.lessons.length;
     byId('lesson-list').replaceChildren(...[...view.lessons].reverse().map(lessonCard));
     if (!view.lessons.length) byId('lesson-list').append(make('p', 'Nothing yet. Notes appear here when WormDive finds out what works in your apps.', 'muted'));
+    byId('dictionary').hidden = !view.features.includes('dictionary');
+    byId('word-list').replaceChildren(...[...view.words].reverse().map(wordCard));
     const on = view.features.includes('macros');
     byId('macros').hidden = !on;
     byId('macro-list').replaceChildren(...view.macros.map(macroCard));
@@ -173,6 +182,14 @@ const pluginPage = (() => {
   window.wormdive.on('plugins-changed', refresh);
   byId('check-plugins').addEventListener('click', async () => { byId('store-note').textContent = 'Checking…'; if (await act('check') && !view.store.error) say(view.store.updates ? 'There are newer versions.' : 'Everything is up to date.'); });
   byId('clear-lessons').addEventListener('click', () => { if (window.confirm('Delete everything WormDive learned about your apps?')) act('clear-lessons'); });
+  const addWord = async () => {
+    if (!await act('save-word', { word: { say: byId('word-say').value, means: byId('word-means').value } })) return;
+    byId('word-say').value = byId('word-means').value = '';
+    byId('word-say').focus();
+  };
+  byId('add-word').addEventListener('click', addWord);
+  // The page around it is one form, which Enter would send.
+  for (const id of ['word-say', 'word-means']) byId(id).addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addWord(); } });
   byId('macro-when').addEventListener('change', showWhen);
   byId('new-macro').addEventListener('click', () => edit());
   byId('save-macro').addEventListener('click', saveMacro);

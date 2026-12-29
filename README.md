@@ -155,7 +155,7 @@ This is for single-player games that are played with the keyboard, have a fairly
 
 **Plugins** in Settings lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
-**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
+**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
 

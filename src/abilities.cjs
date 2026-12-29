@@ -2,6 +2,7 @@
 const { Macros, scheduleText } = require('./macros.cjs');
 const { Plugins } = require('./plugins.cjs');
 const { Lessons } = require('./lessons.cjs');
+const { Dictionary } = require('./dictionary.cjs');
 const { PluginStore } = require('./plugin-store.cjs');
 
 const SKILL_TOOL = {
@@ -39,20 +40,23 @@ const MEMORY_TOOLS = [
 const plainName = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 class Abilities {
-  constructor({ controller, memory, personality, folder, guide, store, macroFile, lessonFile, isIdle, runTask, onChange, onProblem }) {
+  constructor({ controller, memory, personality, folder, guide, store, macroFile, lessonFile, wordFile, isIdle, runTask, onChange, onProblem }) {
     this.controller = controller;
     // Returns the memory, or null while it is turned off.
     this.memory = memory;
     this.personality = personality;
     this.on = false;
     this.lessons = new Lessons(lessonFile);
+    this.dictionary = new Dictionary(wordFile);
     this.plugins = new Plugins({ folder, guide, onProblem, onChange: () => { this.refresh().catch(() => {}); onChange(); } });
     this.store = new PluginStore({ ...store, plugins: this.plugins, onChange });
     this.macros = new Macros({ file: macroFile, isIdle: async () => this.on && await isIdle(), run: runTask, onChange });
   }
 
   async refresh() {
-    this.on = (await this.plugins.features()).includes('macros');
+    const features = await this.plugins.features();
+    this.dictionary.use(features.includes('dictionary'), await this.plugins.words());
+    this.on = features.includes('macros');
     if (this.on) await this.addPluginMacros();
     if (this.on) this.macros.startScheduler();
     else this.macros.stop();
@@ -72,7 +76,7 @@ class Abilities {
   async view() {
     const plugins = await this.plugins.list(), features = await this.plugins.features();
     return {
-      plugins, store: this.store.view(plugins), features, lessons: features.includes('learning') ? await this.lessons.list() : [], running: this.macros.running,
+      plugins, store: this.store.view(plugins), features, lessons: features.includes('learning') ? await this.lessons.list() : [], words: features.includes('dictionary') ? this.dictionary.list() : [], running: this.macros.running,
       macros: this.macros.list().map((macro) => ({ ...macro, when: scheduleText(macro.schedule) })),
     };
   }

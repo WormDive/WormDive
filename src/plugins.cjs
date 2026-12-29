@@ -16,7 +16,8 @@ const STATE = 'approved.json';
 const GUIDE = 'README.md';
 const FEATURES = { macros: 'Turns on macros: tasks you save, repeat, and can have WormDive start by itself at times you choose.',
   learning: 'Turns on learning: WormDive notes what worked in your apps, keeps the notes on this PC, and sends the ones that fit a request to the AI you use.',
-  games: 'Turns on training for games: WormDive watches the keys and a small gray picture of a game you choose while you play it, and presses keys in it to practice.' };
+  games: 'Turns on training for games: WormDive watches the keys and a small gray picture of a game you choose while you play it, and presses keys in it to practice.',
+  dictionary: 'Turns on the dictionary: your own words for things, kept on this PC, are used in every request.' };
 
 // Hidden and direction-changing characters could make the approval screen say something else than what runs.
 const HIDDEN = [/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'Hidden characters are not allowed.'];
@@ -38,6 +39,7 @@ const manifest = z.strictObject({
   needs: z.string().regex(/^\d+\.\d+\.\d+$/, 'Use a version of WormDive such as 1.2.0.').optional(),
   features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
   macros: z.array(z.strictObject({ ...macroFields, name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
+  words: z.array(z.strictObject({ say: visible(60).refine((text) => /[\p{L}\p{N}]{2}/u.test(text) && text.split('*').length < 3, 'Use a word, and at most one star.'), means: visible(120) })).max(2000).default([]),
   skills: z.array(z.strictObject({ name: visible(60), description: visible(500), file: visible(200) })).max(50).refine(unique, 'Two skills have the same name.').default([]),
   mcpServers: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,30}$/), z.union([
     z.strictObject({
@@ -197,7 +199,7 @@ const place = (url) => { const { origin, pathname, search } = new URL(url); retu
 const commandLine = ({ command, args }) => [command, ...args].map((part) => !part || /[\s"]/.test(part) ? JSON.stringify(part) : part).join(' ');
 
 // What the user agrees to by turning the plugin on.
-function access({ features, macros, skills, mcpServers }) {
+function access({ features, macros, words = [], skills, mcpServers }) {
   const lines = features.map((name) => FEATURES[name]);
   for (const [name, server] of Object.entries(mcpServers)) {
     if (server.url) { lines.push('Connects to ' + place(server.url) + ' (' + name + ') and sends it what the AI asks it to do.'); continue; }
@@ -206,6 +208,7 @@ function access({ features, macros, skills, mcpServers }) {
       (names.length ? ' It is given these settings: ' + names.join(', ') + '.' : ''));
   }
   if (macros.length) lines.push('Adds macros that can control this PC: ' + macros.map(({ name, schedule }) => name + ' (' + scheduleText(schedule) + ')').join(', ') + '.');
+  if (words.length) lines.push('Gives ' + words.length + ' words and phrases a meaning in your requests, such as “' + words[0].say.replace('*', '…') + '” for “' + words[0].means.replace('*', '…') + '”.');
   if (skills.length) lines.push('Adds instructions the AI can read and follow: ' + skills.map(({ name }) => name).join(', ') + '.');
   return lines.length ? lines : ['Nothing.'];
 }
@@ -421,10 +424,10 @@ class Plugins {
 
   load() { return this.serial(async () => { if (!this.loaded) await this.scan(); }); }
 
-  view({ id, name, version, description, enabled, changed, official, problem = '', picture = '', files, features, macros, skills, mcpServers }) {
+  view({ id, name, version, description, enabled, changed, official, problem = '', picture = '', files, features, macros, words = [], skills, mcpServers }) {
     return {
       id, name, version, description, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
-      access: access({ features, macros, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
+      access: access({ features, macros, words, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
       skills: skills.map(({ name, description }) => ({ name, description })),
       servers: Object.entries(mcpServers).map(([server, spec]) => ({
         name: server, ...(spec.url ? { url: place(spec.url) } : { command: commandLine(spec), settings: Object.keys(spec.env) }),
@@ -509,6 +512,8 @@ class Plugins {
   }
 
   async features() { return [...new Set((await this.enabled()).flatMap(({ features }) => features))]; }
+
+  async words() { return (await this.enabled()).flatMap(({ words = [] }) => words); }
 
   async macros() { return (await this.enabled()).flatMap(({ id, macros }) => structuredClone(macros).map((macro) => ({ plugin: id, ...macro }))); }
 
