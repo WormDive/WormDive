@@ -1,0 +1,63 @@
+const { spoken } = require('./meeting.cjs');
+
+const RATE = 16000, LONGEST = 35, USUAL = 15, WAIT = 3000;
+
+// The newest part of the sound, cut where it is quietest near the wanted length, so that it does not begin inside a word.
+function newest(audio, seconds) {
+  const wanted = seconds * RATE, step = RATE / 20;
+  if (audio.length <= wanted + 2 * RATE) return audio;
+  const middle = audio.length - wanted;
+  let best = middle, least = Infinity;
+  for (let at = Math.max(0, middle - 4 * RATE); at < middle + 2 * RATE && at + step <= audio.length; at += step) {
+    let sum = 0;
+    for (let i = at; i < at + step; i++) sum += audio[i] ** 2;
+    if (sum < least) { least = sum; best = at; }
+  }
+  return audio.subarray(Math.round(best));
+}
+
+// Answers what was just said on this PC. The page keeps the sound, and it is turned into words only when somebody asks.
+// ask: tells the page to hand over the sound for this number.
+class Hearing {
+  constructor({ on, turn, ask, transcribe }) { Object.assign(this, { isOn: on, turn, ask, transcribe, next: 0, waiting: new Map() }); }
+
+  get on() { return this.isOn(); }
+
+  // From the page
+  got(id, audio) {
+    this.waiting.get(id)?.(audio);
+    this.waiting.delete(id);
+  }
+
+  async words(seconds = USUAL) {
+    if (!this.on) throw new Error('WormDive is not listening to the sound of this PC. The user can say “listen to this PC” to change that.');
+    const id = ++this.next;
+    const audio = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('The sound of this PC could not be read.')); }, WAIT);
+      this.waiting.set(id, (value) => { clearTimeout(timer); resolve(value); });
+      this.ask(id);
+    });
+    const listen = async (part) => part.length < RATE / 4 ? '' : spoken(await this.transcribe(part.slice().buffer), part.length / RATE);
+    const part = newest(audio, Math.min(seconds, LONGEST));
+    // The last words can be a little longer ago than usual.
+    return await listen(part) || (part.length < audio.length ? listen(audio) : '');
+  }
+
+  // sure: the user surely means the sound. Otherwise it can also be about a message or a person, which the AI has to find out.
+  async answer({ seconds, turn, sure }) {
+    if (turn !== undefined) {
+      this.turn(turn);
+      return turn ? 'Okay, from now on I keep the last half minute of this PC’s sound. Ask me “what did they just say?” any time.' : 'Okay, I stopped listening to this PC.';
+    }
+    if (!this.on) {
+      if (sure) return 'I was not listening to this PC. Say “listen to this PC”, and I keep the last half minute from then on.';
+      throw new Error('The user may mean something on the screen or in this conversation. If it was said out loud, WormDive did not hear it, and “listen to this PC” turns that on.');
+    }
+    const words = await this.words(seconds);
+    if (words) return 'I heard: “' + words + '”';
+    if (sure) return 'I heard nobody talk on this PC in the last half minute.';
+    throw new Error('Nobody talked on this PC in the last half minute, so the user probably means something on the screen or in this conversation.');
+  }
+}
+
+module.exports = { Hearing, newest };

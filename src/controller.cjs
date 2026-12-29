@@ -1241,7 +1241,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file', 'run_command', 'use_connection'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1286,6 +1286,16 @@ class Controller extends EventEmitter {
       return { text: { saved: true, path } };
     }
     if (name === 'run_command') return { text: await this.runCommand(session, input, signal) };
+    if (name === 'recent_sound') {
+      if (!this.hearing?.on || session.source === 'MCP client') throw new Error('WormDive is not listening to the sound of this PC.');
+      session.byHand = session.heard = true;
+      this.status = 'Going over what was said';
+      this.update();
+      const said = await this.hearing.words(input.seconds ?? 30);
+      this.require(session, signal);
+      session.log?.push('went over what was said on this PC');
+      return { text: { said: said || '(nobody talked)' } };
+    }
     if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);

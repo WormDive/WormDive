@@ -16,7 +16,18 @@ const level = (target, said) => { const amount = TENS[said] ?? Number(said); ret
 const press = (...keys) => ({ do: 'press', keys });
 const SETTING = { sound: 'sound', audio: 'sound', display: 'display', 'screen resolution': 'display', resolution: 'display', wallpaper: 'personalization-background', background: 'personalization-background', 'desktop background': 'personalization-background' };
 
+// "What did that person say?" sure: only the sound can be meant. "What did he say?" can also be about a message.
+const spokenWords = (sure) => (_, length, unit) => pc('heard', { sure, ...(length && { seconds: Math.max(3, Math.min(35, Math.round((length === 'half a' ? 0.5 : Number(length) || 1) * (/^m/.test(unit) ? 60 : 1)))) }) });
+const LAST = '(?: (?:in|for|during|over) the (?:last|past)(?: (\\d{1,3}|half a))? (seconds?|minutes?))?';
+const HEARD = [
+  [new RegExp(`^(?:please )?(?:start |keep )?(?:listen(?:ing)?|hear) to (?:what(?:.?s| is) (?:playing|said) on )?(?:(?:the|my) (?:sound|audio) (?:of|on|from) )?(?:this|the|my) (?:pc|computer|laptop)(?: from now on)?$`), () => pc('heard', { turn: true })],
+  [new RegExp(`^(?:please )?(?:stop|do not|don.?t) (?:listen(?:ing)?|hear(?:ing)?) to (?:(?:the|my) (?:sound|audio) (?:of|on|from) )?(?:this|the|my) (?:pc|computer|laptop)(?: any ?more)?$`), () => pc('heard', { turn: false })],
+  [new RegExp(`^(?:sorry |wait |hey )?(?:what (?:did|does|do|has|have|was|were) (?:(?:he|she|they|it|that|this) just (?:say|said|saying)|(?:that|this|the) (?:person|guy|man|woman|lady|girl|boy|kid|dude|speaker|narrator|host|teacher|streamer|voice|announcer|reporter|caller)s? (?:just )?(?:say|said|saying))|what (?:was|were|got|has been) (?:just |they just )?(?:said|being said))(?: just now| right now)?${LAST}$`), spokenWords(true)],
+  [new RegExp(`^(?:what (?:did|was|were) (?:he|she|they) (?:say|saying))(?: (just(?: now)?|again))?$`), (_, now) => pc('heard', { sure: /^just/.test(now) })],
+];
+
 const FACTS = [
+  ...HEARD,
   [/^(?:what(?:.?s| is) the (?:current )?time|what time is it|(?:tell|give) me (?:the time|what time it is)|do you (?:know what time it is|have the time))(?: (?:right )?now)?$/, () => pc('time')],
   [/^(?:what (?:month|year) is it|what(?:.?s| is) (?:the date|today.?s date|the date today|today)|what day (?:is it|is today|is it today|of the week is it)|what(?:.s| is) the day(?: today)?|(?:tell|give) me (?:the|today.?s) date)$/, () => pc('date')],
   [new RegExp(`^(?:how much battery (?:do i have|is left|have i got)(?: left)?|what(?:.s| is) (?:my |the )?battery(?: (?:level|percentage|at|life))?|(?:how(?:.s| is) )?${MY}battery(?: (?:level|doing))|is ${MY}(?:${PC} )?(?:charging|plugged in))$`), () => pc('battery')],
@@ -215,7 +226,7 @@ function pcWords(text) {
 // What an AI may ask for by the same names.
 const ACTS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.

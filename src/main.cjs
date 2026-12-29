@@ -49,6 +49,7 @@ const { Personality, parsePersonality } = require('./personality.cjs');
 const { openClient } = require('./ai-clients.cjs');
 const { describe, explain } = require('./reply-text.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
+const { Hearing } = require('./hearing.cjs');
 const { Connections } = require('./connections.cjs');
 const { settingsFor } = require('./connect-mail.cjs');
 const { History } = require('./history.cjs');
@@ -104,6 +105,7 @@ const settingInput = z.strictObject({
   useCommands: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
+  recentSound: z.boolean().optional(),
   nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
@@ -124,7 +126,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -147,7 +149,7 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -694,7 +696,7 @@ function friendly() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, recentSound: settings.recentSound, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -1239,7 +1241,7 @@ function finished(session, status) {
   history.add({
     time: new Date(session.began).toISOString(), seconds: Math.round((Date.now() - session.began) / 1000),
     source: session.source, mode: session.mode, request: (session.request ?? session.title).slice(0, 2000), status,
-    ...(answer && !session.secret && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
+    ...(answer && !session.secret && !session.heard && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
     ...(input && { spent: { input, output, cached, pictures, ...each } }),
     // How long the AI took, to tell its time from that of this PC.
     ...(calls && session.progress.thinking && { thinking: Math.round(session.progress.thinking / 1000) }),
@@ -1322,6 +1324,12 @@ function answerHere(answer, request, spoken) {
   if (spoken ? settings.speakReplies : settings.speakTyped) send(hud, 'speak', answer);
   if (spoken) listenForFollowUp();
   showReply();
+  controller.update();
+}
+
+// The last half minute of what this PC plays, for "what did they just say?"
+function keepSound(on) {
+  if (settings.recentSound !== on) persistSettings({ ...settings, recentSound: on });
   controller.update();
 }
 
@@ -1866,7 +1874,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1899,6 +1907,10 @@ function initializeIpc() {
       });
       case 'meeting-open': return openMeeting();
       case 'meeting-ready': return meeting.ready(z.string().max(1000).parse(value));
+      case 'recent-sound': {
+        const input = z.union([z.strictObject({ on: z.literal(false) }), z.strictObject({ id: z.number().int(), audio: z.instanceof(Float32Array).refine((audio) => audio.length <= SAMPLE_RATE * 36) })]).parse(value);
+        return 'on' in input ? keepSound(false) : controller.hearing.got(input.id, input.audio);
+      }
       case 'meeting-heard': return void meeting.hear(Heard.parse(value));
       case 'speaking': return void soundAccess.speakers();
       case 'talking':
@@ -2118,6 +2130,9 @@ async function started() {
     file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
     local: (file) => controller.files.resolve(file), downloads: app.getPath('downloads'), kept: path.join(app.getPath('userData'), 'replaced-on-servers'),
   });
+  controller.hearing = new Hearing({
+    on: () => settings.recentSound, turn: keepSound, ask: (id) => send(hud, 'recent-sound', id), transcribe: (audio) => recognize(audio),
+  });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
   choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name),
@@ -2135,7 +2150,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    native, reminders, loads, copies, hearing: controller.hearing, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
     open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
     folder,
   });
@@ -2158,11 +2173,11 @@ async function started() {
     [panel.webContents, hud.webContents].includes(contents) && details.isMainFrame &&
     (permission === 'speaker-selection' || (permission === 'media' && details.mediaType === 'audio')));
   electronSession.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(permission === 'display-capture' ? Boolean(meeting.on && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
+    respond(permission === 'display-capture' ? Boolean((meeting.on || settings.recentSound) && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
       details.mediaTypes[0] === 'audio' && Boolean(permitsMicrophone(contents))));
-  // Only the sound of the PC, only while a meeting is written down, and never a picture.
+  // Only the sound of the PC, only for a meeting or when the user turned it on, and never a picture.
   electronSession.defaultSession.setDisplayMediaRequestHandler((request, respond) =>
-    respond(meeting.on && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
+    respond((meeting.on || settings.recentSound) && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
   for (const window of [panel, hud]) {
     const id = window.webContents.id;
     window.on('hide', () => {

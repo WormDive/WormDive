@@ -127,6 +127,12 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 - If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
+### What did they just say?
+
+Say “listen to this PC”, or turn it on under **Voice**. From then on WormDive keeps the last half minute of what the PC plays. Missed something in a call, video, or stream? Ask “what did that person say?” or “what was said in the last 20 seconds?”. It answers on this PC, without the AI. For more, such as “explain what he just meant”, the AI gets the words.
+
+It is off until you turn it on. While it is on, the bar shows a speaker button. Press it, or say “stop listening to this PC”, to turn it off. It hears the PC and not the room, does not tell who spoke, and leaves out WormDive's own voice.
+
 ### Meetings
 
 Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done.
@@ -204,6 +210,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - You can turn the activation term off under **Voice**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
+- With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.

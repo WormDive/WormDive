@@ -50,7 +50,7 @@ function chooseTools(tools, words, alike = () => false) {
     spare, note: known.filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
     tools: [...tools.filter((tool) => !spare.includes(tool)), {
       name: 'more_tools', description: 'More tools, for special work. ' + Object.entries(special).filter(([, group]) => away.includes(group) && group.tools.some((name) => spare.some((tool) => tool.name === name)))
-        .map(([kind, group]) => ({ connections: 'For the APIs, servers, and mailboxes of the user', drawing: 'To draw or paint', games: 'For games and fast movement' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
+        .map(([kind, group]) => ({ hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', drawing: 'To draw or paint', games: 'For games and fast movement' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
     }],
   };
@@ -644,7 +644,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'use_connection' || controller.connections?.items.length)),
+  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections?.items.length)),
     // A connection can have any name, so that name is enough to bring its tool.
     [context, prompt, controller.connections?.named(prompt) ? 'API' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.

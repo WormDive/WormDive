@@ -1261,6 +1261,7 @@ class DesktopPlan {
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
         if (whole.do === 'pc' && ['clipboard', 'copies'].includes(whole.target)) session.log?.push('read the clipboard');
+        else if (whole.do === 'pc' && whole.target === 'heard') { session.heard = true; session.log?.push('told what was said on this PC'); }
         else session.log?.push(whole.do === 'type' ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
         plan.shift();
         // The step is done. A problem here must not repeat it.

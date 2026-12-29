@@ -302,5 +302,5 @@
   });
   window.wormdive.on('microphone', () => { if (meeting?.sources.includes('microphone')) open(meeting, 'microphone'); });
   window.addEventListener('pagehide', stop);
-  window.wormdiveMeetingAudio = { start, stop };
+  window.wormdiveMeetingAudio = { start, stop, openDesktop, isPlain };
 })();
