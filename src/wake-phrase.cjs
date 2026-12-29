@@ -63,21 +63,33 @@ const CHANGE = new RegExp('^(?:(?:ok|okay|yes|yeah|no|nope|actually|wait|hold on
 // What people say about something that was just made: "You can do better", "Needs a touch-up", "Polish it", "The edges are rough".
 // Nobody can list the words for that, so a short remark counts by its form, unless it is plainly about something else.
 const FILLER = /^(?:(?:ok|okay|yes|yeah|no|nope|nah|eh|well|hey|hmm+|um+|uh+|oh|so|and|but|come on|actually|honestly|really|seriously|almost|close|please|maybe|just|i (?:think|feel like|guess|know|mean)|kind of|kinda|sort of)\b[\s,.!?]*)+/i;
-const ELSEWHERE = new RegExp([
-  // Other people, and what the speaker does or has.
-  String.raw`\b(?:he|she|(?<!can |could |should )we|us|our|my(?! favou?rite)|mine|his|her|him|mom|dad|mum|honey|babe|guys|everyone|somebody|someone)\b(?!.s (?:improve|try|fix|make))`,
-  String.raw`^i(?:.m| am|.ll| will|.ve| have)? (?!.*\b(?:it|that|this|better|more|expected|happy|impressed|want|like)\b)`,
-  String.raw`^i(?:.m| am) (?:going|coming|done|leaving|on my way|hungry|tired)\b`, String.raw`\bi (?:need|have|got) to\b`,
-  // Thanks, praise, and letting it be.
+// Thanks, praise, and letting it be.
+const PRAISE = new RegExp([
   String.raw`^(?:thanks?|thank you|hello|hi|bye|good(?: job| morning| night| work)?|great|nice|perfect|awesome|wow|cool|sweet|excellent|beautiful|welcome)\b(?!.*\b(?:but|could|should|not|except|though)\b)`,
   String.raw`\b(?:love|loved|got|forget|leave|told|see|said|heard|guess|believe|know) (?:it|that|this|you)\W*$`,
   String.raw`^(?:it|that|this|they|looks?|it.s|that.s)\b(?:.s)?(?: \w+)? (?:really |so |pretty |very |much )?(?:great|good|nice|perfect|awesome|amazing|beautiful|fine|fun|cool|lovely|funny)\b(?!.*\b(?:but|enough|except|though)\b)(?<!n.t \w+)(?<!not \w+)`,
-  // Times and places.
+].join('|'), 'i');
+// Plainly about something else: times, places, and where people are going.
+const AWAY = new RegExp([
   String.raw`\b(?:today|tonight|tomorrow|yesterday|o.clock|this (?:morning|evening|afternoon|week|weekend)|later|at (?:home|school|work)|dinner|lunch|breakfast|weather)\b`,
+  String.raw`^i(?:.m| am) (?:going|coming|done|leaving|on my way|hungry|tired)\b`, String.raw`^let.?s go\b|^let me know\b|\b(?:raining|snowing)\b`,
+].join('|'), 'i');
+// The form of a correction: "No, I meant the other one", "Wrong chat", "Not him", "You misheard me".
+const CORRECTION = new RegExp([
+  String.raw`^(?:(?:no|nope|nah|wait|hold on|stop|actually|sorry|oh|hey)\b[\s,.!]*)+.*\b(?:meant|wrong|the other|instead|the one|different)\b`,
+  String.raw`^(?:\w+[\s,.!]+){0,2}i (?:meant|did(?:n.?t| not) (?:say|ask|mean)|told you to|asked (?:you|for)|wanted you)\b`,
+  String.raw`\b(?:the|that.s a|it.s a|^)\s*wrong (?:\w+)|\byou (?:misheard|misunderstood)\b|^(?:\w+[\s,.!]+){0,2}(?:(?:that|this|it)(?:.s| is) )?not (?:that|this|him|her|them|the) ?`,
+].join('|'), 'i');
+const ELSEWHERE = new RegExp([
+  PRAISE.source, AWAY.source,
+  // Other people, and what the speaker does or has.
+  String.raw`\b(?:he|she|(?<!can |could |should )we|us|our|my(?! favou?rite)|mine|his|her|him|mom|dad|mum|honey|babe|guys|everyone|somebody|someone)\b(?!.s (?:improve|try|fix|make))`,
+  String.raw`^i(?:.m| am|.ll| will|.ve| have)? (?!.*\b(?:it|that|this|better|more|expected|happy|impressed|want|like)\b)`,
+  String.raw`\bi (?:need|have|got) to\b`,
   // Questions to a person, and words to someone in the room.
   String.raw`^(?:are|do|did|have|does|will|where|who|when) (?!you (?:sure|certain)\b|(?:it|that|this|better|again|more|another|a|the)\b)`,
   String.raw`^(?:what|how) (?:time|are|was|were|do (?!you mean)|did (?!you (?:make|do|draw|write|leave|change|find|get)))`,
-  String.raw`^let.?s go\b|^let me know\b|^is (?:that|this|it) your\b(?!.*\bbest\b)|\b(?:raining|snowing)\b|^the \w+ (?:is|are) (?!missing|overlapping|touching|showing)\w+ing\W*$`,
+  String.raw`^is (?:that|this|it) your\b(?!.*\bbest\b)|^the \w+ (?:is|are) (?!missing|overlapping|touching|showing)\w+ing\W*$`,
   String.raw`^(?:you.re|you are) (?:welcome|right|late|funny)\b|^you (?:want|know|hungry|okay|ok)\b|^can you (?:hear|see) me\b`,
 ].join('|'), 'i');
 const THING = String.raw`(?:it|that|this|these|those|them|one)\b`;
@@ -107,15 +119,24 @@ function isRemark(text, brief) {
   return REMARK.test(plain) || (brief && words <= 4 && plain.split(/\s+/).length > 1 && !/^i\b/i.test(plain));
 }
 
+const corrects = (text) => text.trim().split(/\s+/).length <= 40 && CORRECTION.test(text.trim());
+
 // after: a task is running ("during") or has just ended ("done"), so a remark is about that.
-function parseFollowUp(raw, name, after = '') {
+// unsure: nobody can tell from the words alone, so the AI decides from what it was doing. free: no name is wanted at all.
+function parseFollowUp(raw, name, after = '', free = false) {
   const named = parseWake(raw, false, name);
   if (named.kind !== 'ignore') return named;
   const text = raw.trim();
   if (STOP.test(text)) return { kind: 'stop' };
   // Whatever this PC can do without the AI is a request, not talk in the room.
   if (text.split(/\s+/).length <= 40 && parseCommand(text)) return { kind: 'command', text };
-  return (CHANGE.test(text) && text.split(/\s+/).length <= 40) || (after && isRemark(text, after === 'done')) ? { kind: 'command', text } : { kind: 'ignore' };
+  if (CHANGE.test(text) && text.split(/\s+/).length <= 40) return { kind: 'command', text };
+  if (!after && !free) return { kind: 'ignore' };
+  if (corrects(text)) return { kind: 'command', text };
+  if (after && isRemark(text, after === 'done')) return { kind: 'command', text };
+  const plain = text.replace(FILLER, '');
+  const other = PRAISE.test(plain) || /\b(?:can you hear me|are you there)\b/i.test(plain) || (!free && AWAY.test(plain));
+  return other || (text.match(/[\p{L}\p{N}]+/gu) ?? []).length < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
 }
 
 const YES = /^(?:yes|yeah|yep|allow|approve|go ahead|do it|confirm)(?:[\s,.]+(?:it|please|that|allow|approve|go ahead|do it|confirm))*\W*$/i;
@@ -137,4 +158,4 @@ function parseChoice(raw, choices) {
     (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => plain(choice) === 'cancel') : undefined) ?? null;
 }
 
-module.exports = { parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };
+module.exports = { corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };

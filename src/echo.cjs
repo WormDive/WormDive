@@ -1,4 +1,4 @@
-const { parseWake, parseFollowUp, parseSignal } = require('./wake-phrase.cjs');
+const { corrects, parseWake, parseFollowUp, parseSignal } = require('./wake-phrase.cjs');
 const { distance } = require('./match.cjs');
 
 // The microphone can pick up WormDive's own voice from the speakers. What it was saying is known, so those words are left out.
@@ -50,24 +50,31 @@ function withoutEcho(text, over) {
   const [{ from, said: start }] = found;
   if (from <= 3 && start >= from - 1 && heard.slice(0, from).some(({ word }, i) => said.slice(Math.max(0, start - from - 1), start).some((other) => alike(word, other.word)))) echo.fill(true, 0, from);
   const parts = [];
+  // Its own voice cannot account for more words than it said there. A longer stretch is the user, talking at the same time.
+  let more = false;
   for (let i = 0; i < heard.length; i++) {
     if (echo[i]) continue;
     const from = i;
     while (i + 1 < heard.length && !echo[i + 1]) i++;
     parts.push(text.slice(heard[from].at, heard[i].end));
+    const length = i + 1 - from, before = found.findLast((match) => match.to <= from), after = found.find((match) => match.from > i);
+    const there = said.slice(before?.end ?? 0, after?.said ?? said.length);
+    const shared = heard.slice(from, i + 1).filter(({ word }) => there.some((other) => alike(word, other.word))).length;
+    more ||= (length >= 4 && length - there.length >= 3) || (length >= 5 && shared <= length / 3);
   }
-  return { own: parts.join(' '), echo: true };
+  return { own: parts.join(' '), echo: true, more };
 }
 
 // What the user said while WormDive was talking, or null. "ends" means that WormDive should stop talking.
 function heardOver(text, over, name) {
-  const { own, echo } = withoutEcho(text, over);
+  const { own, echo, more } = withoutEcho(text, over);
   if (!own) return null;
   const signal = parseSignal(own);
   const named = parseWake(own, false, name).kind !== 'ignore';
-  const ends = named || signal === 'quiet' || signal === 'pause' || parseFollowUp(own, name).kind === 'stop';
-  // Next to an echo, a leftover may just be misheard. Only what is clearly meant for WormDive counts.
-  return ends || signal || !echo ? { text: own, ends } : null;
+  const correction = split(own).length > 2 && corrects(own);
+  const ends = named || correction || signal === 'quiet' || signal === 'pause' || parseFollowUp(own, name).kind === 'stop';
+  // Next to an echo, a leftover may just be misheard. Only what is clearly meant for WormDive, or clearly too much for an echo, counts.
+  return ends || signal || !echo || more ? { text: own, ends } : null;
 }
 
 module.exports = { withoutEcho, heardOver };

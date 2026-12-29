@@ -1147,6 +1147,78 @@ async function verifyAgain({ panel, hud }) {
   console.log('An opinion about the last task became the next request, and talk about the weather did not.');
 }
 
+// Spoken corrections reach the AI without the name, talk to others changes nothing, and the name can be turned off.
+async function verifyCorrections({ panel, hud }) {
+  const lines = await sayings({
+    first: 'Hey WormDive, what is a good name for a cat?', person: 'I said John, not Josh.', hold: 'Hold on.', other: 'No, I meant the other Sam.', door: 'Open the door please.',
+    sister: 'My sister called him about the car.', free: 'What is the capital of France?',
+  });
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const asked = [];
+  let slow = true;
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    const said = JSON.stringify(JSON.parse(source).messages.findLast(({ role }) => role === 'user').content);
+    asked.push(said);
+    // The task is still running while the user corrects it.
+    if (slow) await delay(20_000, undefined, { ref: false });
+    if (response.destroyed) return;
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: /sister/i.test(said.split('Current')[0].slice(-900)) ? 'NOT_FOR_ME' : 'All right.' } }] }));
+  });
+  const save = (more) => panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'again-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', ...more,
+  }) + ')');
+  await save({});
+  await standInMicrophone(hud, lines);
+  await hud.evaluate('window.wormdive.voiceMode("control")');
+  await click(hud, '#hud-listen');
+  await eventually('Hands-free is on', async () => (await readState()).handsFree);
+  await delay(500);
+  const say = (name) => hud.evaluate('window.user("' + name + '")');
+  const reaches = (count, words) => eventually('The AI hears ' + words, () => asked.length === count && words.test(asked.at(-1)), 12_000)
+    .catch(async (error) => { const { messages, error: shown, session } = await readState(); throw new Error(error.message + ' ' + JSON.stringify({ messages, shown, session, asked })); });
+  const label = () => hud.evaluate('document.querySelector(".mic-state").textContent');
+  const quiet = () => eventually('It is quiet again', async () => !(await readState()).session && await hud.evaluate('!window.wormdiveSpeech.active'), 12_000);
+
+  await say('first');
+  await reaches(1, /name for a cat/i);
+  await say('person');
+  await reaches(2, /name for a cat[^]*may have been said to someone else[^]*not Josh/i);
+  await say('hold');
+  await eventually('It is paused', async () => (await readState()).session?.paused, 8000);
+  await say('door');
+  await delay(3500);
+  assert.equal(asked.length, 2, 'While paused, talk to someone else stays private');
+  assert.equal((await readState()).session.paused, true);
+  slow = false;
+  await say('other');
+  await reaches(3, /name for a cat[^]*not Josh[^]*the other Sam/i);
+  await quiet();
+  console.log('During a task, a correction about a person reached the AI at once, and after "hold on" a correction went on with the task, while other talk did not.');
+
+  await delay(600);
+  const before = (await readState()).messages.filter(({ role }) => role !== 'event');
+  await say('sister');
+  await reaches(4, /answer only NOT_FOR_ME[^]*my sister/i);
+  await quiet();
+  assert.deepEqual((await readState()).messages.filter(({ role }) => role !== 'event'), before, 'Talk to someone else leaves no trace');
+  assert.equal((await readState()).error, '');
+
+  await save({ needName: false });
+  await eventually('It just listens', async () => await label() === 'Listening');
+  await click(hud, '#hud-listen');
+  await click(hud, '#hud-listen');
+  await delay(700);
+  await say('free');
+  await reaches(5, /capital of France/i);
+  await quiet();
+  assert.equal((await readState()).messages.findLast(({ role }) => role === 'model').text, 'All right.');
+  console.log('Talk to someone else left no trace. With the activation term off, a plain question was answered.');
+}
+
 async function verifyTalkOver({ panel, hud }) {
   const lines = await sayings({ quiet: 'Be quiet.', ask: 'Hey WormDive, what do you remember?' });
   const readState = () => panel.evaluate('window.wormdive.call("state")');
@@ -1280,7 +1352,7 @@ async function verify(folder, sockets) {
     ] : [SPOKEN_TASK]) : undefined;
   // Test copies must not talk to whoever is using the PC.
   const args = ['--remote-debugging-port=' + port, '--mute-audio'];
-  if (['--settings-only', '--meeting', '--talk-over', '--again'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
+  if (['--settings-only', '--meeting', '--talk-over', '--again', '--corrections'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
   if (voice) args.push('--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + voice.audio + '%noloop');
   const appProcess = start(executablePath, [...(packaged ? [] : ['.']), ...args], env, ['ignore', 'ignore', 'pipe']);
   appProcess.stderr.on('data', (data) => {
@@ -1338,6 +1410,10 @@ async function verify(folder, sockets) {
   }
   if (process.argv.includes('--again')) {
     await verifyAgain({ panel, hud });
+    return;
+  }
+  if (process.argv.includes('--corrections')) {
+    await verifyCorrections({ panel, hud });
     return;
   }
   if (process.argv.includes('--talk-over')) {

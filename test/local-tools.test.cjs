@@ -7,7 +7,7 @@ const test = require('node:test');
 const { rank, score } = require('../src/match.cjs');
 const { openingStep, parseCommand } = require('../src/local-commands.cjs');
 const { controlRisk, keyRisk, covers } = require('../src/risk.cjs');
-const { parseFollowUp, parseAnswer } = require('../src/wake-phrase.cjs');
+const { corrects, parseFollowUp, parseAnswer } = require('../src/wake-phrase.cjs');
 const { Controller } = require('../src/controller.cjs');
 const { History } = require('../src/history.cjs');
 
@@ -92,6 +92,28 @@ test('Changes can be spoken during a task without the name, and room talk is ign
   assert.equal(parseAnswer('open the door'), null);
 });
 
+test('A correction is never ignored, also when it is about a person', () => {
+  for (const when of ['during', 'done']) {
+    for (const text of ['No, I meant the other Sam.', 'That is not him.', 'No, not her, the other one.', 'That’s the wrong person.', 'Hold on, wrong chat.', 'You misheard me.', 'I meant tomorrow at five.', 'No, send it to him instead.']) {
+      assert.deepEqual(parseFollowUp(text, undefined, when), { kind: 'command', text }, text);
+    }
+    // The words alone do not tell, so the AI decides.
+    for (const text of ['I said John, not Josh.', 'She is called Anna, with two N’s.', 'It should be in my DMs, not the server.', 'Why did you open her profile?', 'No, Mike.', 'I told him we would be late.'])
+      assert.deepEqual(parseFollowUp(text, undefined, when), { kind: 'command', text, unsure: true }, text);
+  }
+  for (const text of ['Open the door please.', 'I told him we would be late.', 'Hi mom, how are you?']) assert.equal(corrects(text), false, 'While paused this is talk to someone else: ' + text);
+});
+
+test('Without an activation term, anything said can be a request', () => {
+  const free = (text) => parseFollowUp(text, undefined, '', true);
+  assert.deepEqual(free('Open Notepad.'), { kind: 'command', text: 'Open Notepad.' });
+  assert.equal(free('What is the weather tomorrow?').unsure, true);
+  assert.equal(free('WormDive, what is this?').text, 'what is this?');
+  assert.equal(free('Stop.').kind, 'stop');
+  for (const text of ['Thank you.', 'Hm.', 'Can you hear me?']) assert.equal(free(text).kind, 'ignore', text);
+  assert.equal(parseFollowUp('What is the capital of France?').kind, 'ignore', 'With a name set, it is still needed');
+});
+
 test('After a task, a remark about it is a request, whatever the task was', () => {
   for (const text of [
     'You can do better.', 'Hey, you can do better than that.', 'Needs a touch-up', 'Polish it', 'Clean up the edges', 'It looks too plain.', 'The left side is uneven', 'Is that the best you can do?', 'I don’t like it.', 'More detail please',
@@ -100,6 +122,8 @@ test('After a task, a remark about it is a request, whatever the task was', () =
   ]) assert.equal(parseFollowUp(text, undefined, 'done').kind, 'command', text);
   for (const text of ['The weather is very nice today.', 'I told him we would be late.', 'Dinner is ready.', 'What time is it?', 'My brother is older than me.', 'I like pizza.', 'Thank you.', 'That’s perfect, thanks.', 'Good job', 'I love it',
     'Got it', 'Do you want pizza tonight?', 'Let’s go to the store', 'She is running late.', 'I have to go.', 'The baby is sleeping.'])
+    assert.ok(parseFollowUp(text, undefined, 'done').kind === 'ignore' || parseFollowUp(text, undefined, 'done').unsure, text);
+  for (const text of ['The weather is very nice today.', 'Dinner is ready.', 'Thank you.', 'That’s perfect, thanks.', 'Good job', 'I love it', 'Got it', 'Let’s go to the store', 'Mike'])
     assert.equal(parseFollowUp(text, undefined, 'done').kind, 'ignore', text);
   assert.equal(parseFollowUp('That looks too plain').kind, 'ignore', 'Without a task there is nothing to remark on');
 });

@@ -18,6 +18,10 @@ test('The user is heard over it', () => {
     ['I opened notepad and typed your be quiet', 'be quiet'], ['typed your list. Hey WormDive, play some music', 'Hey WormDive, play some music'],
   ]) assert.deepEqual(heardOver(text, reply, 'WormDive'), { text: own, ends: true }, text);
   assert.equal(heardOver('I opened Notepad and typed your list. Say "Wyrm Dive." Hey, Wyrm Dive, what do you remember? If you want me to open the file', reply, 'WormDive').text, 'Hey, Wyrm Dive, what do you remember');
+  assert.deepEqual(heardOver('typed your list. No, I meant the other one', reply, 'WormDive'), { text: 'No, I meant the other one', ends: true }, 'A correction over the reply');
+  // As it was heard: "Hmm" became "Come".
+  assert.equal(heardOver('I said John, not Josh. Come, let me see.', 'Hmm, let me see.', 'WormDive').text, 'I said John, not Josh. Come');
+  assert.equal(heardOver('I opened Notepad and typed your list. She is called Anna with two letters', reply, 'WormDive').text, 'She is called Anna with two letters');
   // Without an echo it is ordinary speech, and the usual rules decide.
   assert.deepEqual(heardOver('the weather is nice today', reply, 'WormDive'), { text: 'the weather is nice today', ends: false });
   assert.equal(heardOver('typed your list banana', reply, 'WormDive'), null, 'A misheard rest is not a request');

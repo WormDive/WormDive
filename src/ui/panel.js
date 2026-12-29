@@ -8,7 +8,7 @@ const messages = byId('messages');
 let state, preferences, displaySignature, messageSignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble' };
 const switches = {
-  'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'listen-at-start': 'listenAtStart',
+  'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart',
   'local-first': 'localFirst', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
 let mode = 'guide';
@@ -123,6 +123,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('shortcut').value = next.shortcut;
   for (const [id, name] of Object.entries(bindingFields)) byId(id).value = next.bindings[name];
   byId('wake-word').value = next.wakeWord;
+  byId('wake-word').disabled = !next.needName;
   byId('bubble-position').value = next.bubblePosition;
   byId('glow-color').value = next.glowColor;
   byId('glow-strength').value = next.glowStrength;
@@ -481,6 +482,7 @@ api.on('frame', (data) => {
   frame.hidden = false;
   byId('empty-preview').hidden = true;
 });
+byId('need-name').addEventListener('change', () => { byId('wake-word').disabled = !byId('need-name').checked; });
 window.addEventListener('voice-error', (event) => report(new Error(event.detail)));
 call('settings').then((value) => { if (value) renderPrefs(value); });
 call('state').then((value) => { if (value && !state) render(value); });

@@ -67,7 +67,7 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
-- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the 20 seconds for a change start only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
+- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
 
@@ -132,7 +132,8 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 ## Privacy
 
-- Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. During a spoken task and for 20 seconds after it, a remark without the name, such as “you can do better”, also counts as a request.
+- Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
+- You can turn the activation term off under **Settings > Voice and audio**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
@@ -160,7 +161,7 @@ npm run verify:desktop
 
 **npm start** and **npm run package** download the speech and voice models (about 730 MB) when they are missing.
 
-**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
+**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 
 To publish a new version:
 
