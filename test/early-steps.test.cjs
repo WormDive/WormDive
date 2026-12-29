@@ -229,7 +229,7 @@ test('Nous Portal is told which app is asking, and nobody else is', async () => 
     const say2 = { chat: say.compatible, responses: say.openai, messages: say.anthropic }[format];
     const task = run(provider, [() => stream(say2('Ready'), { gap: 1 })]);
     assert.equal(await task.result, 'Ready');
-    if (provider === 'nous') assert.match(JSON.stringify(task.requests[0].tags), /^\["product=wormdive","client=wormdive-v\d/);
+    if (provider === 'nous') assert.match(JSON.stringify(task.requests[0].tags), /^\["product=wormdive","client=wormdive-v[\d.]+","user=wormdive"\]$/);
     else assert.equal('tags' in task.requests[0], false, provider);
   }
 });

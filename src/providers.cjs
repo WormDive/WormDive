@@ -19,8 +19,9 @@ const providers = {
   },
   grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
   nous: { label: 'Nous Portal', family: 'Nous Portal', method: 'API key', model: '', base: 'https://inference-api.nousresearch.com/v1', key: 'NOUS_API_KEY', format: 'chat', openList: true,
-    // It wants to know which app a request comes from, and refuses requests without it.
-    fields: { tags: ['product=wormdive', 'client=wormdive-v' + version] } },
+    // It wants to know which app a request comes from, and refuses requests with a key that have no user tag.
+    // The tag is the same for everybody, so it says nothing about the person.
+    fields: { tags: ['product=wormdive', 'client=wormdive-v' + version, 'user=wormdive'] } },
   compatible: { label: 'Your AI server', family: 'Local or other server', method: 'Server', model: '', base: '', key: 'WORMDIVE_API_KEY', format: 'chat' },
 };
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
