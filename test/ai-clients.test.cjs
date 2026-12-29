@@ -28,7 +28,7 @@ for (const kind of ['codex', 'claude']) {
     assert.deepEqual(ran, [['click', { x: 5, y: 6 }]]);
     assert.match(JSON.stringify(answer.tool), /NEW/);
     assert.match(JSON.stringify(answer.input), /Click it.*NEW/);
-    assert.deepEqual([options.progress.input, options.progress.output, options.progress.cached], [90, 9, 30]);
+    assert.deepEqual([options.progress.input, options.progress.output, options.progress.cached, options.progress.calls], [90, 9, 30, 2]);
     if (kind === 'codex') {
       const { thread, turn } = answer.input;
       assert.equal(answer.refused, true);
@@ -47,7 +47,7 @@ for (const kind of ['codex', 'claude']) {
     const { options } = task('last'), began = Date.now();
     assert.equal(await runProvider({ ...options, config: config(kind) }), 'All done.');
     assert.ok(Date.now() - began < 5000);
-    assert.deepEqual([options.progress.input, options.progress.output, options.progress.cached], [70, 7, 20]);
+    assert.deepEqual([options.progress.input, options.progress.output, options.progress.cached, options.progress.calls], [70, 7, 20, 1]);
   });
 
   test(kind + ' hands over to an API key when its plan runs out, and stops at once when cancelled', async () => {

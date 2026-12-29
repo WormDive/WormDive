@@ -580,9 +580,11 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   // Claude Code passes on what Claude is writing. Codex sends a tool call only when it is complete.
   const follow = followMessages((call) => !early?.lost && early?.take({ ...call, name: call.name.replace(/^mcp__wormdive__/, '') }));
   const before = { input: budget.input ?? 0, output: budget.output ?? 0, cached: budget.cached ?? 0 };
-  let asked = Date.now();
+  // Words and the tool call after them are one answer. What comes after the result of a tool is the next one.
+  let asked = Date.now(), waiting = true;
   const answered = () => {
-    budget.calls = (budget.calls ?? 0) + 1;
+    if (waiting) budget.calls = (budget.calls ?? 0) + 1;
+    waiting = false;
     budget.thinking = (budget.thinking ?? 0) + Date.now() - asked;
     asked = Date.now();
     onResponse?.();
@@ -622,9 +624,9 @@ async function runWithClient({ config, controller, session, signal, budget, tool
           failure = error;
           stop.abort();
           throw error;
-        } finally { asked = Date.now(); }
+        } finally { asked = Date.now(); waiting = true; }
       },
-      onText(text) { if (said) controller.message('model', said); said = text; if (!budget.calls) answered(); },
+      onText(text) { if (said) controller.message('model', said); said = text; if (waiting) answered(); },
       onUsage(usage) { for (const kind of Object.keys(before)) budget[kind] = before[kind] + (usage[kind] ?? 0); },
     });
     // Without a word at the end, a step that failed must not pass for a finished task.
