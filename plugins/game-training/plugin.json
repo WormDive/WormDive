@@ -1,0 +1,10 @@
+{
+  "id": "game-training",
+  "name": "Game training",
+  "version": "1.0.0",
+  "description": "WormDive watches you play a game, copies you, and then practices by itself to get better. Everything it learns stays on this PC unless you share it. For single-player games with the keyboard.",
+  "icon": "icon.svg",
+  "features": [
+    "games"
+  ]
+}

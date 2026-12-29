@@ -138,15 +138,24 @@ When the AI finishes a task, WormDive keeps the steps, with blanks for the names
 - It repeats steps only when your words clearly fit. If they are only similar, the AI gets the old steps as a hint, so it needs fewer tries.
 - Tasks that depend on the moment, such as “open the newest email”, always go to the AI. So does anything it has to read for you.
 - Sending, paying, and deleting still ask you first, just as they do when the AI does them.
-- What you write in messages is not kept. Names that worked are, in **skills.json** in the WormDive data folder, to recognize them again.
+- Clicks on things without a name, scrolling, drags, and drawings are repeated too. WormDive finds such a place again by a small picture of it, also when it moved. For a drawing, the window has to be as large as it was.
+- What you write in messages is not kept. Names and those small pictures are, in **skills.json** in the WormDive data folder on this PC, to recognize them again.
 
 **Settings > Memory** lists the steps with how often they worked. There you can remove them, go back to earlier steps, or turn this off.
+
+### Games
+
+WormDive can learn to play a game on this PC, without an AI account. The plugin **Game training** adds this to **Settings > Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
+
+Say “play” and the name of the game, and it plays until you take over. That works without the plugin. **Games shared by others** lists trained games from the [games](games) folder of this repository to download. **Share** shows everything that your file would contain and saves it. WormDive never sends it anywhere.
+
+This is for single-player games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
 
 ### Plugins and macros
 
 **Plugins** in Settings lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
-**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
+**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
 

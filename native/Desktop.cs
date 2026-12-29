@@ -13,7 +13,7 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-internal static class Desktop
+internal static partial class Desktop
 {
     private const uint Marker = 0x57445256;
     private static readonly object Output = new object();
@@ -91,7 +91,7 @@ internal static class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "glance" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -155,7 +155,12 @@ internal static class Desktop
                 RememberForeground(GetForegroundWindow());
                 return Interlocked.Read(ref lastExternalWindow).ToString();
             case "action": Act(request); return true;
+            case "look": return TakeLook(request);
+            case "seek": return SeekLook(request);
             case "react": return React(request);
+            case "glance": return Glance(request);
+            case "play": return Play(request);
+            case "playCheck": return PlayCheck(request);
             case "colors": return Colors(request);
             case "talking": return Talking.Look(request, appProcess);
             case "browsers": return Browsers.List();
@@ -1041,6 +1046,60 @@ internal static class Desktop
         return bestX >= 0;
     }
 
+    // A small picture of a place without a name, to find it again later. Null when there is nothing to recognize.
+    private static object TakeLook(Dictionary<string, object> request)
+    {
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        Point point = PointAt(bounds, request, "x", "y");
+        const int step = 2;
+        Rectangle box = Rectangle.Intersect(bounds, new Rectangle(point.X - 28, point.Y - 28, 56, 56));
+        if (box.Width < 16 || box.Height < 16) return null;
+        using (var image = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppRgb))
+        using (Graphics reader = Graphics.FromImage(image))
+        {
+            reader.CopyFromScreen(box.Location, Point.Empty, box.Size, CopyPixelOperation.SourceCopy);
+            Small look = Shrink(image, step);
+            int low = 255, high = 0;
+            for (int i = 1; i < look.Data.Length; i += 3) { low = Math.Min(low, look.Data[i]); high = Math.Max(high, look.Data[i]); }
+            if (high - low < 24) return null;
+            return new { width = look.Width, height = look.Height, step = step, x = point.X - box.X, y = point.Y - box.Y, data = Convert.ToBase64String(look.Data) };
+        }
+    }
+
+    // Where that picture is in the window in front. Up to three places, the best first.
+    private static object SeekLook(Dictionary<string, object> request)
+    {
+        IntPtr window = GetForegroundWindow();
+        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        Rect outer;
+        if (!GetWindowRect(window, out outer)) throw new InvalidOperationException("The window closed.");
+        Rectangle area = Rectangle.Intersect(bounds, Rectangle.FromLTRB(outer.left, outer.top, outer.right, outer.bottom));
+        var source = (Dictionary<string, object>)request["look"];
+        var look = new Small { Width = Int(source, "width"), Height = Int(source, "height"), Data = Convert.FromBase64String((string)source["data"]) };
+        int step = Math.Max(1, Int(source, "step"));
+        if (look.Width < 4 || look.Height < 4 || look.Data.Length != look.Width * look.Height * 3) throw new InvalidOperationException("That picture is damaged.");
+        var found = new List<object>();
+        if (area.Width < (look.Width + 1) * step || area.Height < (look.Height + 1) * step) return found;
+        using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
+        using (Graphics reader = Graphics.FromImage(image))
+        {
+            reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            var rule = new Rule { Area = area, Step = step, Tolerance = 14, Look = look, Image = image };
+            Point match;
+            while (found.Count < 3 && FindLook(rule, out match))
+            {
+                int left = match.X - look.Width * step / 2, top = match.Y - look.Height * step / 2;
+                int x = left + Int(source, "x"), y = top + Int(source, "y");
+                found.Add(new { x = (int)Math.Round((x - bounds.X) * 1000.0 / (bounds.Width - 1)), y = (int)Math.Round((y - bounds.Y) * 1000.0 / (bounds.Height - 1)) });
+                // Covered with stripes, so that the next search finds another place.
+                using (var stripes = new HatchBrush(HatchStyle.LargeCheckerBoard, Color.Magenta, Color.Lime))
+                    reader.FillRectangle(stripes, left - area.X, top - area.Y, look.Width * step, look.Height * step);
+            }
+        }
+        return found;
+    }
+
     // Watch small parts of the screen many times a second and answer at once, without the model.
     private static object React(Dictionary<string, object> request)
     {
@@ -1587,13 +1646,7 @@ internal static class Desktop
         Point target = PointAt(bounds, action, "x", "y");
         if (kind != "move" && Protected(request, GetAncestor(WindowFromPoint(target), 2)))
             throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
-        if (action.ContainsKey("named"))
-        {
-            uint covering, wanted;
-            GetWindowThreadProcessId(GetAncestor(WindowFromPoint(target), 2), out covering);
-            GetWindowThreadProcessId(GetForegroundWindow(), out wanted);
-            if (covering != wanted) throw new InvalidOperationException("Another window covers that control.");
-        }
+        if (action.ContainsKey("named")) MustBeClear(target);
         Move(target, Glide(target, speed), version);
         CheckControl(version);
         if (kind == "move") return;
@@ -1638,6 +1691,15 @@ internal static class Desktop
         throw new InvalidOperationException("Unknown desktop action.");
     }
 
+    // Whether the app in front is also the one at that place.
+    private static void MustBeClear(Point place)
+    {
+        uint covering, wanted;
+        GetWindowThreadProcessId(GetAncestor(WindowFromPoint(place), 2), out covering);
+        GetWindowThreadProcessId(GetForegroundWindow(), out wanted);
+        if (covering != wanted) throw new InvalidOperationException("Another window covers that place.");
+    }
+
     // Freehand lines: the button stays down along each stroke.
     private static void Draw(Dictionary<string, object> request, Dictionary<string, object> action, Rectangle bounds, int version)
     {
@@ -1659,6 +1721,7 @@ internal static class Desktop
                     throw new InvalidOperationException("Drawing stopped because the focused window changed.");
                 if (Protected(request, GetAncestor(WindowFromPoint(points[0]), 2)))
                     throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
+                if (action.ContainsKey("named")) MustBeClear(points[0]);
                 Move(points[0], 24, version);
                 Send(Mouse(0, 0, 0, down));
                 try

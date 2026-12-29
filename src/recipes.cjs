@@ -1,6 +1,8 @@
 const { SECRET } = require('./memory.cjs');
 const { wordsOf } = require('./lessons.cjs');
 const { desktopTools } = require('./protocol.cjs');
+const { ByHand } = require('./by-hand.cjs');
+const { distance } = require('./match.cjs');
 
 const STEP = desktopTools.run_plan.schema.shape.steps.element;
 const FIELDS = Object.keys(STEP.shape);
@@ -9,7 +11,7 @@ const LEAD = new Set('ok okay hey hi please now so just and then also well alrig
 const ASKING = [['can', 'you'], ['could', 'you'], ['would', 'you'], ['will', 'you'], ['i', 'want', 'you', 'to'], ['i', 'need', 'you', 'to'], ['id', 'like', 'you', 'to'], ['go', 'ahead', 'and']];
 const TAIL = new Set(['please', 'thanks', 'thank', 'you', 'now']);
 // The answer to these is on the screen and differs each time, so somebody has to read it.
-const READS = /^(?:what|who|whose|when|where|why|how|which|is|are|am|was|were|do|does|did|has|have|should|check|read|list|summari[sz]e|compare|count|tell me|show me|find out|look up|explain|describe|translate|help|write|draw|make up|think|suggest|recommend)\b/;
+const READS = /^(?:what|who|whose|when|where|why|how|which|is|are|am|was|were|do|does|did|has|have|should|check|read|list|summari[sz]e|compare|count|tell me|show me|find out|look up|explain|describe|translate|help|write|make up|think|suggest|recommend)\b/;
 // Words whose meaning depends on the moment. The same steps would do something else the next time.
 const MOMENT = new Set('this these those it them him her his their here there again same another other others newest latest last next previous first second third recent unread today tomorrow tonight yesterday current currently everything all every each some any random'.split(' '));
 const NAMES = new Set(['item', 'link', 'option', 'checkbox', 'document', 'image', 'text']);
@@ -35,6 +37,7 @@ function ask(text, name = '') {
     if (phrase) list = list.slice(phrase.length);
   }
   while (list.length > 1 && TAIL.has(list.at(-1).word)) list = list.slice(0, -1);
+  if (list.length > 1 && Object.hasOwn(VERBS, list[0].word)) list = [{ ...list[0], word: VERBS[list[0].word] }, ...list.slice(1)];
   return list;
 }
 
@@ -44,11 +47,17 @@ const places = (list, value) => {
 };
 const quoteWords = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const tidy = (step) => STEP.parse(Object.fromEntries(FIELDS.filter((field) => step[field] !== undefined).map((field) => [field, step[field]])));
+// These change nothing about what is asked, as long as they stand between words of the request itself.
+const LOOSE = new Set('a an the my me please just up quickly'.split(' '));
+const VERBS = { launch: 'open', start: 'open', run: 'open', quit: 'close', exit: 'close', shut: 'close', text: 'tell', message: 'tell', dm: 'tell', ping: 'tell' };
+// Going back or closing something after a step failed means that a wrong turn was taken before.
+const TURNS_BACK = (step) => step.do === 'undo' || step.do === 'window' && step.change === 'close' || step.do === 'press' && ['Escape', 'ControlKey,Z', 'Menu,Left', 'Back'].includes(step.keys?.join()) || /^(?:back|cancel|close|undo)$/i.test(step.target ?? '');
+const check = (step) => step.do === 'hand' ? ByHand.check(step) : STEP.parse(step);
+const tidy = (step) => step.do === 'hand' ? ByHand.check(step) : STEP.parse(Object.fromEntries(FIELDS.filter((field) => step[field] !== undefined).map((field) => [field, step[field]])));
 
 // Turns a task that worked into steps with blanks. Null when the same steps could do something else the next time.
 // done: [{ step, kind }], where kind is the sort of control that the target turned out to be. front: the app that was in front, if no step opened one.
-function recipeFrom({ request, name, done, front, detour }) {
+function recipeFrom({ request, name, done, front, detourAt }) {
   const list = ask(request ?? '', name);
   if (!done?.length || done.length > 20 || !list.length || list.length > 80 || /\n/.test(request.trim()) || SECRET.test(request)) return null;
   if (READS.test(list.map(({ word }) => word).join(' '))) return null;
@@ -60,7 +69,7 @@ function recipeFrom({ request, name, done, front, detour }) {
     const { kind } = done[index];
     const free = ['type', 'send', 'search_web', 'pc'].includes(step.do) && step.text ? ['text'] : [];
     return [...free.map((field) => ({ index, field, free: true })), ...(step.person ? [{ index, field: 'person', must: true }] : []),
-      ...['target', 'onto'].filter((field) => step[field] && !['open_app', 'open_site', 'window', 'pc', 'search_web'].includes(step.do) && (NAMES.has(kind) || step.do === 'drag')).map((field) => ({ index, field }))];
+      ...['target', 'onto'].filter((field) => step[field] && !['open_app', 'open_site', 'window', 'pc', 'search_web'].includes(step.do) && (NAMES.has(kind) || step.do === 'drag' || step.action === 'open')).map((field) => ({ index, field }))];
   }).sort((a, b) => steps[b.index][b.field].length - steps[a.index][a.field].length);
   let twice = false;
   for (const { index, field, free, must } of wanted) {
@@ -84,7 +93,7 @@ function recipeFrom({ request, name, done, front, detour }) {
   for (const [i, slot] of slots.entries()) slot.text = fills.filter((fill) => fill.slot === i).every(({ field }) => field === 'text');
   const say = [];
   for (const [i, { word }] of list.entries()) {
-    if (taken[i] === null) say.push(word);
+    if (taken[i] === null) { if (!LOOSE.has(word) || typeof taken[i - 1] === 'number' || typeof taken[i + 1] === 'number') say.push(word); }
     else if (say.at(-1) !== taken[i]) say.push(taken[i]);
   }
   const fixed = say.filter((part) => typeof part === 'string');
@@ -98,13 +107,15 @@ function recipeFrom({ request, name, done, front, detour }) {
   }
   if (steps.length > 20) return null;
   return {
-    say, steps, fills, ready: !twice && !detour,
+    say, steps, fills, ready: !twice && !(detourAt !== undefined && done.slice(detourAt).some(({ step }) => TURNS_BACK(step))),
     slots: slots.map(({ at, text }) => text ? { text: true } : { seen: [list.slice(at.from, at.to).map(({ word }) => word).join(' ')] }),
   };
 }
 
 // "send {name} a message saying {text}"
 const wording = ({ say, slots }) => say.map((part) => typeof part === 'string' ? part : slots[part].text ? '{text}' : '{name}').join(' ');
+
+const MAYBE = '(?:(?:' + [...LOOSE].join('|') + ') )*';
 
 function valid(item) {
   if (item.kind !== 'recipe') return true;
@@ -114,37 +125,40 @@ function valid(item) {
     if (!slots.every((slot) => slot.text === true || Array.isArray(slot.seen) && slot.seen.every((text) => typeof text === 'string'))) return false;
     const whole = steps.map((step) => ({ ...step }));
     for (const { step, field, slot } of fills) { if (!slots[slot] || !['text', 'person', 'target', 'onto'].includes(field)) return false; whole[step][field] = 'x'; }
-    whole.forEach((step) => STEP.parse(step));
+    whole.forEach(check);
     return true;
   } catch { return false; }
 }
 
 // The steps for a request, or null when it is not certain that this recipe is meant.
 function fit(recipe, request, list) {
-  const { say, slots, steps, fills } = recipe, line = list.map(({ word }) => word).join(' ');
+  const { say, slots, steps, fills } = recipe, own = say.filter((part) => typeof part === 'string' && part.length > 5);
+  // Speech recognition and fingers miss a letter now and then.
+  const heard = list.map(({ word }) => word.length > 4 && !own.includes(word) && own.find((part) => part[0] === word[0] && Math.abs(part.length - word.length) < 2 && distance(part, word) === 1) || word);
+  const line = heard.join(' '), starts = [];
+  for (const [i, word] of heard.entries()) starts.push(i ? starts[i - 1] + heard[i - 1].length + 1 : 0);
   const touching = (i) => typeof say[i - 1] === 'number' || typeof say[i + 1] === 'number';
   const pattern = (more) => '^' + say.map((part, i) => {
-    if (typeof part === 'string') return quoteWords(part);
+    if (typeof part === 'string') return LOOSE.has(part) ? '(?:a|an|the|my)' : (i && typeof say[i - 1] === 'string' ? MAYBE : '') + quoteWords(part);
     const slot = slots[part];
     // Without a word in between, only a name that worked before shows where it ends.
     if (!slot.text && touching(i)) return '(' + slot.seen.map(quoteWords).join('|') + ')';
     return '(\\S+(?: \\S+){0,' + (slot.text ? 150 : 4) + '}' + more + ')';
-  }).join(' ') + '$';
+  }).join(' ') + (typeof say.at(-1) === 'string' ? '(?: (?:up|quickly))*' : '') + '$';
   if (say.some((part, i) => typeof part === 'number' && typeof say[i + 1] === 'number' && slots[part].text === slots[say[i + 1]].text)) return null;
-  const spans = ['', '?'].map((more) => new RegExp(pattern(more), 'u').exec(line));
+  const spans = ['', '?'].map((more) => new RegExp(pattern(more), 'du').exec(line));
   // Two ways to read it means that it is not clear.
   if (!spans[0] || !same([...spans[0]], [...spans[1]])) return null;
-  const words = spans[0].slice(1), order = say.filter((part) => typeof part === 'number'), values = [];
-  let at = 0, next = 0;
+  const words = spans[0].slice(1), where = spans[0].indices.slice(1), order = say.filter((part) => typeof part === 'number'), values = [];
+  let next = 0;
   for (const [i, part] of say.entries()) {
-    if (typeof part === 'string') { at++; continue; }
+    if (typeof part === 'string') continue;
     // “Send Dan a message saying hi” is not the message “a message saying hi”.
     const before = say[i - 1];
-    const text = words[next++], size = text.split(' ').length, slot = slots[part];
+    const at = starts.indexOf(where[next][0]), text = words[next++], size = text.split(' ').length, slot = slots[part];
     if (values[part] && values[part].text !== text) return null;
     if (slot.text ? MORE.test(text) || SLIPS.test(text) || REWORDS.test(text) || typeof before === 'number' && /^(?:a|an|the|some|my|your)\b/.test(text) : !slot.seen.includes(text) && (MIXED.test(text) || text.split(' ').some((word) => MOMENT.has(word)))) return null;
     values[part] = { text, raw: request.slice(list[at].from, list[at + size - 1].to), end: /^[^\p{L}\p{N}\s]*/u.exec(request.slice(list[at + size - 1].to))[0] };
-    at += size;
   }
   if (order.some((slot) => !values[slot])) return null;
   const whole = steps.map((step) => ({ ...step }));
@@ -153,7 +167,7 @@ function fit(recipe, request, list) {
     // A question mark or a smiley of the new text stays. A full stop is as it was the first time.
     whole[step][field] = before + (capital ? first.toUpperCase() + raw.slice(first.length) : raw) + (slots[slot].text && end && !/^[.,;]+$/.test(end) ? end : after);
   }
-  try { whole.forEach((step) => STEP.parse(step)); } catch { return null; }
+  try { whole.forEach(check); } catch { return null; }
   return { steps: whole, names: slots.map((slot, i) => slot.text ? null : values[i].text) };
 }
 
@@ -215,6 +229,8 @@ class Recipes {
     return 'Steps for run_plan that worked before for similar requests on this PC. Use what fits, fill in the blanks, and trust what the app shows now:\n' + found.map(({ recipe }) => {
       const steps = recipe.steps.map((step) => ({ ...step }));
       for (const { step, field, slot } of recipe.fills) steps[step][field] = recipe.slots[slot].text ? '{text}' : '{name}';
+      // What was done by position means nothing to the AI, apart from the names in it.
+      steps.splice(0, steps.length, ...steps.flatMap((step) => step.do !== 'hand' ? [step] : step.action === 'click' && step.target ? [{ do: 'click', target: step.target }] : []));
       return '“' + wording(recipe) + '”: ' + JSON.stringify(steps);
     }).join('\n').slice(0, 2500);
   }

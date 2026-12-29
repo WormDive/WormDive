@@ -38,6 +38,7 @@ const { Updater } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
 const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
+const { Games, GameStore } = require('./games.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Meetings } = require('./meeting.cjs');
 const { MeetingListener } = require('./meeting-listener.cjs');
@@ -129,7 +130,7 @@ function testSound(on) {
   if (on) send(hud, 'speak', '');
 }
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
-let voiceInput, localSpeech, voiceWatch, abilities;
+let voiceInput, localSpeech, voiceWatch, abilities, games, gameStore;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
@@ -1080,7 +1081,7 @@ function keepScore(recipe, session, worked) {
 // The AI has finished a task. If the same steps can do it the next time, they are kept.
 function learnRecipe(session, request) {
   if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret) return;
-  recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detour: session.detour }).then((item) => {
+  recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detourAt: session.detourAt }).then((item) => {
     if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
   }).catch(() => {});
 }
@@ -1260,6 +1261,38 @@ async function manageRecipes(raw) {
   return recipes.list();
 }
 
+async function manageGames(raw) {
+  const { what, id, name, handle, still, minutes } = z.strictObject({
+    what: z.enum(['list', 'windows', 'add', 'record', 'learn', 'practice', 'play', 'stop', 'back', 'remove', 'forget', 'preview', 'share', 'get', 'check']),
+    id: z.string().max(60).optional(), name: z.string().max(60).optional(), handle: z.string().max(30).optional(), still: z.number().int().min(0).max(9).nullable().optional(), minutes: z.number().int().min(1).max(240).optional(),
+  }).parse(raw);
+  const trains = (await abilities.plugins.features()).includes('games');
+  if (['add', 'record', 'learn', 'practice'].includes(what) && !trains) throw new Error('Turn on the plugin Game training first.');
+  if (what === 'windows') return games.windows();
+  if (what === 'list') gameStore.check(games);
+  if (what === 'check') await gameStore.check(games, true);
+  if (what === 'add') return (await games.add({ handle, name })).id;
+  if (what === 'stop') games.stop();
+  if (what === 'record') await games.record(id);
+  if (what === 'learn') await games.learn(id, still ?? null);
+  if (what === 'practice') await games.practice(id, minutes ?? 5);
+  if (what === 'play') await games.play(id);
+  if (what === 'back') await games.back(id);
+  if (what === 'remove') await games.remove(id);
+  if (what === 'forget') await games.forgetRecording(id);
+  if (what === 'get') await gameStore.get(games, id);
+  if (what === 'preview') return games.share(id).about;
+  if (what === 'share') {
+    // What was shown is what is saved. Sending it on is up to the user.
+    const { name: file, text } = games.share(id), { canceled, filePath } = await dialog.showSaveDialog(panel, { title: 'Save the trained game', defaultPath: path.join(app.getPath('downloads'), file), filters: [{ name: 'Trained game', extensions: ['json'] }] });
+    if (canceled) return null;
+    await require('node:fs/promises').writeFile(filePath, text);
+    shell.showItemInFolder(filePath);
+    return 'saved';
+  }
+  return { ...games.view(), trains };
+}
+
 async function manageMemory(raw) {
   const { what, text, id } = z.strictObject({ what: z.enum(['list', 'add', 'remove', 'clear']), text: z.string().max(1000).optional(), id: z.number().int().optional() }).parse(raw);
   if (what === 'add') await memory.add(text ?? '');
@@ -1300,6 +1333,14 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       return { accepted: true };
     }
     controller.reportError('');
+    const wanted = controller.session ? null : await games.spoken(prompt.text);
+    if (wanted && !controller.session) {
+      const trains = wanted.what === 'play' || (await abilities.plugins.features()).includes('games');
+      if (!trains) throw new Error('Turn on the plugin Game training first.');
+      (wanted.what === 'play' ? games.play(wanted.id) : games.practice(wanted.id, wanted.minutes)).catch((error) => controller.reportError(error.message));
+      settle(true);
+      return { accepted: true };
+    }
     if (!controller.session && abilities.startSpoken(prompt.text)) {
       settle(true);
       return { accepted: true };
@@ -1810,6 +1851,7 @@ function initializeIpc() {
       case 'clear-history': return history.clear();
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
+      case 'games': return manageGames(value);
       case 'personality': return personality.read();
       case 'open-personality': {
         const problem = await shell.openPath(personality.open());
@@ -2108,6 +2150,9 @@ async function started() {
     runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),
     onProblem: (source, text, kind) => { problems.note('plugins', text, { source, kind }); },
   });
+  const gamesChanged = () => send(panel, 'games-changed', null);
+  gameStore = new GameStore({ source: process.env.WORMDIVE_HOME ? process.env.WORMDIVE_GAME_LIST : require('../package.json').games, onChange: gamesChanged });
+  games = new Games({ folder: path.join(home, 'games'), controller, store: gameStore, onChange: gamesChanged });
   await abilities.refresh().catch((error) => { bootError ||= error.message; });
   try { closeBridge = await startBridge(controller); } catch (error) { bootError = error.message; }
   if (bootError) controller.reportError(bootError);

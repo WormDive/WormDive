@@ -62,6 +62,32 @@ test('something found on the screen counts only after the same steps worked twic
   assert.equal(recipes.hint('Close the window'), '');
 });
 
+test('small differences in the wording do not matter', async (t) => {
+  const { recipes } = await store(t);
+  await recipes.learn({ request: 'Open Krita and export the picture as a PDF', done: done(open('Krita'), click('Export')) });
+  for (const text of ['launch krita and export my picture as PDF', 'Please open up Krita and export the picture as a pdf now', 'Can you start Krita and just export picture as a PDF?', 'open krita and exprot the picture as a pdf', 'Open Krita and export the pictur as a PDF'])
+    assert.equal(!!recipes.match(text), text !== 'open krita and exprot the picture as a pdf', text);
+  for (const text of ['Open Krita and export the picture as a PNG', 'Open Krita and import the picture as a PDF', 'Open Krita and do not export the picture as a PDF', 'Close Krita and export the picture as a PDF']) assert.equal(recipes.match(text), null, text);
+  await recipes.learn(message('Text Dan that I am late', 'Dan', 'I am late'));
+  assert.equal(recipes.match('tell Sam that the soup is hot').steps.at(-1).text, 'The soup is hot');
+});
+
+test('a wrong turn is left out, and what worked counts at once', async (t) => {
+  const { recipes } = await store(t), steps = done(open('Krita'), click('File', 'menu item'), click('Export'));
+  assert.equal((await recipes.learn({ request: 'Export this drawing'.replace('this', 'the'), done: steps, detourAt: 1 })).ready, true);
+  assert.equal((await recipes.learn({ request: 'Print the drawing', done: done(open('Krita'), click('Edit'), { do: 'press', keys: ['Escape'] }, click('Print')), detourAt: 1 })).ready, false);
+});
+
+test('clicks and drawings by position are kept too', async (t) => {
+  const { recipes, again } = await store(t), look = { width: 28, height: 28, step: 2, x: 28, y: 28, data: 'AAAA' }, window = { width: 1600, height: 900 };
+  const place = { do: 'hand', action: 'click', x: 0.5, y: 0.5, window, look };
+  const picture = { do: 'hand', action: 'picture', window, picture: { width: 400, height: 300, area: { x: 0.1, y: 0.2, toX: 0.6, toY: 0.9 }, shapes: [{ path: 'M0 0H100V100Z', color: '#ff0000', fill: true }] } };
+  await recipes.learn({ request: 'Draw me a house in Paint', done: done(open('Paint'), place, picture) });
+  assert.deepEqual(again().match('draw a house in Paint').steps.slice(1), [place, picture]);
+  assert.ok(!recipes.hint('draw a house in Paint').includes('AAAA'));
+  assert.equal(await recipes.learn({ request: 'Draw a huge thing', done: done(open('Paint'), { ...picture, picture: { ...picture.picture, shapes: Array(40).fill({ path: 'M' + '1 '.repeat(1400) }) } }) }), null, 'Too long to keep');
+});
+
 test('a name that the user says picks another thing in a list', async (t) => {
   const { recipes } = await store(t);
   await recipes.learn({ request: 'Open the server Rust Builders on Discord', done: done(open('Discord'), click('Rust Builders', 'item')) });

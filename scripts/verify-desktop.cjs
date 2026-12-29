@@ -1240,6 +1240,101 @@ async function verifyMessages({ panel, hud, folder }) {
   }
 }
 
+// Icons without a name, drawn on a canvas, which are somewhere else after every reload.
+const ICON_PAGE = `<!doctype html><meta charset="utf-8"><title>Test Icons</title><style>body{margin:0;background:#dde}canvas{display:block}</style><canvas id="c" width="1000" height="700"></canvas>
+<script>const c = document.querySelector('#c'), g = c.getContext('2d'), n = Number(new URLSearchParams(location.search).get('n') || 0);
+const spots = { star: [150 + n * 210, 200 + n * 90], ring: [600 - n * 130, 420 - n * 60], empty: [500, 640] }, hits = [];
+function draw() { g.clearRect(0, 0, 1000, 700); const [sx, sy] = spots.star, [rx, ry] = spots.ring; g.fillStyle = '#c22'; g.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 9 : 24, a = i * Math.PI / 5; g.lineTo(sx + r * Math.sin(a), sy - r * Math.cos(a)); } g.fill(); g.strokeStyle = '#237'; g.lineWidth = 9; g.beginPath(); g.arc(rx, ry, 18, 0, 7); g.stroke(); }
+const say = () => fetch('/state', { method: 'POST', body: JSON.stringify({ n, hits, places: Object.fromEntries(Object.entries(spots).map(([name, [x, y]]) => [name, [(screenX + (outerWidth - innerWidth) / 2 + x) * devicePixelRatio, (screenY + outerHeight - innerHeight - (outerWidth - innerWidth) / 2 + y) * devicePixelRatio]])) }) });
+c.addEventListener('click', ({ offsetX, offsetY }) => { hits.push(['star', 'ring'].find((name) => Math.hypot(spots[name][0] - offsetX, spots[name][1] - offsetY) < 25) || 'nothing'); say(); }); const path = []; let down = false; addEventListener('mousedown', (e) => { down = true; path.length = 0; path.push([e.clientX, e.clientY]); }); addEventListener('mousemove', (e) => down && path.push([e.clientX, e.clientY])); addEventListener('mouseup', () => { down = false; if (path.length > 5) { hits.push([path[0], path.at(-1), path.length].join()); say(); } });
+draw(); setTimeout(say, 600);</script>`;
+
+async function verifyRecipes({ panel, hud, folder }) {
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  let icons = null, calls = 0;
+  const page = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    if (request.method === 'POST') icons = JSON.parse(source);
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    response.end(request.method === 'POST' ? 'ok' : ICON_PAGE);
+  });
+  const { NativeDesktop } = require('../src/native.cjs'), native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+  await new Promise((done) => native.once('ready', done));
+  const { bounds } = (await native.request('displays')).find(({ primary }) => primary);
+  const results = [];
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    calls++;
+    const { messages } = JSON.parse(source), used = messages.filter(({ role }) => role === 'tool');
+    results.push(used.at(-1)?.content?.slice(0, 300) ?? /could not finish on its own[^"]{0,300}/.exec(source)?.[0] ?? 'asked at once');
+    const frameId = [...source.matchAll(/frameId[\\":]+([0-9a-f-]{36})/g)].at(-1)?.[1], names = ['star', 'ring'];
+    const call = (name, args) => ({ content: null, tool_calls: [{ id: 'call-' + calls, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+    let spot = icons.places[names[used.length - 1]];
+    // This stand-in cannot see. It never clicks when something of the user lies over the page.
+    if (spot && testWindows.under(...spot.map(Math.round)) !== 'Test Icons') spot = null;
+    const line = /zigzag/.test(JSON.stringify(messages.filter(({ role }) => role === 'user').at(used.length ? 0 : -1)));
+    const message = line && used.length === 1 ? call('draw', { frameId, strokes: [{ points: [{ x: 100, y: 600 }, { x: 200, y: 640 }, { x: 300, y: 600 }] }] }) : line && used.length ? { content: 'Done.' } : !used.length ? call('run_plan', { steps: [{ do: 'open_app', target: 'Test Icons', new: false }], look: true })
+      : spot ? call('click', { frameId, x: Math.round((spot[0] - bounds.x) * 1000 / (bounds.width - 1)), y: Math.round((spot[1] - bounds.y) * 1000 / (bounds.height - 1)) }) : { content: 'Done.' };
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ message }] }));
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'recipe-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', speakReplies: false,
+  }) + ')');
+  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((base) => join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find((file) => require('node:fs').existsSync(file));
+  let browser;
+  const show = async (n) => {
+    icons = null;
+    browser?.kill();
+    browser = spawn(edge, ['--user-data-dir=' + join(folder, 'icons' + n), '--no-first-run', '--no-default-browser-check', '--window-size=1000,760', '--app=http://127.0.0.1:' + page.address().port + '/icons?n=' + n], { stdio: 'ignore' });
+    children.push(browser);
+    await eventually('The icons are shown', () => icons?.n === n, 20_000);
+    // A browser with a new profile takes no clicks at first. Only clicks that land in the test window are tried.
+    const [x, y] = icons.places.empty.map(Math.round);
+    const above = [];
+    for (const until = Date.now() + 15_000; !icons.hits.length && Date.now() < until; await delay(500)) {
+      const [window] = (await native.request('findWindows', { query: 'Test Icons' })) ?? [];
+      if (window && !window.focused) await testWindows.bring(Number(window.handle));
+      await delay(400);
+      above.push(testWindows.under(x, y));
+      if (above.at(-1) === 'Test Icons') await testWindows.pressAt(x, y);
+    }
+    assert.equal(icons.hits[0], 'nothing', 'The page answers clicks. Above it: ' + [...new Set(above)] + ' ' + JSON.stringify([x, y, testWindows.foregroundProcess(), browser.pid]));
+    // Those clicks may not count as the person using the PC.
+    await delay(1500);
+  };
+  const ask = async (text = 'Press the star and the ring in the test icons') => {
+    const began = Date.now();
+    await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+    await eventually('The task ended', async () => !(await readState()).session, 25_000).catch(async (error) => { const { messages, status, review } = await readState(); throw new Error(text + ': ' + error.message + JSON.stringify({ icons, calls, results: results.slice(-3), status, review, messages: messages.slice(-6) })); });
+    await delay(300);
+    return ((Date.now() - began) / 1000).toFixed(1);
+  };
+  try {
+    await show(0);
+    const first = await ask();
+    const details = async () => JSON.stringify({ icons, calls, results, messages: (await readState()).messages.slice(-6) });
+    assert.deepEqual(icons.hits.filter((hit) => hit !== 'nothing'), ['star', 'ring'], await details());
+    const known = calls;
+    await show(1);
+    const second = await ask();
+    assert.deepEqual(icons.hits.filter((hit) => hit !== 'nothing'), ['star', 'ring'], 'Found where they are now. ' + await details());
+    assert.equal(calls, known, 'Without the AI');
+    await ask('Draw a zigzag in the test icons');
+    const drawn = icons.hits.findLast((hit) => /,/.test(hit)), asked = calls;
+    assert.match(String(drawn), /,/, 'It was drawn. ' + await details());
+    await ask('Please draw a zigzag in the test icons');
+    assert.equal(calls, asked, 'The drawing is repeated without the AI');
+    const [a, b] = [drawn, icons.hits.findLast((hit) => /,/.test(hit))].map((text) => text.split(',').slice(0, 4).map(Number));
+    assert.ok(icons.hits.filter((hit) => /,/.test(hit)).length === 2 && a.every((value, i) => Math.abs(value - b[i]) <= 2), await details());
+    console.log('A drawing was repeated at the same place without the AI.');
+    console.log('Two icons without a name: ' + known + ' calls to an instant stand-in AI and ' + first + ' s the first time. In another place, no AI and ' + second + ' s the second time.');
+  } finally { browser?.kill(); native.close(); }
+}
+
 async function verifyDrawing({ panel, hud, folder }) {
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
     .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
@@ -1818,6 +1913,10 @@ async function verify(folder, sockets) {
   }
   if (followUp) {
     await verifyFollowUp({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--recipes')) {
+    await verifyRecipes({ panel, hud, folder });
     return;
   }
   if (process.argv.includes('--messages')) {

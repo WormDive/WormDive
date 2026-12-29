@@ -7,7 +7,7 @@ const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
-const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait', 'send']);
+const ASKS_ITSELF = new Set(['hand', 'click', 'drag', 'press', 'wait', 'send']);
 // Search boxes that search the web, and pages of search engines.
 const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
@@ -664,6 +664,7 @@ class DesktopPlan {
         await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
       }
+      case 'hand': return this.controller.byHand.again(this, session, step, signal);
       case 'send': {
         need('text');
         this.sending = false;
@@ -1204,7 +1205,7 @@ class DesktopPlan {
           continue;
         }
         // What follows may contain a wrong turn, so it is no recipe until the same steps worked twice.
-        session.detour = true;
+        session.detourAt ??= session.done?.length;
         if (error.declined) session.refused = true;
         return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
       }

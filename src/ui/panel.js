@@ -332,6 +332,7 @@ function openTab(name) {
   if (name === 'compare') comparePage.load();
   if (name === 'updates') updatePage.load();
   if (name === 'memory') { memoryPage.load(); recipePage.load(); }
+  if (name === 'games') gamePage.load();
   if (name === 'developer') developerPage.load();
   if (name === 'personality' && byId('personality').value === savedPersonality)
     call('personality').then((text) => { if (typeof text === 'string') byId('personality').value = savedPersonality = text; });

@@ -7,13 +7,14 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 // A small game for measuring speed. In "game" the pad turns red and Space must answer.
-// In "chase" a striped picture jumps around and must be clicked. No real app reports these numbers.
+// In "chase" a striped picture jumps around and must be clicked.
+// In "catch" a ball falls and a paddle moved with Left and Right must catch it. A miss ends the round until Space. No real app reports these numbers.
 internal sealed class Fixture : Form
 {
     private readonly string folder;
     private readonly Label pad;
     private readonly JavaScriptSerializer json = new JavaScriptSerializer();
-    private int early, hits, misses, hops;
+    private int early, hits, misses, hops, run, best;
     private bool hopping;
     private Point spot;
     private readonly List<int> reactions = new List<int>();
@@ -35,7 +36,7 @@ internal sealed class Fixture : Form
         TopMost = true;
         pad = new Label { Bounds = new Rectangle(44, 60, 580, 216), BorderStyle = BorderStyle.FixedSingle, BackColor = Color.AliceBlue };
         Controls.Add(pad);
-        if (mode == "chase") Chase(); else if (mode == "look") Look(); else Game();
+        if (mode == "chase") Chase(); else if (mode == "look") Look(); else if (mode == "catch") Catch(); else Game();
         Shown += delegate { Activate(); };
         var timer = new Timer { Interval = 100 };
         timer.Tick += delegate { Report(); };
@@ -95,6 +96,60 @@ internal sealed class Fixture : Form
         play.Start();
     }
 
+    // hits: balls caught, misses: rounds lost, run and best: balls caught in this round and in the best one.
+    private void Catch()
+    {
+        // As large as the game, so that it does not fill the screen of the person at the PC.
+        WindowState = FormWindowState.Normal;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        ClientSize = new Size(640, 640);
+        pad.Bounds = new Rectangle(0, 0, 640, 640);
+        pad.BackColor = Color.FromArgb(40, 60, 90);
+        var random = new Random(3);
+        double ballX = 320, ballY = 0, paddle = 320;
+        bool left = false, right = false, over = false;
+        var picture = new Bitmap(640, 640);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long last = 0;
+        pad.Paint += delegate(object sender, PaintEventArgs args) {
+            using (Graphics g = Graphics.FromImage(picture))
+            {
+                g.Clear(over ? Color.DarkRed : pad.BackColor);
+                if (over) using (var font = new Font("Segoe UI", 60f, FontStyle.Bold)) g.DrawString("GAME OVER", font, Brushes.White, 40, 240);
+                else
+                {
+                    g.FillEllipse(Brushes.Gold, (float)ballX - 22, (float)ballY - 22, 44, 44);
+                    g.FillRectangle(Brushes.White, (float)paddle - 65, 606, 130, 34);
+                }
+            }
+            args.Graphics.DrawImageUnscaled(picture, 0, 0);
+        };
+        KeyPreview = true;
+        KeyDown += delegate(object sender, KeyEventArgs args) {
+            if (args.KeyCode == Keys.Left) left = true;
+            if (args.KeyCode == Keys.Right) right = true;
+            if (args.KeyCode == Keys.Space && over) { over = false; run = 0; ballY = 0; ballX = 40 + random.Next(560); }
+        };
+        KeyUp += delegate(object sender, KeyEventArgs args) { if (args.KeyCode == Keys.Left) left = false; if (args.KeyCode == Keys.Right) right = false; };
+        Deactivate += delegate { left = right = false; };
+        var play = new Timer { Interval = 10 };
+        play.Tick += delegate {
+            // By the clock, so that a slow PC does not make the game slower.
+            double seconds = Math.Min(0.1, (clock.ElapsedMilliseconds - last) / 1000.0);
+            last = clock.ElapsedMilliseconds;
+            if (over) return;
+            paddle = Math.Max(65, Math.Min(575, paddle + ((right ? 1 : 0) - (left ? 1 : 0)) * 900 * seconds));
+            ballY += 520 * seconds;
+            if (ballY >= 600)
+            {
+                if (Math.Abs(ballX - paddle) < 80) { hits++; run++; best = Math.Max(best, run); ballY = 0; ballX = 40 + random.Next(560); }
+                else { misses++; over = true; }
+            }
+            pad.Invalidate();
+        };
+        play.Start();
+    }
+
     private void Game()
     {
         // The pad turns red at uneven moments. Space must answer, and the delay is recorded.
@@ -127,7 +182,7 @@ internal sealed class Fixture : Form
         Point corner = pad.PointToScreen(Point.Empty);
         var value = new {
             target = new { x = corner.X, y = corner.Y, width = pad.Width, height = pad.Height },
-            early = early, hits = hits, misses = misses, hops = hops, reactions = reactions,
+            early = early, hits = hits, misses = misses, hops = hops, run = run, best = best, reactions = reactions,
         };
         try { File.WriteAllText(Path.Combine(folder, "fixture.json"), json.Serialize(value)); }
         catch (IOException) { }

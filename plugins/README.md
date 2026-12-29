@@ -46,7 +46,7 @@ Unknown fields are refused, so a spelling mistake shows up at once. The first fo
 | `description` | What it is for | 500 characters |
 | `icon` | A picture in the plugin | A `.svg` or `.png` file up to 64 KB. A square one looks best |
 | `needs` | The oldest WormDive that can use it | For example `1.2.0` |
-| `features` | Parts of WormDive to turn on | `"macros"` and `"learning"` |
+| `features` | Parts of WormDive to turn on | `"macros"`, `"learning"`, and `"games"` |
 | `macros` | Ready-made tasks | 50 |
 | `skills` | Advice the AI can read | 50 |
 | `mcpServers` | Programs or services with tools | 10 |

@@ -15,7 +15,8 @@ const MANIFEST = 'plugin.json';
 const STATE = 'approved.json';
 const GUIDE = 'README.md';
 const FEATURES = { macros: 'Turns on macros: tasks you save, repeat, and can have WormDive start by itself at times you choose.',
-  learning: 'Turns on learning: WormDive notes what worked in your apps, keeps the notes on this PC, and sends the ones that fit a request to the AI you use.' };
+  learning: 'Turns on learning: WormDive notes what worked in your apps, keeps the notes on this PC, and sends the ones that fit a request to the AI you use.',
+  games: 'Turns on training for games: WormDive watches the keys and a small gray picture of a game you choose while you play it, and presses keys in it to practice.' };
 
 // Hidden and direction-changing characters could make the approval screen say something else than what runs.
 const HIDDEN = [/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'Hidden characters are not allowed.'];

@@ -12,6 +12,7 @@
   },
   "updates": "https://api.github.com/repos/WormDive/WormDive/releases/latest",
   "plugins": "https://raw.githubusercontent.com/WormDive/WormDive/main/plugins/catalog.json",
+  "games": "https://raw.githubusercontent.com/WormDive/WormDive/main/games/catalog.json",
   "main": "src/main.cjs",
   "scripts": {
     "postinstall": "node scripts/build-native.cjs",

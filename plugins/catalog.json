@@ -41,6 +41,36 @@
   },
   {
    "plugin": {
+    "id": "game-training",
+    "name": "Game training",
+    "version": "1.0.0",
+    "description": "WormDive watches you play a game, copies you, and then practices by itself to get better. Everything it learns stays on this PC unless you share it. For single-player games with the keyboard.",
+    "icon": "icon.svg",
+    "features": [
+     "games"
+    ]
+   },
+   "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTEiIGZpbGw9IiMxYzJiM2EiLz48cmVjdCB4PSI4IiB5PSIxNSIgd2lkdGg9IjMyIiBoZWlnaHQ9IjE5IiByeD0iOS41IiBmaWxsPSIjZTlmMWY3Ii8+PHBhdGggZD0iTTE3IDIwdjlNMTIuNTAwIDI0LjUwMGg5IiBzdHJva2U9IiMxYzJiM2EiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PGNpcmNsZSBjeD0iMjkiIGN5PSIyNyIgcj0iMi4zMDAiIGZpbGw9IiNlMjU3NGMiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjIyIiByPSIyLjMwMCIgZmlsbD0iIzJmOGY2YiIvPjwvc3ZnPgo=",
+   "files": [
+    {
+     "name": "README.md",
+     "size": 1472,
+     "sha256": "38faae5d4640f411bbfd33e68269eac1bb79e48882a57abe9ea74f337847622e"
+    },
+    {
+     "name": "icon.svg",
+     "size": 380,
+     "sha256": "e08ea1d80d88cc0d1598c3e48ae95a4f0b52dd43fa9e1a01226e2e16a441fd21"
+    },
+    {
+     "name": "plugin.json",
+     "size": 344,
+     "sha256": "800b9d36a9928a3065530b9f69d43cb3b3ccbd2628da778bd0e2270c84713eb5"
+    }
+   ]
+  },
+  {
+   "plugin": {
     "id": "learning",
     "name": "Learning",
     "version": "1.0.0",

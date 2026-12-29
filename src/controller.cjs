@@ -8,6 +8,7 @@ const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('.
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
 const { ChatMemory } = require('./chat-memory.cjs');
+const { ByHand } = require('./by-hand.cjs');
 
 function inputStep({ action, ...fields }, index) {
   const missing = { click: ['x', 'y'], scroll: ['x', 'y'], type: ['text'], press: ['keys'] }[action]
@@ -55,6 +56,7 @@ class Controller extends EventEmitter {
     this.markings = [];
     this.messages = [];
     this.chat = new ChatMemory();
+    this.byHand = new ByHand(native, () => this.display);
     this.displays = [];
     this.session = null;
     this.preview = false;
@@ -1232,7 +1234,6 @@ class Controller extends EventEmitter {
       return { text: result };
     }
     if (name === 'open_item') {
-      session.byHand = true;
       if (session.mode !== 'control') throw new Error('This session permits guidance only.');
       const item = await this.files.check(input);
       // Opening a program or script runs it.
@@ -1244,6 +1245,8 @@ class Controller extends EventEmitter {
       await this.files.open(item, input.show);
       session.frame = null;
       session.log?.push('opened ' + item.path);
+      if (input.show) session.byHand = true;
+      else session.done?.push({ step: { do: 'hand', action: 'open', target: item.path }, kind: 'item' });
       return { text: { opened: true, path: item.path } };
     }
     if (name === 'read_controls') return { text: await this.plan.read(input) };
@@ -1284,8 +1287,9 @@ class Controller extends EventEmitter {
       throw new Error('The requested app lost focus. Find and focus the intended window before sending keys.');
     if (session.acting) throw new Error('A desktop input is already running.');
     session.acting = true;
-    // Positions on the screen are different the next time, so a task that needed them is no recipe.
-    if (tool.type !== 'plan') session.byHand = true;
+    // What reacts to the moment cannot be written down as steps.
+    if (['react', 'turn'].includes(tool.type)) session.byHand = true;
+    if (!['plan', 'focus'].includes(tool.type) && session.front === undefined && !session.done?.length) session.front = await this.plan.state().then((now) => now.own ? null : now.app ?? null, () => null);
     const began = Date.now();
     session.frame = null;
     const generation = session.generation;
@@ -1324,10 +1328,16 @@ class Controller extends EventEmitter {
       if (target) {
         await this.focusWindow(session, target, signal);
         session.log?.push('switched to “' + target.title.slice(0, 80) + '”');
+        session.done?.push({ step: { do: 'open_app', target: target.app || target.title, new: false }, kind: null });
         return { text: { performed: true, title: target.title } };
       }
       if (tool.type === 'react') return { text: await this.react(session, frame, input, signal) };
-      if (name === 'draw_picture') return { text: await this.drawPicture(session, frame, input, signal) };
+      if (name === 'draw_picture') {
+        const written = await this.byHand.before(frame, name, { type: 'picture', input }), text = await this.drawPicture(session, frame, input, signal);
+        if (text.performed !== false && written) session.done?.push({ step: written, kind: null });
+        else session.byHand = true;
+        return { text };
+      }
       const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...input, type: tool.type }];
       const clicked = [];
       for (const [index, planned] of actions.entries()) {
@@ -1336,8 +1346,11 @@ class Controller extends EventEmitter {
           this.require(session, signal);
           const hit = action.type === 'click' ? control?.name?.slice(0, 80) : '';
           if (action.type === 'click') clicked.push((hit ? '“' + hit + '”' : 'something without a name') + (moved ? ', where it really is and not at your position' : ''));
+          const written = action.type === 'move' ? undefined : await this.byHand.before(frame, name, { ...action, control });
           if (!await this.input(session, frame, { ...action, control }, signal))
             return { text: { performed: index > 0, declined: true, reason: 'User declined' + (steps ? ' step ' + (index + 1) : '') + '. Do not retry the same action.' } };
+          if (written) session.done?.push({ step: written, kind: action.type === 'click' ? control?.kind : null });
+          else if (written === null) session.byHand = true;
           session.log?.push({
             type: 'typed ' + action.text?.length + ' characters', press: 'pressed ' + keyLabel(action.keys),
           }[action.type] ?? { move: 'moved the cursor', click: hit ? 'clicked “' + hit + '”' : 'clicked', drag: 'dragged', draw: 'drew', scroll: 'scrolled' }[action.type]);

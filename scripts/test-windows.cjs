@@ -166,6 +166,8 @@ const windowOf = (process, title) => {
   return 0;
 };
 const front = () => windows.foreground();
+// Windows lets a window that is restored come to the front, also while another app has it.
+const bring = async (window) => { windows.show(window, 6); await delay(150); windows.show(window, 9); windows.setForeground(window); };
 const titleOf = (window) => { const text = new Uint16Array(400); return String.fromCharCode(...text.subarray(0, windows.title(window, text, 400))); };
 const isVisible = (window) => !!windows.visible(window);
 const closeAll = () => { for (const app of started) app.close(); };
@@ -173,4 +175,4 @@ const closeAll = () => { for (const app of started) app.close(); };
 module.exports = {
   setCursor: (x, y) => windows.setCursor(x, y),
   clipboardChanges: () => windows.clipboardChanges(),
-  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, pressAt, under, ownerAt, foregroundProcess, closeAll };
+  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, bring, titleOf, cursor, nudge, press, escape, clickOn, pressAt, under, ownerAt, foregroundProcess, closeAll };
