@@ -11,6 +11,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Automation;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 internal static class Desktop
 {
@@ -84,7 +85,7 @@ internal static class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "talking")
+                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -141,6 +142,7 @@ internal static class Desktop
             case "react": return React(request);
             case "colors": return Colors(request);
             case "talking": return Talking.Look(request, appProcess);
+            case "browsers": return Browsers.List();
             case "soundState":
                 var own = new HashSet<uint>();
                 foreach (object item in (System.Collections.IEnumerable)request["processes"]) own.Add(Convert.ToUInt32(item));
@@ -1874,6 +1876,43 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, ForegroundHook hook, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string moduleName);
+}
+
+// The installed browsers and how each opens a link, as they registered it in Windows.
+internal static class Browsers
+{
+    private static string Value(RegistryKey root, string path, string name)
+    {
+        using (RegistryKey key = root.OpenSubKey(path)) return key == null ? null : key.GetValue(name) as string;
+    }
+
+    private static string Command(string id)
+    {
+        return String.IsNullOrEmpty(id) ? null : Value(Registry.ClassesRoot, id + @"\shell\open\command", "");
+    }
+
+    public static object List()
+    {
+        string chosen = Value(Registry.CurrentUser, @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId");
+        var found = new List<object>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        using (RegistryKey all = root.OpenSubKey(@"SOFTWARE\Clients\StartMenuInternet"))
+        {
+            if (all == null) continue;
+            foreach (string item in all.GetSubKeyNames())
+            {
+                string id = Value(all, item + @"\Capabilities\URLAssociations", "https"), command = Command(id);
+                if (command == null || !seen.Add(id)) continue;
+                string name = Value(all, item, "");
+                found.Add(new { name = String.IsNullOrEmpty(name) || name.StartsWith("@") ? item : name, command = command,
+                    standard = String.Equals(id, chosen, StringComparison.OrdinalIgnoreCase) });
+            }
+        }
+        // A default browser that is not in that list still opens links.
+        if (chosen != null && !seen.Contains(chosen) && Command(chosen) != null) found.Add(new { name = chosen, command = Command(chosen), standard = true });
+        return found;
+    }
 }
 
 // Reads the state of microphones and speakers through Windows Core Audio. It never changes anything.

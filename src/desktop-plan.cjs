@@ -1,5 +1,6 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
+const { start, choose } = require('./browsers.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const FIELDS = new Set(['field', 'document', 'dropdown']);
@@ -274,14 +275,37 @@ class DesktopPlan {
     return 'opened ' + name;
   }
 
-  async openSite(session, address, signal) {
+  async openSite(session, address, signal, browser) {
     let url;
     try { url = new URL(/^[a-z][a-z\d+.-]*:/i.test(address) && !/^[^/]+:\d/.test(address) ? address : 'https://' + address); } catch { throw new Error(quote(address) + ' is not a web address.'); }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Only plain http and https addresses can be opened.');
+    await this.showPage(session, signal, async () => {
+      const program = browser && start(choose(await this.browsers(), browser).command, { url: url.href });
+      if (browser && !program) throw new Error(quote(browser) + ' cannot be started from here. Open it as an app instead.');
+      return program;
+    }, url.href);
+    const asked = /search/i.test(url.pathname) && url.searchParams.get('q');
+    return asked ? 'searched ' + url.host.replace(/^www\./, '') + ' for ' + quote(asked) : 'opened ' + url.host;
+  }
+
+  browsers() { return this.controller.native.request('browsers'); }
+
+  // In the default browser, with the search engine that is chosen there, unless the user named another browser.
+  async searchWeb(session, query, signal, browser) {
+    await this.showPage(session, signal, async () => start(choose(await this.browsers(), browser)?.command ?? '', { query }),
+      // A browser that cannot be told to search gets an address.
+      'https://www.google.com/search?q=' + encodeURIComponent(query));
+    return 'searched the web for ' + quote(query);
+  }
+
+  // Starts the given program, or opens the address in the default browser, and waits for the page to come to the front.
+  async showPage(session, signal, find, address) {
+    const program = await find();
     const before = await this.state();
     await this.beforeLaunch?.();
     this.controller.require(session, signal);
-    await this.openAddress(url.href);
+    if (program) await this.startProgram(program.file, program.args);
+    else await this.openAddress(address);
     let after = before;
     for (const until = Date.now() + 8000; Date.now() < until;) {
       await this.pause(session, signal, 200);
@@ -293,7 +317,6 @@ class DesktopPlan {
     session.focusedProcess = after.process;
     await this.pause(session, signal, 700);
     await this.followActive(session);
-    return 'opened ' + url.host;
   }
 
   async followActive(session) {
@@ -353,10 +376,9 @@ class DesktopPlan {
     };
     switch (step.do) {
       case 'open_app': need('target'); return this.openApp(session, target, step, signal);
-      case 'open_site': need('target'); return this.openSite(session, target, signal);
+      case 'open_site': need('target'); return this.openSite(session, target, signal, step.browser);
       case 'search_web': need('target');
-        await this.openSite(session, 'https://www.google.com/search?q=' + encodeURIComponent(target), signal);
-        return 'searched the web for ' + quote(target);
+        return this.searchWeb(session, target, signal, step.browser);
       case 'click': {
         need('target');
         const { control, seen } = await this.find(session, target, step, signal);

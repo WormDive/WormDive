@@ -545,6 +545,26 @@ async function verifyAudioSettings(panel) {
   await delay(300);
   await picture('-personality');
   await panel.evaluate('document.querySelector("#personality").value = "- Call me Sam."; true');
+  await panel.evaluate('window.wormdive.call("report", "The printer is out of worms.")');
+  await panel.evaluate('setTimeout(() => { throw new Error("A mistake in a window"); }, 0); true');
+  await press('open-developer');
+  const entries = () => panel.evaluate('[...document.querySelectorAll("#problem-list li")].map((row) => row.innerText)');
+  await eventually('Errors are listed with their time', async () => {
+    const rows = await entries();
+    return rows.some((row) => /\d{4}.*\d:\d\d[^]*The printer is out of worms\./.test(row)) && rows.some((row) => /Window[^]*A mistake in a window/.test(row));
+  }, 5000);
+  await picture('-developer');
+  await panel.evaluate('window.wormdive.call("report", "It is listed at once.")');
+  await eventually('A new error appears by itself', async () => /It is listed at once/.test((await entries())[0]), 5000);
+  await panel.evaluate('const area = document.querySelector("#problem-area"); area.value = "plugins"; area.dispatchEvent(new Event("change")); true');
+  await eventually('Plugins have a list of their own', async () => !(await entries()).length && await panel.evaluate('!document.querySelector("#problem-empty").hidden'));
+  await panel.evaluate('window.confirm = () => true; area.value = "app"; area.dispatchEvent(new Event("change")); true');
+  await eventually('The list of the app is back', async () => (await entries()).length === 3);
+  await panel.evaluate('document.querySelector("#clear-problems").click(); true');
+  await delay(300);
+  await panel.evaluate('window.wormdive.call("report", "")');
+  assert.deepEqual(await panel.evaluate('window.wormdive.call("problems", { what: "list", area: "app" })'), []);
+  console.log('The Developer page lists errors of the app and of plugins with their time.');
   assert.ok(chosen.microphone.id && chosen.speaker.id);
   await panel.evaluate('document.querySelector("#preferences-form").requestSubmit(); true');
   await eventually('Settings are saved', () => panel.evaluate('!document.querySelector("#preferences").open'));
@@ -679,6 +699,8 @@ async function verifyFirstUse({ hud, voice, folder }) {
     down(17, 18, 32);
     await eventually('Recording', async () => (await readState()).voicePhase === 'recording');
     await delay(voice.duration);
+    // The sample would play again for the next microphone that opens.
+    await hud.evaluate('window.wormdiveSound.openMicrophone = async () => new AudioContext().createMediaStreamDestination().stream; true');
     up(17, 18, 32);
     const released = Date.now();
     console.log('Hide, show, and hold to talk worked from the keyboard. Reply: ' + await answer(1) + ' (' + ((Date.now() - released) / 1000).toFixed(1) + ' s after release)');
@@ -884,6 +906,20 @@ async function verifyLocalTools({ folder, panel, hud }) {
   } finally { await closePage(); }
   await delay(900);
 
+  // The browser searches with its own search engine. Only a tab that shows this search is closed.
+  const words = 'Lumbricus rubellus';
+  const front = () => testWindows.titleOf(testWindows.front());
+  assert.ok(!front().includes(words));
+  const asked = calls;
+  reply = await ask('Search the web for ' + words);
+  assert.match(reply, /searched the web for “Lumbricus rubellus”/i);
+  assert.equal(calls, asked);
+  try {
+    await eventually('The search is in front', () => /rubellus|\/search/i.test(front()), 8000);
+    console.log('A web search opened in the default browser: ' + front());
+  } finally { if (/rubellus|\/search/i.test(front())) testWindows.press(17, 87); }
+  await delay(900);
+
   // The model asks for nothing. WormDive itself stops before unsaved work is thrown away.
   await target.focus();
   await delay(700);
@@ -917,6 +953,82 @@ async function verifyLocalTools({ folder, panel, hud }) {
 }
 
 // Two people talk. They take the place of the sound of the PC, because whoever uses it may be playing something.
+const encode = ({ samples, rate }) => ({ rate, audio: Buffer.from(Int16Array.from(samples, (value) => Math.max(-1, Math.min(1, value)) * 32767).buffer).toString('base64') });
+
+// The hardest case: loud speakers next to the microphone, and no echo cancellation at all.
+async function verifyTalkOver({ panel, hud }) {
+  const { ReplyVoice } = require('../src/reply-voice.cjs');
+  const voices = new ReplyVoice(join(root, 'build', 'reply-voice'));
+  const lines = {};
+  for (const [name, text] of Object.entries({ quiet: 'Be quiet.', ask: 'Hey WormDive, what do you remember?' })) lines[name] = encode(await voices.say(text, 'adam'));
+  voices.close();
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+  }) + ')');
+  await hud.evaluate('window.lines = ' + JSON.stringify(lines) + `;
+    const room = new AudioContext(), microphone = room.createMediaStreamDestination();
+    window.wormdiveSound.openMicrophone = async () => microphone.stream.clone();
+    const real = AudioBufferSourceNode.prototype.start;
+    const heard = (buffer, volume) => {
+      const source = new AudioBufferSourceNode(room, { buffer }), gain = new GainNode(room, { gain: volume });
+      source.connect(gain).connect(microphone);
+      real.call(source);
+      return source;
+    };
+    AudioBufferSourceNode.prototype.start = function (...rest) {
+      const echo = heard(this.buffer, 0.3);
+      this.addEventListener('ended', () => echo.stop());
+      return real.apply(this, rest);
+    };
+    window.user = (name) => {
+      const { rate, audio } = window.lines[name];
+      const values = new Int16Array(Uint8Array.from(atob(audio), (letter) => letter.charCodeAt(0)).buffer);
+      const buffer = room.createBuffer(1, values.length, rate);
+      buffer.copyToChannel(Float32Array.from(values, (value) => value / 32768), 0);
+      heard(buffer, 1);
+      return buffer.duration;
+    };
+    room.resume().then(() => true)`);
+  await click(hud, '#hud-listen');
+  await eventually('Hands-free is on', async () => (await readState()).handsFree);
+  await delay(500);
+  const speaking = () => hud.evaluate('window.wormdiveSpeech.active');
+  const say = (text) => hud.evaluate('window.wormdiveSpeech.say(' + JSON.stringify(text) + '); true');
+  const reply = 'I opened the notes and wrote the list. Say WormDive, stop, whenever you want me to end this. You can also open Notepad and type something yourself. '
+    + 'The other files are still where they were before, and nothing else on this computer has changed today.';
+
+  const before = (await readState()).messages.length;
+  let began = Date.now();
+  await say(reply);
+  await eventually('The reply was read to the end', async () => !await speaking(), 40_000);
+  const whole = Date.now() - began;
+  assert.ok(whole > 10_000, 'Its own voice must not interrupt it: ' + whole);
+  await delay(3500);
+  assert.equal((await readState()).messages.length, before, 'It never answers itself: ' + JSON.stringify((await readState()).messages));
+
+  await say(reply);
+  await delay(4000);
+  assert.equal(await speaking(), true);
+  const length = await hud.evaluate('window.user("quiet")');
+  began = Date.now();
+  await eventually('"Be quiet" silences it', async () => !await speaking(), 6000);
+  const quiet = (Date.now() - began) / 1000 - length;
+  await delay(2500);
+  assert.equal((await readState()).messages.length, before);
+
+  await say(reply);
+  await delay(4000);
+  await hud.evaluate('window.user("ask")');
+  await eventually('A request over the reply is carried out', async () => (await readState()).messages.slice(before).some(({ role }) => role === 'model'), 12_000);
+  const asked = (await readState()).messages.slice(before).filter(({ role }) => role === 'user');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].text, /what do you remember/i);
+  console.log('With its own voice loud in the microphone, WormDive read a whole reply without answering itself, went quiet '
+    + quiet.toFixed(1) + ' s after "be quiet", and took a request over the reply.');
+}
+
 async function verifyMeeting({ folder, hud, source }) {
   const { ReplyVoice } = require('../src/reply-voice.cjs');
   const voices = new ReplyVoice(join(root, 'build', 'reply-voice'));
@@ -928,7 +1040,7 @@ async function verifyMeeting({ folder, hud, source }) {
   const parts = [];
   for (const [voice, text] of lines) {
     const { samples, rate } = await voices.say(text, voice);
-    parts.push({ rate, audio: Buffer.from(Int16Array.from(samples, (value) => Math.max(-1, Math.min(1, value)) * 32767).buffer).toString('base64') });
+    parts.push(encode({ samples, rate }));
   }
   voices.close();
   const page = await inspect(source, 'meeting.html');
@@ -974,7 +1086,7 @@ async function verifyMeeting({ folder, hud, source }) {
 }
 
 async function verify(folder, sockets) {
-  const env = { ...process.env, WORMDIVE_HOME: join(folder, 'app') };
+  const env = { ...process.env, WORMDIVE_HOME: join(folder, 'app'), WORMDIVE_QUIET: '1' };
   // This check interrupts typing halfway, and a paste has no halfway.
   if (process.argv.includes('--first-use')) env.WORMDIVE_NO_PASTE = '1';
   const reserve = await listen((_request, response) => response.end());
@@ -996,7 +1108,7 @@ async function verify(folder, sockets) {
     ] : [SPOKEN_TASK]) : undefined;
   // Test copies must not talk to whoever is using the PC.
   const args = ['--remote-debugging-port=' + port, '--mute-audio'];
-  if (['--settings-only', '--meeting'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
+  if (['--settings-only', '--meeting', '--talk-over'].some((option) => process.argv.includes(option))) args.push('--use-fake-device-for-media-stream');
   if (voice) args.push('--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + voice.audio + '%noloop');
   const appProcess = start(executablePath, [...(packaged ? [] : ['.']), ...args], env, ['ignore', 'ignore', 'pipe']);
   appProcess.stderr.on('data', (data) => {
@@ -1033,6 +1145,10 @@ async function verify(folder, sockets) {
   }
   if (process.argv.includes('--first-use')) {
     await verifyFirstUse({ hud, voice, folder });
+    return;
+  }
+  if (process.argv.includes('--talk-over')) {
+    await verifyTalkOver({ panel, hud });
     return;
   }
   if (process.argv.includes('--meeting')) {
@@ -1308,7 +1424,7 @@ async function verify(folder, sockets) {
         const observation = JSON.parse(body.messages.findLast((item) => item.role === 'tool').content);
         message = { tool_calls: [{
           id: 'native-test-1', type: 'function',
-          function: { name: 'type_text', arguments: JSON.stringify({ frameId: observation.frameId, text: ' API path' }) },
+          function: { name: 'type_text', arguments: JSON.stringify({ frameId: observation.frameId, text: ' (typed by the WormDive test)' }) },
         }] };
       } else {
         const result = JSON.parse(body.messages.findLast((item) => item.role === 'tool').content);
@@ -1338,7 +1454,7 @@ async function verify(folder, sockets) {
     if (current.error) throw new Error(current.error);
     return current.messages.some(({ text }) => text === 'Provider tool loop completed.');
   });
-  await eventually('Text typed into the original app', () => target.text === 'Longer text goes in at once, like a paste ✓\r\nwith a second line\r\n API path');
+  await eventually('Text typed into the original app', () => target.text === 'Longer text goes in at once, like a paste ✓\r\nwith a second line\r\n (typed by the WormDive test)');
   await eventually('Reply is visible in the bubble', (async () => (await readState()).showingReply && (await replyText()).includes('Provider tool loop completed.')));
   assert.deepEqual(routedKeys, ['Bearer wormdive-qa-key', ...Array(3).fill('Bearer wormdive-backup-qa-key')]);
   assert.ok((await readState()).messages.some(({ text }) => /Switched from .*Primary.* to .*Backup.* after a quota limit/.test(text)));

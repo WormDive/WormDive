@@ -36,12 +36,15 @@
       current.node = current.context.createScriptProcessor(1024, 1, 1);
       current.node.onaudioprocess = ({ inputBuffer }) => {
         if (capture !== current) return;
-        if (blocked || window.wormdiveSpeech?.active) { segmenter.reset(); return; }
+        if (blocked) { segmenter.reset(); return; }
         const speech = segmenter.push(inputBuffer.getChannelData(0).slice());
+        // WormDive's own voice can reach the microphone. The main process gets the words, so it can tell them apart.
+        const over = window.wormdiveSpeech?.during((speech?.length ?? segmenter.length) / rate) ?? '';
         window.dispatchEvent(new CustomEvent('hands-free-level', { detail: Math.min(100, Math.round(320 * segmenter.level)) }));
-        const part = speech ? null : segmenter.soFar();
+        // While WormDive talks there may be no pause, so "stop" is looked for once a second.
+        const part = speech ? null : segmenter.soFar() ?? (window.wormdiveSpeech?.active ? segmenter.soFar(1) : null);
         const audio = (speech ?? part)?.buffer;
-        if (audio) api.call('utterance', { audio, part: !speech, same: !!speech && segmenter.same }).catch((error) =>
+        if (audio) api.call('utterance', { audio, part: !speech, same: !!speech && segmenter.same, ...(over && { over }) }).catch((error) =>
           window.dispatchEvent(new CustomEvent('voice-error', { detail: error.message })));
       };
       current.context.createMediaStreamSource(stream).connect(current.node);

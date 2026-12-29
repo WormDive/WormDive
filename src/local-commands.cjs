@@ -1,4 +1,7 @@
-const { words } = require('./match.cjs');
+const { words, score } = require('./match.cjs');
+
+// Names of the installed browsers, as soon as they are known.
+let browsers = [];
 
 // Turn a plain spoken command into plan steps without a model. The targets are whatever the person named:
 // they are looked up among the real apps, windows, and controls when the step runs.
@@ -102,10 +105,15 @@ function clause(raw, last) {
     if (VAGUE.test(match[1]) || VAGUE.test(target) || /\b(?:and|or|then)\b/i.test(target) || words(target).length > 5) return null;
     return { do: 'open_app', target, ...(extra ? { new: true } : !/^(?:open|launch|start|run)$/.test(verb) && { new: false }) };
   }
-  if ((match = /^(?:google|search(?: on)? (?:the )?(?:web|internet|google|online)(?: for)?|search google for)\s+(.+)$/i.exec(text)) ||
-      (match = /^search for\s+(.+?)\s+(?:on|in|using) (?:the )?(?:web|internet|google|online)$/i.exec(text)) ||
-      (match = /^search for\s+(.+?)\s+online$/i.exec(text)))
-    return / (?:and|then) (?:tell|find|give|show|summari|compare|pick)/i.test(match[1]) ? null : { do: 'search_web', target: match[1] };
+  if ((match = /^(?:(?<verb>google)(?! chrome\b)|search(?: on| in)? (?:the )?(?:web|internet|(?<site>google)(?! chrome\b)|online)(?: for)?)\s+(?<words>.+)$/i.exec(text)) ||
+      (match = /^search for\s+(?<words>.+?)\s+(?:on|in|using) (?:the )?(?:web|internet|(?<site>google)|online)$/i.exec(text)) ||
+      (match = /^search for\s+(?<words>.+?)\s+online$/i.exec(text))) {
+    const { words: query, verb, site } = match.groups;
+    // "Cats in Chrome" names the browser, or it is part of the search. That needs judgement.
+    const last = /\s(?:in|on|using|with|through)\s+(?:my\s+|the\s+)?(.+)$/i.exec(query)?.[1].replace(/\s+browser$/i, '');
+    if (/ (?:and|then) (?:tell|find|give|show|summari|compare|pick)/i.test(query) || (last && browsers.some((name) => score(last, name) >= 80))) return null;
+    return verb || site ? { do: 'open_site', target: 'https://www.google.com/search?q=' + encodeURIComponent(query) } : { do: 'search_web', target: query };
+  }
   if ((match = /^(?:press|hit)\s+(.+)$/i.exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]) };
   if ((match = /^(?:click|tap|press|hit|select|choose)(?:\s+on)?\s+(.+)$/i.exec(text))) {
     const named = /^(?:the\s+)?(.+?)(?:\s+(button|link|tab|checkbox|menu item))?$/i.exec(match[1]);
@@ -143,7 +151,7 @@ function parseCommand(raw) {
 // The app or site a sentence begins with. It can be opened before the sentence is finished.
 function openingStep(raw) {
   const text = String(raw).trim().replace(FILLER, '');
-  if (/\?\s*$/.test(text)) return null;
+  if (/\?\s*$/.test(text) || /^(?:google|search)\b/i.test(text)) return null;
   // Whatever follows is still to come, so only the first few words matter here.
   const [first] = text.split(/\s*,\s*|\s+(?:and|then)\b/i);
   const step = first ? clause(first, true) : null;
@@ -151,4 +159,4 @@ function openingStep(raw) {
   return step;
 }
 
-module.exports = { parseCommand, openingStep, address };
+module.exports = { parseCommand, openingStep, address, knowBrowsers: (names) => { browsers = names; } };

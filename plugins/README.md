@@ -84,7 +84,8 @@ This one rolls a die. It needs [Node.js](https://nodejs.org) on the PC. Put both
 
 ```js
 // WormDive sends one JSON message per line and reads the answers the same way.
-// Use console.error for your own messages. Anything else on standard output breaks the conversation.
+// Use console.error for your own messages. They appear in Settings > Developer, under Plugins.
+// Anything else on standard output breaks the conversation.
 const readline = require('node:readline');
 
 const roll = {

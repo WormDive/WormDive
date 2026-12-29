@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const eventChannels = new Set(['state', 'marks', 'cursor', 'frame', 'voice-level', 'speak', 'talk', 'microphone', 'hidden', 'plugins-changed', 'update', 'meeting', 'listen']);
+const eventChannels = new Set(['state', 'marks', 'cursor', 'frame', 'voice-level', 'speak', 'talk', 'microphone', 'hidden', 'plugins-changed', 'update', 'meeting', 'listen', 'problems']);
 contextBridge.exposeInMainWorld('wormdive', {
   call: (action, value) => ipcRenderer.invoke('wormdive', action, value),
   voiceMode: (mode) => ipcRenderer.send('voice-mode', mode),

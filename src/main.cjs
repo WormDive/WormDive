@@ -14,7 +14,9 @@ const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAc
 const { ProviderRouter } = require('./provider-router.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 const { parseSignal, parseWake, parseFollowUp, parseAnswer } = require('./wake-phrase.cjs');
-const { parseCommand, openingStep } = require('./local-commands.cjs');
+const { spawn } = require('node:child_process');
+const { parseCommand, openingStep, knowBrowsers } = require('./local-commands.cjs');
+const { heardOver } = require('./echo.cjs');
 const { checkBindings } = require('./bindings.cjs');
 const { ReplyVoice, VOICES } = require('./reply-voice.cjs');
 const { Abilities } = require('./abilities.cjs');
@@ -31,6 +33,7 @@ const { openClient } = require('./ai-clients.cjs');
 const { describe, explain } = require('./reply-text.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
 const { History } = require('./history.cjs');
+const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech } = require('./local-speech.cjs');
 const getForegroundWindow = user32.func('uintptr_t __stdcall GetForegroundWindow()');
 const setForegroundWindow = user32.func('int __stdcall SetForegroundWindow(uintptr_t window)');
@@ -77,6 +80,7 @@ const settingInput = z.strictObject({
   saveHistory: z.boolean().optional(),
   useMemory: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
+  soundNotices: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
   cursorTrail: z.boolean().optional(),
@@ -96,7 +100,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   reviewEach: false, mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, soundNotices: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test in Settings is running.
@@ -110,9 +114,10 @@ let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
 let voiceInput, localSpeech, abilities;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
+const problems = new Problems(home, (area) => send(panel, 'problems', area));
 const memory = new Memory(home);
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'soundNotices', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 const OPENING_TIME = 60_000;
 let replyTimer;
@@ -229,7 +234,7 @@ async function hideBubble() {
   bubbleVisible = false;
   showingReply = false;
   await closeComposer();
-  if (settings.trayHintShown) return;
+  if (settings.trayHintShown || process.env.WORMDIVE_QUIET) return;
   balloonPage = '';
   // Without an icon Windows enlarges the tiny tray picture.
   tray.displayBalloon({ icon: ICON, title: 'WormDive is still running', content: 'Find it by the clock. Right-click it and choose Quit to close it.' });
@@ -1077,7 +1082,7 @@ function listenForFollowUp() {
   const listening = handsFree;
   const close = () => {
     if (handsFree !== listening || controller.session) return;
-    if (listening.pending || voiceInput.phase !== 'idle') listening.closing = setTimeout(close, 1000);
+    if (listening.pending || listening.held !== undefined || voiceInput.phase !== 'idle') listening.closing = setTimeout(close, 1000);
     else setHandsFree(false);
   };
   listening.closing = setTimeout(close, FOLLOW_UP_TIME);
@@ -1128,6 +1133,30 @@ async function startEarly(text, began, listening) {
   } catch { return null; } finally { controller.end(session, 'Finished', true); }
 }
 
+// While WormDive talks, it listens for its name and for "stop", so it can be quiet at once. The whole sentence follows later.
+async function hearOver(audio, over, listening) {
+  if (listening.checking) return;
+  listening.checking = true;
+  try {
+    const text = await localSpeech.transcribe(audio, AbortSignal.timeout(30_000));
+    if (handsFree === listening && heardOver(text, over, settings.wakeWord)?.ends) send(hud, 'speak', '');
+  } catch { } finally { listening.checking = false; }
+}
+
+// A follow-up can be said while the reply is still being read, and for as long as usual after it.
+function talking(on) {
+  if (!handsFree) return;
+  if (on) {
+    if (Date.now() < handsFree.followUntil) { handsFree.held ??= handsFree.followUntil; handsFree.followUntil = Infinity; }
+    return;
+  }
+  const { held } = handsFree;
+  delete handsFree.held;
+  if (held === undefined || controller.session) return;
+  if (settings.followUps) listenForFollowUp();
+  handsFree.followUntil = Math.max(held === Infinity ? 0 : held, settings.followUps ? handsFree.followUntil : 0);
+}
+
 async function hearPart(audio, began, listening) {
   // The words of an earlier pause must not stand in for the whole sentence later.
   listening.part = null;
@@ -1139,14 +1168,16 @@ async function hearPart(audio, began, listening) {
     .then(([early, text]) => early ?? (text ? startEarly(text, began, listening) : null)).catch(() => null);
 }
 
-async function hear({ audio, part = false, same = false } = {}) {
+async function hear({ audio, part = false, same = false, over = '' } = {}) {
   const listening = handsFree;
   if (!listening || voiceInput.phase !== 'idle' || listening.pending >= 3) return;
   if (!(audio instanceof ArrayBuffer) || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * MAX_SECONDS * 4)
     throw new Error('Invalid local voice clip.');
+  if (typeof over !== 'string' || over.length > 4000) throw new Error('Invalid spoken text.');
   const began = Date.now() - audio.byteLength / 4 / SAMPLE_RATE * 1000;
   // Words said during a sound test are not a request, also when they arrive just after it.
   if (audioTest || began < testedUntil) return;
+  if (part && over) { listening.part = null; return hearOver(audio, over, listening); }
   if (part) return hearPart(audio, began, listening);
   listening.pending++;
   const { part: latest, early: opening } = listening;
@@ -1156,11 +1187,11 @@ async function hear({ audio, part = false, same = false } = {}) {
   let finish;
   listening.last = new Promise((resolve) => { finish = resolve; });
   const { stops } = controller;
-  try { await answerSpeech({ audio, same, began, listening, latest, opening, before, stops }); }
+  try { await answerSpeech({ audio, same, over, began, listening, latest, opening, before, stops }); }
   finally { Promise.resolve(before).then(finish); }
 }
 
-async function answerSpeech({ audio, same, began, listening, latest, opening, before, stops }) {
+async function answerSpeech({ audio, same, over, began, listening, latest, opening, before, stops }) {
   let text, early = null;
   try {
     // Nothing was said after the last pause, so its words are already the whole sentence.
@@ -1172,6 +1203,13 @@ async function answerSpeech({ audio, same, began, listening, latest, opening, be
     return;
   } finally { listening.pending--; }
   if (handsFree !== listening) return;
+  if (over) {
+    const own = heardOver(text, over, settings.wakeWord);
+    if (!own) return;
+    text = own.text;
+    if (own.ends) send(hud, 'speak', '');
+    if (parseSignal(text) === 'quiet') return;
+  }
   const heard = understand(text, began, listening);
   // A paused or running task hears "hold on" and "continue" without the name.
   const plain = heard.text ?? text;
@@ -1201,6 +1239,7 @@ async function answerSpeech({ audio, same, began, listening, latest, opening, be
     return;
   }
   if (heard.kind === 'stop') {
+    send(hud, 'speak', '');
     controller.stop('Stopped by voice');
     return;
   }
@@ -1263,7 +1302,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1288,7 +1327,7 @@ function initializeIpc() {
       case 'choosing-keys': return native.request('bind', { bindings: z.boolean().parse(value) ? [] : checkBindings(settings.bindings) });
       case 'audio-devices': return { microphone: settings.microphone, speaker: settings.speaker };
       // Blocked, missing, or muted sound is told once, with the Windows settings one click away.
-      case 'microphone-result': return void soundAccess.microphone({ tried: true, ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
+      case 'microphone-result': return void soundAccess.microphone({ ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
       case 'meeting': return meetings.handle(value, {
         start: () => meeting.start(), stop: () => meeting.stop(),
         copy: (text) => clipboard.writeText(text),
@@ -1298,6 +1337,9 @@ function initializeIpc() {
       case 'meeting-ready': return meeting.ready(z.string().max(1000).parse(value));
       case 'meeting-heard': return void meeting.hear(Heard.parse(value));
       case 'speaking': return void soundAccess.speakers();
+      case 'talking':
+        if (id !== hud.webContents.id) throw new Error('Unrecognized voice source.');
+        return talking(value === true);
       // Hands-free must not act on what is said or played during a test.
       case 'audio-test':
         testSound(z.boolean().parse(value));
@@ -1311,6 +1353,13 @@ function initializeIpc() {
         if (height === replyHeight) return;
         replyHeight = height;
         return renderState(controller.snapshot());
+      }
+      case 'problems': {
+        const { what, area } = z.strictObject({ what: z.enum(['list', 'copy', 'clear']), area: z.enum(AREAS) }).parse(value);
+        if (what === 'clear') await problems.clear(area);
+        const entries = await problems.show(area);
+        if (what === 'copy') clipboard.writeText(asText(entries));
+        return entries;
       }
       case 'history': return history.list();
       case 'clear-history': return history.clear();
@@ -1456,6 +1505,12 @@ async function started() {
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
   controller.plan.openAddress = (url) => shell.openExternal(url);
+  controller.plan.startProgram = (file, args) => new Promise((resolve, reject) => {
+    const child = spawn(file, args, { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+  native.request('browsers').then((browsers) => knowBrowsers(browsers.map(({ name }) => name))).catch(() => {});
   controller.plan.beforeLaunch = () => native.request('allowForeground', { any: true }).catch(() => {});
   controller.plan.apps().catch(() => {});
   controller.activateWindow = activateWindow;
@@ -1497,6 +1552,14 @@ async function started() {
   for (const window of [panel, hud, reply]) window.webContents.on('did-finish-load', () => renderState(controller.snapshot()));
   overlay.webContents.on('did-finish-load', renderMarks);
   controller.on('state', renderState);
+  controller.on('problem', (text) => { problems.note('app', text); });
+  // Mistakes inside WormDive's own windows.
+  for (const [name, window] of Object.entries({ Window: panel, Bar: hud, Reply: reply, Glow: overlay, Meetings: meetingWindow })) {
+    window.webContents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
+      if (level === 'error') problems.note('app', message + (sourceId ? ' (' + path.basename(sourceId) + ':' + lineNumber + ')' : ''), { source: name });
+    });
+    window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => { if (reason !== 'clean-exit') problems.note('app', 'It stopped: ' + reason + ' (' + exitCode + ')', { source: name }); });
+  }
   controller.on('marks', renderMarks);
   controller.on('frame', (data) => {
     if (controller.preview || panel.isVisible()) send(panel, 'frame', data);
@@ -1515,7 +1578,13 @@ async function started() {
   soundAccess = new SoundAccess({
     mediaStatus: () => systemPreferences.getMediaAccessStatus('microphone'),
     audio: () => native.request('soundState', { speaker: settings.speaker.label, processes: app.getAppMetrics().map(({ pid }) => pid) }),
-    notify: ({ title, text, page }) => { balloonPage = page; tray.displayBalloon({ icon: ICON, title, content: text }); },
+    shown: settings.noticesShown, onShown: (noticesShown) => { try { persistSettings({ ...settings, noticesShown }); } catch { } },
+    notify: ({ title, text, page }) => {
+      problems.note('app', title + '.');
+      if (!settings.soundNotices || process.env.WORMDIVE_QUIET) return;
+      balloonPage = page;
+      tray.displayBalloon({ icon: ICON, title, content: text });
+    },
   });
   tray.on('click', showBubble);
   native.on('mouse', mouseTaken);
@@ -1535,6 +1604,7 @@ async function started() {
     // A scheduled macro waits until nobody is using the PC.
     isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle') > 15_000,
     runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),
+    onProblem: (source, text, kind) => { problems.note('plugins', text, { source, kind }); },
   });
   await abilities.refresh().catch((error) => { bootError ||= error.message; });
   try { closeBridge = await startBridge(controller); } catch (error) { bootError = error.message; }
@@ -1558,6 +1628,13 @@ ipcMain.on('voice-level', (event, id, level) => {
       !voiceInput?.canRecord(event.sender.id) || !voiceInput.matches(event.sender.id, id) ||
       !Number.isInteger(level) || level < 0 || level > 100) return;
   send(event.sender === panel.webContents ? hud : panel, 'voice-level', level);
+});
+
+// These only watch. What happens after such an error stays the same.
+process.on('uncaughtExceptionMonitor', (error) => { problems.note('app', error?.stack ?? error, { source: 'WormDive' }); });
+process.on('unhandledRejection', (error) => {
+  console.error(error);
+  problems.note('app', error?.stack ?? error, { source: 'WormDive' });
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();

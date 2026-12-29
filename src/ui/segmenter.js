@@ -14,10 +14,16 @@ class SpeechSegmenter {
     this.voiced = 0;
     this.loud = 0;
     this.offered = false;
+    this.looked = 0;
   }
 
   // At a short pause, what was said so far. Once per pause, and "same" tells later that nothing was added to it.
-  soFar() {
+  // With "every", also without a pause, that many seconds after the last time.
+  soFar(every) {
+    if (every && this.speaking && this.voiced >= this.minimum && this.length - this.looked >= every * this.rate) {
+      this.looked = this.length;
+      return this.join();
+    }
     if (!this.speaking || this.offered || this.quiet < this.pause || this.voiced < this.minimum) return null;
     this.offered = true;
     return this.join();

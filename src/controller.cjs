@@ -87,6 +87,7 @@ class Controller extends EventEmitter {
 
   reportError(text) {
     this.error = text;
+    if (text) this.emit('problem', text);
     this.update();
   }
 

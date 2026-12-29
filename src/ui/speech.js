@@ -2,6 +2,21 @@
   const api = window.wormdive;
   let current = null;
   let context;
+  // What was said aloud lately, and when.
+  let recent = [];
+
+  // Sound takes a moment to reach the microphone.
+  function during(seconds) {
+    const now = performance.now(), from = now - seconds * 1000 - 700;
+    recent = recent.filter(({ until }) => until > now - 20_000);
+    return recent.filter(({ until }) => until > from).map(({ text }) => text).join(' ');
+  }
+
+  async function aloud(text, playing) {
+    const entry = { text, until: Infinity };
+    recent.push(entry);
+    try { await playing(); } finally { entry.until = performance.now(); }
+  }
 
   // Read what a person would say aloud: no markup, code, or web addresses.
   function spoken(text) {
@@ -59,6 +74,7 @@
     if (!parts.length) return;
     const speech = {};
     current = speech;
+    api.call('talking', true).catch(() => {});
     // Windows only knows whether WormDive is muted once it makes a sound.
     setTimeout(() => api.call('speaking').catch(() => {}), 1500);
     const make = (index) => index < parts.length ? api.call('voice-audio', { text: parts[index] }).catch(() => null) : null;
@@ -66,13 +82,16 @@
     try { for (let i = 0; i < parts.length && current === speech; i++) {
       const audio = await next;
       if (current !== speech) return;
-      if (!audio) { await basic(parts.slice(i).join(' ')); break; }
+      if (!audio) { const rest = parts.slice(i).join(' '); await aloud(rest, () => basic(rest)); break; }
       next = make(i + 1);
-      await play(speech, audio);
-    } } finally { if (current === speech) current = null; }
+      await aloud(parts[i], () => play(speech, audio));
+    } } finally {
+      if (current === speech) current = null;
+      if (!current) api.call('talking', false).catch(() => {});
+    }
   }
 
-  window.wormdiveSpeech = { say, stop, get active() { return !!current; } };
+  window.wormdiveSpeech = { say, stop, during, get active() { return !!current; } };
   api.on('speak', say);
   // A new task or the user's own voice ends the last reply. Notes within a task may finish.
   let busy = false;

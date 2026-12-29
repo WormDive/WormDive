@@ -34,6 +34,9 @@ test('Plain commands for any app, site, or control become steps', () => {
     'Go to example.com': [{ do: 'open_site', target: 'https://example.com' }],
     'open wikipedia dot org and scroll down': [{ do: 'open_site', target: 'https://wikipedia.org' }, { do: 'scroll', amount: -6 }],
     'Search the web for cheap flights to Rome.': [{ do: 'search_web', target: 'cheap flights to Rome' }],
+    'google cats & dogs': [{ do: 'open_site', target: 'https://www.google.com/search?q=cats%20%26%20dogs' }],
+    'search for blue shoes on Google': [{ do: 'open_site', target: 'https://www.google.com/search?q=blue%20shoes' }],
+    'search for blue shoes online': [{ do: 'search_web', target: 'blue shoes' }],
     'In Voice Verification, click Enable Typing and type voice test complete.':
       [{ do: 'open_app', target: 'Voice Verification', new: false }, { do: 'click', target: 'Enable Typing' }, { do: 'type', text: 'voice test complete' }],
     'Open Notepad, then type "Hello, world." and press enter': [{ do: 'open_app', target: 'Notepad' }, { do: 'type', text: 'Hello, world.' }, { do: 'press', keys: ['Return'] }],

@@ -204,7 +204,20 @@ async function ended(pid) {
   }
 }
 
-async function connectServer({ server, cwd, signal, timeout }) {
+// Whole lines, also when they arrive in pieces.
+function eachLine(stream, use) {
+  let rest = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (data) => {
+    const lines = (rest + data).split(/\r?\n/);
+    rest = lines.pop().slice(-4000);
+    for (const line of lines) if (line.trim()) use(line);
+  });
+  stream.on('end', () => { if (rest.trim()) use(rest); });
+  stream.on('error', () => {});
+}
+
+async function connectServer({ server, cwd, signal, timeout, output = () => {} }) {
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
   const client = new Client({ name: 'wormdive', version: '1.0.0' });
   let transport, pid;
@@ -213,7 +226,8 @@ async function connectServer({ server, cwd, signal, timeout }) {
     transport = new StreamableHTTPClientTransport(new URL(server.url));
   } else {
     const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
-    transport = new StdioClientTransport({ command: server.command, args: server.args, env: server.env, cwd, stderr: 'ignore' });
+    transport = new StdioClientTransport({ command: server.command, args: server.args, env: server.env, cwd, stderr: 'pipe' });
+    eachLine(transport.stderr, output);
     const start = transport.start.bind(transport);
     transport.start = async () => { await start(); pid = transport.pid; };
   }
@@ -263,9 +277,10 @@ async function patiently(work) {
 }
 
 class Plugins {
-  constructor({ folder, bundled, connect = connectServer, onChange = () => {}, timeouts }) {
-    Object.assign(this, { folder: path.resolve(folder), bundled, connect, onChange, timeouts: { ...TIMEOUTS, ...timeouts } });
+  constructor({ folder, bundled, connect = connectServer, onChange = () => {}, onProblem = () => {}, timeouts }) {
+    Object.assign(this, { folder: path.resolve(folder), bundled, connect, onChange, onProblem, timeouts: { ...TIMEOUTS, ...timeouts } });
     this.problem = '';
+    this.told = new Map();
     this.plugins = new Map();
     this.connections = new Map();
     this.closing = new Set();
@@ -386,7 +401,7 @@ class Plugins {
       else await fs.rm(full, { recursive: true, force: true });
     }
     if (!this.shipped) {
-      await this.installBundled(folders).catch((error) => { this.problem = 'The plugins that come with WormDive could not be set up: ' + error.message; });
+      await this.installBundled(folders).catch((error) => { this.problem = 'The plugins that come with WormDive could not be set up: ' + error.message; this.onProblem('', this.problem); });
       folders = await this.folders();
     }
     const state = await this.readState();
@@ -411,6 +426,12 @@ class Plugins {
     const lost = [...this.plugins.values()].filter(({ id, enabled }) => enabled && !next.get(id)?.enabled);
     this.plugins = next;
     this.loaded = true;
+    // Each problem of a folder is noted once, not with every look at it.
+    for (const { id, name, problem, changed } of next.values()) {
+      const text = problem || (changed ? 'Its files changed after you approved it, so it is turned off.' : '');
+      if (text && this.told.get(id) !== text) this.onProblem(name, text);
+      this.told.set(id, text);
+    }
     for (const { id } of lost) await this.shut(id);
   }
 
@@ -540,7 +561,8 @@ class Plugins {
       }
       abort.signal.throwIfAborted();
       const timeout = this.timeouts.connect;
-      const client = await this.connect({ plugin: plugin.id, name: server, server: plugin.mcpServers[server], cwd: path.join(this.folder, plugin.id), signal: abort.signal, timeout });
+      const client = await this.connect({ plugin: plugin.id, name: server, server: plugin.mcpServers[server], cwd: path.join(this.folder, plugin.id), signal: abort.signal, timeout,
+        output: (line) => this.onProblem(plugin.name, line, 'output') });
       client.onclose = drop;
       try {
         abort.signal.throwIfAborted();
@@ -561,7 +583,10 @@ class Plugins {
     })();
     entry.ready.catch((error) => {
       drop();
-      if (!abort.signal.aborted) this.failures.set(key, { message: this.explain(error, plugin.name, this.timeouts.connect, true), time: Date.now() });
+      if (abort.signal.aborted) return;
+      const message = this.explain(error, plugin.name, this.timeouts.connect, true);
+      this.failures.set(key, { message, time: Date.now() });
+      this.onProblem(plugin.name, message + (error?.message && !message.includes(error.message) ? ' (' + error.message + ')' : ''));
     });
     return entry.ready;
   }
@@ -599,7 +624,9 @@ class Plugins {
     try { entry = await abortable(this.open(plugin, known.server), signal); }
     catch (error) { signal?.throwIfAborted(); throw new Error(this.explain(error, plugin.name, this.timeouts.connect, true)); }
     try {
-      return readResult(await entry.client.callTool({ name: known.tool, arguments: args }, undefined, { signal, timeout: this.timeouts.call }));
+      const result = readResult(await entry.client.callTool({ name: known.tool, arguments: args }, undefined, { signal, timeout: this.timeouts.call }));
+      if (!result.ok) this.onProblem(plugin.name, known.tool + ': ' + (result.text || 'It reported an error.'));
+      return result;
     } catch (error) {
       signal?.throwIfAborted();
       // A server that hangs or loses its session gets a new start next time. The call itself is not repeated, because it may have worked.
@@ -608,7 +635,9 @@ class Plugins {
         const closing = entry.client.close().catch(() => {}).finally(() => this.closing.delete(closing));
         this.closing.add(closing);
       }
-      throw new Error(this.explain(error, plugin.name, this.timeouts.call));
+      const message = this.explain(error, plugin.name, this.timeouts.call);
+      this.onProblem(plugin.name, known.tool + ': ' + message);
+      throw new Error(message);
     }
   }
 

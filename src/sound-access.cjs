@@ -61,31 +61,34 @@ function speakerAccess({ speakers, muted, volume, appMuted } = {}) {
   return OK;
 }
 
-// Says each problem once. It speaks again when the problem changes, comes back, or the user tries the feature again.
-class Notices {
-  constructor() { this.told = new Map(); }
+const WEEK = 7 * 24 * 60 * 60_000;
 
-  due(feature, result, tried = false) {
-    const before = this.told.get(feature);
-    this.told.set(feature, result.id);
-    return result.id !== 'ok' && (tried || result.id !== before);
+// Says each problem at most once a week, also after a restart. shown: when each one was last said.
+class Notices {
+  constructor(shown = {}, onShown = () => {}) { Object.assign(this, { shown: { ...shown }, onShown }); }
+
+  due({ id }, now = Date.now()) {
+    if (id === 'ok' || now - (this.shown[id] ?? -Infinity) < WEEK) return false;
+    this.shown[id] = now;
+    this.onShown({ ...this.shown });
+    return true;
   }
 }
 
 // mediaStatus() gives Electron's answer, audio() the helper's soundState, and notify(result) shows the notification.
 class SoundAccess {
-  constructor({ mediaStatus, audio, notify, read = readRegistry }) {
+  constructor({ mediaStatus, audio, notify, read = readRegistry, shown, onShown }) {
     Object.assign(this, { mediaStatus, audio, notify, read });
-    this.notices = new Notices();
+    this.notices = new Notices(shown, onShown);
   }
 
-  async microphone({ tried = false, error, opened = false } = {}) {
+  async microphone({ error, opened = false } = {}) {
     const [consent, sound] = opened ? [] : await Promise.all([readConsent(this.read), this.sound()]);
-    return this.tell('microphone', microphoneAccess({ status: opened ? undefined : this.mediaStatus(), consent, microphones: sound?.microphones, error, opened }), tried);
+    return this.tell(microphoneAccess({ status: opened ? undefined : this.mediaStatus(), consent, microphones: sound?.microphones, error, opened }));
   }
 
-  async speakers({ tried = false } = {}) {
-    return this.tell('speakers', speakerAccess(await this.sound()), tried);
+  async speakers() {
+    return this.tell(speakerAccess(await this.sound()));
   }
 
   // A failed check must never stop WormDive from listening or speaking.
@@ -93,8 +96,8 @@ class SoundAccess {
     try { return await this.audio() ?? {}; } catch { return {}; }
   }
 
-  tell(feature, result, tried) {
-    if (this.notices.due(feature, result, tried)) this.notify(result);
+  tell(result) {
+    if (this.notices.due(result)) this.notify(result);
     return result;
   }
 }

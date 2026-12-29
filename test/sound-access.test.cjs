@@ -44,17 +44,19 @@ test('every problem has a title, one sentence, and a settings page', () => {
   }
 });
 
-test('one problem is told once until it changes, ends, or the user tries again', () => {
-  const notices = new Notices();
-  const off = { id: 'a' };
-  assert.equal(notices.due('microphone', off), true);
-  assert.equal(notices.due('microphone', off), false);
-  assert.equal(notices.due('speakers', off), true);
-  assert.equal(notices.due('microphone', off, true), true);
-  assert.equal(notices.due('microphone', off), false);
-  assert.equal(notices.due('microphone', { id: 'b' }), true);
-  assert.equal(notices.due('microphone', { id: 'ok' }, true), false);
-  assert.equal(notices.due('microphone', { id: 'b' }), true);
+test('one problem is told at most once a week, also after a restart', () => {
+  const day = 24 * 60 * 60_000, now = Date.now();
+  let saved;
+  const notices = new Notices(undefined, (shown) => { saved = shown; });
+  assert.equal(notices.due({ id: 'ok' }, now), false);
+  assert.equal(notices.due({ id: 'a' }, now), true);
+  assert.equal(notices.due({ id: 'a' }, now + day), false);
+  assert.equal(notices.due({ id: 'ok' }, now + day), false);
+  assert.equal(notices.due({ id: 'a' }, now + 2 * day), false, 'It came back within the week');
+  assert.equal(notices.due({ id: 'b' }, now + 2 * day), true);
+  const restarted = new Notices(saved);
+  assert.equal(restarted.due({ id: 'a' }, now + 6 * day), false);
+  assert.equal(restarted.due({ id: 'a' }, now + 8 * day), true);
 });
 
 test('settings are read from the registry, and missing values stay unknown', async () => {
@@ -78,10 +80,10 @@ test('checks notify through what they are given and survive a helper that fails'
   });
   await access.speakers();
   await access.speakers();
-  await access.microphone({ tried: true, error: 'NotReadableError' });
+  await access.microphone({ error: 'NotReadableError' });
   await access.microphone({ opened: true });
   state = null;
-  assert.equal((await access.speakers({ tried: true })).id, 'ok');
-  assert.equal((await access.microphone({ tried: true })).id, 'ok');
+  assert.equal((await access.speakers()).id, 'ok');
+  assert.equal((await access.microphone()).id, 'ok');
   assert.deepEqual(shown, ['speakers-muted', 'microphone-busy']);
 });

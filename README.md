@@ -51,6 +51,8 @@ Nothing is set up per app. WormDive uses what Windows reports about windows and 
 - “Open Discord and join the voice channel in my server.”
 - “Look up the three best rated air fryers and write a comparison in a markdown file.”
 
+A web search opens in your default browser with the search engine chosen there. Name another one to use it, as in “search for tents in Edge” or “search for tents on Bing”.
+
 Simple commands run on this PC and use no AI at all. WormDive often opens the app while you are still speaking.
 
 “Open Notepad” leaves a Notepad that you opened alone. It uses a window that WormDive opened before, or opens a new one. “Open another Notepad” always opens a new one, and “Switch to Notepad” uses the one you have open.
@@ -60,7 +62,7 @@ Simple commands run on this PC and use no AI at all. WormDive often opens the ap
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
 - **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it.
-- **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. While WormDive is speaking, hands-free does not listen, so press the microphone first.
+- **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
 
 It asks before anything that sends, publishes, buys, deletes, or accepts terms. This check depends on what an app reports about its controls, so watch sensitive tasks.
@@ -69,7 +71,7 @@ It asks before anything that sends, publishes, buys, deletes, or accepts terms. 
 
 - **Controls** in Settings sets the keys for the text box, talking, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
 - **Voice and audio** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
-- If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so. Click it to open the right page of Windows Settings.
+- If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice and audio**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
 ### Meetings
@@ -108,6 +110,10 @@ Talking to WormDive never pauses it, and moving the mouse only pauses a task tha
 
 WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear, on **Settings**, and on **Updates**. That page shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off.
 
+### Errors
+
+**Settings > Developer** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
+
 ## Privacy
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive.
@@ -115,6 +121,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - API keys are encrypted with Windows credential protection.
+- The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
 - History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, the time, and how much the AI was used. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
 
 ## Limits
@@ -137,7 +144,7 @@ npm run verify:desktop
 
 **npm start** and **npm run package** download the speech and voice models (about 730 MB) when they are missing.
 
-**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, or `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
+**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 
 To publish a new version:
 

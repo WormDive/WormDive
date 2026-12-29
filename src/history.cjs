@@ -6,8 +6,9 @@ const LIMIT = 500;
 // One JSON object per finished task, with the text of the request (typed or spoken) and the final reply.
 // Screen images and audio are never written. Steps give only the length of text typed into apps.
 class History {
-  constructor(folder) {
-    this.file = path.join(folder, 'history.jsonl');
+  constructor(folder, name = 'history.jsonl', limit = LIMIT) {
+    this.file = path.join(folder, name);
+    this.limit = limit;
     this.queue = Promise.resolve();
   }
 
@@ -26,15 +27,15 @@ class History {
     });
   }
 
-  list() { return this.serial(async () => (await this.read()).slice(-LIMIT).reverse()); }
+  list() { return this.serial(async () => (await this.read()).slice(-this.limit).reverse()); }
 
   add(entry) {
     return this.serial(async () => {
       await fs.appendFile(this.file, JSON.stringify(entry) + '\n', { mode: 0o600 });
       const entries = await this.read();
-      if (entries.length <= LIMIT + 50) return;
+      if (entries.length <= this.limit + 50) return;
       const temporary = this.file + '.tmp';
-      await fs.writeFile(temporary, entries.slice(-LIMIT).map((item) => JSON.stringify(item) + '\n').join(''), { mode: 0o600 });
+      await fs.writeFile(temporary, entries.slice(-this.limit).map((item) => JSON.stringify(item) + '\n').join(''), { mode: 0o600 });
       await fs.rename(temporary, this.file);
     });
   }

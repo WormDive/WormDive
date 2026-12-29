@@ -26,13 +26,13 @@ const MEMORY_TOOLS = [
 const plainName = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 class Abilities {
-  constructor({ controller, memory, personality, folder, bundled, macroFile, isIdle, runTask, onChange }) {
+  constructor({ controller, memory, personality, folder, bundled, macroFile, isIdle, runTask, onChange, onProblem }) {
     this.controller = controller;
     // Returns the memory, or null while it is turned off.
     this.memory = memory;
     this.personality = personality;
     this.on = false;
-    this.plugins = new Plugins({ folder, bundled, onChange: () => { this.refresh().catch(() => {}); onChange(); } });
+    this.plugins = new Plugins({ folder, bundled, onProblem, onChange: () => { this.refresh().catch(() => {}); onChange(); } });
     this.macros = new Macros({ file: macroFile, isIdle: async () => this.on && await isIdle(), run: runTask, onChange });
   }
 
