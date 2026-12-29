@@ -1051,6 +1051,64 @@ async function verifyEveryday({ folder, panel, hud }) {
   } finally { native.close?.(); native.child?.kill(); }
 }
 
+// Paint is open, large, and in view before the AI is asked anything, so its first answer can already draw.
+async function verifyDrawing({ panel, hud }) {
+  const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
+    .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
+  const before = new Set(paints());
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const asked = [], statuses = new Map();
+  let began, touched = false;
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    asked.push({ at: Date.now() - began, source });
+    // As long as a real AI would take at least, so that the status can be seen.
+    await delay(900);
+    const frameId = /frameId[\\":]+([0-9a-f-]{36})/.exec(source)?.[1];
+    const draw = { frameId, reply: 'Here is your house.', area: { x: 60, y: 250, toX: 400, toY: 650 }, width: 400, height: 300, mixer: 'Edit colors', pencil: 'Pencil', bucket: 'Fill with color', shapes: [
+      { path: 'M80 140H280V280H80Z', color: '#d9a066', fill: true }, { path: 'M60 140L180 40L300 140Z', color: '#a03020', fill: true }, { path: 'M160 200H200V280H160Z', color: '#5a3018', fill: true },
+    ] };
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ message: asked.length > 1 ? { content: 'NOT EXPECTED' } : { content: null, tool_calls: [{ id: 'draw', type: 'function', function: { name: 'draw_picture', arguments: JSON.stringify(draw) } }] } }] }));
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'draw-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', speakReplies: false,
+  }) + ')');
+  try {
+    began = Date.now();
+    // "New" keeps a picture that is already open out of this.
+    const text = before.size ? 'Skydive, open a new Paint, draw me a house.' : 'Skydive, open paint, draw me a house.';
+    await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+    const reply = await eventually('The house is drawn', async () => {
+      const current = await readState();
+      // Somebody touches the mouse while a color is being mixed. The picture must be finished all the same.
+      if (!touched && current.status === 'Drawing, 33%') { touched = true; await delay(200); testWindows.nudge(); }
+      if (!statuses.has(current.status)) statuses.set(current.status, ((Date.now() - began) / 1000).toFixed(1) + ' s ' + current.status);
+      if (current.error) throw new Error(current.error + ' ' + JSON.stringify(asked.map(({ source }) => source.slice(-1500))));
+      return !current.session && current.messages.findLast(({ role }) => role === 'model')?.text;
+    }, 45_000);
+    const took = Date.now() - began;
+    assert.equal(asked.length, 1, 'One request is enough: ' + JSON.stringify(JSON.parse(asked.at(-1).source).messages.filter(({ role }) => role === 'tool')).slice(0, 1500));
+    assert.equal(reply, 'Here is your house.');
+    // The wall, the roof, and the door have exactly the colors that were asked for.
+    const { NativeDesktop } = require('../src/native.cjs');
+    const native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+    await new Promise((done) => native.once('ready', done));
+    const { id: display, bounds } = (await native.request('displays')).find(({ primary }) => primary);
+    const [across, down] = [bounds.width - 1, bounds.height - 1], room = { x: .06 * across, y: .25 * down, width: .34 * across, height: .4 * down };
+    const scale = Math.min(room.width / 400, room.height / 300);
+    const points = [[110, 250], [180, 90], [180, 240]].map(([x, y]) => ({ x: Math.round(room.x + (room.width - 400 * scale) / 2 + x * scale), y: Math.round(room.y + (room.height - 300 * scale) / 2 + y * scale) }));
+    const painted = await native.request('colors', { display, points }).finally(() => native.close());
+    assert.deepEqual(painted.map((color) => color.toLowerCase()), ['#d9a066', '#a03020', '#5a3018']);
+    const [{ at, source }] = asked;
+    assert.equal((source.match(/data:image/g) ?? []).length, 1, 'It shows the canvas');
+    for (const name of ['Pencil', 'Fill with color', 'Edit colors']) assert.ok(source.includes(name), name);
+    console.log('Paint was open, maximized, and in view ' + (at / 1000).toFixed(1) + ' s after the request. One AI call drew the house. Everything took ' + (took / 1000).toFixed(1) + ' s.\nShown meanwhile: ' + [...statuses.values()].join(' | '));
+  } finally { for (const id of paints()) if (!before.has(id)) execFileSync('taskkill', ['/f', '/pid', id]); }
+}
+
 async function verifyLocalTools({ folder, panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   const target = await testWindows.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
@@ -1563,6 +1621,10 @@ async function verify(folder, sockets) {
   }
   if (followUp) {
     await verifyFollowUp({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--drawing')) {
+    await verifyDrawing({ panel, hud });
     return;
   }
   if (process.argv.includes('--everyday')) {

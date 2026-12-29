@@ -1023,6 +1023,7 @@ function finished(session, status) {
     ...(answer && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
     // How long the AI took, to tell its time from that of this PC.
     ...(calls && session.progress.thinking && { thinking: Math.round(session.progress.thinking / 1000) }),
+    ...(session.progress?.trail && { trail: session.progress.trail }),
   }).catch(() => {});
 }
 

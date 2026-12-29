@@ -246,6 +246,13 @@ class Controller extends EventEmitter {
   }
 
   // area is where the thing in question is on the screen. choices are answers other than yes and no.
+  // Between two actions the AI decides what is next. The status must not still name the last action then.
+  thinks(session) {
+    if (this.session !== session || session.paused || session.acting) return;
+    this.status = 'Thinking';
+    this.update();
+  }
+
   // With full access only questions marked with must, and choices, are still asked. Other programs never have full access.
   askReview(session, reason, signal, { area, choices, must } = {}) {
     this.require(session);
@@ -562,7 +569,8 @@ class Controller extends EventEmitter {
   async mixColor(session, frame, hex, opener, signal) {
     const { bounds } = frame, start = frame.foreground;
     let seen = { ...frame, controls: [] };
-    const send = async (action) => { if (!await this.input(session, seen, action, signal, 40)) throw new Error('The user declined.'); };
+    // Windows hands input to the app in order, so what goes into one window needs no wait in between.
+    const send = async (action, settle = 5) => { if (!await this.input(session, seen, action, signal, settle)) throw new Error('The user declined.'); };
     const click = (control) => send({
       type: 'click', count: 1, named: true, control,
       x: (control.x + control.width / 2 - bounds.x) * 1000 / (bounds.width - 1), y: (control.y + control.height / 2 - bounds.y) * 1000 / (bounds.height - 1),
@@ -581,7 +589,7 @@ class Controller extends EventEmitter {
       let whole, parts = [];
       const found = () => whole || (parts.length === 3 && !parts.includes(undefined));
       for (const until = Date.now() + 4000; Date.now() < until && !found();) {
-        await delay(80, undefined, { signal: session.abort.signal });
+        await delay(50, undefined, { signal: session.abort.signal });
         seen = await this.native.request('controls', { display: this.display, text: false });
         ({ whole, parts } = colorFields(seen.controls));
       }
@@ -699,8 +707,18 @@ class Controller extends EventEmitter {
     this.picture = drawn;
     let color = null, shown = null, holding = null, mixes = mixer ? 3 : 0;
     const mix = async (hex) => {
+      const began = Date.now();
       try { return await this.mixColor(session, frame, hex, named(mixer), signal); }
-      catch {
+      catch (error) {
+        // The user touching the PC says nothing about the app. The half-filled window goes, and the shape is done again.
+        if (await this.plan.remaining({ do: 'wait' }, error, began)) {
+          await this.plan.resume(session, null, signal);
+          const now = await this.native.request('state', { display: this.display });
+          const app = (await this.plan.allWindows()).find(({ handle }) => handle === frame.foreground)?.process;
+          if (now.foreground !== frame.foreground && now.process === app)
+            await this.input(session, { ...frame, foreground: now.foreground }, { type: 'press', keys: ['Escape'] }, signal, 250).catch(() => this.require(session, signal));
+          throw error;
+        }
         // The palette still has a color close to it.
         this.require(session, signal);
         mixes--;
@@ -1042,10 +1060,9 @@ class Controller extends EventEmitter {
           signal: AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]),
         });
       }
-      const result = await this.observe(session, signal);
-      this.status = 'Observing the screen';
+      this.status = 'Looking at the screen';
       this.update();
-      return result;
+      return await this.observe(session, signal);
     }
     if (name === 'find_windows') {
       const matches = await this.native.request('findWindows', { query: input.query });

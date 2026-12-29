@@ -123,6 +123,16 @@ test('a picture is taken only when it is needed', async () => {
   const visible = run([done], { prompt: 'What does this error mean?', plan });
   await visible.result;
   assert.equal(pictures(visible.requests[0]), 1);
+  const calls = [];
+  const drawing = run([done], { prompt: 'Skydive, open paint, draw me a house.', plan, session: { mode: 'control', head: Promise.resolve('WormDive opened Paint.'), opening: null },
+    runTool: async (_session, name, args) => { calls.push([name, args.steps]); return { text: { completed: ['maximized'] } }; } });
+  await drawing.result;
+  assert.deepEqual(calls, [['run_plan', [{ do: 'window', change: 'maximize' }]]]);
+  assert.equal(pictures(drawing.requests[0]), 1, 'The first request already shows the canvas');
+  assert.match(JSON.stringify(drawing.requests[0]), /WormDive opened Paint.*Save.*Everything is ready/);
+  const failed = run([done], { prompt: 'Open Paint and draw a cat', plan, session: { mode: 'control', head: Promise.resolve('WormDive could not open “Paint”.') } });
+  await failed.result;
+  assert.equal(pictures(failed.requests[0]), 0);
   const opening = run([done], { prompt: 'Open Paint and draw this shape', plan });
   await opening.result;
   assert.equal(pictures(opening.requests[0]), 0);

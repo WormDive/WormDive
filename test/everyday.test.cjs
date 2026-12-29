@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseCommand } = require('../src/local-commands.cjs');
+const { leadingSteps, parseCommand } = require('../src/local-commands.cjs');
 
 test('Everyday work with windows, text, files, the mouse, and media needs no AI', () => {
   for (const text of [
@@ -42,6 +42,14 @@ test('What needs judgement still goes to the AI', () => {
     'play Bohemian Rhapsody', 'play a game with me', 'mute Sam', 'find me a good laptop', 'copy the first paragraph', 'click the word hello', 'center myself',
     'make the picture bigger', 'move it to the left', 'bring me back a coffee', 'select the best one', 'page the doctor', 'remove the background', 'clear my schedule', 'put it off until tomorrow',
   ]) assert.equal(parseCommand(text), null, text);
+});
+
+test('Another name in front changes nothing', () => {
+  for (const text of ['Skydive, open paint, draw me a house.', 'Sky dive open Paint and draw a house', 'Hey WormDive, open Paint and draw me a house', 'Buddy, can you open Paint and draw a house?'])
+    assert.equal(leadingSteps(text)[0]?.target.toLowerCase(), 'paint', text);
+  assert.deepEqual(parseCommand('Open Computer Management'), [{ do: 'open_app', target: 'Computer Management' }]);
+  assert.deepEqual(leadingSteps('Man, I love this open world game'), []);
+  assert.deepEqual(leadingSteps('Computer Management is slow today'), []);
 });
 
 test('Each kind of action becomes the right step', () => {

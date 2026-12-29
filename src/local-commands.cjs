@@ -227,7 +227,9 @@ const FILLER = /^(?:(?:um+|uh+|oh|yeah|yes|yep|yo|so|like|well|okay|ok|alright|a
 
 const EMPTY = /^\W*(?:(?:um+|uh+|and|then|so|like|okay|ok|yeah|please|thanks)\b\W*)*$/i;
 const NOISE = /^(?:(?:um+|uh+|and|then|also|so|okay|ok|well|yeah|hey|hello|hi)[\s,.]+)+/i;
-const begin = (raw) => String(raw).trim().replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
+// People also call it by another name: "Skydive, open Paint". Only before something to do, so "Computer Management" stays a name.
+const CALLED = new RegExp(String.raw`^(?:(?:hey|hi|hello|ok|okay|yo|um+|uh+|so)[\s,.]+)*(?:[a-z]{3,8}[\s-]?dive|computer|assistant|jarvis|alexa|siri|cortana|buddy|bro|dude|man)[\s,.:!]+(?=${LEAD}${VERB}\b)`, 'i');
+const begin = (raw) => String(raw).trim().replace(CALLED, '').replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
 
 // "Open Discord and go to settings" means the settings in Discord, when there are any.
 function inside(before, step, part) {
