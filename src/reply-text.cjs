@@ -17,10 +17,12 @@ function natural(done) {
 
 function describe(completed, name = '', opening = 'Done.') {
   const done = name ? opening.replace(/\.$/, ', ' + name + '.') : opening;
-  const parts = completed.filter((done) => done !== 'waited').map(natural);
-  if (!parts.length) return done;
+  // Answers are whole sentences already.
+  const said = completed.filter((done) => /^[A-Z]/.test(done)).join(' ');
+  const parts = completed.filter((done) => done !== 'waited' && !/^[A-Z]/.test(done)).map(natural);
+  if (!parts.length) return said || done;
   const last = parts.pop();
-  return done + ' I ' + (parts.length ? parts.join(', ') + (parts.length > 1 ? ',' : '') + ' and ' : '') + last + '.';
+  return done + ' I ' + (parts.length ? parts.join(', ') + (parts.length > 1 ? ',' : '') + ' and ' : '') + last + '.' + (said && ' ' + said);
 }
 
 // Technical reports stay in the history. The person hears what it means for them.

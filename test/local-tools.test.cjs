@@ -386,12 +386,12 @@ test('Closing, undoing, and other everyday commands are understood however they 
   for (const text of ['undo', 'undo that', 'undo the last thing', 'take that back', 'revert that']) assert.deepEqual(parseCommand(text), [{ do: 'undo' }], text);
   for (const text of ['step back', 'go back a step', 'control Z', 'undo the last step']) assert.deepEqual(parseCommand(text), [{ do: 'undo', amount: 1 }], text);
   for (const text of ['undo three times', 'go back 3 steps', 'undo the last 3 changes']) assert.deepEqual(parseCommand(text), [{ do: 'undo', amount: 3 }], text);
-  assert.deepEqual(parseCommand('set the volume to 40%'), [{ do: 'press', keys: ['VolumeDown'], count: 50 }, { do: 'press', keys: ['VolumeUp'], count: 20 }]);
+  assert.deepEqual(parseCommand('set the volume to 40%'), [{ do: 'pc', target: 'volume', amount: 40 }]);
   assert.deepEqual(parseCommand('close the YouTube tab'), [{ do: 'click', target: 'YouTube', kind: 'tab' }, { do: 'press', keys: ['ControlKey', 'W'] }]);
   assert.deepEqual(parseCommand('go to the YouTube tab'), [{ do: 'click', target: 'YouTube', kind: 'tab' }]);
   assert.equal(parseCommand('open example.com in a new tab')[0].do, 'open_site');
   assert.deepEqual(parseCommand('right click Budget'), [{ do: 'click', target: 'Budget', button: 'right' }]);
-  for (const text of ['shut down the computer', 'shut down', 'end the meeting', 'undo everything', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
+  for (const text of ['shut down', 'end the meeting', 'undo everything', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
   for (const text of ['exit out of paint', 'control Z', 'full screen', 'volume up']) assert.equal(parseFollowUp(text).kind, 'command', text);
 });
 

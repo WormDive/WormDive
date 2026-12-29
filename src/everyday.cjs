@@ -63,12 +63,9 @@ const RULES = [
   [/^go forward (?:a|one) page$/, () => key('Menu', 'Right')],
   [/^make (?:the|this) page (bigger|larger|smaller)$/, (_, size) => key('ControlKey', size === 'smaller' ? 'OemMinus' : 'Oemplus')],
   // Sound and media
-  [/^(?:play|pause)(?: (?:it|that|this))?$|^(?:stop|unpause|start) (?:the |my |this )?(?:music|song|video|track|media|movie|podcast)$|^play (?:some |the |my )?music$/, () => key('MediaPlayPause')],
-  [/^(?:un)?mute(?: (?:it|that|this|everything))?$/, () => key('VolumeMute')],
+  [/^start (?:the |my |this )?(?:music|song|video|track|media|movie|podcast)$/, () => ({ do: 'pc', target: 'play' })],
   [/^(?:turn (?:it|that|this|the music|the volume|the sound)|(?:the )?volume|crank it) (up|down)(?: (?:(?:just )?(a (?:bit|little|little bit|tiny bit|touch)|slightly)|(a lot|way (?:up|down))))?(?: more)?$|^(?:a (?:bit|little) )?(louder|quieter)$/, (_, way, little, lot, word) =>
     ({ ...key((way ?? word) === 'up' || word === 'louder' ? 'VolumeUp' : 'VolumeDown'), count: lot ? 15 : little ? 2 : 5 })],
-  [/^turn (?:it|that|the (?:music|volume|sound)) all the way (up|down)$|^(?:the )?volume all the way (up|down)$|^(full|max|maximum) volume$/, (_, a, b) => ({ ...key((a ?? b ?? 'up') === 'up' ? 'VolumeUp' : 'VolumeDown'), count: 50 })],
-  [/^(?:the )?(?:volume|sound)(?: (?:to|at))? (\d{1,3})(?: ?%| percent)?$/, (_, level) => Number(level) <= 100 && [{ ...key('VolumeDown'), count: 50 }, ...(level > 1 ? [{ ...key('VolumeUp'), count: Math.round(level / 2) }] : [])]],
   // The mouse, wherever it is now
   [/^(?:(left|right|double|middle)[- ]?)?click(?: (?:right )?(?:here|there|where (?:my|the) (?:mouse|cursor|pointer) is))?$/, (_, kind) => ({ do: 'pointer', act: kind === 'right' || kind === 'double' ? kind : 'click' })],
   [/^(?:move|put|bring|nudge) (?:the |my )?(?:mouse|cursor|pointer) (?:over )?(?:(?:to|in|into|at) )?(?:the )?(middle|cent(?:er|re)|up|down|left|right)(?: (?:of (?:the|my) screen|(a (?:bit|little|little bit|tiny bit)|slightly)|(a lot|way over)))?$|^(?:move|nudge) (?:the |my )?(?:mouse|cursor|pointer) a (?:bit|little|little bit) (?:to the )?(left|right|up|down)$/, (_, way, little, lot, bit) =>
@@ -91,7 +88,7 @@ function everyday(text, { vague, words }) {
   const window = (said) => {
     const name = said.trim().replace(/^(?:the|my)\s+/i, '').replace(/^(?:current|whole|entire)\s+/i, '').replace(/\s+(?:app|application|program|window)$/i, '');
     if (/^(?:it|this|that|window|app|this window|thing)$/i.test(name)) return {};
-    return !name || vague(name) || words(name).length > 5 || /\b(?:and|or|tab|tabs|all|except|mouse|cursor|pointer|text|volume|slider|picture|image|photo|word|title|myself|yourself)\b/i.test(name) ? null : { target: name };
+    return !name || vague(name) || words(name).length > 5 || /\b(?:and|or|tab|tabs|all|except|mouse|cursor|pointer|text|volume|slider|picture|image|photo|word|title|myself|yourself|taskbar|icons?|extensions?|files?|folders?|notifications?|mode|(?:tool|bookmarks? |menu |scroll ?)bar)\b/i.test(name) ? null : { target: name };
   };
   const change = (said, what) => { const which = window(said); return which && { do: 'window', change: what, ...which }; };
   let match;
@@ -128,6 +125,9 @@ function everyday(text, { vague, words }) {
     if (PRONOUN.test(match[2]) && !match[4] && !/^(?:snap|dock)$/i.test(match[1]) && !(/^put$/i.test(match[1]) && /^(?:left|right)$/i.test(match[3]))) return null;
     return change(match[2], place(match[3]));
   }
+
+  // "Snap this left". Only a window can be snapped, so nothing else is meant.
+  if ((match = /^(?:snap|dock)\s+(.+?)\s+(?:to\s+)?(?:the\s+)?(left|right)$/i.exec(text) ?? /^(?:put|move)\s+(.*?\bwindow)\s+(left|right)$/i.exec(text))) return change(match[1], match[2].toLowerCase());
 
   // One thing dropped onto another. Another display is not a thing.
   if (/\b(?:display|monitor|screen)$/i.test(text)) return undefined;

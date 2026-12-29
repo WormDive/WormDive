@@ -7,6 +7,8 @@ const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|li
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
 const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait']);
+// Search boxes that search the web, and pages of search engines.
+const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
 const placedText = (change, name) => change === 'bigger' || change === 'smaller' ? 'made ' + name + ' ' + change :
   change === 'center' ? 'centered ' + name : change.startsWith('shift ') ? 'moved ' + name + ' ' + change.slice(6) + ' a little' : 'put ' + name + (change.includes(' ') ? ' in the ' : ' on the ') + change + (change.includes(' ') ? ' corner' : '');
@@ -24,6 +26,7 @@ function stepText({ do: what, target, text, keys, amount, change, to }) {
   return {
     open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
     press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
+    pc: what === 'pc' && ('Use the PC for ' + quote([target, change ?? text ?? amount].filter((part) => part !== undefined && part !== '').join(' ').slice(0, 80))),
     undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
     window: ({ minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move', bigger: 'Enlarge', smaller: 'Shrink' }[change ?? 'move'] ?? 'Move') + (on || ' the active window'),
   }[what] ?? 'Do the next step';
@@ -337,6 +340,37 @@ class DesktopPlan {
     return 'searched the web for ' + quote(query);
   }
 
+  // Spotify when it is installed, and else the first video that a search finds.
+  async playMusic(session, { text, app }, signal) {
+    if (!text) throw new Error('Name what to play.');
+    const spotify = app !== 'youtube' && (await this.resolveApp('Spotify')).best?.score >= 88;
+    if (app === 'spotify' && !spotify) throw new Error('The Spotify app is not installed.');
+    // A backslash in front makes this search engine go straight to the first result.
+    if (!spotify) { await this.openSite(session, 'https://duckduckgo.com/?q=' + encodeURIComponent('\\' + text + ' site:youtube.com/watch'), signal); return 'opened “' + text + '” on YouTube'; }
+    await this.beforeLaunch?.();
+    this.controller.require(session, signal);
+    await this.pc.open('spotify:search:' + encodeURIComponent(text));
+    for (const until = Date.now() + 15_000; (await this.state()).app !== 'spotify';) {
+      if (Date.now() > until) throw new Error('Spotify did not come to the front.');
+      await this.pause(session, signal, 300);
+    }
+    await this.clickOn(session, {}, await this.find(session, 'Play ' + text, { kind: 'button', sure: 72, seconds: 8 }, signal), signal);
+    return 'started “' + text + '” in Spotify';
+  }
+
+  // "Search for tacos" on a page or in an app with a search box of its own can mean either, so the AI decides there.
+  async searchHere(session, query, signal) {
+    const front = await this.state();
+    if (!front.own && front.foreground !== '0') {
+      const { controls } = await this.controls(false, false);
+      const fields = controls.filter(({ kind, hidden, elsewhere }) => kind === 'field' && !hidden && !elsewhere);
+      const own = fields.filter(({ name }) => /\b(?:search|find|look)/i.test(name) && !WEB_BOX.test(name));
+      if (own.length && !fields.some(({ name, value }) => /address/i.test(name) && ENGINE.test(value ?? '')))
+        throw new Error('The window in front has a search box of its own, “' + own[0].name.slice(0, 60) + '”. Decide from the request whether to search there or on the web.');
+    }
+    return this.searchWeb(session, query, signal);
+  }
+
   // Starts the given program, or opens the address in the default browser, and waits for the page to come to the front.
   async showPage(session, signal, find, address) {
     const program = await find();
@@ -461,6 +495,13 @@ class DesktopPlan {
     switch (step.do) {
       case 'open_app': {
         need('target');
+        if (step.several && !((await this.resolveApp(target)).best?.score >= 88)) {
+          const names = target.split(/,? and |, /).map((name) => name.trim()), found = await Promise.all(names.map((name) => this.resolveApp(name)));
+          if (found.some(({ best }) => !(best?.score >= 80))) throw new Error('Not every one of these names an installed app: ' + names.join(', ') + '.');
+          const opened = [];
+          for (const name of names) opened.push(await this.openApp(session, name, (step.each ??= {})[name] ??= { sure: true }, signal));
+          return opened.join(', ');
+        }
         if (step.sure && step.new === false && !step.away) {
           const known = !step.inside && ((await this.openWindows(target)).length || (await this.resolveApp(target)).best?.score >= 88);
           const went = !known && await this.goInside(session, step, signal);
@@ -494,6 +535,8 @@ class DesktopPlan {
         need('keys');
         const frame = await this.ready(session);
         await this.fits(step, frame);
+        // Firefox has private windows on another key, and N with it brings back a closed one.
+        if (step.browser === true && step.keys.join() === 'ControlKey,ShiftKey,N' && /^(?:firefox|librewolf|waterfox|zen)$/i.test(frame.app)) step = { ...step, keys: ['ControlKey', 'ShiftKey', 'P'] };
         for (let i = 0; i < (step.count ?? 1); i++) await this.press(session, frame, { type: 'press', keys: step.keys }, signal, step.count > 1 ? 25 : undefined);
         await this.settled(session, signal);
         return 'pressed ' + keyLabel(step.keys) + (step.count > 1 ? ' ' + step.count + ' times' : '');
@@ -646,6 +689,25 @@ class DesktopPlan {
         if (after.foreground !== before.foreground) throw new Error('The save dialog is still open or asks a question: ' + quote(after.title.slice(0, 60)) + '.');
         return 'saved as ' + quote(target);
       }
+      case 'pc': {
+        need('target');
+        if (target === 'search') return this.searchHere(session, step.text, signal);
+        if (target === 'music') return this.playMusic(session, step, signal);
+        if (target === 'earlier') {
+          await this.pc.copies.use(step.amount ?? 1);
+          await this.press(session, await this.ready(session), { type: 'press', keys: ['ControlKey', 'V'] }, signal);
+          return 'pasted what you copied before';
+        }
+        const ask = (question, must) => this.controller.askReview(session, question, signal, { must });
+        // An AI names these with the few fields it has.
+        const wanted = step.sure || step.change ? step : { ...step, ...(/^(?:on|off|up|down)$/i.test(step.text ?? '') && { change: step.text.toLowerCase(), amount: step.amount ?? 20 }) };
+        if (target === 'remind' && !step.sure) {
+          const when = Date.parse(step.when ?? '');
+          if (!when || !step.text) throw new Error('A reminder needs text, and when as a local time such as 2027-01-31T17:00.');
+          return this.pc.do({ ...step, kind: 'reminder', when }, ask);
+        }
+        return this.pc.do(wanted, ask);
+      }
       case 'wait':
         if (!target) { await this.pause(session, signal, (step.seconds ?? 2) * 1000); return 'waited'; }
         await this.waitFor(session, target, step.seconds ?? 10, signal);
@@ -657,6 +719,10 @@ class DesktopPlan {
   // Keys for text must not reach a list of files, and keys for files must not reach a text.
   async fits(step, frame) {
     if (step.files && frame.app !== 'explorer') throw new Error('No folder is open in front.');
+    if (step.browser === true) {
+      const programs = (await this.native.request('browsers')).map(({ command }) => /([^\\/"]+)\.exe/i.exec(command)?.[1].toLowerCase());
+      if (!programs.includes(frame.app?.toLowerCase())) throw new Error('No browser is in front.');
+    }
     if (step.field && !FIELDS.has((await this.native.request('focused').catch(() => null))?.kind)) throw new Error('The cursor is not in a text field.');
     if (step.selected && !await this.native.request('selected').catch(() => false)) throw new Error('No text is selected.');
   }
@@ -936,7 +1002,8 @@ class DesktopPlan {
         const done = await this.step(session, step, signal);
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
-        session.log?.push(whole.do === 'type' ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
+        if (whole.do === 'pc' && ['clipboard', 'copies'].includes(whole.target)) session.log?.push('read the clipboard');
+        else session.log?.push(whole.do === 'type' ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
         plan.shift();
         // The step is done. A problem here must not repeat it.
         await note();

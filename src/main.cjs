@@ -14,9 +14,15 @@ const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAc
 const { ProviderRouter } = require('./provider-router.cjs');
 const { pauseFor } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
-const { parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
+const { otherName, parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
+const { quiet, secret } = require('./pc-words.cjs');
+const { FileWork } = require('./file-work.cjs');
+const { Downloads } = require('./downloads.cjs');
+const { Copies } = require('./copies.cjs');
+const { Pc } = require('./pc.cjs');
+const { Reminders } = require('./reminders.cjs');
 const smallTalk = require('./small-talk.cjs');
 const { corrects } = require('./wake-phrase.cjs');
 const { heardOver, withoutNods } = require('./echo.cjs');
@@ -140,7 +146,7 @@ let providerCheck;
 let bubbleVisible = true;
 let composing = false;
 let showingReply = false;
-let replyVoice, soundAccess, balloonPage = '';
+let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies;
 let theirMouse;
 let meetings, meeting, meetingWindow;
 let reply, replyHeight = 80, replySpot = 'top';
@@ -704,6 +710,32 @@ function say({ text, place, color, background }) {
   renderState(controller.snapshot());
 }
 
+function hush() {
+  const rang = ringing;
+  clearInterval(rang?.timer);
+  ringing = null;
+  return rang?.kind ?? null;
+}
+
+// A timer or reminder is due. It is shown and said, and sounds until somebody is at the PC.
+function ring({ title, text }) {
+  if (controller.session) controller.session.said = { text };
+  controller.message('model', text);
+  bubbleVisible = true;
+  if (!controller.session) showReply();
+  renderState(controller.snapshot());
+  send(hud, 'speak', text);
+  balloonPage = '';
+  tray?.displayBalloon({ icon: ICON, title, content: text });
+  const began = Date.now(), length = title === 'Reminder' || title === 'Download' ? 0 : title === 'Alarm' ? 90_000 : 12_000;
+  hush();
+  ringing = { kind: title.toLowerCase(), timer: setInterval(async () => {
+    const idle = await native.request('idle', { any: true }).catch(() => 0);
+    if (Date.now() - began > length || idle < Date.now() - began) return hush();
+    shell.beep();
+  }, 1500) };
+}
+
 // Full-screen apps, "show desktop", and other windows that stay on top must not cover or hide the bubble.
 function keepOnTop() {
   showQuietly(hud);
@@ -762,7 +794,7 @@ async function runLocally(steps, session, attempt, signal, already) {
   if (text.declined) return 'Stopped, because you declined that step.';
   if (text.question) return text.question;
   if (text.stopped) {
-    attempt.progress.effects.push(...text.completed.map((done) => 'WormDive already ' + done + '.'),
+    attempt.progress.effects.push(...text.completed.map((done) => 'WormDive already ' + (/^(?:Your clipboard says|You copied)/.test(done) ? 'told the user what is on the clipboard' : done) + '.'),
       'WormDive could not finish on its own. ' + text.stopped);
     attempt.stuck = text.stopped;
     return null;
@@ -794,7 +826,24 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   const generation = controller.generation;
   const isMcp = existing?.source === 'MCP client';
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
-  const local = !existing && mode === 'control' && settings.localFirst ? parseCommand(text) : null;
+  const understood = settings.localFirst && !unsure ? parseCommand(text) : null, known = quiet(understood);
+  // The time or a timer needs no window, so a running task goes on meanwhile.
+  if (known && (existing || mode === 'guide') && !controller.waiting) {
+    // What fails here is left to the AI.
+    const answer = await Promise.all(understood.map((step) => controller.plan.pc.do(step))).then((said) => said.join(' '), () => null);
+    if (answer !== null) {
+    controller.message('user', text);
+    onAccepted();
+    controller.message('model', answer, secret(understood));
+    if (existing) existing.said = { text: answer };
+    else { bubbleVisible = true; showReply(); }
+    if (spoken ? settings.speakReplies : settings.speakTyped) send(hud, 'speak', answer);
+    renderState(controller.snapshot());
+    onDone({ answer });
+    return;
+    }
+  }
+  const local = !existing && mode === 'control' ? understood : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
@@ -859,7 +908,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   }
   // Preserve the instructions from a running turn when the user steers it.
   const prior = existing ? run.prompts : [];
-  const context = controller.messages.filter((entry) => entry.role !== 'event').slice(-8)
+  const context = controller.messages.filter((entry) => entry.role !== 'event' && !entry.secret).slice(-8)
     .map(({ role, text }) => role + ': ' + text).join('\n').slice(-7000);
   if (existing) {
     run.abort.abort();
@@ -904,7 +953,8 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
         if (answer) {
           attempt.answer = answer;
           onAccepted();
-          controller.message('model', answer);
+          session.secret = secret(local);
+          controller.message('model', answer, session.secret);
           controller.message('event', 'Done on this PC. No model calls.');
           showReply();
           controller.end(session, 'Finished', true);
@@ -1020,7 +1070,7 @@ function finished(session, status) {
   history.add({
     time: new Date(session.began).toISOString(), seconds: Math.round((Date.now() - session.began) / 1000),
     source: session.source, mode: session.mode, request: (session.request ?? session.title).slice(0, 2000), status,
-    ...(answer && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
+    ...(answer && !session.secret && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
     // How long the AI took, to tell its time from that of this PC.
     ...(calls && session.progress.thinking && { thinking: Math.round(session.progress.thinking / 1000) }),
     ...(session.progress?.trail && { trail: session.progress.trail }),
@@ -1414,8 +1464,29 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
     if (own.ends) send(hud, 'speak', '');
     if (parseSignal(text) === 'quiet') return;
   }
-  const heard = understand(text, began, listening);
-  const named = parseWake(text, false, settings.wakeWord).kind !== 'ignore';
+  let heard = understand(text, began, listening);
+  let named = parseWake(text, false, settings.wakeWord).kind !== 'ignore';
+  // The answer to "Are you talking to me?"
+  const { asked } = listening;
+  listening.asked = null;
+  if (asked && !named && began < asked.until) {
+    if (/^\W*(?:yes|yeah|yep|yup|sure|i am|i was|of course)\b/i.test(text) && text.trim().split(/\s+/).length < 6) { heard = { kind: 'command', text: asked.text }; named = true; }
+    else if (parseAnswer(text) === false || /^\W*(?:no|nope|not you)\b/i.test(text)) { listening.notMe = Date.now() + 600_000; return; }
+  }
+  const other = !named && otherName(text);
+  if (other?.sure) { heard = other.stop ? { kind: 'stop' } : { kind: 'command', text: other.text }; named = true; }
+  else if (other) {
+    // A wrong name never stops or changes what is running.
+    if (other.stop || controller.session || controller.review || Date.now() < (listening.notMe ?? 0)) return;
+    listening.asked = { text: other.text, until: Date.now() + 15_000 };
+    const question = 'Are you talking to me?';
+    controller.message('model', question);
+    bubbleVisible = true;
+    showReply();
+    renderState(controller.snapshot());
+    send(hud, 'speak', question);
+    return;
+  }
   const missed = () => {
     listening.missedUntil = Date.now() + 6000;
     renderState(controller.snapshot());
@@ -1762,6 +1833,20 @@ async function started() {
     home: app.getPath('home'), places: Object.fromEntries(PLACES.map((name) => [name, app.getPath(name)])),
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
+  reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
+  const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
+  loads = new Downloads({ folder: app.getPath('downloads'), ring });
+  copies = new Copies({
+    count: () => native.request('copied'), read: () => clipboard.readText(), write: (text) => clipboard.writeText(text),
+    // Password managers mark what they copy with these.
+    secret: () => clipboard.has('ExcludeClipboardContentFromMonitorProcessing') || clipboard.has('Clipboard Viewer Ignore') || clipboard.has('CanIncludeInClipboardHistory') && !clipboard.readBuffer('CanIncludeInClipboardHistory').some(Boolean),
+  });
+  copies.start();
+  controller.plan.pc = new Pc({
+    native, reminders, loads, copies, files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
+    folder,
+  });
   controller.plan.openAddress = (url) => shell.openExternal(url);
   controller.plan.startProgram = (file, args) => new Promise((resolve, reject) => {
     const child = spawn(file, args, { detached: true, stdio: 'ignore' });
@@ -1851,6 +1936,7 @@ async function started() {
   native.on('binding', onBinding);
   try { await native.request('bind', { bindings: checkBindings(settings.bindings, [settings.shortcut]) }); } catch (error) { bootError = error.message; }
   watchForUpdates();
+  hud.webContents.once('did-finish-load', () => reminders.start());
   if (settings.listenAtStart) hud.webContents.once('did-finish-load', () => setHandsFree(true));
   try { panelShortcut(settings.shortcut); } catch (error) { bootError = error.message; }
   if (!globalShortcut.register('Control+Alt+Escape', () => controller.emergencyStop('Stopped with shortcut.')))
@@ -1914,6 +2000,10 @@ else {
     clearTimeout(overlayTimer);
     clearTimeout(glowPreview);
     abilities?.dispose().catch(() => {});
+    reminders?.dispose();
+    loads?.dispose();
+    copies?.dispose();
+    hush();
     localSpeech?.close();
     voiceWatch?.close();
     meetings?.stop().catch(() => {});

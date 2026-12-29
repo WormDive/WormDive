@@ -595,7 +595,9 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const front = !ready && !initial && !session.beforeObserve && !session.head ? await controller.plan?.state().catch(() => null) : null;
   const observation = ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
     (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on what is on the screen.';
-  const history = [{ text: [context, prompt, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
+  // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.
+  const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
+  const history = [{ text: [context, prompt, today, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
   const system = instructions + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
     ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');

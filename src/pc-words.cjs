@@ -1,0 +1,224 @@
+const { fileWork } = require('./file-work.cjs');
+const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
+
+// Windows 11 has the notifications on another key.
+const NEWER = Number(require('node:os').release().split('.')[2]) >= 22000;
+
+// Requests about the PC itself that mean one thing only: its settings, its power, the time, reminders, and searches.
+// Every rule covers the whole sentence. A word too many means that something else is wanted, and the AI gets it.
+const MY = '(?:the |my |this )?';
+const PC = '(?:computer|pc|laptop|machine|system|windows|desktop computer)';
+const pc = (target, more) => ({ do: 'pc', target, ...more });
+const TENS = { ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 50, 'half way': 50, halfway: 50, zero: 0, minimum: 0, min: 0, max: 100, maximum: 100, full: 100, 'a hundred': 100, 'one hundred': 100 };
+const LEVEL = `(\\d{1,3}|${Object.keys(TENS).join('|')}) ?(?:%|percent)?`;
+const level = (target, said) => { const amount = TENS[said] ?? Number(said); return amount <= 100 && pc(target, { amount }); };
+const press = (...keys) => ({ do: 'press', keys });
+const SETTING = { sound: 'sound', audio: 'sound', display: 'display', 'screen resolution': 'display', resolution: 'display', wallpaper: 'personalization-background', background: 'personalization-background', 'desktop background': 'personalization-background' };
+
+const FACTS = [
+  [/^(?:what(?:.?s| is) the (?:current )?time|what time is it|(?:tell|give) me (?:the time|what time it is)|do you (?:know what time it is|have the time))(?: (?:right )?now)?$/, () => pc('time')],
+  [/^(?:what (?:month|year) is it|what(?:.?s| is) (?:the date|today.?s date|the date today|today)|what day (?:is it|is today|is it today|of the week is it)|what(?:.s| is) the day(?: today)?|(?:tell|give) me (?:the|today.?s) date)$/, () => pc('date')],
+  [new RegExp(`^(?:how much battery (?:do i have|is left|have i got)(?: left)?|what(?:.s| is) (?:my |the )?battery(?: (?:level|percentage|at|life))?|(?:how(?:.s| is) )?${MY}battery(?: (?:level|doing))|is ${MY}(?:${PC} )?(?:charging|plugged in))$`), () => pc('battery')],
+  [new RegExp(`^(?:how much (?:(?:free|disk|storage|hard drive) )*(?:space|storage) (?:do i have|is left|is free|have i got)(?: left)?(?: on ${MY}${PC})?)$`), () => pc('space')],
+  [/^(?:what(?:.s| is) (?:on|in) my clipboard|(?:read|show)(?: me)? (?:my |the )?clipboard|what did i (?:just )?copy)$/, () => pc('clipboard')],
+  [/^what (?:did|have) i (?:copy|copied) (?:before(?: that| this)?|earlier)$|^what (?:were|are) the last (?:few )?things i copied$/, () => pc('copies')],
+  [/^(?:what(?:.?s| is)|what do i have) on (?:my |the )?(?:calendar|schedule|agenda)(?: for)?(?: (today|tomorrow|this week))?$|^(?:what|which) (?:meetings|appointments|events) do i have(?: (today|tomorrow|this week))?$|^do i have (?:any )?(?:meetings|appointments|events)(?: (today|tomorrow|this week))?$|^what(?:.?s| is) my (?:schedule|agenda)(?: (?:for )?(today|tomorrow|this week))?$/,
+    (_, a, b, c, d) => pc('calendar', { text: (a ?? b ?? c ?? d ?? 'today').replace('this ', '') })],
+  [/^(?:do i have|are there) (?:any )?(?:new|unread) (?:e-?mails?|mail)$|^(?:check|summari[sz]e) (?:my )?(?:new |unread |latest )?(?:e-?mails?|mail|inbox)$|^what(?:.?s| is) (?:new )?in my inbox$|^how many (?:new|unread) e-?mails do i have$/, () => pc('mail')],
+  [/^(?:what|which) (?:timers?|alarms?|reminders?|timers and reminders) (?:do i have|are (?:set|on|running))(?: set)?$|^(?:list|show|read)(?: me)? (?:all )?(?:my |the )?(?:timers?|alarms?|reminders?)$|^how (?:much time|long) (?:is )?(?:left|remaining)?(?: ?(?:is left)?)(?: on (?:the |my )?timer)$/, () => pc('reminders')],
+  [/^(?:what(?:.?s| is) the (?:current )?volume(?: (?:at|level|set to))?|how loud is it)$/, () => pc('volume')],
+  [/^what (?:song|track|music) is (?:this|playing|that)(?: (?:right )?now)?$|^what(?:.?s| is) (?:this song|playing(?: (?:right )?now)?|the name of (?:this|the) song)$/, () => pc('song')],
+  [new RegExp(`^how much (?:ram|memory) (?:do i have|does ${MY}${PC} have|is free|is left)$`), () => pc('memory')],
+  [new RegExp(`^(?:what|which) (?:cpu|processor) (?:do i have|does ${MY}${PC} have|is in ${MY}${PC})$`), () => pc('processor')],
+  [new RegExp(`^what(?:.?s| is) ${MY}${PC}(?:.?s)? name$|^what(?:.?s| is) the name of ${MY}${PC}$`), () => pc('name')],
+  [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
+];
+
+const RULES = [
+  // Said as they are meant: the keys for these only switch to the other state.
+  [new RegExp(`^(un)?mute(?: (?:it|this|that|everything|${MY}(?:sound|volume|audio|speakers?|${PC})))?$|^(?:turn|switch) (?:the |my )?(?:sound|audio) (?:back )?(on|off)$|^(?:turn|switch) (?:back )?(on|off) (?:the |my )?(?:sound|audio)$|^(?:the )?sound (on|off)$`), (_, un, a, b, c) => pc('mute', { change: un || [a, b, c].includes('on') ? 'off' : 'on' })],
+  [/^(un)?mute (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (on|off) (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (?:my |the )?(?:mic|microphone) (?:back )?(on|off)$/, (_, un, a, b) => pc('microphone', { change: un || (a ?? b) === 'on' ? 'on' : 'off' })],
+  [/^(?:pause|stop)(?: the| my| this)? (?:music|songs?|video|track|media|movie|podcast|playback)$|^pause(?: (?:it|this|that))?$/, () => pc('pause')],
+  [/^(?:play|resume|unpause|continue)(?: the| my| this)? (?:music|song|video|track|media|movie|podcast|playback)$|^(?:play|unpause)(?: (?:it|this|that))?$|^keep playing$|^play some music$/, () => pc('play')],
+  [new RegExp(`^(?:set|turn|put) ${MY}(?:volume|sound) (?:up |down )?(?:to|at) ${LEVEL}$|^(?:the )?(?:volume|sound) (?:to |at )?${LEVEL}$|^${LEVEL} volume$`), (_, a, b, c) => level('volume', a ?? b ?? c)],
+  [new RegExp(`^(?:turn|crank) (?:it|that|${MY}(?:music|volume|sound)) all the way (up|down)$|^(?:the )?volume all the way (up|down)$`), (_, a, b) => pc('volume', { amount: (a ?? b) === 'up' ? 100 : 0 })],
+  [new RegExp(`^(raise|increase|lower|decrease|reduce) ${MY}(volume|sound|(?:screen )?brightness)(?: (a (?:bit|little|little bit)|slightly)| (a lot))?$`), (_, verb, what, little, lot) => {
+    const up = /raise|increase/.test(verb);
+    return /bright/.test(what) ? pc('brightness', { change: up ? 'up' : 'down', amount: little ? 10 : lot ? 40 : 20 }) : { ...press(up ? 'VolumeUp' : 'VolumeDown'), count: little ? 2 : lot ? 15 : 5 };
+  }],
+  [/^(?:tell me|let me know|notify me|say something) (?:when|once|as soon as) (?:the |my |this )?downloads? (?:is|are|has|have|finish(?:es)?|completes?)(?: (?:done|finished|complete|ready|completed))?$/, () => pc('watch')],
+  [/^paste (?:what|the (?:thing|text|one)) (?:i )?(?:had )?(?:copied )?before(?: (?:that|this|the last one|this one))?$|^paste (?:the |my )?previous (?:copy|clipboard(?: item)?|text)$|^paste (?:the )?(second|third|fourth|fifth)(?: to)? last (?:thing|text|copy)(?: (?:that )?i copied)?$/, (_, which) => pc('earlier', { amount: which ? ['second', 'third', 'fourth', 'fifth'].indexOf(which) + 1 : 1 })],
+  // Folders and drives that every PC has
+  [/^(?:open|show(?: me)?|go to|take me to|pull up|bring up) (?:the |my )?(downloads|documents|pictures|videos|screenshots)(?: folder)?$|^(?:open|show(?: me)?|go to) (?:the |my )?(music|desktop) folder$|^where are my (downloads|documents|pictures|videos|screenshots)$/, (_, a, b, c) => pc('folder', { text: a ?? b ?? c })],
+  [/^(?:open|show(?: me)?|go to) (?:the |my )?(?:([a-z]) drive|drive ([a-z]))$/, (_, a, b) => pc('folder', { text: (a ?? b) + ':' })],
+  // Parts of Windows with a key of their own
+  [/^(?:(?:open|show|bring up|pull up)(?: me)? )?(?:the |my )?start menu$|^press (?:the )?windows(?: key| button)?$/, () => press('LWin')],
+  [/^(?:open|show(?: me)?|bring up|pull up) (?:the |my )?(?:notifications|notification cent(?:er|re)|action cent(?:er|re))$/, () => press('LWin', NEWER ? 'N' : 'A')],
+  [/^(?:open|show(?: me)?|bring up) (?:the )?emojis?(?: (?:picker|keyboard|menu|panel))?$/, () => press('LWin', 'OemPeriod')],
+  [/^(?:open|show(?: me)?|bring up) (?:the |my )?clipboard history$/, () => press('LWin', 'V')],
+  [/^open (?:the )?run (?:box|dialog|window|command)$/, () => press('LWin', 'R')],
+  [/^(?:go to|take me to|back to|go back to|take me back to) (?:the |my )desktop$/, () => press('LWin', 'D')],
+  [/^(?:make|create|open|add) (?:a |another )?(?:new )?virtual desktop$/, () => press('LWin', 'ControlKey', 'D')],
+  [/^(?:go to |switch to )?(?:the )?(next|previous) (?:virtual )?desktop$/, (_, way) => press('LWin', 'ControlKey', way === 'next' ? 'Right' : 'Left')],
+  // Only while a browser is in front
+  [/^(?:open|start|make) (?:a |an |another )?(?:new )?(?:incognito|private|inprivate)(?: (?:window|tab|browser))?$/, () => ({ ...press('ControlKey', 'ShiftKey', 'N'), browser: true })],
+  [/^(?:do a )?hard (?:refresh|reload)$/, () => ({ ...press('ControlKey', 'F5'), browser: true })],
+  [/^(?:go to|click|select|focus) (?:on )?(?:the )?(?:address|url) bar$/, () => ({ ...press('ControlKey', 'L'), browser: true })],
+  [/^copy (?:the |this )?(?:url|page address|web address|page link|link (?:to|of) this page)$/, () => [{ ...press('ControlKey', 'L'), browser: true }, press('ControlKey', 'C'), press('Escape')]],
+  [/^(?:open|show(?: me)?) (?:my |the )?(?:browser |browsing |chrome |edge |firefox )?history$/, () => ({ ...press('ControlKey', 'H'), browser: true })],
+  [/^zoom (?:to |at )?100 ?(?:%|percent)?$|^reset (?:the )?zoom$/, () => press('ControlKey', 'D0')],
+  [/^go up (?:a|one) (?:folder|level)$|^go to the (?:parent folder|folder above)$/, () => ({ ...press('Menu', 'Up'), files: true })],
+  [/^(?:screen ?shot|snip) (?:this|it|my screen|the screen)$|^take a (?:screen ?shot|picture) of (?:my|the|this) screen$/, () => press('LWin', 'ShiftKey', 'S')],
+  [/^(?:go to |play )?the next song$|^skip (?:this|the|to the next) (?:song|track)$/, () => press('MediaNextTrack')],
+  [/^go back (?:a|one) (?:song|track)$/, () => press('MediaPreviousTrack')],
+  [/^change (?:the |my )?(sound|audio|display|screen resolution|resolution|wallpaper|(?:desktop )?background)(?: settings)?$/, (_, what) => pc('settings', { text: SETTING[what] })],
+  [/^check for windows updates$/, () => pc('settings', { text: 'windowsupdate' })],
+
+  [new RegExp(`^lock (?:${MY}(?:${PC}|screen)|it up)$`), () => pc('lock')],
+  [new RegExp(`^(?:put ${MY}${PC} (?:to sleep|in sleep mode|into sleep mode)|sleep ${MY}${PC}|make ${MY}${PC} (?:go to )?sleep)$`), () => pc('sleep')],
+  [new RegExp(`^(?:restart|reboot) (?:the |my |this )?${PC}$`), () => pc('restart')],
+  [new RegExp(`^(?:shut ?down (?:the |my |this )?${PC}|shut (?:the |my |this )?${PC} (?:down|off)|(?:turn|power) off (?:the |my |this )?${PC}|(?:turn|power) (?:the |my |this )?${PC} off)$`), () => pc('shutdown')],
+  [new RegExp(`^(?:sign|log) (?:me )?(?:out|off)(?: of (?:windows|(?:the |my |this )?${PC}))$`), () => pc('signout')],
+  [/^(?:empty|clear(?: out)?) (?:the |my )?(?:recycle bin|recycling bin|trash(?: can| bin)?)$/, () => pc('empty')],
+  // The look of Windows
+  [new RegExp(`^(?:(?:turn on|enable|switch to|use|go to|activate|put (?:it|${MY}${PC}|windows) (?:in|on|into)) )(dark|light) (?:mode|theme)$|^turn (dark|light) mode on$`), (_, a, b) => pc((a ?? b) + ' mode')],
+  [/^(?:turn off|disable) (dark|light) (?:mode|theme)$|^turn (dark|light) mode off$/, (_, a, b) => pc((a ?? b) === 'dark' ? 'light mode' : 'dark mode')],
+  [new RegExp(`^(?:set|turn|put) ${MY}(?:screen )?brightness (?:up |down )?(?:to|at) ${LEVEL}$|^(?:screen )?brightness (?:to |at )?${LEVEL}$`), (_, a, b) => level('brightness', a ?? b)],
+  [new RegExp(`^(?:turn (?:(up|down) ${MY}(?:screen )?brightness|${MY}(?:screen )?brightness (up|down))|(?:screen )?brightness (up|down)|(?:make|turn) ${MY}(?:screen|monitor|display) (?:up )?(brighter|darker|dimmer)|(dim|brighten) ${MY}(?:screen|monitor|display))(?: (a (?:bit|little|little bit)|slightly)| (a lot|way up|way down))?$`),
+    (_, a, b, c, d, e, little, lot) => pc('brightness', { change: /up|brighter|brighten/.test(a ?? b ?? c ?? d ?? e) ? 'up' : 'down', amount: little ? 10 : lot ? 40 : 20 })],
+  [new RegExp(`^(?:turn|put|set) ${MY}(?:screen )?brightness all the way (up|down)$|^(full|max|maximum) brightness$`), (_, way) => pc('brightness', { amount: way === 'down' ? 0 : 100 })],
+  // Radios and speakers
+  [new RegExp(`^(?:turn|switch) (on|off) ${MY}(wi-?fi|bluetooth)$|^(?:turn|switch) ${MY}(wi-?fi|bluetooth) (?:back )?(on|off)$|^(enable|disable) ${MY}(wi-?fi|bluetooth)$`), (_, a, b, c, d, e, f) =>
+    pc((b ?? c ?? f).replace('-', '') === 'wifi' ? 'wifi' : 'bluetooth', { change: (a ?? d ?? (e === 'enable' ? 'on' : 'off')) })],
+  [/^(?:switch|change|set) (?:the |my )?(?:sound|audio|speakers?|output|sound output|audio output) (?:over )?to (?:the |my )?(?!(?:\d|high|low|loud|quiet|max|min|full|half|mute|zero|off|on)\w*\b)(.{2,40})$|^play (?:the |my )?(?:sound|audio) (?:through|over) (?:the |my )?(.{2,40})$|^(?:switch|change) to (?:the |my )?(headphones?|headset|speakers?|earbuds?|airpods?)$|^use (?:the |my )?(headphones?|headset|speakers?|earbuds?|airpods?)$/,
+    (_, a, b, c, d) => pc('speakers', { text: a ?? b ?? c ?? d })],
+  [/^open (?:the |my )?(?:latest|last|newest|most recent) download(?:ed file)?$|^open (?:the )?(?:last )?(?:file|thing) i (?:just |last )?downloaded(?: last)?$|^open what i (?:just |last )?downloaded$/, () => pc('download')],
+  [/^(?:cancel|stop|delete|remove|clear|turn off) (?:(all)(?: (?:of )?(?:the|my))?|the|my|that|this) (timers?|alarms?|reminders?)$/, (_, all, kind) => pc('cancel', { text: kind.replace(/s$/, ''), ...((all || /s$/.test(kind)) && { every: true }) })],
+];
+
+// Pages of Windows Settings, by the names people use for them.
+const PAGES = { bluetooth: 'bluetooth', display: 'display', screen: 'display', monitor: 'display', sound: 'sound', audio: 'sound', volume: 'apps-volume', wifi: 'network-wifi', 'wi-fi': 'network-wifi', network: 'network', internet: 'network', vpn: 'network-vpn',
+  mouse: 'mousetouchpad', touchpad: 'devices-touchpad', keyboard: 'typing', printer: 'printers', power: 'powersleep', sleep: 'powersleep', battery: 'batterysaver', storage: 'storagesense', notification: 'notifications', update: 'windowsupdate', 'windows update': 'windowsupdate',
+  background: 'personalization-background', wallpaper: 'personalization-background', 'lock screen': 'lockscreen', taskbar: 'taskbar', theme: 'themes', color: 'colors', font: 'fonts', 'default app': 'defaultapps', app: 'appsfeatures', startup: 'startupapps', 'startup app': 'startupapps',
+  microphone: 'privacy-microphone', camera: 'privacy-webcam', location: 'privacy-location', privacy: 'privacy', language: 'regionlanguage', region: 'regionformatting', 'date and time': 'dateandtime', time: 'dateandtime', 'night light': 'nightlight', accessibility: 'easeofaccess', game: 'gaming-gamebar', 'game mode': 'gaming-gamemode' };
+
+// Sites that people name when they search, with the address their own search box uses.
+const SITES = { youtube: 'https://www.youtube.com/results?search_query=', wikipedia: 'https://en.wikipedia.org/w/index.php?search=', reddit: 'https://www.reddit.com/search/?q=', amazon: 'https://www.amazon.com/s?k=', ebay: 'https://www.ebay.com/sch/i.html?_nkw=',
+  google: 'https://www.google.com/search?q=', bing: 'https://www.bing.com/search?q=', duckduckgo: 'https://duckduckgo.com/?q=', github: 'https://github.com/search?q=', 'google maps': 'https://www.google.com/maps/search/', 'google images': 'https://www.google.com/search?udm=2&q=', twitch: 'https://www.twitch.tv/search?term=' };
+const NAMED = Object.keys(SITES).sort((a, b) => b.length - a.length).join('|');
+// Words that ask for a choice, an answer, or something of the user's own. Opening a page of results would not be enough.
+const JUDGE = /\b(?:best|better|cheap(?:est)?|good|great|top|nice|compare|versus|vs|which|what|who|why|how|when|where|should|under|less than|more than|between|and (?:tell|show|give|find|open|send|save|write|make|buy|order|add|click|play|pick|see|check|then)|then|for me to|me|my|our|this|that|these|it|him|her|them|if|instead)\b|\$/i;
+// Things that are on the PC or in an app, not on the web.
+const OWN = /\b(?:files?|folders?|documents?|docs?|pictures?|photos?|e-?mails?|messages?|chats?|spreadsheets?|downloads?|notes?|contacts?|settings?|apps?|tabs?|windows?|channels?|servers?|friends?|playlists?|songs?|error|bugs?|virus(?:es)?|invoices?|meetings?|recycle bin|function|class|variable|yesterday|today.?s|bookmarks?|history|order)\b|\.[a-z]{2,4}$/i;
+
+// "Search for tacos". Where it belongs is decided by what is in front when it runs.
+function search(text) {
+  const named = new RegExp(String.raw`^(?:search|look)(?: on| in)? (${NAMED}) for (.+)$`, 'i').exec(text) ?? null;
+  const last = !named && (new RegExp(String.raw`^(?:search(?: for)?|find|look for|look up) (.+?) on (${NAMED})$`, 'i').exec(text) ?? null);
+  const [site, words] = named ? [named[1], named[2]] : last ? [last[2], last[1]] : [null, /^search for (.+)$/i.exec(text)?.[1]];
+  if (!words || /[.,;]\s*(?:no|wait|actually|sorry|i mean)\b|\b(?:no wait|never ?mind)\b/i.test(words) || /\bonline$/i.test(words) || JUDGE.test(words) || words.split(/\s+/).length > 7) return undefined;
+  if (site) return { do: 'open_site', target: SITES[site.toLowerCase()] + encodeURIComponent(words) };
+  return OWN.test(words) || /\s(?:in|on|at|with|using|from)\s/i.test(words) ? undefined : pc('search', { text: words });
+}
+
+// Arithmetic with plain numbers. Anything with words in it is for the AI.
+function sum(text) {
+  const said = text.toLowerCase().replace(/^(?:what(?:.s| is)|how much is|calculate|work out)\s+/, '');
+  if (said === text.toLowerCase() && !/^[\d(]/.test(said)) return undefined;
+  const plain = said.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(\d+(?:\.\d+)?)\s*(?:%|percent) of\s*(\d+(?:\.\d+)?)/g, '(($1/100)*$2)').replace(/\bhalf of\s*(\d+(?:\.\d+)?)/g, '(0.5*$1)')
+    .replace(/\bdivided by\b|\bover\b|÷/g, '/').replace(/\b(?:multiplied by|times)\b|×|(?<=\d)\s*x\s*(?=\d)/g, '*').replace(/\bplus\b/g, '+').replace(/\bminus\b/g, '-').replace(/\bsquared\b/g, '^2').replace(/\s+/g, '');
+  if (!/^[\d.+\-*/()^]+$/.test(plain) || !/\d[)]?[+\-*/^]/.test(plain) || plain.length > 80) return undefined;
+  // Phone numbers, and a blood pressure
+  if (/^\(?\d{3}\)?[\s-]+\d{3}[\s-]+\d{4}$/.test(said) || said === text.toLowerCase() && /\bover\b/.test(said)) return undefined;
+  // 9-11 and 24/7 are names or dates.
+  if (said === text.toLowerCase() && !/\s/.test(text.trim()) || /^\d+(?:[-/]\d+)+$/.test(said) || /^\d{1,2} ?\/ ?\d{1,2} ?\/ ?\d{2,4}$/.test(said)) return undefined;
+  return pc('sum', { text: plain });
+}
+
+const REMIND = String.raw`(?:remind me|give me a reminder|set (?:me )?a reminder)`;
+// Another condition, or a rhythm, needs more than a clock.
+const MORE = /\b(?:every|each|daily|weekly|monthly|unless|until|whenever|when|once|after|before|if|except|again|and (?:then|again)|also)\b/i;
+// Dates, rhythms, corrections, and second requests that the rules for a time do not cover
+const BEYOND = new RegExp(String.raw`\b(?:january|february|april|june|july|august|september|october|november|december|(?:on|in|of) (?:march|may)|weekdays?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days|next (?:week|month|year|${'mon|tues|wednes|thurs|fri|satur|sun'.split('|').map((day) => day + 'day').join('|')})|(?:week|day|month)s? (?:from|after)|\d{1,2}(?:st|nd|rd|th)|on the \w+|no wait|actually|never ?mind|make (?:it|that)|scratch that|then|timer|alarm)\b|\b(?:and|or|from|next)$|^\d{1,2} to\b|[.!?;]\s`, 'i');
+const WHEN = String.raw`(?:in ${SPAN}|(?:${DAY},? )?at ${CLOCK}(?:,? ${DAY})?)`;
+
+function time(said, now, early) {
+  const text = said.trim().replace(/,/g, '');
+  const after = new RegExp(`^(?:in |for )?(${SPAN})$`, 'i').exec(text);
+  if (after) { const length = span(after[1].replace(/\s+/g, ' ')); return length && { when: now + length, length }; }
+  const point = new RegExp(`^(?:(${DAY}) )?(?:at |for )?(${CLOCK})(?: (${DAY}))?$`, 'i').exec(text);
+  if (!point || point[1] && point[3]) return null;
+  const when = moment(point[2], point[1] ?? point[3], now, early);
+  return when && { when };
+}
+
+// null: it is about a reminder, but only the AI can tell when. undefined: it is about something else.
+function reminder(text, now = Date.now()) {
+  const said = text.trim().replace(/[.!?]+$/, '');
+  let match = new RegExp(`^(?:(set|start|make|create|give me|put on) (?:me )?(?:a |an |the |another )?)?(?:timer|countdown)(?: (?:for|of))? (${SPAN})(?: (?:for|called|named) (?:the |my )?(.{2,60}))?$`, 'i').exec(said) ??
+    new RegExp(`^(?:(set|start|make|create|give me|put on) (?:me )?(?:a |an |another )?)?(${SPAN}) (?:timer|countdown)(?: (?:for|called|named) (?:the |my )?(.{2,60}))?$`, 'i').exec(said);
+  if (match) {
+    // "Make a 5 minute timer for my website" is work on a website.
+    const [, verb = '', length, about = ''] = match, found = time(length, now);
+    return found && !(about && /make|create/i.test(verb)) && !MORE.test(about) && !BEYOND.test(about) && !/\bin\b/i.test(about) ? pc('remind', { ...found, kind: 'timer', text: about }) : null;
+  }
+  match = new RegExp(`^(?:(?:set|make|create|start) (?:me )?(?:a |an |the |another |my )?(?:alarm|wake-?up call)(?: for)?|wake me(?: up)?|alarm(?: for)?) ((?:in |at |for )?.+)$`, 'i').exec(said);
+  if (match) {
+    const found = time(match[1], now, true);
+    return found ? pc('remind', { ...found, kind: 'alarm', text: '' }) : null;
+  }
+  if (!new RegExp(`^${REMIND}\\b`, 'i').test(said)) return undefined;
+  match = new RegExp(`^${REMIND},? (${WHEN}),? (to|about|that) (.+)$`, 'i').exec(said) ?? null;
+  const [when, words] = match ? [match[1], match[3]] : (() => { const back = new RegExp(`^${REMIND} to (.+?),? (${WHEN})$`, 'i').exec(said); return back ? [back[2], back[1]] : []; })();
+  // "To be at the dentist at 4" names when that is, not when to say so.
+  if (!words || MORE.test(words) || BEYOND.test(words) || !match && /^be\b/i.test(words) || new RegExp(String.raw`\b(?:at ${CLOCK}|in ${SPAN}|tomorrow|tonight)$`, 'i').test(words)) return null;
+  const found = time(when, now);
+  return found ? pc('remind', { ...found, kind: 'reminder', text: words.trim().slice(0, 300), ...(match && !/^to$/i.test(match[2]) && { join: match[2].toLowerCase() }) }) : null;
+}
+
+const match = (rules, text) => {
+  const small = text.toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
+  for (const [pattern, make] of rules) {
+    const found = pattern.exec(small);
+    const made = found && make(...found);
+    if (made) return made;
+  }
+  return undefined;
+};
+
+// A question that this PC knows the answer to.
+const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); return match(FACTS, plain) ?? sum(plain); };
+
+// "Play Thriller by Michael Jackson". Without "by", "song", or the name of a player it could be a game or something of the user's.
+const NOT_NAMED = /^(?:some|any|something|anything|it|this|that|these|those|one|another|more)\b|\b(?:my|best|good|favou?rite|new(?:est)?|latest|like|similar|next|last|again|random|top|or|then|game|and (?:then|turn|open|make|set))\b/i;
+function music(text) {
+  const match = /^(?:play|put on) (?:(?:the |a )?(song|track|album|playlist|artist|music video|video) )?(?:called |named )?(.{2,80}?)(?: on (youtube|spotify))?$/i.exec(text);
+  if (!match) return undefined;
+  const [, kind, words, on] = match, by = /\S by (?!(?:my|your|him|her|it|the)(?:self)?\b|ear\b|heart\b|accident\b|mistake\b|default\b)\S/i.test(words);
+  if (!kind && !by && !on || NOT_NAMED.test(words) || /\b(?:on|in|with|from) (?:the |my )?(?:\w+ )?(?:tv|phone|speakers?|chrome|discord|spotify|youtube|vlc)$/i.test(words) || words.split(/\s+/).length > 12) return undefined;
+  return pc('music', { text: words.replace(/^["“]|["”]$/g, ''), ...((on || /video/i.test(kind ?? '')) && { app: on?.toLowerCase() ?? 'youtube' }) });
+}
+
+function pcWords(text) {
+  const files = fileWork(text);
+  const found = files ? pc('files', { work: files }) : fact(text) ?? match(RULES, text) ?? music(text) ?? search(text);
+  if (found) return found;
+  const page = /^(?:open|show(?: me)?|go to|bring up|pull up) (?:the |my )?(.+?)s? settings$/i.exec(text) ?? /^(?:open|show(?: me)?|go to) settings for (?:the |my )?(.+?)s?$/i.exec(text);
+  const name = page?.[1].toLowerCase().replace(/^windows (?!update)/, '');
+  return name && Object.hasOwn(PAGES, name) ? pc('settings', { text: PAGES[name] }) : undefined;
+}
+
+// What an AI may ask for by the same names.
+const ACTS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
+// These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail']);
+const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
+
+// People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.
+const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth']);
+const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_ONLY.has(step.target));
+
+// What is on the clipboard can be a password, so no AI gets to read it.
+const secret = (steps) => !!steps?.some(({ target }) => target === 'clipboard' || target === 'copies');
+
+module.exports = { secret, needsName, pcWords, reminder, fact, quiet, ACTS };

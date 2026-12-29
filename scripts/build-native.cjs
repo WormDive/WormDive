@@ -19,9 +19,9 @@ writeFileSync(about, `using System.Reflection;
 const result = spawnSync(join(framework, 'csc.exe'), [
   '/nologo', '/optimize+', '/target:exe', '/platform:anycpu',
   '/lib:' + join(framework, 'WPF'), '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll', '/r:WindowsBase.dll',
-  '/r:Microsoft.CSharp.dll', '/r:System.Core.dll', '/r:System.Data.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
+  '/r:Microsoft.CSharp.dll', '/r:System.Core.dll', '/r:System.Data.dll', '/r:System.Drawing.dll', '/r:System.Management.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
   `/out:${join(root, 'build', 'WormDiveNative.exe')}`,
-  join(root, 'native', 'Desktop.cs'), join(root, 'native', 'Talking.cs'), about,
+  join(root, 'native', 'Desktop.cs'), join(root, 'native', 'Talking.cs'), join(root, 'native', 'Machine.cs'), about,
 ], { stdio: 'inherit' });
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

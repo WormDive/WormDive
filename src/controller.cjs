@@ -80,9 +80,10 @@ class Controller extends EventEmitter {
 
   update() { this.emit('state', this.snapshot()); }
 
-  message(role, text) {
+  // secret: shown to the user, but never part of what an AI gets to read.
+  message(role, text, secret) {
     if (!text) return;
-    this.messages = [...this.messages.slice(-79), { role, text }];
+    this.messages = [...this.messages.slice(-79), { role, text, ...(secret && { secret }) }];
     this.update();
   }
 

@@ -993,6 +993,23 @@ async function verifyEveryday({ folder, panel, hud }) {
     await say('New line');
     await say('Type second');
     await eventually('A second line', () => /good morning[^]*\n[^]*second/.test(two.text), 3000);
+    await say('Save my work', /saved/);
+    await eventually('The file on the disk has it', async () => /second/.test(await readFile(two.file, 'utf8')), 3000);
+    await say('Snap this window left', /left/);
+    // What only tells something or keeps a note
+    await say('What time is it?', /^It’s \d+:\d\d [AP]M\.$/);
+    await say('What’s 15% of 80?', /^That’s 12\.$/);
+    await say('How much space is left?', /GB free/);
+    await say('Remind me in 3 hours to check the oven and close the door', /^I’ll remind you at .* to check the oven and close the door\.$/);
+    await say('Set a timer for 4 seconds', /timer is running/);
+    await eventually('The timer rings', async () => (await readState()).messages.some(({ text }) => text === 'Time’s up.'), 8000);
+    await say('What reminders do I have?', /one: reminder to check the oven/);
+    await say('Cancel my reminder', /cancelled the reminder/);
+    // The PC is never restarted without a yes.
+    await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text: 'Restart my computer', mode: 'control' }) + ').then(() => true)');
+    assert.match((await eventually('It asks before a restart', async () => (await readState()).review, 5000)).reason, /Restart the PC now/);
+    await answerQuestion('Decline');
+    await eventually('Nothing was restarted', async () => !(await readState()).session, 5000);
     await say('Go to the top');
     await say('Move the mouse to the middle', /moved the mouse/);
     const mouse = await native.request('cursor');
@@ -1001,7 +1018,9 @@ async function verifyEveryday({ folder, panel, hud }) {
     await say('Click here', /clicked there/);
     testWindows.press(27); testWindows.press(27);
 
-    // The answers next to a question work with the mouse.
+    // The answers next to a question work with the mouse. The file was saved above, so it needs a change to ask about.
+    await two.focus();
+    await say('Type more');
     for (const answer of ['Cancel', 'Don’t save']) {
       await delay(600);
       await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text: 'Close this window', mode: 'control' }) + ').then(() => true)');

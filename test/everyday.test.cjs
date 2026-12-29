@@ -34,10 +34,10 @@ test('Everyday work with windows, text, files, the mouse, and media needs no AI'
 
 test('What needs judgement still goes to the AI', () => {
   for (const text of [
-    'make it smaller', 'make it bigger', 'put it in the middle', 'resize the window', 'make it half the screen', 'close all of them', 'lock my computer',
+    'make it smaller', 'make it bigger', 'put it in the middle', 'resize the window', 'make it half the screen', 'close all of them',
     'erase the last sentence', 'make the text bigger', 'select the word hello', 'replace hello with goodbye', 'change hello to goodbye', 'find hello', 'open a file',
     'drag the file to the folder', 'drag the slider to the right', 'drag it over there', 'click it', 'click and hold', 'delete Budget', 'copy Budget to Documents',
-    'duplicate this tab', 'open an incognito window', 'turn the brightness up',
+    'duplicate this tab',
     'move the meeting to a better day', 'make it look nicer', 'put it in the message', 'hide your feelings', 'put milk on my shopping list', 'delete my account', 'delete the email from Sam',
     'play Bohemian Rhapsody', 'play a game with me', 'mute Sam', 'find me a good laptop', 'copy the first paragraph', 'click the word hello', 'center myself',
     'make the picture bigger', 'move it to the left', 'bring me back a coffee', 'select the best one', 'page the doctor', 'remove the background', 'clear my schedule', 'put it off until tomorrow',

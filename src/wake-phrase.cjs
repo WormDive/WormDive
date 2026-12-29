@@ -1,5 +1,6 @@
 const { distance } = require('./match.cjs');
 const { parseCommand } = require('./local-commands.cjs');
+const { needsName } = require('./pc-words.cjs');
 
 // Speech recognition spells the made-up name several ways.
 const NAME = String.raw`(?:worm|warm|wyrm|werm|wurm|orm)[\s-]?(?:dive|dives|dived|dyve|drive|dove)\b`;
@@ -55,6 +56,17 @@ function calledBy(text, name) {
   }
   return -1;
 }
+// People mix up names. One like ours, or a plain word for a helper, is meant for WormDive. Another assistant can really be in the room.
+const OTHERS = /^(?:(?:um+|uh+|so)[\s,.]+)*(?:(hey|hi|ok|okay|yo)[\s,.]+)?(?:([a-z]{3,8}[\s-]?dive|computer|assistant)|(alexa|siri|cortana|jarvis|google|bixby|gemini|copilot|chat ?gpt|claude))\b([\s,.:!?]+)(.+)$/is;
+function otherName(raw) {
+  const match = OTHERS.exec(raw.trim());
+  if (!match) return null;
+  const [, greeting, ours, , gap, text] = match;
+  // "Computer science is hard" and "Google was better" only mention it.
+  if (!greeting && !/[,.:!?]/.test(gap) || isAbout(' ' + text) || !/[\p{L}\p{N}]/u.test(text)) return null;
+  return { text: text.trim(), sure: !!ours, stop: STOP.test(text.trim()) };
+}
+
 const STOP = /^(?:please\s+)?(?:stop|cancel|abort|never ?mind|quit it)(?:\s+(?:it|that|this|now|everything|the task|please))*\W*$/i;
 
 // Speech without the name is ignored, unless the name was just said on its own.
@@ -164,7 +176,10 @@ function parseFollowUp(raw, name, after = '', free = false) {
   // "Not that one. Stop." during a task.
   if (after === 'during' && STOP.test(text.split(/[.!?]+\s+/).at(-1))) return { kind: 'stop' };
   // Whatever this PC can do without the AI is a request, not talk in the room.
-  if (text.split(/\s+/).length <= 40 && parseCommand(text)) return { kind: 'command', text };
+  const steps = text.split(/\s+/).length <= 40 ? parseCommand(text) : null;
+  // What needs the name does not become a request by another rule either.
+  if (needsName(steps)) return free ? { kind: 'command', text, unsure: true } : { kind: 'ignore' };
+  if (steps) return { kind: 'command', text };
   if (CHANGE.test(text) && text.split(/\s+/).length <= 40) return { kind: 'command', text };
   if (!after && !free) return { kind: 'ignore' };
   if (corrects(text)) return { kind: 'command', text };
@@ -207,4 +222,4 @@ function parseChoice(raw, choices) {
     (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => plain(choice) === 'cancel') : undefined) ?? null;
 }
 
-module.exports = { corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };
+module.exports = { otherName, corrects, parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };

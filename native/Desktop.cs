@@ -134,6 +134,7 @@ internal static class Desktop
             case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
             case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
             case "cursor": return Cursor();
+            case "copied": return GetClipboardSequenceNumber();
             case "selected": return Timed(delegate { return (object)HasSelection(); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
             case "locate": return Timed(delegate { return Locate(request); }, 5000, false);
@@ -183,10 +184,13 @@ internal static class Desktop
                 }
                 bindings = next.ToArray();
                 return true;
+            case "machine": return Timed(delegate { return Machine.Do(request); }, 10000, true);
             case "findFiles": return Timed(delegate { return FindFiles(request); }, 12000, false);
             default: throw new InvalidOperationException("Unknown Windows command.");
         }
     }
+
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
 
     private static object Bounds(Rectangle bounds)
     {
@@ -2165,7 +2169,7 @@ internal static class Browsers
     }
 }
 
-// Reads the state of microphones and speakers through Windows Core Audio. It never changes anything.
+// Reads the state of microphones and speakers through Windows Core Audio, and changes what a request names.
 internal static class SoundState
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class DeviceEnumerator { }
@@ -2184,6 +2188,7 @@ internal static class SoundState
     {
         [return: MarshalAs(UnmanagedType.IUnknown)] object Activate([In] ref Guid type, int context, IntPtr settings);
         IProperties Open(int access);
+        [return: MarshalAs(UnmanagedType.LPWStr)] string Id();
     }
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IProperties { int Count(); Key At(int index); Variant Get([In] ref Key key); }
@@ -2194,9 +2199,12 @@ internal static class SoundState
     [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IVolume
     {
-        void a(); void b(); void c(); void d(); void e(); void f();
+        void a(); void b(); void c(); void d();
+        void SetLevel(float level, IntPtr context);
+        void f();
         float Level();
-        void g(); void h(); void i(); void j(); void k();
+        void g(); void h(); void i(); void j();
+        void Mute([MarshalAs(UnmanagedType.Bool)] bool on, IntPtr context);
         [return: MarshalAs(UnmanagedType.Bool)] bool Muted();
     }
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -2224,6 +2232,47 @@ internal static class SoundState
         Variant value = device.Open(0).Get(ref key);
         try { return value.Type == 31 ? Marshal.PtrToStringUni(value.Value) : ""; }
         finally { PropVariantClear(ref value); }
+    }
+
+    // Windows has no documented way to choose the output. This is the one its own settings page uses.
+    [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")] private class Policy { }
+    [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPolicy
+    {
+        void a(); void b(); void c(); void d(); void e(); void f(); void g(); void h(); void i(); void j();
+        void SetDefault([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+    }
+
+    public static object Outputs()
+    {
+        var devices = (IDevices)new DeviceEnumerator();
+        IDevice current;
+        string chosen = devices.Default(0, 0, out current) == 0 ? current.Id() : "";
+        IDeviceList outputs = devices.List(0, 1);
+        var found = new List<object>();
+        for (int index = 0; index < outputs.Count(); index++)
+        {
+            IDevice item = outputs.Item(index);
+            found.Add(new { id = item.Id(), name = Name(item), current = item.Id() == chosen });
+        }
+        return found;
+    }
+
+    // The loudness of the speakers, or whether the microphone is off. Null when there is no such device.
+    public static object Volume(bool microphone, object level, object mute)
+    {
+        IDevice device;
+        if (((IDevices)new DeviceEnumerator()).Default(microphone ? 1 : 0, 0, out device) != 0) return null;
+        var volume = (IVolume)Part(device, typeof(IVolume));
+        if (level != null) volume.SetLevel(Math.Max(0, Math.Min(100, Convert.ToInt32(level))) / 100f, IntPtr.Zero);
+        if (mute != null) volume.Mute((bool)mute, IntPtr.Zero);
+        return new { level = (int)Math.Round(volume.Level() * 100), muted = volume.Muted() };
+    }
+
+    public static void Use(string id)
+    {
+        var policy = (IPolicy)new Policy();
+        for (int role = 0; role < 3; role++) policy.SetDefault(id, role);
     }
 
     // speaker: the name chosen in Settings, or empty for the Windows default. processes: every process of WormDive.

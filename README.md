@@ -53,7 +53,19 @@ Nothing is set up per app. WormDive uses what Windows reports about windows and 
 
 A web search opens in your default browser with the search engine chosen there. Name another one to use it, as in “search for tents in Edge” or “search for tents on Bing”.
 
-Simple commands run on this PC and use no AI at all. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
+Everyday commands run on this PC and use no AI at all. They are quick, they work without an account, and the same thing can be said in many ways:
+
+- **Windows and text:** open, close, and arrange apps, save, copy, undo, and scroll. “Snap this window left.” “Open Chrome and Spotify.”
+- **The PC:** lock, sleep, restart, dark mode, brightness, volume, microphone, Wi-Fi, Bluetooth, and which speakers play. It asks before it restarts, shuts down, or signs out.
+- **Quick answers:** the time, sums, battery, free space, the song that is playing, and what is on your clipboard.
+- **Timers, alarms, and reminders:** “Set a timer for 10 minutes.” “Remind me at 5 to call Mom.” They ring while WormDive runs. One that came due while it was closed is told when it starts.
+- **Searches and music:** “Search for tacos.” “Play Thriller by Michael Jackson” uses Spotify if it is installed, and YouTube otherwise.
+- **Many files at once:** “Move all PDFs from downloads to documents.” “Sort my downloads by type.” “Zip the pictures on my desktop.” It never replaces a file, and “put the files back” undoes a move.
+- **Waiting for you:** “Tell me when my download is done.”
+- **Older copies:** “What did I copy earlier?” “Paste what I copied before that.”
+- **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up. Otherwise the AI looks at the page you use.
+
+Whatever needs a choice, an answer, or a closer look goes to the AI, such as “search for the best laptop under $500”. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
 
 WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go. It also carries out the first steps of a plan while the AI is still writing the later ones, if the AI service sends its answer piece by piece.
 
@@ -137,11 +149,13 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 ## Privacy
 
-- Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
+- Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. If you call it by the name of another assistant, it asks whether you mean it. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
 - You can turn the activation term off under **Settings > Voice and audio**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
+- Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
+- “Play … on YouTube” finds the video through DuckDuckGo.
 - API keys are encrypted with Windows credential protection.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
 - History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, the time, and how much the AI was used. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
