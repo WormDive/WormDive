@@ -16,7 +16,7 @@
   "main": "src/main.cjs",
   "scripts": {
     "postinstall": "node scripts/build-native.cjs",
-    "setup:voice": "node scripts/setup-voice.cjs",
+    "setup:voice": "node scripts/setup-voice.cjs && node scripts/setup-meaning.cjs",
     "prepackage": "npm run setup:voice",
     "prestart": "npm run setup:voice",
     "start": "electron .",
@@ -67,6 +67,10 @@
       {
         "from": "build/voice-model",
         "to": "voice-model"
+      },
+      {
+        "from": "build/meaning",
+        "to": "meaning"
       },
       {
         "from": "build/reply-voice",

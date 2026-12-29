@@ -141,6 +141,8 @@ In a long chat, WormDive sends the newest messages word for word, the older part
 
 ### Steps it can repeat
 
+You do not need special words. WormDive compares what a request means with the things it can do by itself, so “my ears hurt” turns the volume down and “get Chrome out of my face” hides Chrome, without the AI. After that, “a bit more” and “that was too much” work too. When it is not sure, the AI decides, and WormDive remembers what your words meant. Say “no, not that” if it got you wrong, or remove a wording under **Personal**. This works in English and stays on this PC. Requests to send, buy, delete, or shut down are never guessed this way.
+
 When the AI finishes a task, WormDive keeps the steps, with blanks for the names and words that change. Ask for the same thing again, also with another name or message, and it does the steps at once, without the AI. If a step no longer works, the AI takes over from there and WormDive keeps the new steps.
 
 - It repeats steps only when your words clearly fit. If they are only similar, the AI gets the old steps as a hint, so it needs fewer tries.
@@ -218,7 +220,7 @@ npm run package
 npm run verify:desktop
 ~~~
 
-**npm start** and **npm run package** download the speech and voice models (about 1 GB) when they are missing.
+**npm start** and **npm run package** download the speech, voice, and word models (about 1 GB) when they are missing.
 
 **npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 
@@ -233,6 +235,7 @@ To publish a new version:
 | src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI |
 | native | The Windows helper for input, capture, and reading controls. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
+| training | Example requests that teach WormDive what people mean. After a change, run `node scripts/setup-meaning.cjs` |
 | test, scripts | Tests, builds, and downloads |
 
 ## License

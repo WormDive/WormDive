@@ -10,6 +10,7 @@ WormDive includes or downloads these parts. Each keeps its own license, which th
 | [3D-Speaker CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Telling the voices in a meeting apart | Apache 2.0 | The same text as Kokoro |
 | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), converted by [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | The reply voice | Apache 2.0 | `resources/reply-voice/KOKORO-LICENSE.txt` |
 | [Pronunciation list](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0), made from [Misaki](https://github.com/hexgrad/misaki) | The reply voice | Apache 2.0 | The same text as Kokoro |
+| [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) by Minish Lab, stored in fewer bits | Understanding requests by their meaning | MIT | Below |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Running the speech models | Apache 2.0 | The same text as Kokoro |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Running the speech models | MIT | Below, with [the parts it contains](https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt) |
 | [OpenFst](https://www.openfst.org/) | Inside sherpa-onnx | Apache 2.0 | The same text as Kokoro |
@@ -23,6 +24,32 @@ WormDive includes or downloads these parts. Each keeps its own license, which th
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk), [Zod](https://github.com/colinhacks/zod), and the packages they need | Tools and checking input | MIT, ISC, BSD | The license file in each folder of `node_modules` |
 
 In the installed app, `node_modules` is in `resources/app`.
+
+## potion-base-8M
+
+~~~text
+MIT License
+
+Copyright (c) 2024 Thomas van Dongen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~
 
 ## ONNX Runtime
 

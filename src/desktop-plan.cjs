@@ -594,6 +594,9 @@ class DesktopPlan {
       // “Note field” is the field called Note, unless something really has the longer name.
       const short = target.replace(/^the\s+|\s+(?:(?:text|input|search|check) ?)?(?:field|box|button|link|tab|checkbox|option|dropdown|menu)$/gi, '');
       if (short && short !== target && !(found[0]?.score >= least)) found = rank(short, shown);
+      // "Garbage" can be called Trash here. Only when nothing has the name, after it had time to appear, and one thing clearly means the same.
+      const alike = !fields && !(found[0]?.score >= 50) && Date.now() - began > 700 && this.meaning?.alike(short || target, [...new Set(shown.map(({ name }) => name).filter(Boolean))]);
+      if (alike) found = shown.filter(({ name }) => name === alike).map((item) => ({ item, score: 100 }));
       // A clickable control beats a picture or a field with the same name.
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));

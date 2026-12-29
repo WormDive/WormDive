@@ -84,8 +84,6 @@ async function replyVoice() {
 
 (async () => {
   await mkdir(modelDir, { recursive: true });
-  // The speech model of earlier versions would only make the app larger.
-  for (const name of ['small.en-encoder.int8.onnx', 'small.en-decoder.int8.onnx', 'small.en-tokens.txt', 'WHISPER-LICENSE.txt']) await rm(join(modelDir, name), { force: true });
   const results = await Promise.allSettled([...files.map((file) => download(file)), replyVoice()]);
   const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason.message] : []);
   if (errors.length) throw new Error(errors.join('\n'));

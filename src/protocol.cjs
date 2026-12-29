@@ -258,10 +258,12 @@ function jsonSchema(schema) {
 const special = {
   drawing: {
     tools: ['draw', 'draw_picture'], fits: /\b(?:draw\w*|paint\w*|sketch\w*|doodl\w*|illustrat\w*|cartoons?|canvas|art|artwork|signature)\b/i,
+    like: ['make a picture of a cat', 'put a house with a tree on the canvas', 'create a portrait of my dog', 'color this in', 'make some art'],
     note: 'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
   },
   games: {
     tools: ['react', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
+    like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track'],
     note: 'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   },
 };

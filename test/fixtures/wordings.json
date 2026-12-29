@@ -1,0 +1,1298 @@
+{
+ "apps": [
+  "Calculator",
+  "OBS Studio",
+  "Slack",
+  "Spotify",
+  "Notepad",
+  "Blender",
+  "Paint",
+  "Discord",
+  "Excel",
+  "Photoshop"
+ ],
+ "requests": [
+  {
+   "say": "silence me on this call",
+   "deed": "mute my microphone"
+  },
+  {
+   "say": "let me see my downloaded files",
+   "deed": "open my downloads folder"
+  },
+  {
+   "say": "stick it in here, what i just copied",
+   "deed": "paste"
+  },
+  {
+   "say": "shove all the windows down so i can see my background",
+   "deed": "show the desktop"
+  },
+  {
+   "say": "the stuff i copied goes right here, put it in",
+   "deed": "paste"
+  },
+  {
+   "say": "dismiss the window im looking at, close it",
+   "deed": "close this window"
+  },
+  {
+   "say": "what's this playing",
+   "deed": "what song is this"
+  },
+  {
+   "say": "get me to the page for speakers and microphones",
+   "deed": "open sound settings"
+  },
+  {
+   "say": "jump over to the calculator window that's already open",
+   "deed": "switch to {app}"
+  },
+  {
+   "say": "stream's over, close obs studio",
+   "deed": "close {app}"
+  },
+  {
+   "say": "save this site to my bookmarks",
+   "deed": "bookmark this page"
+  },
+  {
+   "say": "put away the current window but don't close it",
+   "deed": "minimize this window"
+  },
+  {
+   "say": "get me into slack",
+   "deed": "open {app}"
+  },
+  {
+   "say": "a bit more sound would be nice dear",
+   "deed": "turn the volume up"
+  },
+  {
+   "say": "hold the music a sec",
+   "deed": "pause the music"
+  },
+  {
+   "say": "send this to the printer",
+   "deed": "print this"
+  },
+  {
+   "say": "is it charging",
+   "deed": "how much battery is left"
+  },
+  {
+   "say": "the site didn't load properly, try it again",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "put back the thing i undid",
+   "deed": "redo"
+  },
+  {
+   "say": "i don't want to type all this again, keep it safe",
+   "deed": "save this"
+  },
+  {
+   "say": "i can't read this its too small",
+   "deed": "zoom in"
+  },
+  {
+   "say": "add this page to my favourites",
+   "deed": "bookmark this page"
+  },
+  {
+   "say": "put it back how it was before that edit",
+   "deed": "undo"
+  },
+  {
+   "say": "done with spotify, shut it",
+   "deed": "close {app}"
+  },
+  {
+   "say": "how many gigs are free",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "where do i add a bluetooth device, take me there",
+   "deed": "open bluetooth settings"
+  },
+  {
+   "say": "make a new browser tab",
+   "deed": "new tab"
+  },
+  {
+   "say": "i need to arrange my monitors",
+   "deed": "open display settings"
+  },
+  {
+   "say": "find on page",
+   "deed": "press control f"
+  },
+  {
+   "say": "get slack off my screen but leave it open",
+   "deed": "minimize {app}"
+  },
+  {
+   "say": "go back up a little",
+   "deed": "scroll up"
+  },
+  {
+   "say": "tone down the glare from the monitor",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "hold it right there with the video",
+   "deed": "pause the music"
+  },
+  {
+   "say": "freeze the video there",
+   "deed": "pause the music"
+  },
+  {
+   "say": "give me a blank page to write on",
+   "deed": "new document"
+  },
+  {
+   "say": "i want to watch this on the entire screen",
+   "deed": "full screen"
+  },
+  {
+   "say": "make this window go away for good",
+   "deed": "close this window"
+  },
+  {
+   "say": "all the way to the bottom",
+   "deed": "go to the bottom of the page"
+  },
+  {
+   "say": "where do i choose headphones instead of speakers, open that",
+   "deed": "open sound settings"
+  },
+  {
+   "say": "top of page please",
+   "deed": "go to the top of the page"
+  },
+  {
+   "say": "skip",
+   "deed": "next song"
+  },
+  {
+   "say": "show me my unread mail",
+   "deed": "do I have new emails"
+  },
+  {
+   "say": "i'm gonna stream, get obs studio open",
+   "deed": "open {app}"
+  },
+  {
+   "say": "get me to the last line",
+   "deed": "go to the bottom of the page"
+  },
+  {
+   "say": "go forward one track",
+   "deed": "next song"
+  },
+  {
+   "say": "is it tuesday today",
+   "deed": "what is the date"
+  },
+  {
+   "say": "today is what date",
+   "deed": "what is the date"
+  },
+  {
+   "say": "get me back up to the very first line",
+   "deed": "go to the top of the page"
+  },
+  {
+   "say": "see previous clipboard items",
+   "deed": "open clipboard history"
+  },
+  {
+   "say": "pop open a blank tab",
+   "deed": "new tab"
+  },
+  {
+   "say": "time to do some 3d, start blender",
+   "deed": "open {app}"
+  },
+  {
+   "say": "what did i ask you to remind me about",
+   "deed": "what reminders do I have"
+  },
+  {
+   "say": "i'm at my sister's house and need to get on their wifi",
+   "deed": "open wifi settings"
+  },
+  {
+   "say": "show me everything i've downloaded",
+   "deed": "open my downloads folder"
+  },
+  {
+   "say": "snap a picture of my screen",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "make monitor less shiny please",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "page frozen, reload",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "put this on paper for me",
+   "deed": "print this"
+  },
+  {
+   "say": "that pdf that just came down, open it",
+   "deed": "open my latest download"
+  },
+  {
+   "say": "store what i've written so far",
+   "deed": "save this"
+  },
+  {
+   "say": "free space on c",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "sound more high please",
+   "deed": "turn the volume up"
+  },
+  {
+   "say": "what's the clock say",
+   "deed": "what time is it"
+  },
+  {
+   "say": "get my mic working again its muted",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "whoops bring back what i just deleted from the text",
+   "deed": "undo"
+  },
+  {
+   "say": "all this white is hurting, use the dark theme",
+   "deed": "turn on dark mode"
+  },
+  {
+   "say": "i need to connect to the internet at this cafe",
+   "deed": "open wifi settings"
+  },
+  {
+   "say": "what o'clock is it now",
+   "deed": "what time is it"
+  },
+  {
+   "say": "make it so nobody can use my computer while i'm gone",
+   "deed": "lock my computer"
+  },
+  {
+   "say": "back to the beginning of this page",
+   "deed": "go to the top of the page"
+  },
+  {
+   "say": "make me a hard copy",
+   "deed": "print this"
+  },
+  {
+   "say": "return to the prior track",
+   "deed": "previous song"
+  },
+  {
+   "say": "its too dark on my monitor",
+   "deed": "turn up the brightness"
+  },
+  {
+   "say": "scroll back up a little",
+   "deed": "scroll up"
+  },
+  {
+   "say": "highlight the entire document",
+   "deed": "select everything"
+  },
+  {
+   "say": "this window is too small, make it big",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "let me have paint",
+   "deed": "open {app}"
+  },
+  {
+   "say": "kill the tab i'm on",
+   "deed": "close this tab"
+  },
+  {
+   "say": "place the copied stuff at the cursor",
+   "deed": "paste"
+  },
+  {
+   "say": "show me what's further down",
+   "deed": "scroll down"
+  },
+  {
+   "say": "show me the stuff i downloaded",
+   "deed": "open my downloads folder"
+  },
+  {
+   "say": "can we hear the next one on the playlist",
+   "deed": "next song"
+  },
+  {
+   "say": "all the text, select it",
+   "deed": "select everything"
+  },
+  {
+   "say": "this is a banger what is it called",
+   "deed": "what song is this"
+  },
+  {
+   "say": "sun's on my laptop and i can't see anything, brighten it",
+   "deed": "turn up the brightness"
+  },
+  {
+   "say": "kill the sound",
+   "deed": "mute"
+  },
+  {
+   "say": "make it louder please",
+   "deed": "turn the volume up"
+  },
+  {
+   "say": "do you know the title of this track",
+   "deed": "what song is this"
+  },
+  {
+   "say": "scale the page down",
+   "deed": "zoom out"
+  },
+  {
+   "say": "undo that last bit",
+   "deed": "undo"
+  },
+  {
+   "say": "oops skipped too far, go back to the last tune",
+   "deed": "previous song"
+  },
+  {
+   "say": "repeat the undone change",
+   "deed": "redo"
+  },
+  {
+   "say": "make the text bigger",
+   "deed": "zoom in"
+  },
+  {
+   "say": "expand this window",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "blow this window up to fill the monitor",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "search within this page please",
+   "deed": "press control f"
+  },
+  {
+   "say": "let me pick which speakers to use",
+   "deed": "open sound settings"
+  },
+  {
+   "say": "decrease the zoom",
+   "deed": "zoom out"
+  },
+  {
+   "say": "take a pic of this screen",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "could you halt the music please",
+   "deed": "pause the music"
+  },
+  {
+   "say": "let me change my refresh rate",
+   "deed": "open display settings"
+  },
+  {
+   "say": "put the film on pause",
+   "deed": "pause the music"
+  },
+  {
+   "say": "show me that file that just finished downloading",
+   "deed": "open my latest download"
+  },
+  {
+   "say": "put up the lock screen",
+   "deed": "lock my computer"
+  },
+  {
+   "say": "calculator please",
+   "deed": "open {app}"
+  },
+  {
+   "say": "go down as far as it goes",
+   "deed": "go to the bottom of the page"
+  },
+  {
+   "say": "tile this left",
+   "deed": "snap this window to the left"
+  },
+  {
+   "say": "reapply what i just undid",
+   "deed": "redo"
+  },
+  {
+   "say": "these letters are tiny",
+   "deed": "zoom in"
+  },
+  {
+   "say": "restore the change i just undid",
+   "deed": "redo"
+  },
+  {
+   "say": "give me a fresh tab",
+   "deed": "new tab"
+  },
+  {
+   "say": "full screen the movie",
+   "deed": "full screen"
+  },
+  {
+   "say": "i didn't mean to do that, reverse it",
+   "deed": "undo"
+  },
+  {
+   "say": "lock it",
+   "deed": "lock my computer"
+  },
+  {
+   "say": "enlarge the window all the way",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "im still muted fix that",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "do i have mail",
+   "deed": "do I have new emails"
+  },
+  {
+   "say": "commit my changes to the file",
+   "deed": "save this"
+  },
+  {
+   "say": "whatever was playing before this one, put that on",
+   "deed": "previous song"
+  },
+  {
+   "say": "how late is it",
+   "deed": "what time is it"
+  },
+  {
+   "say": "put obs studio back in front of me",
+   "deed": "switch to {app}"
+  },
+  {
+   "say": "got the time?",
+   "deed": "what time is it"
+  },
+  {
+   "say": "go back to the page before this one",
+   "deed": "go back a page"
+  },
+  {
+   "say": "oh no where did my tab go, i just closed it, get it back",
+   "deed": "reopen the last tab"
+  },
+  {
+   "say": "return to the page before",
+   "deed": "go back a page"
+  },
+  {
+   "say": "revert what i just did",
+   "deed": "undo"
+  },
+  {
+   "say": "could you boost the audio",
+   "deed": "turn the volume up"
+  },
+  {
+   "say": "add a tab",
+   "deed": "new tab"
+  },
+  {
+   "say": "i've lost track, what day are we",
+   "deed": "what is the date"
+  },
+  {
+   "say": "tell me the charge",
+   "deed": "how much battery is left"
+  },
+  {
+   "say": "tone the noise down a bit would ya",
+   "deed": "turn the volume down"
+  },
+  {
+   "say": "can i have the white background on my windows back",
+   "deed": "turn on light mode"
+  },
+  {
+   "say": "oops take that back",
+   "deed": "undo"
+  },
+  {
+   "say": "raise the screen light",
+   "deed": "turn up the brightness"
+  },
+  {
+   "say": "give me notepad",
+   "deed": "open {app}"
+  },
+  {
+   "say": "blow up the text a bit",
+   "deed": "zoom in"
+  },
+  {
+   "say": "notepad can be closed now",
+   "deed": "close {app}"
+  },
+  {
+   "say": "stick this on the left",
+   "deed": "snap this window to the left"
+  },
+  {
+   "say": "the download just finished, open it",
+   "deed": "open my latest download"
+  },
+  {
+   "say": "shrink this down to the taskbar",
+   "deed": "minimize this window"
+  },
+  {
+   "say": "am i busy today",
+   "deed": "what is on my calendar today"
+  },
+  {
+   "say": "my screen looks really dark, fix it",
+   "deed": "turn up the brightness"
+  },
+  {
+   "say": "tuck this window away for now",
+   "deed": "minimize this window"
+  },
+  {
+   "say": "turn the sound off im on the phone",
+   "deed": "mute"
+  },
+  {
+   "say": "grab what's on my screen",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "i closed that tab by accident, bring it back",
+   "deed": "reopen the last tab"
+  },
+  {
+   "say": "skip this one",
+   "deed": "next song"
+  },
+  {
+   "say": "what did it say a few lines above, move there",
+   "deed": "scroll up"
+  },
+  {
+   "say": "grab this text for me so i can put it elsewhere",
+   "deed": "copy"
+  },
+  {
+   "say": "get rid of this window",
+   "deed": "close this window"
+  },
+  {
+   "say": "brb lock my computer",
+   "deed": "lock my computer"
+  },
+  {
+   "say": "unmute me",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "carry on with the song",
+   "deed": "resume the music"
+  },
+  {
+   "say": "someone's at the door, stop the movie",
+   "deed": "pause the music"
+  },
+  {
+   "say": "take me all the way up",
+   "deed": "go to the top of the page"
+  },
+  {
+   "say": "my eyes hurt from this screen, make it less bright",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "the page came up half empty, give it another go",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "dark theme on",
+   "deed": "turn on dark mode"
+  },
+  {
+   "say": "wifi options please",
+   "deed": "open wifi settings"
+  },
+  {
+   "say": "fire up spotify",
+   "deed": "open {app}"
+  },
+  {
+   "say": "not this one again, move on to the next tune",
+   "deed": "next song"
+  },
+  {
+   "say": "could you darken the screen a touch",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "music stop",
+   "deed": "pause the music"
+  },
+  {
+   "say": "tuck spotify away",
+   "deed": "minimize {app}"
+  },
+  {
+   "say": "hide blender for now but keep it running",
+   "deed": "minimize {app}"
+  },
+  {
+   "say": "print it out",
+   "deed": "print this"
+  },
+  {
+   "say": "load this again please",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "how's the battery looking",
+   "deed": "how much battery is left"
+  },
+  {
+   "say": "can i get a paper copy of this",
+   "deed": "print this"
+  },
+  {
+   "say": "is my drive almost full",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "fill the whole screen with this video",
+   "deed": "full screen"
+  },
+  {
+   "say": "write this to disk",
+   "deed": "save this"
+  },
+  {
+   "say": "i want to look for something in this document",
+   "deed": "press control f"
+  },
+  {
+   "say": "no more dark mode please",
+   "deed": "turn on light mode"
+  },
+  {
+   "say": "that tab i shut a second ago, i need it again",
+   "deed": "reopen the last tab"
+  },
+  {
+   "say": "window to the left please",
+   "deed": "snap this window to the left"
+  },
+  {
+   "say": "how much storage is available on this pc",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "anything planned for today",
+   "deed": "what is on my calendar today"
+  },
+  {
+   "say": "take me all the way down",
+   "deed": "go to the bottom of the page"
+  },
+  {
+   "say": "slap that copied bit in here",
+   "deed": "paste"
+  },
+  {
+   "say": "am i free this afternoon",
+   "deed": "what is on my calendar today"
+  },
+  {
+   "say": "who's the artist on right now",
+   "deed": "what song is this"
+  },
+  {
+   "say": "i need to change what device the sound comes out of",
+   "deed": "open sound settings"
+  },
+  {
+   "say": "letters too big, smaller please",
+   "deed": "zoom out"
+  },
+  {
+   "say": "downloads please",
+   "deed": "open my downloads folder"
+  },
+  {
+   "say": "i'm back, you can put the film back on",
+   "deed": "resume the music"
+  },
+  {
+   "say": "put the selection around everything here",
+   "deed": "select everything"
+  },
+  {
+   "say": "to the very start of the document",
+   "deed": "go to the top of the page"
+  },
+  {
+   "say": "remember these highlighted words so i can put them in another file",
+   "deed": "copy"
+  },
+  {
+   "say": "kill spotify",
+   "deed": "close {app}"
+  },
+  {
+   "say": "take a copy of what i've highlighted",
+   "deed": "copy"
+  },
+  {
+   "say": "get the printer to spit this out",
+   "deed": "print this"
+  },
+  {
+   "say": "i need to cough, don't let the call hear it",
+   "deed": "mute my microphone"
+  },
+  {
+   "say": "the writing is huge, shrink it",
+   "deed": "zoom out"
+  },
+  {
+   "say": "how long until this laptop dies",
+   "deed": "how much battery is left"
+  },
+  {
+   "say": "magnify this",
+   "deed": "zoom in"
+  },
+  {
+   "say": "quit out of this one",
+   "deed": "close this window"
+  },
+  {
+   "say": "time please",
+   "deed": "what time is it"
+  },
+  {
+   "say": "reduce the page size a bit so more fits",
+   "deed": "zoom out"
+  },
+  {
+   "say": "enable the dark appearance",
+   "deed": "turn on dark mode"
+  },
+  {
+   "say": "get everything out of the way",
+   "deed": "show the desktop"
+  },
+  {
+   "say": "current time",
+   "deed": "what time is it"
+  },
+  {
+   "say": "printout please",
+   "deed": "print this"
+  },
+  {
+   "say": "i copied something before that, let me see the list",
+   "deed": "open clipboard history"
+  },
+  {
+   "say": "is it noon yet",
+   "deed": "what time is it"
+  },
+  {
+   "say": "make the pc go quiet completely",
+   "deed": "mute"
+  },
+  {
+   "say": "put in here the thing i copied",
+   "deed": "paste"
+  },
+  {
+   "say": "everything on this page is too big",
+   "deed": "zoom out"
+  },
+  {
+   "say": "why is there no sound, switch it back on",
+   "deed": "unmute"
+  },
+  {
+   "say": "open the tab i closed again",
+   "deed": "reopen the last tab"
+  },
+  {
+   "say": "load discord",
+   "deed": "open {app}"
+  },
+  {
+   "say": "black look for windows please",
+   "deed": "turn on dark mode"
+  },
+  {
+   "say": "stop being silent, put the audio on again",
+   "deed": "unmute"
+  },
+  {
+   "say": "move down the page a bit",
+   "deed": "scroll down"
+  },
+  {
+   "say": "i need a clean document",
+   "deed": "new document"
+  },
+  {
+   "say": "make everything white again",
+   "deed": "turn on light mode"
+  },
+  {
+   "say": "i need the calculator",
+   "deed": "open {app}"
+  },
+  {
+   "say": "am i going to run out of power soon",
+   "deed": "how much battery is left"
+  },
+  {
+   "say": "what month and day is it",
+   "deed": "what is the date"
+  },
+  {
+   "say": "page looks old, get the latest version of it",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "how is called this song",
+   "deed": "what song is this"
+  },
+  {
+   "say": "the song before this one please",
+   "deed": "previous song"
+  },
+  {
+   "say": "what have i got on today",
+   "deed": "what is on my calendar today"
+  },
+  {
+   "say": "i missed that bit above, move up",
+   "deed": "scroll up"
+  },
+  {
+   "say": "make the text smaller",
+   "deed": "zoom out"
+  },
+  {
+   "say": "time check",
+   "deed": "what time is it"
+  },
+  {
+   "say": "let me find some text in here",
+   "deed": "press control f"
+  },
+  {
+   "say": "desktop please",
+   "deed": "show the desktop"
+  },
+  {
+   "say": "snag the highlighted text",
+   "deed": "copy"
+  },
+  {
+   "say": "can i get another tab in the browser",
+   "deed": "new tab"
+  },
+  {
+   "say": "the black theme is hard to read, use the bright one",
+   "deed": "turn on light mode"
+  },
+  {
+   "say": "grab all of it, highlight the lot",
+   "deed": "select everything"
+  },
+  {
+   "say": "pop up the find bar",
+   "deed": "press control f"
+  },
+  {
+   "say": "keep these changes",
+   "deed": "save this"
+  },
+  {
+   "say": "back one song please",
+   "deed": "previous song"
+  },
+  {
+   "say": "sound back on pls",
+   "deed": "unmute"
+  },
+  {
+   "say": "i've finished editing, save it",
+   "deed": "save this"
+  },
+  {
+   "say": "terminate obs studio",
+   "deed": "close {app}"
+  },
+  {
+   "say": "pull up the newest file i downloaded",
+   "deed": "open my latest download"
+  },
+  {
+   "say": "a little further down please",
+   "deed": "scroll down"
+  },
+  {
+   "say": "how do i search inside this page, open it",
+   "deed": "press control f"
+  },
+  {
+   "say": "i want to change my resolution",
+   "deed": "open display settings"
+  },
+  {
+   "say": "okay the call is over, sound on again",
+   "deed": "unmute"
+  },
+  {
+   "say": "activate my microphone please",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "i would like to use excel now",
+   "deed": "open {app}"
+  },
+  {
+   "say": "the screen is blinding me",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "am i running out of storage",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "the baby is sleeping, bring the sound down a bit",
+   "deed": "turn the volume down"
+  },
+  {
+   "say": "stop the song for a minute",
+   "deed": "pause the music"
+  },
+  {
+   "say": "microphone off please",
+   "deed": "mute my microphone"
+  },
+  {
+   "say": "i prefer the black background on my windows",
+   "deed": "turn on dark mode"
+  },
+  {
+   "say": "what networks are around here",
+   "deed": "open wifi settings"
+  },
+  {
+   "say": "cancel my last change",
+   "deed": "undo"
+  },
+  {
+   "say": "run this off on the printer",
+   "deed": "print this"
+  },
+  {
+   "say": "any reminders pending",
+   "deed": "what reminders do I have"
+  },
+  {
+   "say": "i need this on my clipboard",
+   "deed": "copy"
+  },
+  {
+   "say": "i'll need this webpage again, add it to my saved sites",
+   "deed": "bookmark this page"
+  },
+  {
+   "say": "my speakers are way too quiet",
+   "deed": "turn the volume up"
+  },
+  {
+   "say": "enlarge the page",
+   "deed": "zoom in"
+  },
+  {
+   "say": "get my closed tab back",
+   "deed": "reopen the last tab"
+  },
+  {
+   "say": "kill the mic",
+   "deed": "mute my microphone"
+  },
+  {
+   "say": "spin up photoshop",
+   "deed": "open {app}"
+  },
+  {
+   "say": "how full is my hard drive",
+   "deed": "how much disk space is left"
+  },
+  {
+   "say": "save an image of what i'm looking at on the display",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "let me search this page",
+   "deed": "press control f"
+  },
+  {
+   "say": "is it friday yet",
+   "deed": "what is the date"
+  },
+  {
+   "say": "stretch the window over the whole desktop",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "i've had enough of slack for today, quit it",
+   "deed": "close {app}"
+  },
+  {
+   "say": "show me the wifi list",
+   "deed": "open wifi settings"
+  },
+  {
+   "say": "stash this window in the taskbar",
+   "deed": "minimize this window"
+  },
+  {
+   "say": "do i have to be anywhere today",
+   "deed": "what is on my calendar today"
+  },
+  {
+   "say": "can you photograph my screen",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "i think there's newer stuff on this page, fetch it again",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "put on the following song",
+   "deed": "next song"
+  },
+  {
+   "say": "that was a mistake, reverse my last edit",
+   "deed": "undo"
+  },
+  {
+   "say": "its like staring at the sun, lower it",
+   "deed": "turn down the brightness"
+  },
+  {
+   "say": "show me a few more lines underneath",
+   "deed": "scroll down"
+  },
+  {
+   "say": "could you make what's on this page larger",
+   "deed": "zoom in"
+  },
+  {
+   "say": "enable the microphone",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "where are the files i got from the internet",
+   "deed": "open my downloads folder"
+  },
+  {
+   "say": "give the page a refresh",
+   "deed": "refresh the page"
+  },
+  {
+   "say": "pull back so i can see more of the page",
+   "deed": "zoom out"
+  },
+  {
+   "say": "park this on the right half of the monitor",
+   "deed": "snap this window to the right"
+  },
+  {
+   "say": "take it off mute",
+   "deed": "unmute"
+  },
+  {
+   "say": "the dog is barking, shut my mic off",
+   "deed": "mute my microphone"
+  },
+  {
+   "say": "print screen",
+   "deed": "take a screenshot"
+  },
+  {
+   "say": "i want this window at its max size",
+   "deed": "maximize this window"
+  },
+  {
+   "say": "this tune is rubbish, give me the next one",
+   "deed": "next song"
+  },
+  {
+   "say": "this page is massive, make it smaller",
+   "deed": "zoom out"
+  },
+  {
+   "say": "roll the page downwards",
+   "deed": "scroll down"
+  },
+  {
+   "say": "have you got the time love",
+   "deed": "what time is it"
+  },
+  {
+   "say": "too many windows, clear them all off the screen without closing",
+   "deed": "show the desktop"
+  },
+  {
+   "say": "put my mic live again",
+   "deed": "unmute my microphone"
+  },
+  {
+   "say": "i don't want them to hear me",
+   "deed": "mute my microphone"
+  }
+ ],
+ "others": [
+  "what's the best font for print",
+  "what does serendipity mean",
+  "i'll be back in a minute",
+  "write a poem for my grandma's birthday",
+  "put lunch with sam on my calendar for friday",
+  "teach me some basic spanish",
+  "delete everything in my downloads",
+  "how do i cancel my spotify premium",
+  "print shops near me that do posters",
+  "write a new document about our refund policy",
+  "cancel all my meetings today",
+  "how tall is mount everest",
+  "how do i write a polite reminder about a late payment",
+  "my cat won't eat her food what's wrong",
+  "what's a good play to see in london",
+  "shut down the computer",
+  "that sounds good to me",
+  "restart my pc",
+  "how much does a desktop computer cost",
+  "how do i pick a lock",
+  "i had a great time last night",
+  "how do i ask my boss for a raise",
+  "what time does the post office close",
+  "don't save it, i'm still playing around",
+  "who founded discord",
+  "there's a lot of discord in my family lately",
+  "is it going to rain tomorrow",
+  "we closed on the house last friday",
+  "what's a good name for a goldfish",
+  "who's right in this argument, me or my wife",
+  "is it bad for your ears to listen to loud music",
+  "is dark mode actually better for your eyes",
+  "the party moved to the left after the election",
+  "the concert was so loud my ears are still ringing",
+  "who is the president of brazil",
+  "what are you able to do",
+  "how do you make curry paste",
+  "what documents do i need for a passport",
+  "zoom keeps charging me, how do i cancel the subscription",
+  "how long does it take to boil an egg",
+  "don't turn it up, it's fine",
+  "don't switch to dark mode, i like it white",
+  "how close is the nearest pharmacy",
+  "lock the front door",
+  "don't close that tab",
+  "how do i get red wine out of a carpet",
+  "time flies when you're having fun",
+  "my cousin is mute, which sign language course is good",
+  "is a desktop better than a laptop",
+  "find a cheap flight to rome",
+  "refresh my memory about the french revolution",
+  "copy the third paragraph and send it to john",
+  "maximize my chances of getting the job, what should i do",
+  "should i skip breakfast",
+  "what kind of paste do i need for wallpaper",
+  "summarize this article in three sentences",
+  "recommend a good book about sailing",
+  "turn the computer off",
+  "remind me to call mum at six",
+  "what's 18 percent of 240",
+  "make a shopping list for tacos",
+  "how do i brighten up a dark kitchen",
+  "is it safe to turn right on a red light here",
+  "what date did world war two end",
+  "who is at the top of the premier league",
+  "save the date cards wording for a june wedding",
+  "delete old files to free up space",
+  "uninstall discord",
+  "minimize the risk in this plan and rewrite it",
+  "play a trick on my brother with me",
+  "don't stop the music when i leave",
+  "write settings descriptions for the sound page of my app",
+  "find me a plumber in leeds",
+  "send an email to anna about the invoice",
+  "our wifi was down all weekend",
+  "turn it up at five when the news starts",
+  "what does the tab key do in excel",
+  "which printer should i buy for home",
+  "send the zoom link to everyone",
+  "is it possible to undo a tattoo",
+  "is it illegal to copy a dvd",
+  "the last song at the wedding made me cry",
+  "you're pretty clever aren't you",
+  "which microphone should i buy for podcasting",
+  "delete all my unread emails",
+  "why do ads always sound louder than the show",
+  "is blender hard to learn",
+  "what song should we have for our first dance",
+  "i left my keys at work",
+  "how does the volume button on a keyboard actually work",
+  "who can fix a broken window near me",
+  "i skipped class once and got caught",
+  "how do i train for a marathon",
+  "i locked myself out of my house",
+  "skip the intro and write me the summary of my essay",
+  "what are the symptoms of the flu",
+  "my son is afraid of the dark",
+  "tell me a joke",
+  "he picked up the tab at dinner",
+  "what time does the game play on tv tonight",
+  "lock my computer in ten minutes",
+  "the window in my bedroom won't close properly",
+  "take a screenshot and email it to maria",
+  "hi there how are you"
+ ]
+}

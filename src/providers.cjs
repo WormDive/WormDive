@@ -39,8 +39,9 @@ const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use 
 
 // What is sent with every call costs the most, so tools for special work are left out unless the request is about such work.
 // If that guess is wrong, the AI still reaches them through one small tool, without a change to the list.
-function chooseTools(tools, words) {
-  const away = Object.values(special).filter(({ fits }) => !fits.test(words));
+// alike: tells whether the request is about the same as some examples, in whatever words.
+function chooseTools(tools, words, alike = () => false) {
+  const away = Object.values(special).filter(({ fits, like }) => !fits.test(words) && !alike(like));
   const spare = tools.filter(({ name }) => away.some((group) => group.tools.includes(name)));
   if (!spare.length) return { tools, spare, note: Object.values(special).map(({ note }) => ' ' + note).join('') };
   return {
@@ -638,7 +639,8 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands)), [context, prompt].join('\n'));
+  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands)), [context, prompt].join('\n'),
+    (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.
   const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;

@@ -1,0 +1,178 @@
+const { readFileSync, writeFileSync, renameSync, mkdirSync } = require('node:fs');
+const path = require('node:path');
+const { WordSense, likeness } = require('./word-sense.cjs');
+const { SECRET } = require('./memory.cjs');
+const { words, score } = require('./match.cjs');
+
+// Understands what somebody wants to get done, whatever words they use for it. A small classifier compares the meaning of a
+// request with the things WormDive can do by itself. When it is not sure, the AI decides, and what the AI did is remembered.
+const HASHED = 2048, SIZE = 256 + HASHED, NONE = 0;
+const SURE = 0.8, CAREFUL = 0.93;
+// How close a request has to be to one that the AI has worked out before.
+const KNOWN = 0.9, MOST = 400;
+// Words are only kept for a deed that they at least hint at.
+const HINT = 0.002;
+// How close two names have to be to mean the same, and how much closer than the next one.
+const LIKE = 0.55, APART = 0.2;
+const REPEATS = 90_000;
+// A second request, a condition, a number, somebody's exact words, or the end of all work need more than one known action.
+const MORE = /\b(?:and then|then|unless|until|whenever|as soon as|except|instead of|but (?:not|don.?t|leave|keep)|(?:power|shut|turn)(?:ing)? (?:it |this |everything )?(?:off|down) (?:in|at|later|after|when|tonight)|power(?:ing)? (?:off|down)|restart|reboot|shutdown|log ?(?:off|out))\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
+const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
+const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
+
+const plain = (text) => String(text).normalize('NFKC').replace(/[’‘]/g, "'").replace(LEAD, '').replace(/[.!?\s]+$/, '').replace(TAIL, '').replace(/\s+/g, ' ').trim();
+
+function hash(text) {
+  let value = 2166136261;
+  for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 16777619);
+  return (value >>> 0) % HASHED;
+}
+
+// The meaning as a whole, and which words stand next to each other: "turn it down" is not "turn down it all".
+function features(sense, text) {
+  const list = text.toLowerCase().replace(/'/g, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const pairs = [...new Set([...list, ...list.slice(1).map((word, i) => list[i] + ' ' + word)].map(hash))];
+  return { of: sense.of(text) ?? new Float32Array(256), pairs, weight: 0.5 / Math.sqrt(pairs.length || 1) };
+}
+
+// How likely each deed is meant, by the trained numbers. The first one is "something else".
+function likely({ of, pairs, weight }, numbers, starts, sizes) {
+  const found = new Float64Array(starts.length);
+  for (let deed = 0; deed < starts.length; deed++) {
+    let sum = 0;
+    const at = deed * SIZE;
+    for (let i = 0; i < 256; i++) sum += numbers[at + i] * of[i] * 3;
+    for (const pair of pairs) sum += numbers[at + 256 + pair] * weight;
+    found[deed] = sum * (sizes?.[deed] ?? 1) + starts[deed];
+  }
+  const most = Math.max(...found);
+  let total = 0;
+  for (let i = 0; i < found.length; i++) total += found[i] = Math.exp(found[i] - most);
+  return found.map((value) => value / total);
+}
+
+class Meaning {
+  // folder: the word list and the trained numbers. file: what was learned on this PC.
+  constructor(folder, file) {
+    this.sense = new WordSense(folder);
+    const { deeds, starts, sizes } = JSON.parse(readFileSync(path.join(folder, 'deeds.json'), 'utf8'));
+    const data = readFileSync(path.join(folder, 'deeds.bin'));
+    if (data.length !== (deeds.length + 1) * SIZE || starts.length !== deeds.length + 1) throw new Error('The trained numbers do not belong to these deeds.');
+    Object.assign(this, { deeds, starts, sizes, file, numbers: new Int8Array(data.buffer, data.byteOffset, data.length), last: null });
+    this.items = this.read();
+  }
+
+  read() {
+    try {
+      const items = JSON.parse(readFileSync(this.file, 'utf8'));
+      return Array.isArray(items) ? items.filter((item) => typeof item?.say === 'string' && item.say.length <= 200 && (item.deed === null || this.deeds.some((deed) => deed.do === item.deed))).slice(-MOST).map((item) => this.known(item)) : [];
+    } catch { return []; }
+  }
+
+  known({ say, deed }) { return { say, deed, of: this.sense.of(say) }; }
+
+  keep(say, deed) {
+    if (SECRET.test(say)) return false;
+    this.items = [...this.items.filter((item) => item.say !== say), this.known({ say, deed })].filter(({ of }) => of).slice(-MOST);
+    this.write();
+    return true;
+  }
+
+  write() {
+    mkdirSync(path.dirname(this.file), { recursive: true });
+    writeFileSync(this.file + '.tmp', JSON.stringify(this.items.map(({ say, deed }) => ({ say, deed })), null, 1), { mode: 0o600 });
+    renameSync(this.file + '.tmp', this.file);
+  }
+
+  list() { return this.items.map(({ say, deed }) => ({ say, name: say, means: deed ? deed.replace('{app}', 'the app') : '' })); }
+  drop(say) { this.items = this.items.filter((item) => item.say !== say); this.write(); }
+
+  forget() { this.items = []; this.last = null; this.write(); }
+
+  // The request without the name of an app in it, once for each app that could be meant.
+  readings(text, apps) {
+    const list = [...text.matchAll(/[\p{L}\p{N}+.#-]+/gu)], found = [{ text }];
+    for (let size = Math.min(4, list.length - 1); size > 0; size--) for (let from = 0; from + size <= list.length; from++) {
+      const start = list[from].index, end = list[from + size - 1].index + list[from + size - 1][0].length, name = text.slice(start, end);
+      if (found.some((other) => other.app && start >= other.start && end <= other.end) || words(name).join('').length < 3) continue;
+      if (apps.some((app) => score(name, app) >= 82)) found.push({ text: text.slice(0, start).replace(/\bthe $/i, '') + 'the app' + text.slice(end), app: name, start, end });
+    }
+    return found;
+  }
+
+  // { say, deed }: a plain request that means the same, or null when it is not certain.
+  understand(raw, apps = []) {
+    const text = plain(raw);
+    if (!text || MORE.test(text) || words(text).length > 18) return null;
+    let best = null;
+    for (const reading of this.readings(text, apps)) {
+      const found = features(this.sense, reading.text), learned = this.nearest(found.of, !!reading.app);
+      if (learned && learned.deed === null) return null;
+      const chances = learned ? null : likely(found, this.numbers, this.starts, this.sizes);
+      let top = NONE;
+      if (chances) for (let i = 1; i < chances.length; i++) if (!!this.deeds[i - 1].app === !!reading.app && chances[i] > chances[top]) top = i;
+      const deed = learned ? this.deeds.find((item) => item.do === learned.deed) : this.deeds[top - 1], chance = learned ? 1 : chances[top];
+      if (deed && chance >= (deed.care ? CAREFUL : SURE) && !(best?.chance >= chance)) best = { deed, chance, app: reading.app };
+    }
+    if (!best) return null;
+    // "A bit more" and "that was too much" are about what was just done.
+    const before = Date.now() < this.last?.until ? this.last.deed : null;
+    const deed = best.deed.do === 'again' ? before?.repeats && before : best.deed.do === 'less' ? this.deeds.find((item) => item.do === before?.back) : best.deed;
+    return deed ? { say: deed.do.replace('{app}', best.app ?? ''), deed: deed.do, from: text } : null;
+  }
+
+  // Whether a text is about the same kind of thing as one of these.
+  near(text, examples) {
+    const of = words(text).length > 30 ? null : this.sense.of(plain(text));
+    return !!of && examples.some((example) => likeness(of, this.sense.of(example)) >= LIKE);
+  }
+
+  // The one name that means the same as what was said, or null when none or more than one could.
+  alike(said, names) {
+    const of = this.sense.of(plain(said));
+    if (!of || words(said).length > 5) return null;
+    const found = names.map((name) => ({ name, near: name.length > 60 ? 0 : likeness(of, this.sense.of(name) ?? of.map(() => 0)) })).sort((a, b) => b.near - a.near);
+    return found[0]?.near >= LIKE && !(found[1]?.near > found[0].near - APART) ? found[0].name : null;
+  }
+
+  nearest(of, app) {
+    let best = null, most = KNOWN;
+    if (of) for (const item of this.items) {
+      if (item.deed !== null && !!this.deeds.find((deed) => deed.do === item.deed).app !== app) continue;
+      const near = likeness(of, item.of);
+      if (near >= most) [best, most] = [item, near];
+    }
+    return best;
+  }
+
+  // Which deed was done last, also when plain words asked for it.
+  did(steps, parse) {
+    const deed = this.deedOf(steps, parse);
+    this.last = deed && { deed, until: Date.now() + REPEATS };
+  }
+
+  deedOf(steps, parse) {
+    if (!steps?.length || steps.length > 2) return null;
+    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to]));
+    this.kinds ??= this.deeds.filter((deed) => !['again', 'less'].includes(deed.do)).map((deed) => ({ deed, kind: kind(parse(deed.do.replace('{app}', 'Blender'))) }));
+    const own = kind(steps);
+    return this.kinds.find((entry) => entry.kind === own)?.deed ?? null;
+  }
+
+  // "Yes, go ahead" and "that one" say nothing by themselves, whatever the AI did after them.
+  speaksOf(text, deed) { return likely(features(this.sense, text), this.numbers, this.starts, this.sizes)[this.deeds.indexOf(deed) + 1] >= HINT; }
+
+  // The AI has done something that WormDive can do by itself. The next time these words are enough.
+  learn(raw, steps, parse) {
+    const text = plain(raw), deed = this.deedOf(steps, parse);
+    if (!deed || !text || MORE.test(text) || words(text).length < 2 || words(text).length > 18) return null;
+    if (!deed.app) return this.speaksOf(text, deed) && this.keep(text, deed.do) ? deed.do : null;
+    const reading = this.readings(text, [steps[0].target]).find(({ app }) => app);
+    return reading && this.speaksOf(reading.text, deed) && this.keep(reading.text, deed.do) ? deed.do : null;
+  }
+
+  // The user said that this was not meant. From now on the AI decides about such words.
+  wrong(text) { this.keep(text, null); }
+}
+
+module.exports = { Meaning, features, likely, plain, SIZE, HASHED };

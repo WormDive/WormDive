@@ -39,6 +39,7 @@ const { Updater } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
 const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
+const { Meaning } = require('./meaning.cjs');
 const { Games, GameStore } = require('./games.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Meetings } = require('./meeting.cjs');
@@ -141,6 +142,8 @@ const skills = new Skills(path.join(home, 'skills.json'), valid);
 const recipes = new Recipes(skills);
 // The recipe that was used last, in case the user says right away that it was wrong.
 let replayed = null;
+// What requests mean, in whatever words. Without its files, unknown words go to the AI.
+let meaning = null;
 const personality = new Personality(home);
 const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
@@ -920,10 +923,15 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
     return;
     }
   }
-  if (replayed && Date.now() < replayed.until && /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i.test(text)) recipes.result(replayed.match, false).catch(() => {});
+  if (replayed && Date.now() < replayed.until && /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i.test(text)) {
+    if (replayed.meant) meaning.wrong(replayed.meant);
+    else recipes.result(replayed.match, false).catch(() => {});
+  }
   replayed = null;
   const recipe = understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
-  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? null : null;
+  // Other words for something that WormDive can do by itself
+  const meant = understood || recipe || existing || unsure || mode !== 'control' || !settings.localFirst ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
+  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && parseCommand(meant.say)) : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
@@ -1035,6 +1043,8 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
         if (run !== attempt || signal.aborted) return;
         attempt.local = false;
         if (recipe) keepScore(recipe, session, !!answer);
+        if (answer) meaning?.did(local, parseCommand);
+        if (answer && meant) replayed = { meant: meant.from, until: Date.now() + 120_000 };
         if (local.some(({ target }) => target === 'shape')) {
           chosen = { kind: 'draw', app: session.drawnIn, at: Date.now() };
           // The app is open, so the AI can start to draw at once.
@@ -1134,7 +1144,10 @@ function keepScore(recipe, session, worked) {
 
 // The AI has finished a task. If the same steps can do it the next time, they are kept.
 function learnRecipe(session, request) {
+  const done = session.done?.map(({ step }) => step);
+  meaning?.did(done, parseCommand);
   if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret) return;
+  if (settings.localFirst && meaning?.learn(request, done, parseCommand)) return controller.message('event', 'Learned what you mean by this. The next time needs no AI.');
   recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detourAt: session.detourAt }).then((item) => {
     if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
   }).catch(() => {});
@@ -1308,12 +1321,13 @@ function answerHere(answer, request, spoken) {
 }
 
 async function manageRecipes(raw) {
-  const { what, id } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear']), id: z.number().int().optional() }).parse(raw);
-  if (what === 'remove') skills.remove(id);
+  const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
+  if (what === 'remove' && say) meaning?.drop(say);
+  else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') skills.clear('recipe');
+  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); }
   if (what !== 'list') await skills.save();
-  return recipes.list();
+  return [...recipes.list(), ...meaning?.list() ?? []];
 }
 
 async function manageGames(raw) {
@@ -2023,6 +2037,8 @@ async function started() {
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
+  try { meaning = new Meaning(app.isPackaged ? path.join(process.resourcesPath, 'meaning') : path.join(__dirname, '..', 'build', 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); }
+  catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
   replyVoice = new ReplyVoice(app.isPackaged ? path.join(process.resourcesPath, 'reply-voice') : path.join(__dirname, '..', 'build', 'reply-voice'));
   voiceInput = new VoiceInput((audio, signal) => localSpeech.transcribe(audio, signal));
@@ -2086,6 +2102,7 @@ async function started() {
     skip: async (name) => Object.values(providers).some(({ label }) => compact(label) === compact(name)) || (await native.request('browsers').catch(() => [])).some((browser) => compact(browser.name) === compact(name)),
     onProblem: (text) => { problems.note('app', text); } });
   controller.plan.choices = choices;
+  controller.plan.meaning = meaning;
   loads = new Downloads({ folder: app.getPath('downloads'), ring });
   copies = new Copies({
     count: () => native.request('copied'), read: () => clipboard.readText(), write: (text) => clipboard.writeText(text),

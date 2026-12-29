@@ -1,0 +1,85 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { parseCommand } = require('../src/local-commands.cjs');
+const { Meaning } = require('../src/meaning.cjs');
+
+const built = path.join(__dirname, '..', 'build', 'meaning');
+const skip = !fs.existsSync(path.join(built, 'deeds.bin')) && 'Run "npm run setup:voice" first.';
+const { deeds } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'training', 'requests.json'), 'utf8'));
+const APPS = ['Blender', 'Google Chrome', 'Notepad', 'Sound Recorder'];
+
+function fresh(t) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-meaning-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'wordings.json');
+  return { file, meaning: new Meaning(built, file) };
+}
+
+test('Every deed is something that WormDive can do by itself, and none ends the work on the PC', () => {
+  for (const deed of deeds.filter(({ do: name }) => !['again', 'less'].includes(name))) {
+    const steps = parseCommand(deed.do.replace('{app}', 'Blender'));
+    assert.ok(steps, deed.do);
+    assert.ok(!steps.some(({ target, do: act }) => ['restart', 'shutdown', 'signout', 'empty', 'sleep'].includes(target) || act === 'send'), deed.do);
+    if (deed.back) assert.ok(deeds.some((other) => other.do === deed.back), deed.back);
+  }
+});
+
+test('Requests that were never written down are understood, and look-alikes are left to the AI', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  const { apps, requests, others } = require('./fixtures/wordings.json');
+  const right = requests.filter(({ say, deed }) => meaning.understand(say, apps)?.deed === deed);
+  const wrong = requests.filter(({ say, deed }) => { const found = meaning.understand(say, apps); return found && found.deed !== deed; });
+  const taken = others.filter((say) => meaning.understand(say, apps));
+  assert.ok(right.length >= requests.length * 0.6, right.length + ' of ' + requests.length);
+  assert.ok(wrong.length <= requests.length * 0.04, JSON.stringify(wrong));
+  assert.ok(taken.length <= others.length * 0.05, JSON.stringify(taken));
+});
+
+test('A second request, a condition, a number, or a "do not" is never cut away', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  for (const said of ['don’t make it louder', 'do not close Blender', 'make it louder until I say stop', 'fire up Blender and then make it louder', 'make it 20 percent louder', 'make it louder unless it is late', 'get rid of “Blender”', 'power off in an hour', 'reboot this thing'])
+    assert.equal(meaning.understand(said, APPS), null, said);
+});
+
+test('"A bit more" and "too much" are about what was just done', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  assert.equal(meaning.understand('a bit more', APPS), null);
+  meaning.did(parseCommand('turn the volume up'), parseCommand);
+  assert.equal(meaning.understand('a bit more', APPS)?.deed, 'turn the volume up');
+  assert.equal(meaning.understand('that was too much', APPS)?.deed, 'turn the volume down');
+  meaning.did(parseCommand('open Blender'), parseCommand);
+  assert.equal(meaning.understand('a bit more', APPS), null);
+});
+
+test('What the AI did for new words is remembered, also in words close to them, until the user says it was wrong', { skip }, (t) => {
+  const { file, meaning } = fresh(t);
+  const said = 'the neighbors will complain about this noise', steps = parseCommand('turn the volume down');
+  meaning.keep(said, null);
+  assert.equal(meaning.understand(said, APPS), null);
+  assert.equal(meaning.learn(said, steps, parseCommand), 'turn the volume down');
+  const later = new Meaning(built, file);
+  assert.equal(later.understand('hey, ' + said + '!', APPS)?.deed, 'turn the volume down');
+  assert.equal(later.list().length, 1);
+  later.wrong(said);
+  assert.equal(later.understand(said, APPS), null);
+  later.drop(later.list()[0].say);
+  assert.deepEqual(later.list(), []);
+});
+
+test('Words that say nothing by themselves are not learned', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  for (const said of ['yes please', 'go ahead', 'the second one', 'sure, that works']) assert.equal(meaning.learn(said, parseCommand('open Blender'), parseCommand), null, said);
+  assert.equal(meaning.learn('my password: hunter22 is too loud', parseCommand('turn the volume down'), parseCommand), null);
+  assert.equal(meaning.learn('make it cozy', [...parseCommand('open Blender'), { do: 'type', text: 'hi' }], parseCommand), null);
+});
+
+test('A button with another name is only taken when it clearly means the same', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  const mail = ['Compose', 'Inbox', 'Starred', 'Sent', 'Drafts', 'Trash', 'Archive', 'Reply', 'Send'];
+  assert.equal(meaning.alike('garbage', mail), 'Trash');
+  assert.equal(meaning.alike('remove', ['Copy', 'Paste', 'Delete', 'Settings']), 'Delete');
+  for (const said of ['potato', 'John', 'weather', 'new message']) assert.equal(meaning.alike(said, mail), null, said);
+});
