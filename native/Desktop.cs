@@ -90,6 +90,7 @@ internal static partial class Desktop
                     generation = Int(request, "generation");
                     armed = (bool)request["enabled"];
                     sessionActive = (bool)request["active"];
+                    if (sessionActive) Warm();
                     if (request.ContainsKey("asked") && (bool)request["asked"])
                     {
                         // The click or key that sent this request is not the user taking the PC back.
@@ -105,7 +106,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "glance" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "glance" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -194,6 +195,7 @@ internal static partial class Desktop
                 CheckControl(Int(request, "generation"));
                 return Timed(delegate { return SetValue(request); }, 4000, false);
             case "burst": return Burst(request);
+            case "calm": return Calm(request);
             case "bind":
                 var next = new List<Binding>();
                 foreach (object item in (System.Collections.IEnumerable)request["bindings"])
@@ -919,19 +921,23 @@ internal static partial class Desktop
         double scale = Math.Min(1.0, Math.Min((double)limit / Math.Max(bounds.Width, bounds.Height), Math.Sqrt((double)Int(request, "pixels") / ((double)bounds.Width * bounds.Height))));
         int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
         int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
-        using (var source = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
-        using (var image = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-        using (var memory = new MemoryStream())
+        lock (Shot)
         {
-            using (Graphics graphics = Graphics.FromImage(source))
-                graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
-            using (Graphics graphics = Graphics.FromImage(image))
+            Shot.Used = Clock.ElapsedMilliseconds;
+            bool same = Shot.Take(bounds) && Shot.Width == width && Shot.Height == height;
+            // Most of the time nothing has moved since the last look, and then the last picture is still right.
+            if (!same)
             {
-                graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                graphics.DrawImage(source, new Rectangle(0, 0, width, height));
+                using (var image = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+                using (var memory = new MemoryStream())
+                {
+                    Scale(Shot.Now, image);
+                    image.Save(memory, ImageFormat.Jpeg);
+                    Shot.Data = Convert.ToBase64String(memory.ToArray());
+                }
+                Shot.Width = width; Shot.Height = height;
             }
-            image.Save(memory, ImageFormat.Jpeg);
-            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), data = Convert.ToBase64String(memory.ToArray()) };
+            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), data = Shot.Data };
         }
     }
 
@@ -955,7 +961,7 @@ internal static partial class Desktop
                 long wait = began + i * gap - Clock.ElapsedMilliseconds;
                 if (wait > 0) Thread.Sleep((int)wait);
                 long at = Clock.ElapsedMilliseconds - began;
-                input.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+                Grab(input, source, bounds.Location, bounds.Size);
                 int x = i % 2 * width, y = i / 2 * height;
                 output.DrawImage(source, new Rectangle(x, y, width, height));
                 output.FillRectangle(Brushes.Black, x, y, 92, 30);
@@ -1024,7 +1030,7 @@ internal static partial class Desktop
         using (var image = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppRgb))
         using (Graphics reader = Graphics.FromImage(image))
         {
-            reader.CopyFromScreen(box.Location, Point.Empty, box.Size, CopyPixelOperation.SourceCopy);
+            Grab(reader, image, box.Location, box.Size);
             rule.Look = Shrink(image, rule.Step);
         }
         int low = 255, high = 0;
@@ -1071,7 +1077,7 @@ internal static partial class Desktop
         using (var image = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppRgb))
         using (Graphics reader = Graphics.FromImage(image))
         {
-            reader.CopyFromScreen(box.Location, Point.Empty, box.Size, CopyPixelOperation.SourceCopy);
+            Grab(reader, image, box.Location, box.Size);
             Small look = Shrink(image, step);
             int low = 255, high = 0;
             for (int i = 1; i < look.Data.Length; i += 3) { low = Math.Min(low, look.Data[i]); high = Math.Max(high, look.Data[i]); }
@@ -1098,7 +1104,7 @@ internal static partial class Desktop
         using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
         using (Graphics reader = Graphics.FromImage(image))
         {
-            reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            Grab(reader, image, area.Location, area.Size);
             var rule = new Rule { Area = area, Step = step, Tolerance = 14, Look = look, Image = image };
             Point match;
             while (found.Count < 3 && FindLook(rule, out match))
@@ -1289,7 +1295,7 @@ internal static partial class Desktop
     {
         match = new Point(rule.Area.X + rule.Area.Width / 2, rule.Area.Y + rule.Area.Height / 2);
         if (rule.When == "always") return true;
-        rule.Reader.CopyFromScreen(rule.Area.Location, Point.Empty, rule.Area.Size, CopyPixelOperation.SourceCopy);
+        Grab(rule.Reader, rule.Image, rule.Area.Location, rule.Area.Size);
         if (rule.Look != null) return FindLook(rule, out match) == (rule.When == "image_appears");
         BitmapData data = rule.Image.LockBits(new Rectangle(Point.Empty, rule.Area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         try
@@ -1335,6 +1341,7 @@ internal static partial class Desktop
     {
         typed = 0;
         acted = false;
+        Remember();
         try { ActNow(request); }
         catch (InvalidOperationException error)
         {
@@ -1555,7 +1562,6 @@ internal static partial class Desktop
         [DllImport("user32.dll")] private static extern bool EmptyClipboard();
         [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
         [DllImport("user32.dll")] private static extern IntPtr GetOpenClipboardWindow();
-        [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second, uint flags, uint limit, out IntPtr answer);
         [DllImport("user32.dll")] private static extern uint EnumClipboardFormats(uint format);
         [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
         [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format, IntPtr data);
@@ -1765,7 +1771,7 @@ internal static partial class Desktop
         var pixels = new int[area.Width * area.Height];
         using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
         {
-            using (var reader = Graphics.FromImage(image)) reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            using (var reader = Graphics.FromImage(image)) Grab(reader, image, area.Location, area.Size);
             BitmapData data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
             finally { image.UnlockBits(data); }
@@ -2241,6 +2247,7 @@ internal static partial class Desktop
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second, uint flags, uint limit, out IntPtr answer);
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out Rect area);

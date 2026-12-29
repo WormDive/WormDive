@@ -348,7 +348,7 @@ class Controller extends EventEmitter {
       Date.now() - this.latest.started > 450) {
       this.require(session, signal);
       if (Date.now() >= until) throw new Error('A fresh desktop frame was unavailable.');
-      await delay(45, undefined, { signal: session.abort.signal });
+      await delay(10, undefined, { signal: session.abort.signal });
     }
     this.require(session, signal);
     if (session.acting) throw new Error('Wait for the current input to finish, then observe again.');

@@ -368,7 +368,7 @@ class DesktopPlan {
     // A window that was there before still belongs to the user.
     if (!known.has(state.foreground)) this.owned.set(state.foreground, { process: state.process, session });
     // A step that looks for something in the new window waits for it anyway.
-    await this.pause(session, signal, this.looksNext ? 150 : 500);
+    await (this.looksNext ? this.pause(session, signal, 150) : this.calm(session, signal, 500, 200));
     await this.followActive(session);
     return 'opened ' + name;
   }
@@ -468,7 +468,7 @@ class DesktopPlan {
       const front = await this.ready(session);
       if (!step.again) {
         await this.native.request('window', { window: front.foreground, change: 'maximize', generation: session.generation });
-        await this.pause(session, signal, 500);
+        await this.calm(session, signal, 500);
       }
       const { controls } = await this.controls(false, false);
       const named = (...patterns) => patterns.map((pattern) => controls.find(({ name, hidden, elsewhere }) => !hidden && !elsewhere && pattern.test(name.trim()))?.name).find(Boolean);
@@ -574,7 +574,7 @@ class DesktopPlan {
     if (after.own) throw new Error('The browser did not come forward.');
     session.focusedWindow = after.foreground;
     session.focusedProcess = after.process;
-    await this.pause(session, signal, 700);
+    await this.calm(session, signal, 700, 200);
     await this.followActive(session);
   }
 
@@ -683,6 +683,14 @@ class DesktopPlan {
 
   async pause(session, signal, time) {
     await delay(time, undefined, { signal: AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]) });
+    this.controller.require(session, signal);
+  }
+
+  // Goes on as soon as the window has answered and stands still. The time is the longest it can take, for a screen that never rests.
+  async calm(session, signal, time, quiet = 90) {
+    const began = Date.now();
+    await this.native.request('calm', { limit: time, quiet }).catch(() => this.pause(session, signal, Math.max(0, time - (Date.now() - began))));
+    signal?.throwIfAborted();
     this.controller.require(session, signal);
   }
 
@@ -850,7 +858,7 @@ class DesktopPlan {
         if (target && PLACED.test(change)) await this.controller.focusWindow(session, window, signal);
         await this.native.request('window', { window: window.handle, change, generation: session.generation });
         if (change === 'minimize') this.away = window;
-        await this.pause(session, signal, PLACED.test(change) ? 250 : 450);
+        await this.calm(session, signal, PLACED.test(change) ? 250 : 450);
         if (PLACED.test(change)) return placedText(change, quote(window.title.slice(0, 60)));
         return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ' }[change] + quote(window.title.slice(0, 60));
       }
@@ -896,7 +904,7 @@ class DesktopPlan {
         if (!target) throw new Error('The app asks for a file name. Its save dialog is open.');
         await this.step(session, { do: 'type', target: 'File name', text: target, replace: true, sure: step.sure }, signal);
         await this.step(session, { do: 'press', keys: ['Return'] }, signal);
-        await this.pause(session, signal, 500);
+        await this.calm(session, signal, 500);
         const after = await this.state();
         if (after.foreground !== before.foreground) throw new Error('The save dialog is still open or asks a question: ' + quote(after.title.slice(0, 60)) + '.');
         return 'saved as ' + quote(target);
@@ -992,10 +1000,10 @@ class DesktopPlan {
     };
     const frame = await this.ready(session), before = await covers();
     await this.press(session, frame, { type: 'press', keys: ['F11'] }, signal);
-    await this.pause(session, signal, 600);
+    await this.calm(session, signal, 600);
     if (before !== await covers()) return before ? 'left full screen' : 'made ' + quote(window.title.slice(0, 60)) + ' full screen';
     await this.native.request('window', { window: window.handle, change: before ? 'restore' : 'maximize', generation: session.generation });
-    await this.pause(session, signal, 300);
+    await this.calm(session, signal, 300);
     return (before ? 'restored ' : 'maximized ') + quote(window.title.slice(0, 60));
   }
 
@@ -1100,7 +1108,7 @@ class DesktopPlan {
     const name = quote(window.title.slice(0, 60)), place = 'the ' + to.position + ' display';
     if (window.display === to.id) return name + ' is already on ' + place;
     await this.native.request('window', { window: window.handle, change: 'move', display: to.id, generation: session.generation });
-    await this.pause(session, signal, 450);
+    await this.calm(session, signal, 450);
     const now = await this.state();
     if (now.foreground === window.handle) await this.follow(session, now);
     return 'moved ' + name + ' to ' + place;
@@ -1142,7 +1150,7 @@ class DesktopPlan {
 
   // A click may open a dialog or another window. Keys must still go to the app this plan is using.
   async settled(session, signal) {
-    await this.pause(session, signal, 250);
+    await this.calm(session, signal, 250);
     const now = await this.state();
     if (now.own || now.foreground === '0') return;
     session.focusedWindow = now.foreground;

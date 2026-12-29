@@ -198,7 +198,7 @@ internal static partial class Desktop
 
         public byte[] Look()
         {
-            reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            Grab(reader, image, area.Location, area.Size);
             BitmapData data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             try { return Average(data.Scan0, data.Stride); }
             finally { image.UnlockBits(data); }
