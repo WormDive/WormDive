@@ -162,7 +162,7 @@ const codex = {
       };
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
     let last = '', ending = false;
@@ -213,7 +213,7 @@ const codex = {
       });
       await call('turn/start', {
         threadId: thread.id, ...(options.effort && { effort: options.effort }),
-        input: [{ type: 'text', text }, ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
+        input: [{ type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', url: 'data:' + picture.mime + ';base64,' + picture.image })), ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
       });
       return await Promise.race([done, link.closed]);
     } finally { link.close(); }
@@ -283,7 +283,7 @@ const claude = {
       };
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, onEvent, webSearch }) {
+  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, onEvent, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
     const none = { input: 0, output: 0, cached: 0 };
@@ -328,7 +328,7 @@ const claude = {
     try {
       await this.hello(link, { sdkMcpServers: ['wormdive'] });
       link.send({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [
-        { type: 'text', text }, ...(image ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: image } }] : []),
+        { type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', source: { type: 'base64', media_type: picture.mime, data: picture.image } })), ...(image ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: image } }] : []),
       ] } });
       return await Promise.race([done, link.closed]);
     } finally { link.close(); }

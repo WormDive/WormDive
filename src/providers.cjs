@@ -4,6 +4,7 @@ const { desktopTools, jsonSchema, instructions, special } = require('./protocol.
 const { openingStep } = require('./local-commands.cjs');
 const { kindOf } = require('./small-talk.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
+const { about: aboutPictures } = require('./attached.cjs');
 const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
 const { followMessages, readAnswer, EarlyPlan } = require('./answer-stream.cjs');
@@ -97,6 +98,8 @@ function prepare(config, history, system, tools, test = false) {
     for (const result of entry.results ?? []) if (result.image) current = result;
   }
   const img = (entry) => entry === current && !config.blind ? current?.image : undefined;
+  // What the user attached goes along for as long as the task takes. Only the screen is replaced by a newer one.
+  const given = (entry) => config.blind ? [] : entry.pictures ?? [];
   const search = config.webSearch && !test;
   if (format === 'responses') {
     const input = history.flatMap((entry) => {
@@ -110,6 +113,7 @@ function prepare(config, history, system, tools, test = false) {
       }));
       return { role: 'user', content: [
         { type: 'input_text', text: entry.text },
+        ...given(entry).map(({ image, mime }) => ({ type: 'input_image', image_url: imageUrl(image, mime), detail: 'high' })),
         ...(img(entry) ? [{ type: 'input_image', image_url: imageUrl(entry.image, entry.mime), detail: 'high' }] : []),
       ] };
     });
@@ -139,6 +143,7 @@ function prepare(config, history, system, tools, test = false) {
       })) };
       return { role: 'user', content: [
         { type: 'text', text: entry.text },
+        ...given(entry).map(({ image, mime }) => ({ type: 'image', source: imageSource(image, mime) })),
         ...(img(entry) ? [{ type: 'image', source: imageSource(entry.image, entry.mime) }] : []),
       ] };
     });
@@ -167,9 +172,9 @@ function prepare(config, history, system, tools, test = false) {
         { type: 'image_url', image_url: { url: imageUrl(screenshot.image, screenshot.mime) } },
       ] });
     } else {
-      messages.push({ role: 'user', content: img(entry) ? [
+      messages.push({ role: 'user', content: img(entry) || given(entry).length ? [
         { type: 'text', text: entry.text },
-        { type: 'image_url', image_url: { url: imageUrl(entry.image, entry.mime) } },
+        ...[...given(entry), ...(img(entry) ? [entry] : [])].map(({ image, mime }) => ({ type: 'image_url', image_url: { url: imageUrl(image, mime) } })),
       ] : entry.text });
     }
   }
@@ -619,7 +624,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   };
   try {
     const answer = await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
-      system, tools, text: first.text, image: first.image, webSearch: config.webSearch,
+      system, tools, text: first.text, pictures: first.pictures, image: first.image, webSearch: config.webSearch,
       onEvent(event) {
         if (event?.type === 'message_start') {
           // The answer before broke off after its plan had started, and the program asks again by itself.
@@ -688,14 +693,15 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
   const programs = tools.some(({ name }) => name === 'run_command') ? await controller.commands.about().catch(() => '') : '';
   const connected = tools.some(({ name }) => name === 'use_connection') ? controller.connections.about() : '';
-  const history = [{ text: [context, prompt, today, programs, connected, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
+  const history = [{ text: [context, prompt, today, programs, connected, session.pictures && (config.blind ? 'The user put a picture into this request, but you cannot see it. Say so.' : aboutPictures(session.pictures)), observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image, pictures: session.pictures }];
   const system = instructions + about + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
     ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');
   const budget = progress ?? { remaining: 48, effects: [] };
   budget.since = Date.now();
   // What goes along with every call, and what this request brought, to show where the tokens went.
-  if (history[0].image) budget.pictures = (budget.pictures ?? 0) + 1;
+  const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
+  if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(system), request: tokensOf(history[0].text) };
   if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first: history[0], onResponse });
   const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });

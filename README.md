@@ -58,6 +58,7 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Windows and text:** open, close, and arrange apps, save, copy, undo, and scroll. “Snap this window left.” “Open Chrome and Spotify.”
 - **The PC:** lock, sleep, restart, dark mode, brightness, volume, microphone, Wi-Fi, Bluetooth, and which speakers play. It asks before it restarts, shuts down, or signs out.
 - **Screenshots:** “Take a screenshot.” “Screenshot this window.” “Screenshot all my screens.” It is saved, copied, and opened at once, without WormDive's own bar. “Snip” lets you mark a part of the screen.
+- **Pictures in a request:** paste a copied picture into the text box, or drop picture files onto it, and ask about them.
 - **Quick answers:** the time, sums, battery, free space, the song that is playing, and what is on your clipboard.
 - **Timers, alarms, and reminders:** “Set a timer for 10 minutes.” “Remind me at 5 to call Mom.” They ring while WormDive runs. One that came due while it was closed is told when it starts.
 - **Searches and music:** “Search for tacos.” “Play Thriller by Michael Jackson” uses Spotify if it is installed, and YouTube otherwise.

@@ -42,6 +42,7 @@ const { Recipes, valid } = require('./recipes.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { Games, GameStore } = require('./games.cjs');
 const { authors, authorPage } = require('./authors.cjs');
+const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Meetings } = require('./meeting.cjs');
 const { MeetingListener } = require('./meeting-listener.cjs');
@@ -171,7 +172,7 @@ let handsFree = null;
 let bootError = '';
 let providerCheck;
 let bubbleVisible = true;
-let composing = false;
+let composing = false, composedPictures = 0, attached;
 let showingReply = false;
 let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies, choices;
 // The kind of work and the app of the last request that needed one, for "I don't like this app".
@@ -903,7 +904,7 @@ function renderState(state) {
   // Keep an input box in reach while a task runs and after it finishes.
   const { followUp } = bubbleView(state);
   const width = Math.min(520, desktop.width - 24);
-  const composerHeight = state.error ? 232 : 190;
+  const composerHeight = (state.error ? 232 : 190) + (composedPictures ? 57 : 0);
   // Long answers need more rows.
   const rows = Math.ceil((state.review?.choices ?? []).reduce((sum, choice) => sum + choice.length + 6, 0) / 58);
   // A message about to be sent is shown in full.
@@ -962,8 +963,8 @@ async function chat(session, request, after, signal) {
 }
 
 // unsure: heard without the name, and it may have been said to someone else.
-async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, onDone }) {
-  const dictionary = abilities?.dictionary, taught = !unsure && dictionary?.taught(said);
+async function turn({ text: said, mode, spoken, early, unsure, pictures: given }, { onAccepted, onDone }) {
+  const dictionary = abilities?.dictionary, simple = settings.localFirst && !unsure && !given, taught = !unsure && !given && dictionary?.taught(said);
   if (taught && !controller.waiting) {
     const { say, means } = dictionary.add(taught), answer = 'Got it. “' + say + '” means “' + means + '” from now on.';
     controller.message('user', said);
@@ -986,8 +987,8 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   const isMcp = existing?.source === 'MCP client';
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
   // "Make it bigger" is about the shapes that were just drawn, and else about a window.
-  const changed = settings.localFirst && !unsure && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
-  const understood = changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : settings.localFirst && !unsure ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null, known = quiet(understood);
+  const changed = simple && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
+  const understood = changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : simple ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null, known = quiet(understood);
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
@@ -1009,9 +1010,9 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
     else recipes.result(replayed.match, false).catch(() => {});
   }
   replayed = null;
-  const recipe = understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
+  const recipe = given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
-  const meant = understood || recipe || existing || unsure || mode !== 'control' || !settings.localFirst ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
+  const meant = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
   const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step)) : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
@@ -1022,6 +1023,11 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   if (!existing && !local) {
     const problems = pool.accounts.map((account) => { try { pool.resolve(account); } catch (error) { return error; } });
     if (problems.every(Boolean)) throw problems[0];
+  }
+  if (given) {
+    if (isMcp) throw new Error('Another program is using WormDive. Send the picture when it is done.');
+    const account = pool.accounts.find((account) => { try { return pool.resolve(account); } catch { return false; } });
+    if (account && pool.resolve(account).blind) throw new Error('The model you chose cannot see pictures. Remove the picture, or choose another model under AI.');
   }
   if (controller.waiting) throw new Error('Respond to the pending desktop session request first.');
   showingReply = false;
@@ -1060,13 +1066,13 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   if (existing?.paused) controller.resumeTask();
   // People repeat themselves when nothing seems to happen yet. That is not a second task.
   const same = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  if (existing && same(existing.request.split('\n').at(-1)) === same(text)) {
+  if (existing && !given && same(existing.request.split('\n').at(-1)) === same(text)) {
     onAccepted();
     onDone({});
     return;
   }
   // "Also do this" joins a simple task that is running. It finishes what it was doing first.
-  const more = existing && run.local && !/\b(?:instead|actually|rather|no|don.?t|stop|not)\b/i.test(text) ? parseCommand(text.replace(/^(?:(?:and|also|then|oh|plus)[\s,.]+)+/i, '')) : null;
+  const more = existing && !given && run.local && !/\b(?:instead|actually|rather|no|don.?t|stop|not)\b/i.test(text) ? parseCommand(text.replace(/^(?:(?:and|also|then|oh|plus)[\s,.]+)+/i, '')) : null;
   if (more && existing.working?.plan.length) {
     (existing.added ??= []).push(...more);
     existing.request += '\n' + text;
@@ -1106,7 +1112,10 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   // What is said right after a dictated message is often the rest of it.
   if (spoken && dictates(text)) session.dictatedUntil = Date.now() + 8000;
   session.progress = attempt.progress;
+  session.pictures = given || session.pictures ? [...session.pictures ?? [], ...given ?? []].slice(-MOST_PICTURES) : attached.later(text);
+  if (session.pictures) attached.last = { pictures: session.pictures, at: Date.now() };
   controller.message('user', said);
+  if (given) controller.message('event', given.length === 1 ? 'With a picture.' : 'With ' + given.length + ' pictures.');
   if (speaksFor(session)) replyVoice.prepare();
   const listenedUntil = handsFree?.held ?? handsFree?.followUntil ?? 0;
   // Also for typed requests: while a task runs, a change can be said at any time and nothing counts down.
@@ -1226,8 +1235,8 @@ function keepScore(recipe, session, worked) {
 // The AI has finished a task. If the same steps can do it the next time, they are kept.
 function learnRecipe(session, request) {
   const done = session.done?.map(({ step }) => step);
-  meaning?.did(done, parseCommand);
-  if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret) return;
+  if (!session.pictures) meaning?.did(done, parseCommand);
+  if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret || session.pictures) return;
   if (settings.localFirst && meaning?.learn(request, done, parseCommand)) return controller.message('event', 'Learned what you mean by this. The next time needs no AI.');
   recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detourAt: session.detourAt }).then((item) => {
     if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
@@ -1486,11 +1495,12 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
     const prompt = z.strictObject({
       text: z.string().trim().min(1).max(6000),
       mode: z.enum(['guide', 'control']),
-      draftId: z.uuid().optional(),
+      draftId: z.uuid().optional(), pictures,
     }).parse(raw);
+    if (!prompt.pictures?.length) delete prompt.pictures;
     if (prompt.draftId) draft = voiceDraft.claim(prompt.draftId, prompt.text);
     // Pressing Talk to answer a question answers it.
-    if (controller.review && (!draft || talkBegan >= controller.review.asked) && answerReview(prompt.text)) {
+    if (controller.review && !prompt.pictures && (!draft || talkBegan >= controller.review.asked) && answerReview(prompt.text)) {
       settle(true);
       return { accepted: true };
     }
@@ -1505,6 +1515,12 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       return { accepted: true };
     }
     controller.reportError('');
+    // What comes with a picture is about the picture, so none of the simple commands is meant.
+    if (prompt.pictures) {
+      unsaid = null;
+      await turn({ ...prompt, pictures: attached.keep(prompt.pictures), spoken: spokenDirectly || (!!draft && !draft.edited) }, { onAccepted: () => settle(true), onDone: () => settle(false) });
+      return { accepted: true };
+    }
     const wanted = controller.session ? null : await games.spoken(prompt.text);
     if (wanted && !controller.session) {
       const trains = wanted.what === 'play' || (await abilities.plugins.features()).includes('games');
@@ -1949,7 +1965,7 @@ function initializeIpc() {
     if (id === card.webContents.id && !['review', 'card-size'].includes(action)) throw new Error('Card request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
-      'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
+      'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'close-compose',
       'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
@@ -1970,6 +1986,7 @@ function initializeIpc() {
         return;
       }
       case 'report': return controller.reportError(z.string().max(1000).parse(value));
+      case 'compose-pictures': composedPictures = z.number().int().min(0).max(MOST_PICTURES).parse(value); renderState(controller.snapshot()); return;
       case 'close-compose': return closeComposer();
       case 'dismiss-reply':
         showingReply = false;
@@ -2279,6 +2296,7 @@ async function started() {
   controller.plan.choices = choices;
   controller.plan.meaning = meaning;
   loads = new Downloads({ folder: app.getPath('downloads'), ring });
+  attached = new Attached(path.join(app.getPath('userData'), 'attached'));
   copies = new Copies({
     count: () => native.request('copied'), read: () => clipboard.readText(), write: (text) => clipboard.writeText(text),
     // Password managers mark what they copy with these.

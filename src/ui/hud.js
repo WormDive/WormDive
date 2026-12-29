@@ -5,8 +5,9 @@ const form = byId('hud-composer');
 const head = document.querySelector('.hud-head');
 let state;
 let pendingMode;
+const pictures = window.createWormDivePictures({ form, input: promptBox, onChange: () => composer.updateButtons(), onError: showError });
 const composer = window.createWormDiveComposer({
-  form: byId('hud-composer'), input: promptBox, onError: showError,
+  form, input: promptBox, pictures, onError: showError,
   getMode: () => state?.session?.mode ?? pendingMode ?? state?.modeChoice ?? 'guide',
 });
 
@@ -98,7 +99,7 @@ promptBox.addEventListener('keydown', (event) => {
 });
 // Clicking elsewhere puts an empty input box away. Written text stays until it is sent or closed.
 window.addEventListener('blur', () => {
-  if (state?.composing && !promptBox.value.trim()) call('close-compose');
+  if (state?.composing && !promptBox.value.trim() && !pictures.count && !pictures.reading) call('close-compose');
 });
 // An example from the window. What was typed already stays.
 api.on('fill', (text) => {
