@@ -5,11 +5,24 @@ const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
+// With "always ask", these ask where they press. Looking and waiting change nothing.
+const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait']);
 const FIELDS = new Set(['field', 'document', 'dropdown']);
 const quote = (text) => '“' + text + '”';
 const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
 const listNames = (items, count = 8) => items.slice(0, count).map(({ name, kind }) => (kind ? kind + ' ' : '') + quote(name)).join(', ');
 const same = (a, b) => a.name === b.name && Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 14 && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 14;
+
+// A step in words, for the question whether it may be done.
+function stepText({ do: what, target, text, keys, amount, change, to }) {
+  const on = target ? ' ' + quote(target.slice(0, 60)) : '';
+  return {
+    open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
+    press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
+    undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
+    window: { minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move' }[change ?? 'move'] + (on || ' the active window'),
+  }[what] ?? 'Do the next step';
+}
 
 function visible(controls) {
   const kept = [];
@@ -55,6 +68,11 @@ const at = (control, bounds) => ({
 const clip = (area, bounds) => {
   const x = Math.max(area.x, bounds.x), y = Math.max(area.y, bounds.y);
   return { x, y, width: Math.min(area.x + area.width, bounds.x + bounds.width) - x, height: Math.min(area.y + area.height, bounds.y + bounds.height) - y };
+};
+// A place on the screen in the 0 to 1000 measure that marks use.
+const share = (area, bounds) => {
+  const part = (value, side, size) => Math.round((value - bounds[side]) * 100_000 / bounds[size]) / 100;
+  return { x: part(area.x, 'x', 'width'), y: part(area.y, 'y', 'height'), toX: part(area.x + area.width, 'x', 'width'), toY: part(area.y + area.height, 'y', 'height') };
 };
 const sameBounds = (a, b) => ['x', 'y', 'width', 'height'].every((side) => a?.[side] === b?.[side]);
 
@@ -241,7 +259,7 @@ class DesktopPlan {
     if (!again || !step.launched) await this.native.request('launch', { app: best.item.id, generation: session.generation });
     step.launched = true;
     for (const until = Date.now() + 15_000; Date.now() < until;) {
-      await this.pause(session, signal, 200);
+      await this.pause(session, signal, 80);
       const now = await this.state();
       if (fresh && window) {
         const added = (await this.openWindows(best.item.name)).find(({ handle }) => !known.has(handle));
@@ -310,7 +328,7 @@ class DesktopPlan {
     else await this.openAddress(address);
     let after = before;
     for (const until = Date.now() + 8000; Date.now() < until;) {
-      await this.pause(session, signal, 200);
+      await this.pause(session, signal, 80);
       after = await this.state();
       if (!after.own && after.foreground !== '0' && (after.foreground !== before.foreground || after.title !== before.title)) break;
     }
@@ -358,6 +376,50 @@ class DesktopPlan {
       }
       await this.pause(session, signal, 350);
     }
+  }
+
+  // Where words or a control are, for a mark. Null when they are not in view.
+  // A mark that is followed (known) is only looked for the way it was found, so it never moves to something similar.
+  async locate({ text, style }, { scroll = false, display = false, known, seen } = {}) {
+    const plain = (value) => value.trim().toLowerCase(), short = compact(text);
+    const exact = (controls) => controls.find(({ name }) => plain(name) === plain(text)) ??
+      (short.length > 2 ? controls.find(({ name }) => compact(name) === short) : undefined);
+    const named = () => visible(seen.controls).filter(({ kind }) => kind !== 'document');
+    const place = (areas, shape, found, window, index) => {
+      const { bounds } = this.controller.displays.find(({ id }) => id === this.controller.display) ?? seen;
+      const parts = areas.map((area) => share(area, bounds));
+      return { shape: known?.shape ?? style ?? shape, window, found, ...(index !== undefined && { index }), areas: parts,
+        x: Math.min(...parts.map(({ x }) => x)), y: Math.min(...parts.map(({ y }) => y)), toX: Math.max(...parts.map(({ toX }) => toX)), toY: Math.max(...parts.map(({ toY }) => toY)) };
+    };
+    const words = async () => {
+      const found = await this.native.request('locate', { display: this.controller.display, text, scroll, ...(known && { index: known.index ?? 0 }) });
+      return found?.areas?.length && (!known || found.foreground === known.window) ? place(found.areas, 'marker', 'words', found.foreground, found.index) : null;
+    };
+    if (known?.found === 'words') return words();
+    seen ??= await this.controls(false, display);
+    if (known) {
+      const control = seen.foreground !== known.window ? null : known.found === 'near' ? named().find(({ name }) => name === known.name) : exact(named());
+      return control ? { ...place([control], 'box', known.found, seen.foreground), name: known.name } : null;
+    }
+    let control = exact(named());
+    if (control && style !== 'marker') return place([control], 'box', 'control', seen.foreground);
+    const marked = await words().catch(() => null);
+    if (marked) return marked;
+    const hidden = seen.controls.filter(({ hidden, elsewhere, kind }) => hidden && !elsewhere && kind !== 'document');
+    if (!control && scroll && exact(hidden) && await this.native.request('reveal', { name: exact(hidden).name }).catch(() => false)) {
+      await delay(350);
+      seen = await this.controls(false, false);
+      control = exact(named());
+    }
+    if (control) return place([control], 'box', 'control', seen.foreground);
+    const [near] = rank(text, named());
+    return near?.score >= 72 ? { ...place([near.item], 'box', 'near', seen.foreground), name: near.item.name } : null;
+  }
+
+  // The area of a control in pixels of the screen, for a question about it.
+  async areaOf(name) {
+    const [best] = rank(name, visible((await this.controls(false, false)).controls).filter(({ kind }) => kind !== 'document'));
+    return best?.score >= 60 ? best.item : null;
   }
 
   async pause(session, signal, time) {
@@ -564,7 +626,8 @@ class DesktopPlan {
     const plain = text.length < 600 && /\b(?:save|unsaved)\b/i.test(text);
     const discard = named(/^(?:don.?t save|do not save|discard(?: (?:all|changes|draft|and close))*|close without saving|leave without saving)$/i) ?? (plain ? named(/^no$/i) : undefined);
     const save = named(/^(?:save(?: (?:all|changes|as|and close))*)$/i) ?? (plain ? named(/^yes$/i) : undefined);
-    return discard && (save || named(/^cancel$/i)) ? { discard, save, seen } : null;
+    const cancel = named(/^cancel$/i);
+    return discard && (save || cancel) ? { discard, save, cancel, seen } : null;
   }
 
   async close(session, window, windows, unsaved, signal, box = null) {
@@ -590,6 +653,24 @@ class DesktopPlan {
       if (!question) continue;
       // The next step of the plan answers it.
       if (!unsaved && this.answersNext) { await this.settled(session, signal); return 'asked ' + name + ' to close'; }
+      if (!unsaved) {
+        const area = windows.length && (await this.allWindows()).find(({ handle }) => handle === now.foreground && handle !== main.handle)?.area;
+        const answer = await this.controller.askReview(session, name + ' has changes that aren’t saved. What should I do with them?', signal,
+          { area: area || question.discard, choices: [...(question.save ? ['Save'] : []), 'Don’t save', 'Cancel'] });
+        this.controller.require(session, signal);
+        if (answer) await this.pause(session, signal, 200);
+        if (answer === 'Cancel') {
+          session.focusedWindow = now.foreground;
+          session.focusedProcess = now.process;
+          await this.press(session, question.seen, question.cancel ? { type: 'click', ...at(question.cancel, question.seen.bounds), count: 1, named: true, control: question.cancel } : { type: 'press', keys: ['Escape'] }, signal);
+          throw Object.assign(new Error('The user chose to keep it open. Do not close it.'), { question: 'Okay, I left it open.' });
+        }
+        if (answer) {
+          unsaved = answer === 'Save' ? 'save' : 'discard';
+          if (unsaved === 'discard') session.approval = { reason: 'discard without saving', until: Date.now() + 20_000 };
+          until = Date.now() + 5000;
+        }
+      }
       if (!unsaved) throw Object.assign(new Error(name + ' has unsaved changes and asks what to do with them. Ask the user whether to save them or close without saving.'),
         { question: name + ' has changes that aren’t saved. Should I save them, or close it without saving?' });
       const control = question[unsaved];
@@ -598,7 +679,7 @@ class DesktopPlan {
       session.focusedProcess = now.process;
       // The user's own words are the approval. If only the AI chose this, WormDive still asks.
       if (unsaved === 'discard' && DISCARDS.test(session.request ?? '')) session.approval = { reason: 'discard without saving', until: Date.now() + 20_000 };
-      await this.press(session, question.seen, { type: 'click', ...at(control, question.seen.bounds), count: 1, named: true, control }, signal);
+      await this.press(session, question.seen, { type: 'click', ...at(control, question.seen.bounds), count: 1, named: true, control: { ...control, ...(unsaved === 'discard' && { discards: true }) } }, signal);
       answered = true;
       until = Date.now() + 5000;
     }
@@ -711,10 +792,18 @@ class DesktopPlan {
       this.typesNext = plan[1]?.step.do === 'type' && !plan[1].step.target;
       const began = Date.now();
       try {
+        if (this.controller.settings?.approvals === 'always' && !ASKS_ITSELF.has(step.do) && !whole.allowed) {
+          if (!await this.controller.askReview(session, stepText(step) + '?', signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+          whole.allowed = true;
+          await this.pause(session, signal, 200);
+        }
+        session.granted = !!whole.allowed;
+        // One yes is enough for a key that is pressed several times.
+        session.once = step.do === 'press';
         const done = await this.step(session, step, signal);
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
-        session.log?.push(whole.text ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
+        session.log?.push(whole.do === 'type' ? 'typed ' + whole.text.length + ' characters' : completed.at(-1));
         plan.shift();
         // The step is done. A problem here must not repeat it.
         await note();

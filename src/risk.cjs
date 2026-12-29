@@ -3,7 +3,7 @@ const PRESSED = new Set(['button', 'link', 'menu item', 'option', 'checkbox']);
 const RULES = [
   { kind: 'send', words: /^(?:send|submit|publish|post|tweet)\b(?! ?code)|\b(?:send|publish|post) (?:now|message|email|mail|reply|comment|anyway|all)\b/i },
   { kind: 'buy', words: /\b(?:buy|purchase|pay|donate|subscribe|order now|place (?:your |my |the )?(?:order|bid)|confirm (?:order|payment|purchase)|transfer (?:money|funds)|withdraw)\b/i },
-  { kind: 'delete', words: /\b(?:delete|erase|uninstall|wipe|empty (?:the )?(?:recycle bin|trash|bin)|factory reset|reset this pc|remove (?:permanently|account)|permanently remove)\b|^(?:don.?t save|discard(?: changes| draft)?|format (?:disk|drive))$/i },
+  { kind: 'delete', words: /\b(?:delete|erase|uninstall|wipe|empty (?:the )?(?:recycle bin|trash|bin)|factory reset|reset this pc|remove (?:permanently|account)|permanently remove)\b|^(?:(?:don.?t|do not) save|discard(?: (?:all|changes|draft|and close))*|(?:close|leave) without saving|format (?:disk|drive))$/i },
   { kind: 'account', words: /\b(?:deactivate|close) (?:my |your )?account\b|\bchange password\b|^(?:i )?(?:agree|accept)(?: (?:and|&|to|all terms).*)?$|\btransfer ownership\b/i },
 ];
 const MESSAGE = /\b(?:message|reply|comment|chat|tweet|what.?s happening|post)\b/i;

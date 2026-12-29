@@ -60,7 +60,8 @@ main { height: calc(100vh - 72px); display: flex; flex-direction: column; gap: 1
 .entry b { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
 .entry.event { color: var(--muted); font-size: 12px; }
 #pending { border-top: 1px solid var(--line); padding: 11px 15px; overflow-wrap: anywhere; }
-#pending .buttons, .hud-request .buttons { justify-content: flex-end; margin-top: 8px; }
+#pending .buttons, .hud-request .buttons { flex-wrap: wrap; justify-content: flex-end; margin-top: 8px; }
+#pending .buttons button, .hud-request .buttons button, .ask .buttons button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .composer { padding: 11px; }
 .compose-input textarea { border: none; background: transparent; width: 100%; min-height: 55px; max-height: 92px; resize: vertical; }
 .compose-actions { padding: 2px 5px 1px; }
@@ -88,6 +89,10 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 40
 .preferences-body .row select { flex: 1; }
 .preferences-body .check { display: flex; align-items: center; }
 .preferences-body .check input { width: auto; accent-color: var(--green); }
+.preferences-body .approvals { margin: 0; }
+.preferences-body .approvals label { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); cursor: pointer; }
+.preferences-body .approvals input { width: auto; margin: 3px 0 0; accent-color: var(--green); }
+.approvals small { display: block; color: var(--muted); font-size: 12px; }
 .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .account-actions { display: flex; align-items: center; gap: 8px; }
 .fallback-order { align-items: center; }
@@ -152,7 +157,7 @@ article.card:not(.tab-head), #macro-editor { display: grid; gap: 9px; }
 .bubble-controls button[aria-pressed=true] { background: #552c31; color: #ffd0cb; }
 .bubble-controls .danger { background: #60292e; color: #ffe0dc; }
 .hud-request, .hud-composer { padding: 8px 13px 11px; border-top: 1px solid #3b3538; }
-.hud-request p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; }
+.hud-request p { max-height: 58px; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; }
 .hud-composer textarea { display: block; width: 100%; min-height: 60px; max-height: 60px; resize: none; margin-bottom: 7px; }
 .hud-composer .compose-actions { padding: 0 1px; }
 .hud-composer .error { max-height: 37px; overflow: auto; font-size: 12px; }
@@ -180,6 +185,21 @@ article.card:not(.tab-head), #macro-editor { display: grid; gap: 9px; }
 .reply .status { font-size: 12px; opacity: .72; }
 .reply .status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #ff6f68; animation: reply-pulse 1.1s infinite alternate; }
 .reply p:empty { display: none; }
+.ask-page { min-height: 0; background: transparent; overflow: hidden; }
+.ask {
+  position: relative; margin: 8px 2px; padding: 12px 14px; background: linear-gradient(155deg, #282426, #141315 68%);
+  border: 2px solid #ffd84a; border-radius: 14px;
+}
+.ask::before {
+  content: ""; position: absolute; left: calc(var(--at, 50%) - 9px); width: 12px; height: 12px; background: #262325;
+  border: solid #ffd84a; border-width: 2px 0 0 2px; transform: rotate(45deg);
+}
+.ask[data-side=below]::before { top: -8px; }
+.ask[data-side=above]::before { bottom: -8px; background: #141315; transform: rotate(225deg); }
+.ask[data-side=inside]::before { display: none; }
+.ask p { max-height: 200px; overflow-y: auto; overflow-wrap: anywhere; font-weight: 600; }
+.ask .buttons { flex-wrap: wrap; justify-content: flex-end; margin-top: 10px; }
+.ask .buttons button { padding: 7px 14px; }
 #dismiss { float: right; padding: 0 6px; margin: -3px -6px 0 6px; }
 @keyframes reply-in { from { opacity: 0; transform: translateY(-14px); } }
 @keyframes reply-up { from { opacity: 0; transform: translateY(14px); } }

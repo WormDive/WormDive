@@ -47,6 +47,7 @@ function start(command, args, env, stdio = 'ignore') {
 }
 
 let replyPage;
+let answerQuestion, pictureOfCard;
 const replyText = () => replyPage.evaluate('document.querySelector("#text").textContent');
 const replyPlace = () => replyPage.evaluate('({ spot: document.querySelector("#reply").dataset.spot, x: screenX, y: screenY, width: innerWidth, height: innerHeight, needed: document.querySelector("#reply").scrollHeight })');
 
@@ -108,7 +109,7 @@ async function verifyAccountSetup(panel, home, base) {
     provider: 'compatible', model: 'fixture', base,
     accountId: 'default', accountName: 'Primary', priority: 10, includeInFallback: true, fallbackEnabled: true,
     key: 'wormdive-qa-key', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', 
-    reviewEach: false, localFirst: false, autoSend: false, followUps: false, speakReplies: false,
+    approvals: 'important', localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   };
   await eventually('The page is ready', () => panel.evaluate('document.readyState === "complete"'));
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(saved) + ')');
@@ -333,7 +334,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   const preferences = {
     provider: 'compatible', model: 'voice-task-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
     localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   };
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(preferences) + ')');
@@ -449,7 +450,7 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'hands-free-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+    key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
     localFirst: false, autoSend: false, followUps: false, speakReplies: false,
   }) + ')');
   assert.equal((await readState()).handsFree, false, 'Listening is off until the user turns it on');
@@ -639,7 +640,7 @@ function checkUnseen() {
 }
 
 // The same basic tools in real Windows apps: files, folders, drag and drop, and drawing.
-async function verifyGeneral(approve, allow) {
+async function verifyGeneral(approve, readState) {
   const { access, mkdir } = require('node:fs/promises');
   const { homedir } = require('node:os');
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
@@ -731,11 +732,18 @@ async function verifyGeneral(approve, allow) {
     if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-undone.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
     const mine = () => paints().filter((id) => !before.has(id)).length;
     const running = mine();
-    for (let i = 0; i < 2; i++) assert.match((await mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: 'Paint' }] })).question, /aren’t saved/);
+    const asked = mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: 'Paint' }] });
+    // A failure below must be the one that is reported.
+    asked.catch(() => {});
+    await eventually('A card asks what to do with the picture', async () => (await readState()).review?.choices?.length === 3, 10_000);
+    if (process.env.WORMDIVE_QA_CAPTURE) await pictureOfCard();
+    await answerQuestion('Cancel');
+    assert.match((await asked).question, /left it open/);
     assert.equal(mine(), running, 'Nothing is lost before the user decides');
-    const answer = mcp('run_plan', { steps: [{ do: 'unsaved', text: 'discard' }] });
-    await allow();
-    assert.match((await answer).completed[0], /^closed “/);
+    const again = mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: 'Paint' }] });
+    await eventually('The card asks again', async () => (await readState()).review?.choices, 10_000);
+    await answerQuestion('Don’t save');
+    assert.match((await again).completed[0], /^closed “/);
     await eventually('Paint is closed', () => mine() < running, 5000);
     console.log('Paint asked about the unsaved picture, waited for the answer, and closed.');
     await mcp('finish_session', { summary: 'General tools verified.' });
@@ -793,7 +801,7 @@ async function verifyFirstUse({ hud, voice, folder }) {
       const reply = answer(++count);
       if (/don't save/.test(text)) {
         await eventually('Asks before discarding', async () => (await readState()).review, 12_000);
-        await click(hud, '#hud-allow');
+        await answerQuestion('Allow');
       }
       console.log(text + ' -> ' + await reply);
     };
@@ -868,7 +876,7 @@ async function verifyFollowUp({ folder, panel, hud }) {
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
   }) + ')');
   // Record the natural voice instead of playing it. The Windows voice must not be needed.
   await hud.evaluate(`window.said = []; window.basicVoice = 0; window.speechSynthesis.speak = () => { window.basicVoice++; };
@@ -926,7 +934,7 @@ async function verifyLocalTools({ folder, panel, hud }) {
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'local-tools-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1',
     accountId: 'default', accountName: 'Default', priority: 10, includeInFallback: false, fallbackEnabled: false,
-    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false, speakReplies: false,
+    key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', speakReplies: false,
   }) + ')');
   async function ask(text, during) {
     await delay(700);
@@ -1009,7 +1017,7 @@ async function verifyLocalTools({ folder, panel, hud }) {
     assert.match(review.reason, /Don.t Save/);
     assert.match(target.text, /Sam Worm/, 'Nothing is lost before the user allows it');
     assert.equal(target.open, true);
-    await click(hud, '#hud-allow');
+    await answerQuestion('Allow');
   });
   assert.ok(results[1].performed && !results[1].stopped, JSON.stringify(results[1]).slice(0, 600));
   await eventually('The Notepad closed', () => !target.open);
@@ -1086,7 +1094,7 @@ async function verifyAgain({ panel, hud }) {
   });
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'again-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
-    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
   }) + ')');
   await standInMicrophone(hud, lines);
   await hud.evaluate('window.wormdive.voiceMode("control")');
@@ -1127,7 +1135,7 @@ async function verifyTalkOver({ panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
-    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', reviewEach: false,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
   }) + ')');
   await standInMicrophone(hud, lines);
   await click(hud, '#hud-listen');
@@ -1266,6 +1274,23 @@ async function verify(folder, sockets) {
   const panel = await inspect(source, 'index.html');
   const hud = await inspect(source, 'hud.html');
   replyPage = await inspect(source, 'reply.html');
+  const cardPage = await inspect(source, 'card.html');
+  const marksPage = await inspect(source, 'overlay.html');
+  pictureOfCard = async () => {
+    await delay(400);
+    for (const [name, page] of [['card', cardPage], ['marks', marksPage]]) {
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+      await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-' + name + '.png', Buffer.from(data, 'base64'));
+    }
+  };
+  // A question about something on the screen has its card next to that thing, and other questions are in the bar.
+  answerQuestion = async (words) => {
+    const page = await hud.evaluate('window.wormdive.call("state").then(({ review }) => !!review?.placed)') ? cardPage : hud;
+    await eventually('The answer “' + words + '” can be chosen', () => page.evaluate('[...document.querySelectorAll("button")].some((button) => button.textContent === ' + JSON.stringify(words) + ')'));
+    // Buttons that have just appeared do not react yet.
+    await delay(500);
+    await page.evaluate('[...document.querySelectorAll("button")].find((button) => button.textContent === ' + JSON.stringify(words) + ').click(); true');
+  };
   sockets.push(panel, hud);
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   await eventually('Native display enumeration', async () => (await readState()).display);
@@ -1310,7 +1335,7 @@ async function verify(folder, sockets) {
     await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
       provider: 'compatible', model: 'unused', base: 'http://127.0.0.1:9/v1', accountId: 'default', accountName: 'Default', priority: 10,
       includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11',
-      reviewEach: false, autoSend: false,
+      approvals: 'important', autoSend: false,
     }) + ')');
     await verifyVoice(hud, voice);
     await hud.evaluate('window.wormdive.call("state").then((state) => window.wormdive.call("voice-discard", state.voiceDraft?.id))');
@@ -1378,17 +1403,14 @@ async function verify(folder, sockets) {
   async function approve(mode, regain = true) {
     const pending = mcp('begin_session', { task: 'Verify a harmless desktop control task', mode });
     await eventually('Approval shown', async () => (await readState()).waiting);
-    await hud.evaluate('document.querySelector("#hud-allow").click(); true');
+    await answerQuestion('Allow');
     assert.equal((await pending).mode, mode);
     if (!regain) return;
     await target.focus();
     await delay(720);
   }
   if (process.argv.includes('--general')) {
-    await verifyGeneral(approve, async () => {
-      await eventually('The PC asks before discarding', async () => (await readState()).review, 10_000);
-      await hud.evaluate('document.querySelector("#hud-allow").click(); true');
-    });
+    await verifyGeneral(approve, readState);
     return;
   }
   await approve('guide');
@@ -1462,7 +1484,7 @@ async function verify(folder, sockets) {
 
   const review = mcp('confirm', { reason: 'Test denial' });
   await eventually('Review shown', async () => (await readState()).review);
-  await hud.evaluate('document.querySelector("#hud-decline").click(); true');
+  await answerQuestion('Decline');
   assert.equal((await review).approved, false);
   const freshFrame = await mcp('observe');
   testWindows.nudge();

@@ -1,6 +1,36 @@
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 let marks = [];
+
+// Like a highlighter pen over the words, or a line around a thing. A question gets both.
+function highlight({ shape, color }, area) {
+  const edge = shape === 'marker' ? 2 : 5;
+  const left = area.x * innerWidth / 1000 - edge, top = area.y * innerHeight / 1000 - edge;
+  const width = (area.toX - area.x) * innerWidth / 1000 + 2 * edge, height = (area.toY - area.y) * innerHeight / 1000 + 2 * edge;
+  const ink = color ?? '#ffd84a';
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(left, top, width, height, shape === 'marker' ? 3 : 7);
+  if (shape !== 'box') {
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = shape === 'marker' ? .42 : .26;
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (shape !== 'marker') {
+    // A dark edge keeps the line visible on bright pages too.
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#10191a99';
+    ctx.lineWidth = 5.5;
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function draw() {
   const density = window.devicePixelRatio;
   canvas.width = Math.round(innerWidth * density);
@@ -23,8 +53,8 @@ function draw() {
     if (mark.shape === 'circle') {
       ctx.ellipse(x, y, Math.max(4, Math.abs(toX - x)), Math.max(4, Math.abs(toY - y)), 0, 0, 2 * Math.PI);
       ctx.stroke();
-    } else if (mark.shape === 'box') {
-      ctx.strokeRect(x, y, toX - x, toY - y);
+    } else if (['box', 'marker', 'ask'].includes(mark.shape)) {
+      for (const area of mark.areas ?? [{ x: mark.x, y: mark.y, toX: mark.toX ?? mark.x + 45, toY: mark.toY ?? mark.y + 45 }]) highlight(mark, area);
     } else if (mark.shape === 'stroke') {
       mark.points.forEach((point, index) => ctx[index ? 'lineTo' : 'moveTo'](
         point.x * innerWidth / 1000, point.y * innerHeight / 1000,
@@ -41,8 +71,9 @@ function draw() {
     if (mark.text) {
       ctx.font = '600 15px "Segoe UI", sans-serif';
       const width = Math.min(innerWidth - 18, Math.min(390, ctx.measureText(mark.text).width + 24));
-      const left = Math.min(innerWidth - width - 8, x + 15);
-      const top = Math.min(innerHeight - 46, y + 17);
+      // A note goes under what it is about, or above it at the bottom of the screen, and never on top of it.
+      const left = Math.max(8, Math.min(innerWidth - width - 8, mark.areas ? x : x + 15));
+      const top = !mark.areas ? Math.min(innerHeight - 46, y + 17) : toY + 42 < innerHeight ? toY + 9 : Math.max(8, y - 42);
       ctx.fillStyle = mark.background ?? '#172127';
       ctx.beginPath();
       ctx.roundRect(left, top, width, 33, 7);

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="sound.js" defer></script>
   <script src="microphone.js" defer></script>
+  <script src="answers.js" defer></script>
   <script src="composer.js" defer></script>
   <script src="key-capture.js" defer></script>
   <script src="../../node_modules/chart.js/dist/chart.umd.min.js" defer></script>
@@ -61,7 +62,7 @@
         </div>
         <div id="pending" hidden>
           <p id="pending-text"></p>
-          <div class="buttons"><button type="button" id="decline">Decline</button><button type="button" id="allow" class="primary">Allow</button></div>
+          <div class="buttons" id="answers"></div>
         </div>
       </section>
     </div>
@@ -212,8 +213,15 @@
               </label>
               <label>Place of the bar <select id="bubble-position"><option value="center">Top center</option><option value="left">Top left</option><option value="right">Top right</option></select></label>
             </div>
-            <label class="check"><input id="review-each" type="checkbox"> Ask me before every click, drag, scroll, or key press</label>
           </div>
+          <fieldset class="card group approvals">
+            <legend class="sr-only">What WormDive may do on its own</legend>
+            <h3>What WormDive may do on its own</h3>
+            <label><input type="radio" name="approvals" value="never"><span><b>Full access</b><small>Does what you ask without stopping for approval, also when it sends, pays, deletes, or runs a program file. It still asks before it throws away unsaved work.</small></span></label>
+            <label><input type="radio" name="approvals" value="important"><span><b>Ask when it matters</b><small>Asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.</small></span></label>
+            <label><input type="radio" name="approvals" value="always"><span><b>Always ask</b><small>Asks before every app it opens and everything it clicks, types, or presses.</small></span></label>
+            <p class="hint">The question appears next to the button it is about. Other programs that use WormDive never get full access.</p>
+          </fieldset>
           <div class="card group">
             <h3>On your screen</h3>
             <label class="check"><input id="screen-glow" type="checkbox"> Glow around the screen while a task can see it</label>

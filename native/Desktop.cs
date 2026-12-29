@@ -21,7 +21,7 @@ internal static class Desktop
     private static readonly Hook MouseHook = OnMouse;
     private static readonly Hook KeyboardHook = OnKeyboard;
     private static readonly ForegroundHook ForegroundChanged = OnForeground;
-    private static long lastHumanInput = long.MinValue;
+    private static long lastHumanInput = long.MinValue, settledUntil, forgiven = long.MinValue;
     private static long lastEscape;
     private static volatile int generation;
     private static volatile bool armed, sessionActive;
@@ -75,6 +75,12 @@ internal static class Desktop
                     generation = Int(request, "generation");
                     armed = (bool)request["enabled"];
                     sessionActive = (bool)request["active"];
+                    if (request.ContainsKey("asked") && (bool)request["asked"])
+                    {
+                        // The click or key that sent this request is not the user taking the PC back.
+                        Interlocked.Exchange(ref settledUntil, DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(300).Ticks);
+                        Interlocked.Exchange(ref forgiven, DateTime.UtcNow.Ticks);
+                    }
                     continue;
                 }
 
@@ -85,7 +91,7 @@ internal static class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "caret" || method == "elementAt" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
+                            method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -127,6 +133,7 @@ internal static class Desktop
             case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
             case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
+            case "locate": return Timed(delegate { return Locate(request); }, 5000, false);
             case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
             case "apps": return Timed(delegate { return Apps(); }, 10000, true);
             case "launch":
@@ -134,7 +141,9 @@ internal static class Desktop
                 return Launch((string)request["app"]);
             case "idle":
                 long last = Interlocked.Read(ref lastHumanInput);
-                return last == long.MinValue ? 3600000 : (int)Math.Min(3600000, (DateTime.UtcNow.Ticks - last) / TimeSpan.TicksPerMillisecond);
+                // What only sent or approved a request does not hold a task up, but somebody is at the PC.
+                bool any = request.ContainsKey("any") && (bool)request["any"];
+                return last == long.MinValue || !any && last <= Interlocked.Read(ref forgiven) ? 3600000 : (int)Math.Min(3600000, (DateTime.UtcNow.Ticks - last) / TimeSpan.TicksPerMillisecond);
             case "foreground":
                 RememberForeground(GetForegroundWindow());
                 return Interlocked.Read(ref lastExternalWindow).ToString();
@@ -583,10 +592,112 @@ internal static class Desktop
             AutomationElement.AutomationElementInformation info = element.Current;
             string kind;
             if (Kinds.TryGetValue(info.ControlType, out kind) && kind != "image")
-                return new { name = (info.Name ?? "").Trim(), hint = info.HelpText ?? "", kind = kind, app = AppName((uint)info.ProcessId) };
+            {
+                System.Windows.Rect area = info.BoundingRectangle;
+                bool placed = !area.IsEmpty && !Double.IsInfinity(area.Width);
+                return new { name = (info.Name ?? "").Trim(), hint = info.HelpText ?? "", kind = kind, app = AppName((uint)info.ProcessId),
+                    x = placed ? (int)area.X : 0, y = placed ? (int)area.Y : 0, width = placed ? (int)area.Width : 0, height = placed ? (int)area.Height : 0 };
+            }
             element = TreeWalker.ControlViewWalker.GetParent(element);
         }
         return null;
+    }
+
+    // Where some words are in the active window, one area per line, as far as they can be seen.
+    private static object Locate(Dictionary<string, object> request)
+    {
+        string text = ((string)request["text"]).Trim();
+        bool scroll = request.ContainsKey("scroll") && (bool)request["scroll"];
+        IntPtr window = ReadableWindow();
+        Rectangle screen = Rectangle.Intersect(Display((string)request["display"]).Bounds, WindowArea(window));
+        AutomationElement root = AutomationElement.FromHandle(window);
+        var areas = new List<object>();
+        // The same words can appear more than once. A mark that is followed stays with the one it was put on.
+        int wanted = request.ContainsKey("index") ? Int(request, "index") : -1, index = 0, count = 0;
+        foreach (ControlType type in new[] { ControlType.Document, ControlType.Edit })
+        {
+            if (areas.Count > 0) break;
+            foreach (AutomationElement element in Those(root, type, null))
+            {
+                // Apps can fail here in many ways. One that does must not hide the others.
+                try
+                {
+                    object pattern;
+                    AutomationElement.AutomationElementInformation info = element.Current;
+                    if (info.IsPassword || info.IsOffscreen || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) continue;
+                    System.Windows.Rect view = info.BoundingRectangle;
+                    Rectangle within = view.IsEmpty || Double.IsInfinity(view.Width) ? screen :
+                        Rectangle.Intersect(screen, new Rectangle((int)view.X, (int)view.Y, (int)view.Width, (int)view.Height));
+                    System.Windows.Automation.Text.TextPatternRange rest = ((TextPattern)pattern).DocumentRange.Clone(), first = null, range;
+                    int start = count;
+                    for (int tries = 0; tries < 30 && areas.Count == 0 && (range = rest.FindText(text, false, true)) != null; tries++, count++)
+                    {
+                        if (first == null) first = range;
+                        if (wanted < 0 || wanted == count) { areas = Lines(range.GetBoundingRectangles(), within); index = count; }
+                        if (wanted == count) break;
+                        rest.MoveEndpointByRange(System.Windows.Automation.Text.TextPatternRangeEndpoint.Start, range, System.Windows.Automation.Text.TextPatternRangeEndpoint.End);
+                    }
+                    if (areas.Count == 0 && scroll && first != null)
+                    {
+                        first.ScrollIntoView(true);
+                        // Pages glide on for a moment.
+                        Thread.Sleep(350);
+                        areas = Lines(first.GetBoundingRectangles(), within);
+                        index = start;
+                    }
+                    if (areas.Count > 0 || wanted >= 0 && wanted == count) break;
+                }
+                catch (Exception) { }
+            }
+        }
+        // Windows without a document show their words as separate labels.
+        if (areas.Count == 0 && count == 0)
+        {
+            var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+            foreach (AutomationProperty property in new[] { AutomationElement.NameProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty }) cache.Add(property);
+            foreach (IntPtr part in WithPopups(window))
+            {
+                if (areas.Count > 0) break;
+                foreach (AutomationElement label in Those(AutomationElement.FromHandle(part), ControlType.Text, cache))
+                {
+                    if (label.Cached.IsOffscreen || (label.Cached.Name ?? "").IndexOf(text, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    areas = Lines(new[] { label.Cached.BoundingRectangle }, Display((string)request["display"]).Bounds);
+                    if (areas.Count > 0) break;
+                }
+            }
+        }
+        return new { foreground = window.ToInt64().ToString(), areas = areas, index = index };
+    }
+
+    private static List<AutomationElement> Those(AutomationElement root, ControlType type, CacheRequest cache)
+    {
+        var found = new List<AutomationElement>();
+        try
+        {
+            using (cache == null ? null : cache.Activate())
+                foreach (AutomationElement element in root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, type))) found.Add(element);
+        }
+        catch (Exception) { }
+        return found;
+    }
+
+    // Pieces of the same line become one area. What lies outside the view is left out.
+    private static List<object> Lines(System.Windows.Rect[] pieces, Rectangle within)
+    {
+        var lines = new List<Rectangle>();
+        foreach (System.Windows.Rect piece in pieces)
+        {
+            if (piece.IsEmpty || Double.IsInfinity(piece.Width)) continue;
+            Rectangle part = Rectangle.Intersect(within, new Rectangle((int)piece.X, (int)piece.Y, (int)Math.Ceiling(piece.Width), (int)Math.Ceiling(piece.Height)));
+            if (part.Width < 3 || part.Height < 3) continue;
+            int last = lines.Count - 1;
+            if (last >= 0 && Math.Abs(lines[last].Y + lines[last].Height / 2 - part.Y - part.Height / 2) < part.Height / 2 && part.X - lines[last].Right < part.Height)
+                lines[last] = Rectangle.Union(lines[last], part);
+            else if (lines.Count < 40) lines.Add(part);
+        }
+        var areas = new List<object>();
+        foreach (Rectangle line in lines) areas.Add(Bounds(line));
+        return areas;
     }
 
     private static object ElementAt(int x, int y)
@@ -1706,7 +1817,7 @@ internal static class Desktop
     {
         if (!armed || version != generation) throw new InvalidOperationException("Desktop control was stopped.");
         long recent = Interlocked.Read(ref lastHumanInput);
-        if (recent != long.MinValue && DateTime.UtcNow.Ticks - recent < TimeSpan.FromMilliseconds(650).Ticks)
+        if (recent != long.MinValue && recent > Interlocked.Read(ref forgiven) && DateTime.UtcNow.Ticks - recent < TimeSpan.FromMilliseconds(650).Ticks)
             throw new InvalidOperationException("Paused for user input. Wait for the user, then observe again.");
     }
 
@@ -1765,6 +1876,7 @@ internal static class Desktop
                 int kind = message.ToInt32();
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
                 long now = DateTime.UtcNow.Ticks;
+                if (now <= Interlocked.Read(ref settledUntil) && kind != 0x201 && kind != 0x204) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
                 // The glow at the cursor shows who has the mouse.
                 if (sessionActive && now - lastTold > TimeSpan.FromMilliseconds(200).Ticks)
@@ -1786,6 +1898,7 @@ internal static class Desktop
             {
                 if (OnBinding(input.key, (input.flags & 0x80) == 0)) return new IntPtr(1);
                 long now = DateTime.UtcNow.Ticks;
+                if (now <= Interlocked.Read(ref settledUntil) && (input.flags & 0x80) != 0) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
                 if (sessionActive && input.key == 27 && (input.flags & 0x80) != 0)
                 {

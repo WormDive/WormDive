@@ -122,4 +122,19 @@ const YES = /^(?:yes|yeah|yep|allow|approve|go ahead|do it|confirm)(?:[\s,.]+(?:
 const NO = /^(?:no|nope|deny|decline|don.?t|do not|cancel|stop)(?:[\s,.]+(?:it|do|allow|that|please|don.?t|cancel|stop|decline))*\W*$/i;
 const parseAnswer = (text) => YES.test(text) ? true : NO.test(text) ? false : null;
 
-module.exports = { parseSignal, parseWake, parseFollowUp, parseAnswer };
+// The answer to a question with buttons, in the user's words. Null when it is something else.
+function parseChoice(raw, choices) {
+  const plain = (text) => text.toLowerCase().replace(/[’']/g, '').replace(/\bdo not\b/g, 'dont').replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\b(?:please|just|yes|yeah|okay|ok|it|them|that|the|my|changes|file)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // Short answers such as “yes” or “okay” can be choices themselves.
+  const bare = (text) => text.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\b(?:please|just)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const literal = choices.find((choice) => bare(choice) === bare(raw));
+  if (literal) return literal;
+  const said = plain(raw).replace(/^(?:no|nope) (?=.)/, '');
+  if (!said) return null;
+  return choices.find((choice) => plain(choice) === said) ??
+    (/^(?:close |quit |exit )?(?:without saving|dont save|discard|throw away)(?: close)?$/.test(said) ? choices.find((choice) => plain(choice) === 'dont save') : undefined) ??
+    (/^(?:cancel|never ?mind|stop|keep open|leave open|dont close|go back)$/.test(said) ? choices.find((choice) => plain(choice) === 'cancel') : undefined) ?? null;
+}
+
+module.exports = { parseChoice, parseSignal, parseWake, parseFollowUp, parseAnswer };

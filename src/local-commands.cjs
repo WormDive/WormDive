@@ -14,7 +14,7 @@ const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
   [/^select (?:all|everything)$/, ['ControlKey', 'A']],
   [/^(?:refresh|reload)(?: (?:it|this|the page|page))?$/, ['F5']],
-  [/^(?:open )?(?:a )?new tab$/, ['ControlKey', 'T']], [/^close (?:the |this |that )?(?:current )?tab$/, ['ControlKey', 'W']],
+  [/^(?:open )?(?:(?:a )?new|another) tab$/, ['ControlKey', 'T']], [/^close (?:the |this |that )?(?:current )?tab$/, ['ControlKey', 'W']],
   [/^(?:reopen|bring back|open) (?:the )?(?:last|closed|last closed) tab(?: again)?$/, ['ControlKey', 'ShiftKey', 'T']],
   [/^(?:go to (?:the )?|switch to (?:the )?)?next tab$/, ['ControlKey', 'Tab']], [/^(?:go to (?:the )?|switch to (?:the )?)?(?:previous|last) tab$/, ['ControlKey', 'ShiftKey', 'Tab']],
   [/^zoom in(?: (?:a bit|a little|more))?$/, ['ControlKey', 'Oemplus']], [/^zoom out(?: (?:a bit|a little|more))?$/, ['ControlKey', 'OemMinus']], [/^(?:reset|normal) zoom$|^zoom (?:back )?to normal$/, ['ControlKey', 'D0']],
@@ -103,6 +103,17 @@ function clause(raw, last) {
   if (/^(?:no[\s,]+)?(?:(?:don.?t|do not) save(?: (?:it|that|them|anything|the changes))?|discard(?: (?:it|them|that|(?:the |my )?changes))?|(?:close (?:it )?)?without saving)$/i.test(text)) return { do: 'unsaved', text: 'discard' };
   const shortcut = SHORTCUTS.find(([phrase]) => phrase.test(text.toLowerCase()));
   if (shortcut) return { do: 'press', keys: shortcut[1] };
+  // An address opens in a new tab by itself. Which page a plain name means is for the AI.
+  if ((match = /^((?:open|go to)\s+.+?)\s+in\s+(?:a\s+|another\s+)?new tab$/i.exec(text))) {
+    const page = clause(match[1], last);
+    return page?.do === 'open_site' ? page : null;
+  }
+  // A tab with a name is found by it. Closing one brings it forward first, so the right one goes.
+  if ((match = /^(close|go to|switch to|show(?: me)?|open)\s+(?:the\s+|my\s+)?(.+?)\s+tab$/i.exec(text)) && !/^(?:(?:a|an|another|other|others|new|this|that|all|every|first|second|third|last|\w+ other)\b)/i.test(match[2])) {
+    if (VAGUE.test(match[2]) || words(match[2]).length > 5) return null;
+    const tab = { do: 'click', target: match[2], kind: 'tab' };
+    return /^close$/i.test(match[1]) ? [tab, { do: 'press', keys: ['ControlKey', 'W'] }] : tab;
+  }
   if ((match = /^(?:move|send|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+|my\s+)?((?:(?:far|upper|lower)\s+)?(?:left|right|main|primary|other|next|top|bottom)|second|third)\s+(?:display|monitor|screen)$/i.exec(text))) {
     const target = match[1].replace(/^the\s+/i, '').replace(/\s*\b(?:app|application|program|window)$/i, '');
     const named = target && !/^(?:it|this|that)$/i.test(target);

@@ -37,9 +37,9 @@ To set it up:
 - **Compare models** in Settings shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
 - A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
-- With a plan, WormDive starts your own unmodified Codex or Claude Code and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so WormDive's approvals always apply.
+- With a plan, WormDive starts your own unmodified Codex or Claude Code and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
 - Claude's terms allow people to use their own Claude Code with their own account. They do not allow an app to offer Claude plan sign-in to its users. Check with Anthropic before you publish a version of WormDive that includes this connection.
-- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Controls** in Settings and paste it into that program. WormDive asks you before each such session.
+- Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Controls** in Settings and paste it into that program. WormDive asks you before each such session, and they never get full access.
 
 ## What you can say
 
@@ -53,21 +53,35 @@ Nothing is set up per app. WormDive uses what Windows reports about windows and 
 
 A web search opens in your default browser with the search engine chosen there. Name another one to use it, as in “search for tents in Edge” or “search for tents on Bing”.
 
-Simple commands run on this PC and use no AI at all. WormDive often opens the app while you are still speaking.
+Simple commands run on this PC and use no AI at all. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
+
+WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go.
+
+Ask it to show, find, or explain something on a page, as in “show me where the return policy is”. It marks the words like a highlighter pen, or draws a box around a button. The marks move with the page. They go about 45 seconds after the task, or when a new task starts.
 
 “Open Notepad” leaves a Notepad that you opened alone. It uses a window that WormDive opened before, or opens a new one. “Open another Notepad” always opens a new one, and “Switch to Notepad” uses the one you have open.
 
-“Undo that” takes back the last change, or the whole picture it just drew. If an app asks about unsaved changes when you close it, WormDive asks you: say “save it” or “don’t save”.
+“Undo that” takes back the last change, or the whole picture it just drew. If an app asks about unsaved changes when you close it, WormDive asks you: choose or say **Save**, **Don’t save**, or **Cancel**.
 
 ### While it works
 
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
-- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it.
+- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the 20 seconds for a change start only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
 
-It asks before anything that sends, publishes, buys, deletes, or accepts terms. This check depends on what an app reports about its controls, so watch sensitive tasks.
+### What it may do on its own
+
+Choose this under **Settings > Controls**:
+
+- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request.
+- **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
+- **Always ask**: asks before every app it opens and everything it clicks, types, or presses.
+
+The question appears on a small card next to the button it is about, and that button is highlighted. Other questions appear in the bar. Press an answer or say it. For **Allow** and **Decline** say the name first, as in “WormDive, yes”. For a question with several choices, such as **Save**, **Don’t save**, and **Cancel**, the choice is enough. Without an answer in 55 seconds, WormDive does not go ahead.
+
+These checks depend on what an app reports about its controls, so watch sensitive tasks. Other programs that use WormDive never get full access.
 
 ### Keys, voice, and the bar
 
@@ -119,7 +133,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 ## Privacy
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. During a spoken task and for 20 seconds after it, a remark without the name, such as “you can do better”, also counts as a request.
-- The AI you choose receives your request, recent messages of the same conversation, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
+- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - API keys are encrypted with Windows credential protection.

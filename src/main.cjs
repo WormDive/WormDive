@@ -13,7 +13,7 @@ const { EFFORTS, listModels, providers, configFor, testProvider } = require('./p
 const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
 const { ProviderRouter } = require('./provider-router.cjs');
 const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
-const { parseSignal, parseWake, parseFollowUp, parseAnswer } = require('./wake-phrase.cjs');
+const { parseSignal, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, knowBrowsers } = require('./local-commands.cjs');
 const smallTalk = require('./small-talk.cjs');
@@ -65,7 +65,7 @@ const settingInput = z.strictObject({
   speed: z.enum(['deliberate', 'balanced', 'fast']),
   shortcut: z.string().trim().min(1).max(64),
   personality: z.string().max(4000).optional(),
-  reviewEach: z.boolean(),
+  approvals: z.enum(['never', 'important', 'always']),
   autoSend: z.boolean().optional(),
   localFirst: z.boolean().optional(),
   webSearch: z.boolean().optional(),
@@ -101,10 +101,10 @@ const updater = new Updater({
 });
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
-  reviewEach: false, mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', listenAtStart: false,
+  approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', listenAtStart: false,
   bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, checkUpdates: true, soundNotices: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
-let panel, hud, overlay, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
+let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test in Settings is running.
 let audioTest = false, testedUntil = 0;
 function testSound(on) {
@@ -122,6 +122,8 @@ const personality = new Personality(home);
 const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'listenAtStart', 'saveHistory', 'useMemory', 'checkUpdates', 'soundNotices', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 const OPENING_TIME = 60_000;
+// What the last task was about, for a change that comes later.
+let lastTask = null, talkEarly = null, talkBegan = 0, cardHeight = 110;
 let replyTimer;
 let submitting = false;
 let handsFree = null;
@@ -185,6 +187,8 @@ function loadSettings() {
     // Earlier versions kept standing wishes with the settings.
     if (saved.custom?.trim() && !personality.read()) personality.write('# WORMDIVE.md\n\n' + saved.custom.trim().slice(0, 3900) + '\n');
     delete saved.custom;
+    if (saved.reviewEach) saved.approvals ??= 'always';
+    delete saved.reviewEach;
     settings = { ...settings, ...saved };
     if (settings.mode === 'guide') voiceMode = 'guide';
   } catch (error) {
@@ -195,7 +199,7 @@ function loadSettings() {
 function settingsView() {
   return {
     provider: settings.provider, backup: settings.backup, speed: settings.speed, shortcut: settings.shortcut, personality: personality.read(),
-    glowColor: settings.glowColor, glowStrength: settings.glowStrength, reviewEach: settings.reviewEach, bubblePosition: settings.bubblePosition, replyVoice: settings.replyVoice, voices: VOICES,
+    glowColor: settings.glowColor, glowStrength: settings.glowStrength, approvals: settings.approvals, bubblePosition: settings.bubblePosition, replyVoice: settings.replyVoice, voices: VOICES,
     microphone: settings.microphone, speaker: settings.speaker,
     wakeWord: settings.wakeWord, bindings: settings.bindings,
     ...Object.fromEntries(SWITCHES.map((name) => [name, settings[name]])),
@@ -262,7 +266,7 @@ function saveSettings(raw) {
   });
   persistSettings({
     ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, shortcut: input.shortcut,
-    reviewEach: input.reviewEach, ...Object.fromEntries(SWITCHES.map((name) => [name, input[name] ?? settings[name]])),
+    approvals: input.approvals, ...Object.fromEntries(SWITCHES.map((name) => [name, input[name] ?? settings[name]])),
     glowColor: input.glowColor ?? settings.glowColor, glowStrength: input.glowStrength ?? settings.glowStrength,
     bubblePosition: input.bubblePosition ?? settings.bubblePosition, replyVoice: input.replyVoice ?? settings.replyVoice,
     microphone: input.microphone ?? settings.microphone, speaker: input.speaker ?? settings.speaker,
@@ -399,7 +403,7 @@ function windowFor(file, options) {
 }
 
 function ownHandles() {
-  return [panel, hud, reply, overlay, meetingWindow].filter(Boolean).map((window) => {
+  return [panel, hud, reply, overlay, card, meetingWindow].filter(Boolean).map((window) => {
     const handle = window.getNativeWindowHandle();
     return handle.length >= 8 ? handle.readBigUInt64LE().toString() : String(handle.readUInt32LE());
   });
@@ -527,8 +531,11 @@ function overlayView() {
   const { session, markings } = controller;
   const seen = !!session?.seen || !!glowPreview;
   const moves = seen && (session?.mode ?? 'control') === 'control';
+  const { area } = controller.review ?? {}, screenArea = controller.displays.find(({ id }) => id === controller.display)?.bounds;
+  const asked = area && screenArea ? [{ shape: 'ask', x: (area.x - screenArea.x) * 1000 / screenArea.width, y: (area.y - screenArea.y) * 1000 / screenArea.height,
+    toX: (area.x + area.width - screenArea.x) * 1000 / screenArea.width, toY: (area.y + area.height - screenArea.y) * 1000 / screenArea.height }] : [];
   return {
-    marks: markings, glow: seen && settings.screenGlow, cursor: moves && settings.cursorGlow, trail: moves && settings.cursorTrail,
+    marks: [...markings.filter(({ away }) => !away), ...asked], glow: seen && settings.screenGlow, cursor: moves && settings.cursorGlow, trail: moves && settings.cursorTrail,
     theirs: !!theirMouse || !!session?.resting, color: settings.glowColor, strength: settings.glowStrength,
   };
 }
@@ -619,7 +626,7 @@ function replyBounds(desktop, bar, wanted) {
     'bottom-left': { x: desktop.x + 12, y: bottom },
   };
   const screenArea = selectedElectronDisplay().bounds;
-  const busy = [controller.lastPoint, ...controller.markings.flatMap((mark) => [mark, ...(mark.points ?? []), ...(mark.toX === undefined ? [] : [{ x: mark.toX, y: mark.toY }])])]
+  const busy = [controller.lastPoint, ...controller.markings.filter(({ away }) => !away).flatMap((mark) => [mark, ...(mark.points ?? []), ...(mark.toX === undefined ? [] : [{ x: mark.toX, y: mark.toY }])])]
     .filter(Boolean).map(({ x, y }) => ({ x: screenArea.x + screenArea.width * x / 1000, y: screenArea.y + screenArea.height * y / 1000 }));
   const free = (name) => !busy.some(({ x, y }) => x > spots[name].x - 50 && x < spots[name].x + width + 50 && y > spots[name].y - 50 && y < spots[name].y + height + 50);
   // Stay put while the current place is free, so the bubble does not jump around.
@@ -648,6 +655,25 @@ function renderReply(state, desktop, bar) {
   if (!reply.isVisible()) reply.showInactive();
 }
 
+// A question about something on the screen appears right next to it, and the thing itself is highlighted.
+function renderCard() {
+  const { review } = controller;
+  if (!review?.area) { if (card.isVisible()) card.hide(); return; }
+  const { x, y, width, height } = review.area;
+  const spot = screen.screenToDipRect(null, { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+  const from = { x: spot.x, y: spot.y }, to = { x: spot.x + spot.width, y: spot.y + spot.height };
+  const work = screen.getDisplayNearestPoint(from).workArea, gap = 12, size = { width: Math.min(330, work.width - 16), height: Math.min(cardHeight, work.height - 16) };
+  const middle = Math.max(work.x, Math.min(work.x + work.width, (from.x + to.x) / 2));
+  const left = Math.round(Math.max(work.x + 8, Math.min(work.x + work.width - size.width - 8, middle - size.width / 2)));
+  // Below the thing, or above it. A thing that fills the height of the screen gets the card inside its lower edge.
+  const below = to.y + gap + size.height <= work.y + work.height - 8, above = from.y - gap - size.height >= work.y + 8;
+  const top = below ? to.y + gap : above ? from.y - gap - size.height : work.y + work.height - size.height - 16;
+  placeWindow(card, { x: left, y: Math.round(Math.max(work.y + 8, top)), ...size });
+  send(card, 'state', { id: review.id, reason: review.reason, choices: review.choices, side: below ? 'below' : above ? 'above' : 'inside', at: Math.round(Math.max(22, Math.min(size.width - 22, middle - left))) });
+  if (!card.isVisible()) card.showInactive();
+  card.moveTop();
+}
+
 function say({ text, place, color, background }) {
   if (controller.session) controller.session.said = { text, place };
   if (color || background) persistSettings({ ...settings, replyColors: { ...settings.replyColors, ...(color && { color }), ...(background && { background }) } });
@@ -660,6 +686,7 @@ function keepOnTop() {
   if (!hud.isVisible()) hud.showInactive();
   if (!hud.isAlwaysOnTop()) hud.setAlwaysOnTop(true, 'screen-saver');
   hud.moveTop();
+  if (card.isVisible()) card.moveTop();
 }
 
 function renderState(state) {
@@ -667,7 +694,8 @@ function renderState(state) {
   if (hud.isDestroyed()) return;
   const shared = { ...state, ...sharedState() };
   send(panel, 'state', shared);
-  const attention = state.review || state.waiting;
+  renderCard();
+  const attention = state.review || state.waiting, asks = state.waiting || (state.review && !state.review.placed);
   tray?.setToolTip(handsFree ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive');
   if (!bubbleVisible && !state.session && !attention && state.voicePhase === 'idle') {
     hud.hide();
@@ -681,7 +709,9 @@ function renderState(state) {
   const { followUp } = bubbleView(state);
   const width = Math.min(520, desktop.width - 24);
   const composerHeight = state.error ? 232 : 190;
-  const height = (attention ? 175 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
+  // Long answers need more rows.
+  const rows = Math.ceil((state.review?.choices ?? []).reduce((sum, choice) => sum + choice.length + 6, 0) / 58);
+  const height = (asks ? 175 + Math.max(0, rows - 1) * 46 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
   const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
     settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
       desktop.x + Math.floor((desktop.width - width) / 2);
@@ -699,7 +729,7 @@ function renewControl(session) {
   session.frame = null;
   session.observeAfter = Date.now();
   session.generation = ++controller.generation;
-  native.arm(session.generation, session.mode === 'control', true);
+  native.arm(session.generation, session.mode === 'control', true, true);
 }
 
 // Run a plain command with the tools on this PC. Returns null when the model should take over.
@@ -811,7 +841,7 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
   const attempt = {
     pool, abort: new AbortController(), prompts: [...prior.slice(-5), instruction],
     account: existing ? run.account : undefined,
-    progress: existing ? { ...run.progress, remaining: 48 } : { remaining: 48, effects: early ? ['WormDive already ' + early.done + ' while the user was speaking.'] : [] },
+    progress: existing ? { ...run.progress, remaining: 48 } : { remaining: 48, effects: early ? ['WormDive already ' + early.done + ' while the user was speaking.' + heldBefore(early.done)] : [] },
   };
   if (existing?.working && run.local) {
     const { completed, plan } = existing.working;
@@ -819,6 +849,8 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
       ...(plan.length ? ['Still to do from the first instruction, unless the user replaced it: ' + JSON.stringify(plan.map(({ step: { known, launched, fresh, ...step } }) => step)) + '.'] : []));
   }
   attempt.local = !!local;
+  // The app or site a request begins with is opened while the AI is still thinking about the rest.
+  const opening = !existing && !local && !early && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? openingStep(text) : null;
   run = attempt;
   bubbleVisible = true;
   session.request = [session.request, text].filter(Boolean).join('\n');
@@ -826,13 +858,15 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
   session.progress = attempt.progress;
   controller.message('user', text);
   if (speaksFor(session)) replyVoice.prepare();
-  if (spoken) listenForFollowUp();
+  // Also for typed requests: while a task runs, a change can be said at any time and nothing counts down.
+  listenForFollowUp();
   controller.status = 'Working with ' + pool.label;
   controller.update();
   const signal = AbortSignal.any([session.abort.signal, attempt.abort.signal]), talk = new AbortController();
   (async () => {
     try {
-      await delay(120, undefined, { signal });
+      // The bubble gives up the focus first, and an input that is still running ends.
+      if (hold || existing) await delay(120, undefined, { signal });
       while (session.acting) await delay(40, undefined, { signal });
       if (local) {
         const answer = await runLocally(local, session, attempt, signal, early?.done);
@@ -852,10 +886,11 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
         ? 'Continue from the current desktop state. A newer instruction adds to the earlier ones unless it changes or replaces them, so finish everything still open. The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')
         : instruction;
       chat(session, text, context.includes('model: '), AbortSignal.any([signal, talk.signal]));
-      const extra = await abilities.forTask(session, signal);
+      if (opening) startOpening(opening, session, attempt);
+      const [extra, before] = await Promise.all([abilities.forTask(session, signal), existing ? '' : recall()]);
       const answer = await router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: context ? 'Prior conversation:\n' + context : '',
+        context: [context && 'Prior conversation:\n' + context, before].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted,
         onAccount(account, previous) {
           attempt.account = account.id;
@@ -867,6 +902,7 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
           controller.update();
         },
       });
+      await session.head;
       if (run !== attempt || signal.aborted) return;
       attempt.answer = answer;
       controller.message('model', answer);
@@ -891,11 +927,44 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
   })();
 }
 
+// New text must not run on from what an earlier task left in the window.
+const heldBefore = (done) => /^switched to/.test(done ?? '') ? ' It was open before and may hold earlier work, so look before you type or draw in it, or open a new one with new set to true.' : '';
+
+function startOpening(step, session, attempt) {
+  session.opening = '“' + step.target + '”';
+  // A change to the task lets the opening finish, or it would be opened a second time.
+  session.head = controller.runTool(session, 'run_plan', { steps: [step] }, session.abort.signal, true).then(({ text }) => {
+    attempt.progress.effects.push(...(text.completed ?? []).map((done) => 'WormDive already ' + done + '.'));
+    return text.stopped || text.declined ? 'WormDive could not open it. ' + (text.stopped ?? 'The user declined.') : 'WormDive ' + text.completed.join(', ') + '.' + heldBefore(text.completed[0]);
+  }).catch((error) => 'WormDive could not open it. ' + error.message).finally(() => { session.opening = null; });
+}
+
+// The task before this one, so that "make it bigger" means something, however long ago it ended.
+async function recall() {
+  if (!lastTask) return '';
+  const { request, status, steps, ended, window } = lastTask;
+  const open = window && (await controller.plan.allWindows().catch(() => [])).find(({ handle, process }) => handle === window.handle && process === window.process);
+  const minutes = Math.round((Date.now() - ended) / 60_000);
+  return 'The last task ' + (minutes ? 'ended ' + minutes + (minutes === 1 ? ' minute' : ' minutes') + ' ago' : 'has just ended') + ' (' + status.toLowerCase() + '). Its request: ' + request.slice(-600) +
+    (steps.length ? '\nIts last actions, in order: ' + steps.join('; ').slice(-900) : '') +
+    (window ? '\nIt worked in “' + (open?.title ?? window.title).slice(0, 120) + '”, which is ' + (open ? 'still open' : 'closed now') + '.' : '') +
+    '\nA request that only names a change, or says “it” or “that”, is about this task unless it clearly means something else. Bring its window forward first if another one is in front.';
+}
+
 const speaksFor = (session) => !!session && session.source !== 'MCP client' && (session.spoken ? settings.speakReplies : settings.speakTyped);
 
 function finished(session, status) {
   if (session.early) return;
   listenForFollowUp();
+  // Turning the music down does not make people forget what they were working on.
+  if (session.request && !(session.log.length && session.log.every((step) => /^pressed (?:Volume|Mute|Play|Next track|Previous track)/.test(step)))) {
+    const window = session.focusedWindow ? { handle: session.focusedWindow, process: session.focusedProcess, title: '' } : null;
+    // Words that were only typed on this PC stay on it.
+    const typed = !session.progress?.calls && session.log.some((step) => /^typed /.test(step));
+    lastTask = { request: typed ? 'typing something, without the AI' : session.request, status, steps: session.log.slice(-12), ended: Date.now(), window };
+    const task = lastTask;
+    if (window) controller.plan.allWindows().then((all) => { task.window.title = all.find(({ handle }) => handle === window.handle)?.title ?? 'a window that closed'; }).catch(() => {});
+  }
   const answer = status === 'Finished' ? controller.messages.findLast(({ role }) => role === 'model')?.text : session.failure;
   if (speaksFor(session) && answer) send(hud, 'speak', answer);
   if (!settings.saveHistory) return;
@@ -1011,6 +1080,11 @@ async function submitPrompt(raw, spokenDirectly = false, early = null) {
       draftId: z.uuid().optional(),
     }).parse(raw);
     if (prompt.draftId) draft = voiceDraft.claim(prompt.draftId, prompt.text);
+    // Pressing Talk to answer a question answers it.
+    if (controller.review && (!draft || talkBegan >= controller.review.asked) && answerReview(prompt.text)) {
+      settle(true);
+      return { accepted: true };
+    }
     if (controller.session && parseFollowUp(prompt.text, settings.wakeWord).kind === 'stop') {
       settle(true);
       controller.stop('Stopped');
@@ -1055,6 +1129,15 @@ async function submitPrompt(raw, spokenDirectly = false, early = null) {
   }
 }
 
+// An answer in words to the open question. False when the words are something else.
+function answerReview(text) {
+  const { id, choices } = controller.review;
+  const answer = choices ? parseChoice(text, choices) : parseAnswer(text);
+  if (answer === null) return false;
+  controller.answerReview(id, !!answer, choices ? answer : undefined);
+  return true;
+}
+
 async function respond(action, value) {
   if (!value || typeof value.id !== 'string' || typeof value.approved !== 'boolean')
     throw new Error('Invalid response.');
@@ -1063,7 +1146,7 @@ async function respond(action, value) {
     controller.answerSession(value.id, value.approved);
   } else {
     if (value.approved) await closeComposer({ hideDashboard: true });
-    controller.answerReview(value.id, value.approved);
+    controller.answerReview(value.id, value.approved, value.choice);
   }
 }
 
@@ -1076,7 +1159,10 @@ function mcpOptions() {
 }
 
 async function finishVoice(id, message) {
+  const started = talkEarly?.id === message?.id ? talkEarly.done : null;
   const text = await voiceInput.finish(id, message?.id, message?.audio, message?.same === true);
+  const early = await started ?? null;
+  if (talkEarly?.id === message?.id) talkEarly = null;
   if (text === null) return;
   if (!text) {
     showReply();
@@ -1088,7 +1174,7 @@ async function finishVoice(id, message) {
   if (settings.autoSend && !prefix) {
     const draft = voiceDraft.current;
     try {
-      await submitPrompt({ text: draft.text, mode: controller.session?.mode ?? voiceMode, draftId: draft.id });
+      await submitPrompt({ text: draft.text, mode: controller.session?.mode ?? voiceMode, draftId: draft.id }, false, early);
       return;
     } catch { /* The error is shown and the draft stays available below. */ }
   }
@@ -1144,13 +1230,12 @@ function understand(text, began, listening) {
 
 // Open the app or site a sentence starts with while the rest is still being said.
 // Nothing else starts early: a click, typing, or anything lasting waits for the whole sentence.
-async function startEarly(text, began, listening) {
-  if (controller.session || controller.waiting || submitting || composing || voiceMode !== 'control' || settings.reviewEach || !settings.localFirst) return null;
-  const heard = understand(text, began, listening);
+async function startEarly(heard, still) {
+  if (controller.session || controller.waiting || submitting || composing || voiceMode !== 'control' || settings.approvals === 'always' || !settings.localFirst) return null;
   const step = heard.kind === 'command' ? openingStep(heard.text) : null;
   if (!step) return null;
   const windows = await controller.plan.allWindows();
-  if (controller.session || handsFree !== listening) return null;
+  if (controller.session || !still()) return null;
   const session = controller.start('This PC', heard.text.slice(0, 145), 'control');
   session.early = true;
   try {
@@ -1193,7 +1278,7 @@ async function hearPart(audio, began, listening) {
   listening.part = part;
   // Later parts of the same sentence keep what the first one already opened.
   listening.early = Promise.all([listening.early, part.text])
-    .then(([early, text]) => early ?? (text ? startEarly(text, began, listening) : null)).catch(() => null);
+    .then(([early, text]) => early ?? (text ? startEarly(understand(text, began, listening), () => handsFree === listening) : null)).catch(() => null);
 }
 
 async function hear({ audio, part = false, same = false, over = '' } = {}) {
@@ -1243,6 +1328,9 @@ async function answerSpeech({ audio, same, over, began, listening, latest, openi
   const plain = heard.text ?? text;
   const signal = heard.kind === 'command' || began < listening.followUntil ? parseSignal(plain) : null;
   if (signal && !controller.review && obey(signal)) return;
+  // A question with choices is about the task itself, so its exact answers count without the name, like any change to the task.
+  // Words that were said before the question came up cannot be its answer.
+  if (controller.review?.choices && began >= controller.review.asked && (heard.kind !== 'ignore' || began < listening.followUntil) && answerReview(heard.text ?? (heard.kind === 'stop' ? 'cancel' : text))) return;
   // While paused, the user may be talking to someone else. Only the name or "continue" counts.
   if (controller.session?.paused && heard.kind === 'command' && parseWake(text, false, settings.wakeWord).kind === 'ignore') return;
   if (heard.kind === 'ignore') {
@@ -1254,7 +1342,7 @@ async function answerSpeech({ audio, same, over, began, listening, latest, openi
     setTimeout(() => renderState(controller.snapshot()), 6050);
     return;
   }
-  if (controller.review && parseWake(text, false, settings.wakeWord).kind !== 'ignore') {
+  if (controller.review && began >= controller.review.asked && parseWake(text, false, settings.wakeWord).kind !== 'ignore') {
     // Only an answer that says the name counts, so nobody else in the room can approve something.
     const approved = parseAnswer(heard.text ?? (heard.kind === 'stop' ? 'stop' : ''));
     if (approved !== null) return respond('review', { id: controller.review.id, approved });
@@ -1324,10 +1412,11 @@ async function watchForUpdates() {
 function initializeIpc() {
   ipcMain.handle('wormdive', async (event, action, value) => {
     const id = event.sender.id;
-    if (![panel, hud, reply, overlay, meetingWindow].some((window) => window.webContents.id === id) ||
+    if (![panel, hud, reply, overlay, card, meetingWindow].some((window) => window.webContents.id === id) ||
         event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
     if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
     if (id === meetingWindow.webContents.id && action !== 'meeting') throw new Error('Meeting request denied.');
+    if (id === card.webContents.id && !['review', 'card-size'].includes(action)) throw new Error('Card request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
@@ -1377,6 +1466,12 @@ function initializeIpc() {
         const { text, voice } = z.strictObject({ text: z.string().min(1).max(400), voice: z.enum(VOICES).optional() }).parse(value);
         return replyVoice.say(text, voice ?? settings.replyVoice);
       }
+      case 'card-size': {
+        const height = Math.max(70, Math.min(520, z.number().int().parse(value)));
+        if (height === cardHeight) return;
+        cardHeight = height;
+        return renderCard();
+      }
       case 'reply-size': {
         const height = Math.max(40, Math.min(420, z.number().int().parse(value)));
         if (height === replyHeight) return;
@@ -1408,14 +1503,24 @@ function initializeIpc() {
       case 'voice-start': {
         if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
         const capture = voiceInput.begin(id);
+        talkBegan = Date.now();
         localSpeech.prepare();
         if (settings.speakReplies) replyVoice.prepare();
         controller.reportError('');
         return capture;
       }
       case 'voice-ready': return voiceInput.ready(id, value);
-      case 'voice-cancel': return typeof value === 'string' ? voiceInput.cancel(id, value) : voiceInput.cancel();
-      case 'voice-part': return voiceInput.hearPart(id, value?.id, value?.audio);
+      case 'voice-cancel':
+        if (talkEarly && controller.session?.early) controller.end(controller.session, 'Finished', true);
+        talkEarly = null;
+        return typeof value === 'string' ? voiceInput.cancel(id, value) : voiceInput.cancel();
+      case 'voice-part': {
+        const text = await voiceInput.hearPart(id, value?.id, value?.audio), clip = value?.id;
+        // The same head start as with hands-free. While keys are held to talk, nothing may be pressed or opened yet.
+        const still = () => voiceInput.matches(id, clip) && voiceInput.phase === 'recording' && !keysHeld;
+        if (text && value.early === true && settings.autoSend && talkEarly?.id !== clip && still() && openingStep(text)) talkEarly = { id: clip, done: startEarly({ kind: 'command', text }, still).catch(() => null) };
+        return text;
+      }
       case 'voice-finish': return finishVoice(id, value);
       case 'hands-free': return setHandsFree(z.boolean().parse(value));
       case 'utterance':
@@ -1536,8 +1641,12 @@ async function started() {
     title: 'WormDive annotation', frame: false, transparent: true, focusable: false, alwaysOnTop: true,
     resizable: false, skipTaskbar: true, backgroundColor: '#00000000',
   });
+  card = windowFor('card.html', {
+    title: 'WormDive question', width: 330, height: 110, focusable: false, transparent: true, frame: false,
+    resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000',
+  });
   letClicksThrough(overlay, true);
-  for (const window of [overlay, reply, hud]) window.setAlwaysOnTop(true, 'screen-saver');
+  for (const window of [overlay, reply, hud, card]) window.setAlwaysOnTop(true, 'screen-saver');
   setInterval(() => { if (hudState && !hud.isDestroyed()) keepOnTop(); }, 1000);
   controller.protectedWindows = ownHandles;
   controller.on('ended', finished);
@@ -1586,7 +1695,7 @@ async function started() {
   }
   initializeIpc();
 
-  for (const window of [panel, hud, reply, overlay, meetingWindow]) window.on('close', (event) => {
+  for (const window of [panel, hud, reply, overlay, card, meetingWindow]) window.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
     if (window === hud) hideBubble();
@@ -1594,10 +1703,12 @@ async function started() {
   });
   for (const window of [panel, hud, reply]) window.webContents.on('did-finish-load', () => renderState(controller.snapshot()));
   overlay.webContents.on('did-finish-load', renderMarks);
+  card.webContents.on('did-finish-load', renderCard);
+  controller.on('attention', () => { if (controller.review && speaksFor(controller.session)) send(hud, 'speak', controller.review.reason); });
   controller.on('state', renderState);
   controller.on('problem', (text) => { problems.note('app', text); });
   // Mistakes inside WormDive's own windows.
-  for (const [name, window] of Object.entries({ Window: panel, Bar: hud, Reply: reply, Glow: overlay, Meetings: meetingWindow })) {
+  for (const [name, window] of Object.entries({ Window: panel, Bar: hud, Reply: reply, Glow: overlay, Question: card, Meetings: meetingWindow })) {
     window.webContents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
       if (level === 'error') problems.note('app', message + (sourceId ? ' (' + path.basename(sourceId) + ':' + lineNumber + ')' : ''), { source: name });
     });
@@ -1645,7 +1756,7 @@ async function started() {
     controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
     bundled: app.isPackaged ? path.join(process.resourcesPath, 'plugins') : path.join(__dirname, '..', 'plugins'),
     // A scheduled macro waits until nobody is using the PC.
-    isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle') > 15_000,
+    isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle', { any: true }) > 15_000,
     runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),
     onProblem: (source, text, kind) => { problems.note('plugins', text, { source, kind }); },
   });

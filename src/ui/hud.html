@@ -12,6 +12,7 @@
   <script src="segmenter.js" defer></script>
   <script src="meeting-audio.js" defer></script>
   <script src="hands-free.js" defer></script>
+  <script src="answers.js" defer></script>
   <script src="composer.js" defer></script>
   <script src="hud.js" defer></script>
   <script src="meeting-button.js" defer></script>
@@ -39,7 +40,7 @@
     </div>
     <div class="hud-request" id="hud-request" hidden>
       <p id="hud-request-text"></p>
-      <div class="buttons"><button type="button" id="hud-decline">Decline</button><button type="button" id="hud-allow" class="primary">Allow</button></div>
+      <div class="buttons" id="hud-answers"></div>
     </div>
     <form class="hud-composer" id="hud-composer" hidden>
       <label class="sr-only" for="hud-prompt">Request or follow-up</label>

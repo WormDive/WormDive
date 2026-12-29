@@ -30,7 +30,7 @@
     let at = 0;
     for (const chunk of current.sound) { audio.set(chunk, at); at += chunk.length; }
     if (length < rate * 0.4) return;
-    api.call('voice-part', { id: current.id, audio: audio.buffer }).then((text) => {
+    api.call('voice-part', { id: current.id, audio: audio.buffer, early: !!current.free && !document.querySelector('#hud-prompt, #prompt').value.trim() }).then((text) => {
       part.known = typeof text === 'string';
       part.whole = part.known && /[.!?]["”’]?$/.test(text) && !/(?:\.\.\.|…)$/.test(text) && !/\b(?:and|then|or|but|the|a|to|in|with|of|for)[.!?]$/i.test(text);
     }).catch(() => {});
@@ -125,7 +125,7 @@
       const source = current.context.createMediaStreamSource(stream);
       source.connect(current.analyser);
       current.node = current.context.createScriptProcessor(1024, 1, 1);
-      current.node.onaudioprocess = ({ inputBuffer }) => { 
+      current.node.onaudioprocess = ({ inputBuffer }) => {
         if (current.releasing) return;
         const heard = inputBuffer.getChannelData(0);
         current.watch.hear(heard);

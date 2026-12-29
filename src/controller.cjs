@@ -70,7 +70,7 @@ class Controller extends EventEmitter {
       displays: this.displays, display: this.display, preview: this.preview,
       voicePhase: this.voicePhase, microphone: this.voicePhase === 'arming' || this.voicePhase === 'recording',
       session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
-      review: review && { id: review.id, reason: review.reason },
+      review: review && { id: review.id, reason: review.reason, choices: review.choices, placed: !!review.area },
       waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
       status: this.status, error: this.error, messages: this.messages, marks: this.markings,
       lastCapture: this.latest?.started,
@@ -184,7 +184,7 @@ class Controller extends EventEmitter {
     this.status = mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control';
     this.markings = [];
     this.emit('marks');
-    this.native.arm(session.generation, mode === 'control', true);
+    this.native.arm(session.generation, mode === 'control', true, true);
     this.message('event', mode === 'guide' ? 'Screen sharing started' : 'Desktop control started');
     if (!beforeObserve) this.pump();
     return session;
@@ -244,26 +244,33 @@ class Controller extends EventEmitter {
     this.update();
   }
 
-  askReview(session, reason, signal) {
+  // area is where the thing in question is on the screen. choices are answers other than yes and no.
+  // With full access only questions marked with must, and choices, are still asked. Other programs never have full access.
+  askReview(session, reason, signal, { area, choices, must } = {}) {
     this.require(session);
+    if (this.settings.approvals === 'never' && !must && !choices && session.source !== 'MCP client') return Promise.resolve(true);
     if (this.review) throw new Error('Another approval is still pending.');
     const id = randomUUID();
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
-      this.review = { id, reason, resolve, timeout };
+      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, area: area?.width > 0 && area.height > 0 ? area : null };
+      this.emit('marks');
       this.update();
       this.emit('attention');
       if (signal?.aborted) this.answerReview(id, false);
     });
   }
 
-  answerReview(id, approved) {
+  answerReview(id, approved, choice) {
     const review = this.review;
     if (review?.id !== id) return;
+    if (approved && review.choices && !review.choices.includes(choice)) throw new Error('Choose one of the answers.');
     this.review = null;
     clearTimeout(review.timeout);
-    review.resolve(approved);
+    if (approved && this.session) this.native.arm(this.session.generation, this.session.mode === 'control', true, true);
+    review.resolve(review.choices ? (approved ? choice : null) : approved);
+    this.emit('marks');
     this.update();
   }
 
@@ -408,6 +415,7 @@ class Controller extends EventEmitter {
   resumeTask() {
     if (!this.session?.paused) return false;
     this.session.paused = false;
+    this.native.arm(this.session.generation, this.session.mode === 'control', true, true);
     this.emit('marks');
     this.status = this.session.doing;
     this.update();
@@ -425,10 +433,10 @@ class Controller extends EventEmitter {
 
   // Ask before a risky press, whatever the model did or did not say. One approval covers one press.
   async guard(session, frame, action, signal) {
-    let risk = null;
+    let risk = null, control = action.control, focused = null;
+    const each = this.settings.approvals === 'always' && !session.granted && action.type !== 'move';
     try {
       if (action.type === 'click' && (action.button ?? 'left') === 'left') {
-        let control = action.control;
         if (!control) {
           const restorePath = this.clearPath?.(action, frame.bounds);
           try {
@@ -438,21 +446,38 @@ class Controller extends EventEmitter {
             });
           } finally { restorePath?.(); }
         }
-        risk = controlRisk(control);
+        // What answers a question about unsaved work can be called anything, such as “No”.
+        risk = action.control?.discards ? { kind: 'delete', text: 'throw away unsaved work', name: control.name } : controlRisk(control);
       } else if (action.type === 'press' && action.keys.some((key) => ['Return', 'Space', 'Delete'].includes(key))) {
-        risk = keyRisk(action.keys, await this.native.request('focused'));
+        risk = keyRisk(action.keys, focused = await this.native.request('focused'));
       } else if (action.type === 'type' && /[\r\n]/.test(action.text)) {
-        risk = keyRisk(['Return'], await this.native.request('focused'));
+        risk = keyRisk(['Return'], focused = await this.native.request('focused'));
       }
     } catch { /* Some apps do not describe their controls. The model's own approval rule still applies. */ }
     this.require(session, signal);
-    if (!risk) return true;
-    const given = session.approval;
-    session.approval = null;
-    if (given && given.until > Date.now() && covers(given.reason, risk)) return true;
-    const approved = await this.askReview(session, 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + '. Allow it?', signal);
+    if (risk) {
+      const given = session.approval;
+      session.approval = null;
+      if (given && given.until > Date.now() && covers(given.reason, risk)) return true;
+    }
+    if (!risk && !each) return true;
+    const { bounds } = frame;
+    const spot = action.x === undefined ? null : { x: bounds.x + bounds.width * action.x / 1000 - 22, y: bounds.y + bounds.height * action.y / 1000 - 22, width: 44, height: 44 };
+    const item = action.x === undefined ? focused : control;
+    // A whole page says nothing about the place.
+    const area = item?.width > 0 && item.width * item.height < bounds.width * bounds.height / 4 ? item : spot;
+    const name = control?.name ? '“' + control.name.slice(0, 60) + '”' : 'here';
+    const reason = risk ? 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + '. Allow it?' : {
+      click: (action.button === 'right' ? 'Right-click ' : action.count > 1 ? 'Double-click ' : 'Click ') + name, drag: 'Drag this', draw: 'Draw here', scroll: 'Scroll here',
+      type: 'Type “' + (action.text ?? '').slice(0, 60) + ((action.text ?? '').length > 60 ? '…' : '') + '”', press: 'Press ' + keyLabel(action.keys ?? []),
+    }[action.type] + '?';
+    // Unsaved work is never thrown away without the user's word.
+    const must = !!risk && (!!action.control?.discards || /^(?:(?:don.?t|do not) save|discard|(?:close|leave) without saving)/i.test(risk.name));
+    const asked = must || each || this.settings.approvals !== 'never' || session.source === 'MCP client';
+    const approved = await this.askReview(session, reason, signal, { area, must });
     this.require(session, signal);
-    if (approved) await delay(680, undefined, { signal: session.abort.signal });
+    if (approved && each && session.once) session.granted = true;
+    if (approved && asked) await delay(200, undefined, { signal: session.abort.signal });
     return approved;
   }
 
@@ -797,6 +822,57 @@ class Controller extends EventEmitter {
     return now?.foreground === frame.foreground && now.process === session.focusedProcess;
   }
 
+  // Marks things by their words or names, and keeps the marks on them while the page moves.
+  async highlight(session, items, signal) {
+    const marks = [], missing = [];
+    for (const item of items) {
+      const place = await this.plan.locate(item, { scroll: session.mode === 'control' && !marks.length, display: !marks.length }).catch(() => { this.require(session, signal); return null; });
+      this.require(session, signal);
+      // The page may have scrolled, so positions from an earlier picture are wrong now.
+      if (session.mode === 'control') session.frame = null;
+      if (place) marks.push({ id: randomUUID(), ...place, text: item.note, color: item.color, follow: item });
+      else missing.push(item.text);
+    }
+    if (!marks.length) return { performed: false, reason: 'None of this is in view in the active window: ' + missing.map((text) => '“' + text.slice(0, 60) + '”').join(', ') + '. Use exact words from read_controls with includeText, or annotate by position.' };
+    this.markings = [...this.markings.filter(({ follow }) => !follow), ...marks].slice(-24);
+    this.emit('marks');
+    this.update();
+    this.followMarks();
+    return { performed: true, marked: marks.length, ...(missing.length && { warning: 'Not found: ' + missing.join(', ') }) };
+  }
+
+  // Highlights move with a page that is scrolled, and hide while another window is in front. They go a while after the task.
+  async followMarks() {
+    if (this.following) return;
+    this.following = true;
+    let left = Date.now() + 45_000;
+    try {
+      for (let wait = 500; this.markings.some(({ follow }) => follow); ) {
+        await delay(wait);
+        if (this.session) left = Date.now() + 45_000;
+        if (Date.now() > left) { this.markings = this.markings.filter(({ follow }) => !follow); this.emit('marks'); this.update(); return; }
+        const began = Date.now(), before = this.markings, front = await this.plan.state().catch(() => null);
+        if (!front) continue;
+        // While WormDive clicks and types, the page changes and looking would slow it down, so the marks wait.
+        const busy = !!this.session?.acting, now = [];
+        let seen;
+        for (const mark of before) {
+          if (!mark.follow) { now.push(mark); continue; }
+          if (busy || (!front.own && front.foreground !== mark.window)) { now.push({ ...mark, away: true }); continue; }
+          try {
+            if (mark.found !== 'words') seen ??= await this.plan.controls(false, false);
+            const place = await this.plan.locate(mark.follow, { known: mark, seen: mark.found === 'words' ? front : seen });
+            now.push({ ...mark, ...place, away: !place });
+          } catch { now.push(mark); }
+        }
+        wait = busy ? 300 : Math.min(2500, Math.max(400, (Date.now() - began) * 3));
+        if (this.markings !== before || JSON.stringify(now) === JSON.stringify(before)) continue;
+        this.markings = now;
+        this.emit('marks');
+      }
+    } finally { this.following = false; }
+  }
+
   clearMarks(id) {
     this.markings = id ? this.markings.filter((mark) => mark.id !== id) : [];
     this.emit('marks');
@@ -846,7 +922,7 @@ class Controller extends EventEmitter {
     if (name === 'write_file') {
       if (session.mode !== 'control') throw new Error('This session permits guidance only.');
       if (!this.writeFile) throw new Error('Saving files is unavailable.');
-      if (this.settings.reviewEach && !await this.askReview(session, 'Save a new file named “' + input.name + '”?', signal))
+      if (this.settings.approvals === 'always' && !await this.askReview(session, 'Save a new file named “' + input.name + '”?', signal))
         return { text: { saved: false, reason: 'User declined. Do not retry the same action.' } };
       this.require(session, signal);
       const path = await this.writeFile(input);
@@ -866,7 +942,7 @@ class Controller extends EventEmitter {
       if (session.mode !== 'control') throw new Error('This session permits guidance only.');
       const item = await this.files.check(input);
       // Opening a program or script runs it.
-      if ((item.runs && !input.show || this.settings.reviewEach) &&
+      if ((item.runs && !input.show || this.settings.approvals === 'always') &&
         !await this.askReview(session, (item.runs && !input.show ? 'Run' : 'Open') + ' “' + item.path + '”?', signal))
         return { text: { opened: false, reason: 'User declined. Do not retry the same action.' } };
       this.require(session, signal);
@@ -878,11 +954,15 @@ class Controller extends EventEmitter {
     }
     if (name === 'read_controls') return { text: await this.plan.read(input) };
     if (name === 'confirm') {
-      const approved = await this.askReview(session, input.reason, signal);
+      const area = input.target ? await this.plan.areaOf(input.target).catch(() => null) : null;
+      const answer = await this.askReview(session, input.reason, signal, { area, choices: input.choices }), approved = !!answer;
       this.require(session, signal);
-      session.approval = approved ? { reason: input.reason, until: Date.now() + 120_000 } : null;
+      if (input.choices) return { text: approved ? { approved, answer } : { approved, reason: 'The user did not choose any of them. Do not continue with this.' } };
+      // With full access nobody was asked, so this must not stand in for the user's word about unsaved work.
+      session.approval = approved && (this.settings.approvals !== 'never' || session.source === 'MCP client') ? { reason: input.reason, until: Date.now() + 120_000 } : null;
       return { text: { approved } };
     }
+    if (name === 'highlight') return { text: await this.highlight(session, input.items, signal) };
     if (name === 'clear_annotations') {
       this.clearMarks(input.id);
       return { text: { cleared: true } };
@@ -923,11 +1003,13 @@ class Controller extends EventEmitter {
       type: 'Typing', press: 'Pressing keys', steps: 'Working on it', plan: 'Working on it', react: 'Reacting to the screen', turn: 'Turning the view', focus: 'Focusing ' + target?.title,
     }[tool.type];
     try {
-      if (this.settings.reviewEach && tool.type !== 'move') {
-        const approved = await this.askReview(session, label + ' in the shared display', signal);
+      // Single inputs and the steps of a plan ask for themselves, where the thing in question is.
+      if (this.settings.approvals === 'always' && ['draw', 'react', 'turn', 'focus'].includes(tool.type)) {
+        const approved = await this.askReview(session, { draw: 'Draw this with the mouse', react: 'React to the screen for ' + input.seconds + ' seconds', turn: 'Turn the view with the mouse', focus: 'Switch to “' + target?.title.slice(0, 60) + '”' }[tool.type] + '?', signal);
         this.require(session, signal);
         if (!approved) return { text: { performed: false, reason: 'User declined. Do not retry the same action.' } };
-        await delay(680, undefined, { signal: session.abort.signal });
+        await delay(200, undefined, { signal: session.abort.signal });
+        session.granted = true;
       }
       this.require(session, signal);
       this.status = label;
@@ -983,6 +1065,7 @@ class Controller extends EventEmitter {
       signal?.removeEventListener('abort', cancelInput);
       session.observeAfter = Date.now();
       session.acting = false;
+      session.granted = false;
     }
   }
 }

@@ -39,9 +39,10 @@ class NativeDesktop extends EventEmitter {
     this.emit('unavailable', error);
   }
 
-  arm(generation, enabled, active = enabled) {
+  // asked: the user has just sent or approved this, so that click or key does not count as them using the PC.
+  arm(generation, enabled, active = enabled, asked = false) {
     if (!this.failure && this.child.stdin.writable) {
-      this.child.stdin.write(JSON.stringify({ method: 'arm', generation, enabled, active }) + '\n');
+      this.child.stdin.write(JSON.stringify({ method: 'arm', generation, enabled, active, asked }) + '\n');
     }
   }
 

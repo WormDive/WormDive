@@ -14,7 +14,7 @@ function controllerFixture(mode) {
     }];
     return true;
   };
-  const controller = new Controller(native, { speed: 'balanced', reviewEach: false });
+  const controller = new Controller(native, { speed: 'balanced', approvals: 'important' });
   controller.display = 'display-1';
   const session = { mode, generation: 1, abort: new AbortController() };
   controller.session = session;

@@ -99,6 +99,7 @@ function render(next) {
   const request = next.review ?? next.waiting;
   byId('pending').hidden = !request;
   if (request) {
+    showAnswers(byId('answers'), request, answer);
     byId('pending-text').textContent = next.review ? request.reason :
       'Another program wants to ' + (request.mode === 'guide' ? 'see your screen' : 'control your desktop') + ' for “' + request.title + '”.';
   }
@@ -129,7 +130,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('reply-voice').value = next.replyVoice;
   audioPage.show(next);
   byId('personality').value = savedPersonality = next.personality;
-  byId('review-each').checked = next.reviewEach;
+  document.querySelector('input[name=approvals][value=' + next.approvals + ']').checked = true;
   for (const [id, name] of Object.entries(switches)) byId(id).checked = !!next[name];
   renderAccounts();
 }
@@ -360,7 +361,7 @@ async function save(test) {
       model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, base: byId('base').value, key: byId('key').value,
       removeKey: byId('remove-key').checked, speed: byId('speed').value, shortcut: byId('shortcut').value,
       // Unchanged text is left out, so it cannot undo what was changed by voice or in the file meanwhile.
-      ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), reviewEach: byId('review-each').checked, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
+      ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), approvals: document.querySelector('input[name=approvals]:checked').value, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
       glowColor: byId('glow-color').value, glowStrength: byId('glow-strength').value, bubblePosition: byId('bubble-position').value, replyVoice: byId('reply-voice').value, ...audioPage.chosen, wakeWord: byId('wake-word').value,
       bindings: Object.fromEntries(Object.entries(bindingFields).map(([id, name]) => [name, byId(id).value])),
     });
@@ -374,9 +375,9 @@ async function save(test) {
   }
 }
 
-function answer(approved) {
+function answer(approved, choice) {
   const request = state.review ?? state.waiting;
-  if (request) call(state.review ? 'review' : 'session', { id: request.id, approved });
+  if (request) call(state.review ? 'review' : 'session', { id: request.id, approved, ...(choice && { choice }) });
 }
 
 async function showHistory() {
@@ -471,8 +472,6 @@ byId('preview').addEventListener('click', () => call('preview', true));
 byId('preview-off').addEventListener('click', () => call('preview', false));
 byId('stop').addEventListener('click', () => call('stop'));
 byId('clear').addEventListener('click', () => call('clear'));
-byId('allow').addEventListener('click', () => answer(true));
-byId('decline').addEventListener('click', () => answer(false));
 displaySelect.addEventListener('change', () => call('display', displaySelect.value));
 api.on('state', render);
 api.on('frame', (data) => {

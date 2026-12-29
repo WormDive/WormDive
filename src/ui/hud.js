@@ -13,13 +13,15 @@ const composer = window.createWormDiveComposer({
 function render(value) {
   const wasComposing = state?.composing;
   state = value;
-  const request = state.review ?? state.waiting;
+  // A question about something on the screen has its own card next to it.
+  const placed = !!state.review?.placed, request = placed ? null : state.review ?? state.waiting;
   const active = !!state.session || state.voicePhase !== 'idle' || !!request;
   const expanded = !!request || state.composing || state.followUp || state.microphone || state.handsFree;
   composer.render(state);
   byId('bubble').classList.toggle('expanded', expanded);
   byId('bubble').classList.toggle('live', active);
   byId('hud-request').hidden = !request;
+  if (request) showAnswers(byId('hud-answers'), request, answer);
   if (request) byId('hud-request-text').textContent = state.review ? request.reason :
     'Another program wants to ' + (request.mode === 'guide' ? 'see your screen' : 'control your desktop') + ' for “' + request.title + '”.';
   // At rest the input box is part of the bubble itself. It gets its own row once there is a task or a reply.
@@ -66,9 +68,9 @@ function call(action, args) {
   api.call(action, args).catch(showError);
 }
 
-function answer(approved) {
+function answer(approved, choice) {
   const request = state?.review ?? state?.waiting;
-  if (request) call(state.review ? 'review' : 'session', { id: request.id, approved });
+  if (request) call(state.review ? 'review' : 'session', { id: request.id, approved, ...(choice && { choice }) });
 }
 
 function selectMode(mode) {
@@ -84,8 +86,6 @@ byId('hud-stop').addEventListener('click', () => call('stop'));
 byId('hud-listen').addEventListener('click', () => call('hands-free', !state?.handsFree || !!state.temporaryListening));
 byId('hud-guide').addEventListener('click', () => selectMode('guide'));
 byId('hud-control').addEventListener('click', () => selectMode('control'));
-byId('hud-allow').addEventListener('click', () => answer(true));
-byId('hud-decline').addEventListener('click', () => answer(false));
 // The bubble does not take focus until the user reaches for the input box.
 promptBox.addEventListener('pointerdown', (event) => {
   if (state?.composing) return;
