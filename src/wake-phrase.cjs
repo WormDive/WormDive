@@ -1,4 +1,5 @@
 const { distance } = require('./match.cjs');
+const { parseCommand } = require('./local-commands.cjs');
 
 // Whisper spells the made-up name several ways.
 const NAME = String.raw`(?:worm|warm|wyrm|werm|wurm|orm)[\s-]?(?:dive|dives|dived|dyve|drive|dove)\b`;
@@ -112,6 +113,8 @@ function parseFollowUp(raw, name, after = '') {
   if (named.kind !== 'ignore') return named;
   const text = raw.trim();
   if (STOP.test(text)) return { kind: 'stop' };
+  // Whatever this PC can do without the AI is a request, not talk in the room.
+  if (text.split(/\s+/).length <= 40 && parseCommand(text)) return { kind: 'command', text };
   return (CHANGE.test(text) && text.split(/\s+/).length <= 40) || (after && isRemark(text, after === 'done')) ? { kind: 'command', text } : { kind: 'ignore' };
 }
 

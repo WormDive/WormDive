@@ -1,6 +1,7 @@
 (() => {
   const api = window.wormdive;
   let current = null;
+  let waiting = null;
   let context;
   // What was said aloud lately, and when.
   let recent = [];
@@ -34,6 +35,7 @@
   }
 
   function stop() {
+    waiting = null;
     const speech = current;
     current = null;
     // It may not have started yet.
@@ -68,11 +70,22 @@
     });
   }
 
-  async function say(text) {
-    stop();
+  // A few words around the work. They never interrupt anything, and the reply lets them finish.
+  const note = (text) => { if (!current) say(text, true); };
+
+  async function say(text, small = false) {
     const parts = sentences(spoken(text));
+    const wait = !small && parts.length && current?.small ? current.over : null;
+    if (wait) {
+      const mine = waiting = {};
+      await wait;
+      if (waiting !== mine) return;
+    }
+    stop();
     if (!parts.length) return;
-    const speech = {};
+    const speech = { small };
+    let over;
+    speech.over = new Promise((resolve) => { over = resolve; });
     current = speech;
     api.call('talking', true).catch(() => {});
     // Windows only knows whether WormDive is muted once it makes a sound.
@@ -86,13 +99,15 @@
       next = make(i + 1);
       await aloud(parts[i], () => play(speech, audio));
     } } finally {
+      over();
       if (current === speech) current = null;
       if (!current) api.call('talking', false).catch(() => {});
     }
   }
 
   window.wormdiveSpeech = { say, stop, during, get active() { return !!current; } };
-  api.on('speak', say);
+  api.on('speak', (text) => say(text));
+  api.on('speak-note', note);
   // A new task or the user's own voice ends the last reply. Notes within a task may finish.
   let busy = false;
   api.on('state', (state) => {

@@ -20,6 +20,9 @@ class LocalSpeech {
     return worker;
   }
 
+  // Loads the model while someone is still talking.
+  prepare() { this.getWorker().postMessage({}); }
+
   transcribe(audio, signal) {
     signal.throwIfAborted();
     const worker = this.getWorker();

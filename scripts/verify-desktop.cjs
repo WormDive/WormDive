@@ -639,7 +639,7 @@ function checkUnseen() {
 }
 
 // The same basic tools in real Windows apps: files, folders, drag and drop, and drawing.
-async function verifyGeneral(approve) {
+async function verifyGeneral(approve, allow) {
   const { access, mkdir } = require('node:fs/promises');
   const { homedir } = require('node:os');
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
@@ -724,6 +724,20 @@ async function verifyGeneral(approve) {
     assert.equal(card.shapes, 3);
     console.log('Drew a heart with words under it in ' + (Date.now() - lettering) + ' ms.');
     if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-picture.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
+    // The whole picture is taken back with one step, and closing asks about the rest instead of leaving the app open.
+    const undoing = Date.now();
+    const undone = await step([{ do: 'undo' }]);
+    console.log('Took a picture back in ' + (Date.now() - undoing) + ' ms: ' + undone.completed[0]);
+    if (process.env.WORMDIVE_QA_CAPTURE) await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-undone.jpg', Buffer.from((await mcp('observe')).image.data, 'base64'));
+    const mine = () => paints().filter((id) => !before.has(id)).length;
+    const running = mine();
+    for (let i = 0; i < 2; i++) assert.match((await mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: 'Paint' }] })).question, /aren’t saved/);
+    assert.equal(mine(), running, 'Nothing is lost before the user decides');
+    const answer = mcp('run_plan', { steps: [{ do: 'unsaved', text: 'discard' }] });
+    await allow();
+    assert.match((await answer).completed[0], /^closed “/);
+    await eventually('Paint is closed', () => mine() < running, 5000);
+    console.log('Paint asked about the unsaved picture, waited for the answer, and closed.');
     await mcp('finish_session', { summary: 'General tools verified.' });
   } finally {
     if (explorer) await mcp('run_plan', { steps: [{ do: 'window', change: 'close', target: label }] }, false).catch(() => {});
@@ -1371,7 +1385,10 @@ async function verify(folder, sockets) {
     await delay(720);
   }
   if (process.argv.includes('--general')) {
-    await verifyGeneral(approve);
+    await verifyGeneral(approve, async () => {
+      await eventually('The PC asks before discarding', async () => (await readState()).review, 10_000);
+      await hud.evaluate('document.querySelector("#hud-allow").click(); true');
+    });
     return;
   }
   await approve('guide');

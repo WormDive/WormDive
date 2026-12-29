@@ -57,6 +57,8 @@ Simple commands run on this PC and use no AI at all. WormDive often opens the ap
 
 “Open Notepad” leaves a Notepad that you opened alone. It uses a window that WormDive opened before, or opens a new one. “Open another Notepad” always opens a new one, and “Switch to Notepad” uses the one you have open.
 
+“Undo that” takes back the last change, or the whole picture it just drew. If an app asks about unsaved changes when you close it, WormDive asks you: say “save it” or “don’t save”.
+
 ### While it works
 
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.

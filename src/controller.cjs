@@ -625,6 +625,7 @@ class Controller extends EventEmitter {
     const place = ({ x, y }) => ({ x: x * 1000 / across, y: y * 1000 / down });
     const act = async (action, settle = 30) => {
       if (!await this.input(session, frame, action, signal, settle)) throw new Error('The user declined.');
+      drawn.changes += action.strokes?.length ?? (action.control?.name === 'canvas' ? 1 : 0);
     };
     const press = (control) => act({
       type: 'click', count: 1, named: true, control,
@@ -636,6 +637,13 @@ class Controller extends EventEmitter {
       // Short calls keep Stop and "hold on" quick.
       for (let index = 0; index < strokes.length; index += 12) await act({ type: 'draw', strokes: strokes.slice(index, index + 12), ...strokes[index][0] });
     };
+    // What the area looked like before, so the whole picture can be taken back.
+    const grid = Array.from({ length: 6000 }, (_, index) => ({ x: Math.round(room.x + room.width * (index % 100 + 0.5) / 100), y: Math.round(room.y + room.height * (Math.floor(index / 100) + 0.5) / 60) }));
+    // Thin outlines can lie between those places.
+    const edges = pictures.flat(2);
+    for (let index = 0; index < edges.length; index += Math.max(1, Math.ceil(edges.length / 3000))) grid.push({ x: Math.round(edges[index].x), y: Math.round(edges[index].y) });
+    const drawn = { window: frame.foreground, display: this.display, grid, before: await this.native.request('colors', { display: this.display, points: grid }), changes: 0 };
+    this.picture = drawn;
     let color = null, holding = null, mixes = mixer ? 3 : 0;
     const mix = async (hex) => {
       try { return await this.mixColor(session, frame, hex, named(mixer), signal); }
@@ -758,8 +766,28 @@ class Controller extends EventEmitter {
         color = holding = null;
       }
     }
+    drawn.after = await colorsAt(grid);
     session.log?.push('drew a picture of ' + asked.length + ' shapes');
     return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
+  }
+
+  // Takes back everything the last picture changed, one step of the app at a time. Null when something else was changed since.
+  async undoPicture(session, frame, signal) {
+    const { picture } = this;
+    this.picture = null;
+    if (!picture?.after || picture.window !== frame.foreground || picture.display !== this.display) return null;
+    const look = () => this.native.request('colors', { display: this.display, points: picture.grid });
+    // Some apps draw their own pointer, which covers a few places.
+    const off = (now, wanted) => { const count = now.reduce((sum, color, index) => sum + (color !== wanted[index]), 0); return count > 3 ? count : 0; };
+    let now = await look();
+    if (off(now, picture.after) > picture.grid.length / 1000) return null;
+    for (let step = 0, still = 0; step < picture.changes && still < 15 && off(now, picture.before); step++) {
+      if (!await this.input(session, frame, { type: 'press', keys: ['ControlKey', 'Z'] }, signal, 45)) throw new Error('The user declined.');
+      const next = await look();
+      still = off(next, now) ? 0 : still + 1;
+      now = next;
+    }
+    return off(now, picture.before) ? 'undid as much of the picture as the app remembers' : 'undid the whole picture';
   }
 
   // Its own dialogs and menus still count as the app that was focused.

@@ -263,3 +263,88 @@ test('Only opening an app or site may start before the sentence ends', () => {
   assert.deepEqual(openingStep('Um, open Chrome and find me a good laptop'), { do: 'open_app', target: 'Chrome' });
   for (const text of ['type hello', 'close Notepad', 'click Send', 'open it', 'delete the file', 'open', 'what is open?']) assert.equal(openingStep(text), null, text);
 });
+
+// An app that asks about unsaved changes when it is closed, in its own dialog.
+function unsavedApp(buttons = ['Save', 'Don’t save', 'Cancel']) {
+  const run = desktop({ windows: [{ handle: '1', process: 10, title: 'Untitled - Sketch', app: 'sketch', display: 'D' }] });
+  const { native } = run, request = native.request.bind(native), seen = { closes: 0, clicked: [] };
+  let open = true, asking = false;
+  native.request = async (method, fields) => {
+    const windows = [...(asking ? [{ handle: '3', process: 10, title: 'Sketch', app: 'sketch', display: 'D', owner: '1' }] : []), ...(open ? [{ handle: '1', process: 10, title: 'Untitled - Sketch', app: 'sketch', display: 'D' }] : [])];
+    if (method === 'findWindows') return windows;
+    if (method === 'state') return { ...native.front, foreground: asking ? '3' : open ? '1' : '9', process: open ? 10 : 90, title: asking ? 'Sketch' : 'Untitled - Sketch' };
+    if (method === 'controls') return { ...native.front, foreground: asking ? '3' : '1', controls: asking ? buttons.map((name, index) => box(name, 100 + index * 200, 100)) : [], text: asking ? 'Do you want to save changes to Untitled?' : '' };
+    if (method === 'window' && fields.change === 'close') { seen.closes++; asking = true; return true; }
+    if (method === 'action' && fields.action.type === 'click') {
+      const name = buttons[Math.floor((fields.action.x - 100) / 200)];
+      seen.clicked.push(name);
+      asking = false;
+      if (!/cancel/i.test(name)) open = false;
+      return true;
+    }
+    return request(method, fields);
+  };
+  return { ...run, seen };
+}
+
+test('Closing an app with unsaved work asks the user, and then does what they say', async () => {
+  const asked = unsavedApp(), close = [{ do: 'window', change: 'close', target: 'Sketch' }];
+  const first = await asked.plan(close);
+  assert.match(first.question, /aren’t saved/);
+  assert.equal(first.completed.length, 0, 'It is not reported as closed');
+  assert.match((await asked.plan(close)).question, /aren’t saved/, 'Asking again does not close the question itself');
+  assert.deepEqual([asked.seen.closes, asked.seen.clicked], [1, []]);
+  asked.session.request = 'close Sketch\ndon’t save';
+  assert.deepEqual((await asked.plan([{ do: 'unsaved', text: 'discard' }])).completed, ['closed “Untitled - Sketch”']);
+  assert.deepEqual(asked.seen.clicked, ['Don’t save']);
+
+  const direct = unsavedApp(['Yes', 'No', 'Cancel']);
+  direct.session.request = 'close Sketch without saving';
+  assert.deepEqual((await direct.plan([{ ...close[0], unsaved: 'discard' }])).completed, ['closed “Untitled - Sketch”']);
+  assert.deepEqual(direct.seen.clicked, ['No']);
+
+  const saved = unsavedApp();
+  assert.deepEqual((await saved.plan([{ ...close[0], unsaved: 'save' }])).completed, ['saved and closed “Untitled - Sketch”']);
+
+  const planned = unsavedApp();
+  planned.controller.askReview = async () => true;
+  assert.deepEqual((await planned.plan([close[0], { do: 'click', target: 'Don’t save' }])).completed, ['asked “Untitled - Sketch” to close', 'clicked “Don’t save”']);
+
+  // The AI chose to throw work away. The user did not say so, and has to allow it.
+  const risky = unsavedApp();
+  risky.session.request = 'close Sketch';
+  risky.controller.askReview = async (_session, reason) => { assert.match(reason, /Don’t save/); return false; };
+  assert.ok((await risky.plan([{ ...close[0], unsaved: 'discard' }])).declined);
+  assert.deepEqual(risky.seen.clicked, []);
+});
+
+test('Closing, undoing, and other everyday commands are understood however they are said', () => {
+  const close = (more) => [{ do: 'window', change: 'close', target: 'paint', ...more }];
+  for (const text of ['close paint', 'close out of paint', 'exit out of paint', 'close down paint', 'shut paint', 'can you close paint please']) assert.deepEqual(parseCommand(text), close(), text);
+  for (const text of ['close paint without saving', 'close paint and don’t save', 'close paint and discard the changes']) assert.deepEqual(parseCommand(text), close({ unsaved: 'discard' }), text);
+  assert.deepEqual(parseCommand('close paint and save it'), close({ unsaved: 'save' }));
+  assert.deepEqual(parseCommand('don’t save'), [{ do: 'unsaved', text: 'discard' }]);
+  for (const text of ['undo', 'undo that', 'undo the last thing', 'take that back', 'revert that']) assert.deepEqual(parseCommand(text), [{ do: 'undo' }], text);
+  for (const text of ['step back', 'go back a step', 'control Z', 'undo the last step']) assert.deepEqual(parseCommand(text), [{ do: 'undo', amount: 1 }], text);
+  for (const text of ['undo three times', 'go back 3 steps', 'undo the last 3 changes']) assert.deepEqual(parseCommand(text), [{ do: 'undo', amount: 3 }], text);
+  assert.deepEqual(parseCommand('set the volume to 40%'), [{ do: 'press', keys: ['VolumeDown'], count: 50 }, { do: 'press', keys: ['VolumeUp'], count: 20 }]);
+  assert.deepEqual(parseCommand('right click Budget'), [{ do: 'click', target: 'Budget', button: 'right' }]);
+  for (const text of ['shut down the computer', 'shut down', 'end the meeting', 'undo everything', 'close all windows']) assert.equal(parseCommand(text), null, text);
+  for (const text of ['exit out of paint', 'control Z', 'full screen', 'volume up']) assert.equal(parseFollowUp(text).kind, 'command', text);
+});
+
+test('Undo is pressed as often as asked', async () => {
+  const run = desktop();
+  assert.deepEqual((await run.plan([{ do: 'undo', amount: 3 }])).completed, ['undid the last 3 changes']);
+  assert.equal(run.log.filter(([method, { action }]) => method === 'action' && action.keys?.join() === 'ControlKey,Z').length, 3);
+});
+
+test('Small talk fits the request, varies, and can be turned off', () => {
+  const { startWords, endWords, wanted } = require('../src/small-talk.cjs');
+  assert.match(startWords('what time is it in Tokyo', false, () => 0), /Let me check/);
+  assert.match(startWords('draw a fox', false, () => 0), /give me a moment/);
+  assert.match(startWords('the ears are too big', true, () => 0), /fix that/);
+  const said = Array.from({ length: 30 }, () => endWords());
+  assert.ok(said.every((text, index) => text !== said[index - 1]), 'Never the same twice in a row');
+  assert.ok(wanted('- Call me Sam') && !wanted('- No small talk') && !wanted('- Be brief'));
+});

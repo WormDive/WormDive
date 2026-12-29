@@ -652,6 +652,8 @@ internal static class Desktop
             matches.Add(new {
                 handle = window.ToInt64().ToString(), process = process, title = title, app = app,
                 minimized = IsIconic(window), focused = window == foreground, area = AreaOf(window), display = display,
+                // A dialog belongs to the window it was opened from.
+                owner = GetAncestor(window, 3) == window ? null : GetAncestor(window, 3).ToInt64().ToString(),
             });
             return matches.Count < limit;
         }, IntPtr.Zero);
@@ -1813,7 +1815,7 @@ internal static class Desktop
 
     private static uint Extended(ushort key)
     {
-        return (key >= 33 && key <= 46) || key == 91 || key == 92 || key == 111 || key == 163 || key == 165 ? 1u : 0u;
+        return (key >= 33 && key <= 46) || key == 91 || key == 92 || key == 111 || key == 163 || key == 165 || (key >= 166 && key <= 183) ? 1u : 0u;
     }
 
     private static Input Key(ushort key, ushort scan, uint flags)

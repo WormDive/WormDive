@@ -12,7 +12,10 @@ const key = z.enum([
   ...Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)),
   ...Array.from({ length: 10 }, (_, i) => 'D' + i),
   ...Array.from({ length: 24 }, (_, i) => 'F' + (i + 1)),
+  'VolumeUp', 'VolumeDown', 'VolumeMute', 'MediaPlayPause', 'MediaNextTrack', 'MediaPreviousTrack', 'PrintScreen', 'Apps',
 ]);
+// Saves a whole turn at the end of a task.
+const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply to them. If it all works, the task ends with it and you get no further turn.');
 const tool = (description, fields = {}, type) => ({ description, schema: z.strictObject(fields), type });
 
 const desktopTools = {
@@ -20,9 +23,9 @@ const desktopTools = {
     display: z.string().trim().min(1).max(100).optional().describe('Another display to switch to: an id or position from displays.'),
     waitSeconds: z.number().int().min(0).max(15).optional(),
   }),
-  run_plan: tool('Carry out a whole plan in one call. Targets are names, not positions, so later steps can use apps, pages, and controls that are not open yet. This is the fastest and cheapest way to work: use it first and put in every step you can predict. Steps: open_app (any installed app or open window; uses a window WormDive opened before, or opens a new one, so what the user already has open is left alone; set new to false when the user means a window that is already open, or to true for another window), open_site (a web address in the default browser), search_web (in the default browser with the search engine chosen there; when the user names a search engine or a site to search, use open_site with its search address instead). Both take browser only when the user names one, click (the visible name of a button, link, tab, menu, or item), type (text into the named target field, or the focused field without a target; replace clears it first), press (keys), scroll (amount in notches, positive is up, or to top or bottom), drag (drag the named item and drop it onto another named item), set (move the named slider to amount percent), color (make text, a #rrggbb or a color name, the active color of a paint or design app in one step, also when its window for colors is already open; never click through such a window yourself), window (minimize, maximize, restore, close, or move the target app or the active window; move takes display, such as left, right, main, or other), save (save the active document; target is the file name if the app asks for one), wait (until the target text appears). Each click and field waits for its control to appear. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead.', {
+  run_plan: tool('Carry out a whole plan in one call. Targets are names, not positions, so later steps can use apps, pages, and controls that are not open yet. This is the fastest and cheapest way to work: use it first and put in every step you can predict. Steps: open_app (any installed app or open window; uses a window WormDive opened before, or opens a new one, so what the user already has open is left alone; set new to false when the user means a window that is already open, or to true for another window), open_site (a web address in the default browser), search_web (in the default browser with the search engine chosen there; when the user names a search engine or a site to search, use open_site with its search address instead). Both take browser only when the user names one, click (the visible name of a button, link, tab, menu, or item; count 2 is a double click, button right opens its menu), type (text into the named target field, or the focused field without a target; replace clears it first), press (keys, count times; also volume and media keys), undo and redo (take back or repeat the last change of the active or target app, amount times; undo without an amount right after draw_picture takes back that whole picture), scroll (amount in notches, positive is up, or to top or bottom), drag (drag the named item and drop it onto another named item), set (move the named slider to amount percent), color (make text, a #rrggbb or a color name, the active color of a paint or design app in one step, also when its window for colors is already open; never click through such a window yourself), window (minimize, maximize, restore, close, or move the target app or the active window; if closing asks about unsaved changes, unsaved says what the user wants, save or discard, and without it you are told to ask them; move takes display, such as left, right, main, or other), unsaved (answer the question about unsaved changes that is open now: text save or discard), save (save the active document; target is the file name if the app asks for one), wait (until the target text appears). Each click and field waits for its control to appear. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead.', {
     steps: z.array(z.strictObject({
-      do: z.enum(['open_app', 'open_site', 'search_web', 'click', 'type', 'press', 'scroll', 'drag', 'set', 'color', 'window', 'save', 'wait']),
+      do: z.enum(['open_app', 'open_site', 'search_web', 'click', 'type', 'press', 'scroll', 'drag', 'set', 'color', 'undo', 'redo', 'unsaved', 'window', 'save', 'wait']),
       target: z.string().trim().min(1).max(500).optional(),
       onto: z.string().trim().min(1).max(500).optional(),
       browser: z.string().trim().min(1).max(60).optional(),
@@ -34,10 +37,14 @@ const desktopTools = {
       change: z.enum(['minimize', 'maximize', 'restore', 'close', 'move']).optional(),
       display: z.string().trim().min(1).max(100).optional(),
       keys: z.array(key).min(1).max(5).optional(),
-      count: z.number().int().min(1).max(2).optional(),
+      count: z.number().int().min(1).max(50).optional(),
+      button: z.enum(['left', 'right']).optional(),
+      unsaved: z.enum(['save', 'discard']).optional(),
       amount: z.number().int().min(-20).max(100).optional(),
       seconds: z.number().int().min(1).max(30).optional(),
     })).min(1).max(20),
+    look: z.boolean().optional().describe('Set to true when you need a picture of the screen afterwards, for example to click by position, draw, or judge how something looks. Otherwise you get text.'),
+    reply,
   }, 'plan'),
   read_controls: tool('Read the active window as text, in any app or web page. Much cheaper than an image. Alone it lists the names and positions of the controls in view, for run_plan. includeText adds the text of the whole page or document, also what is not in view, including tables. find returns only the places that mention something, like find in page: the cheapest way to look something up on a long page. links lists the links of the page with their addresses. To collect everything from a page, continue with offset until nextOffset is gone, then follow its next page if it has one. If a page loads more while scrolling, scroll and read again.', {
     query: z.string().trim().min(1).max(100).optional().describe('Only controls or links whose name fits.'),
@@ -68,6 +75,7 @@ const desktopTools = {
   }, 'draw'),
   draw_picture: tool('Draw a whole picture with the mouse in a paint program, from shapes you describe as SVG paths. Use it whenever the user asks you to draw, paint, or sketch something. First open and maximize the paint program, then use read_controls for the names of its pencil, its brush, its fill tool, and its button for editing colors, and observe where the white canvas and the color palette are. Think like an artist: choose a composition, a light direction, and a few matching colors. Shapes are drawn in order, so go from back to front: background, large forms, shadows and lights as their own shapes, then details and outlines. Let each shape reach well under the ones in front of it, so that no canvas shows between them. The pencil line is thin, so make bold lines as narrow filled shapes. Use curves (C, Q, A) for anything natural and close filled shapes with Z. Usually 10 to 40 shapes in a part of the canvas are enough. Draw a large or detailed picture only when the user wants one. Look at the result and add or fix shapes with another call.', {
     frameId: frame,
+    reply,
     area: z.strictObject({ x: coordinate, y: coordinate, toX: coordinate, toY: coordinate }).describe('The part of the canvas to draw in, on the 0 to 1000 screen scale'),
     width: z.number().min(10).max(4000).describe('Width of your own drawing scale, for example 800'),
     height: z.number().min(10).max(4000),
@@ -94,7 +102,7 @@ const desktopTools = {
     changedWithinDays: z.number().int().min(1).max(3650).optional(),
   }),
   open_item: tool('Open a file in its usual app, or a folder in File Explorer, by its full path or by desktop, documents, downloads, pictures, music, or videos. Set show to select it in its folder instead.', {
-    path: z.string().trim().min(1).max(400), show: z.boolean().optional(),
+    path: z.string().trim().min(1).max(400), show: z.boolean().optional(), reply,
   }),
   scroll: tool('Scroll over x,y. Positive vertical is up, positive horizontal is right. Units are wheel notches.', {
     ...point,
@@ -113,6 +121,7 @@ const desktopTools = {
     folder: z.enum(['documents', 'desktop', 'downloads']).optional(),
     content: z.string().min(1).max(200_000),
     open: z.boolean().optional(),
+    reply,
   }),
   react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it plays for the given seconds, then you see the result and adjust. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the matching pixels, or at atX,atY), follow (keep the cursor on the matching pixels). Keep areas small. share is the percent of the area that must match, 2 by default. It ends early if the user takes over or another window comes forward.', {
     frameId: frame,
@@ -195,10 +204,11 @@ const instructions = [
   'Ask for approval before sending or publishing anything, sharing or entering sensitive data, purchases, account or security changes, permanent deletion, or other irreversible steps.',
   'Never ask the user to share credentials in conversation. Pause for a user to enter sign-in or verification details themselves.',
   'WormDive also asks the user itself before a control that sends, buys, or deletes. If that is declined, stop.',
-  'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app.',
+  'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
   'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
-  'Work in as few calls as you can. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, plain words, the result first. Never list steps, tool names, keys, or coordinates.',
+  'Work in as few calls as you can. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, contractions, plain words, the result soon. Now and then begin with a small word such as “Okay,”, “Alright,”, or “So,”, link thoughts the way people do, and close naturally when it fits. Vary it, use at most one or two in a reply, and leave them out of anything you write into apps or files. Never list steps, tool names, keys, or coordinates.',
   'When the user judges the last result instead of naming a change, such as “you can do better” or “better quality”, that is a request to improve it. Look at the result, find what is weakest in it, and redo it clearly better with more care and detail, in place of the old one and with what the user asked for unchanged. The same goes for any short remark after a task, such as “too formal”, “wrong tab”, or “a bit louder”: take it as a change to what was just done. If a remark clearly has nothing to do with the task or this PC, someone else was meant: do nothing and answer in a few words. Do not only apologize, ask what they mean, or repeat what you did.',
+  'A picture of the screen costs time. Ask for one only when names and text are not enough, and put your final reply into the reply field of the last call when that call finishes the task.',
   'If you cannot complete or verify the task, report the current state clearly.',
 ].join(' ');
 

@@ -1,6 +1,7 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, instructions } = require('./protocol.cjs');
 
+const { openingStep } = require('./local-commands.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
 const { describeLocal } = require('./local-servers.cjs');
 
@@ -367,6 +368,11 @@ async function testProvider(config, image, signal, fetcher) {
 
 class RepeatedClick extends Error {}
 
+// Requests about something visible need a picture from the start. Others get one only when the model asks or works by position.
+const VISIBLE = /\b(?:this|that|these|those|here|there|it|see|seen|looks?|looking|watch|screen|picture|image|photo|colou?r|game|play|chart|graph|better|worse|wrong|what.s|error|dialog|popup)\b/i;
+// What begins with opening something is not about what is on the screen now.
+const needsSight = (prompt) => { const text = prompt.split('\n').at(-1); return !openingStep(text) && VISIBLE.test(text); };
+
 function countRepeats(budget, name, args) {
   const same = name === 'click' && budget.lastClick && Math.abs(budget.lastClick.x - args?.x) <= 4 && Math.abs(budget.lastClick.y - args?.y) <= 4;
   if (name === 'click') {
@@ -412,6 +418,14 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
         budget.effects.push(value.text?.approved ? 'The user approved a specific confirmation. Ask again if its scope is unclear.' :
           'The user denied a confirmation. Respect the denial.');
       }
+      const worked = value.text?.performed !== false && !value.text?.stopped && !value.text?.declined && !value.text?.warning && !value.text?.note;
+      // The model already said how the task ends, so it is not asked again.
+      if (args?.reply && worked) return { text: JSON.stringify(value.text), reply: args.reply };
+      if (name === 'run_plan' && worked && !args.look) {
+        session.frame = null;
+        const seen = await names();
+        return { text: JSON.stringify({ ...value.text, ...(seen && { screen: seen }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
+      }
       const after = acts && (value.text?.performed || value.text?.stopped) ? await look() : null;
       // A window that has just opened comes with the names in it, so nobody has to guess where its small buttons are.
       const opened = after && session.mode === 'control' && session.frame?.foreground !== front ? await names() : null;
@@ -435,11 +449,11 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
 async function runWithClient({ config, controller, session, signal, budget, tools, extra, system, first, onResponse }) {
   const perform = toolRunner({ controller, session, signal, budget, tools, extra });
   const stop = new AbortController();
-  let said = '', failure;
+  let said = '', failure, ended;
   const before = { input: budget.input ?? 0, output: budget.output ?? 0, cached: budget.cached ?? 0 };
   const answered = () => { budget.calls = (budget.calls ?? 0) + 1; onResponse?.(); };
   try {
-    return await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
+    const answer = await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
       system, tools, text: first.text, image: first.image, webSearch: config.webSearch,
       async onTool(name, args) {
         answered();
@@ -447,7 +461,12 @@ async function runWithClient({ config, controller, session, signal, budget, tool
         said = '';
         try {
           if (--budget.remaining < 0) throw new RepeatedClick('The session reached its 48-step limit. Check the current desktop before continuing.');
-          return await perform(name, () => typeof args === 'string' ? JSON.parse(args) : args);
+          const { reply, ...outcome } = await perform(name, () => typeof args === 'string' ? JSON.parse(args) : args);
+          if (!reply) return outcome;
+          // The client would think once more only to say this.
+          ended = reply;
+          stop.abort();
+          return outcome;
         } catch (error) {
           // Nothing more may run after a hard stop, so close the client instead of reporting it as a tool error.
           failure = error;
@@ -457,9 +476,11 @@ async function runWithClient({ config, controller, session, signal, budget, tool
       },
       onText(text) { if (said) controller.message('model', said); said = text; if (!budget.calls) answered(); },
       onUsage(usage) { for (const kind of Object.keys(before)) budget[kind] = before[kind] + (usage[kind] ?? 0); },
-    }) || said || 'Done.';
+    });
+    return ended || answer || said || 'Done.';
   } catch (error) {
     signal.throwIfAborted();
+    if (ended) return ended;
     if (failure) throw failure;
     if (error.limit) throw new ProviderError(error.message, 0, error.limit, retryTime(null, error.limit));
     throw error;
@@ -468,12 +489,15 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
   const tools = [...definitions, ...(extra?.tools ?? [])].filter(({ control }) => !control || session.mode !== 'guide');
-  const initial = session.beforeObserve ? null : await controller.observe(session, signal);
+  // A task that goes on from earlier steps starts from what the screen shows now.
+  const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
+  const initial = session.beforeObserve || (!sight && session.mode === 'control') ? null : await controller.observe(session, signal);
+  const front = !initial && !session.beforeObserve ? await controller.plan?.state().catch(() => null) : null;
   const observation = initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
-    'No screen image has been shared yet. If the task names an app, window, or site, start with run_plan. Otherwise call observe first.';
+    (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If the task names an app, window, or site, start with run_plan. Otherwise call observe first.';
   const history = [{ text: [context, prompt, observation].filter(Boolean).join('\n\n'), image: initial?.image }];
   const system = instructions + (session.mode === 'control'
-    ? ' The result of each input includes a new screen image and frameId taken just after it. Use that frame directly; call observe only to wait for something to load.' : '') + (extra?.note ?? '');
+    ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '');
   const budget = progress ?? { remaining: 48, effects: [] };
   if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, extra, system, first: history[0], onResponse });
   const perform = toolRunner({ controller, session, signal, budget, tools, extra });
@@ -483,6 +507,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
     const ask = () => requestWithRetry(config, prepare(config, history, system + (config.blind ? BLIND_NOTE : ''),
       config.blind ? tools.filter(({ name }) => !NEEDS_SIGHT.has(name)) : tools), signal, fetcher, waitForRate);
     let result;
+    const asked = Date.now();
     while (!result) {
       try { result = await ask(); }
       catch (error) {
@@ -493,6 +518,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
       }
     }
     budget.calls = (budget.calls ?? 0) + 1;
+    budget.thinking = (budget.thinking ?? 0) + Date.now() - asked;
     for (const kind of ['input', 'output', 'cached']) budget[kind] = (budget[kind] ?? 0) + result.usage[kind];
     signal.throwIfAborted();
     onResponse?.();
@@ -512,7 +538,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
       for (const previous of results) delete previous.image;
     };
     for (const call of result.calls) {
-      const { image, ...outcome } = await perform(call.name, () => argsOf(call));
+      const { image, reply, ...outcome } = await perform(call.name, () => argsOf(call));
+      if (reply && result.calls.length === 1) return reply;
       keep(image);
       results.push({ id: call.id, ...outcome, image });
     }

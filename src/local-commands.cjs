@@ -8,13 +8,22 @@ let browsers = [];
 // Anything that needs judgement returns null and goes to the model.
 const POLITE = /^(?:(?:um|uh|so|like|well|alright|all right|please|now|then|and|also|okay|ok|hey|can you|could you|would you|will you|i want you to|i need you to|go ahead and|just)[\s,]+)+/i;
 const TRAILING = /[\s,]+(?:please|for me|now|thanks|thank you)$/i;
-const VERB = '(?:open|launch|start|run|go to|navigate to|visit|switch to|bring up|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move)';
+const VERB = '(?:open|launch|start|run|go to|navigate to|visit|switch to|bring up|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
 // Shortcuts that mean the same in nearly every Windows app.
 const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
-  [/^undo(?: (?:it|that|this))?$/, ['ControlKey', 'Z']], [/^redo(?: (?:it|that|this))?$/, ['ControlKey', 'Y']], [/^select (?:all|everything)$/, ['ControlKey', 'A']],
+  [/^select (?:all|everything)$/, ['ControlKey', 'A']],
   [/^(?:refresh|reload)(?: (?:it|this|the page|page))?$/, ['F5']],
-  [/^(?:open )?(?:a )?new tab$/, ['ControlKey', 'T']], [/^go back$/, ['Menu', 'Left']], [/^go forward$/, ['Menu', 'Right']],
+  [/^(?:open )?(?:a )?new tab$/, ['ControlKey', 'T']], [/^close (?:the |this |that )?(?:current )?tab$/, ['ControlKey', 'W']],
+  [/^(?:reopen|bring back|open) (?:the )?(?:last|closed|last closed) tab(?: again)?$/, ['ControlKey', 'ShiftKey', 'T']],
+  [/^(?:go to (?:the )?|switch to (?:the )?)?next tab$/, ['ControlKey', 'Tab']], [/^(?:go to (?:the )?|switch to (?:the )?)?(?:previous|last) tab$/, ['ControlKey', 'ShiftKey', 'Tab']],
+  [/^zoom in(?: (?:a bit|a little|more))?$/, ['ControlKey', 'Oemplus']], [/^zoom out(?: (?:a bit|a little|more))?$/, ['ControlKey', 'OemMinus']], [/^(?:reset|normal) zoom$|^zoom (?:back )?to normal$/, ['ControlKey', 'D0']],
+  [/^(?:go |make it |exit |leave )?full ?screen$/, ['F11']], [/^print(?: (?:it|this|that|this page|the page))?$/, ['ControlKey', 'P']],
+  [/^show (?:me )?(?:the |my )?desktop$/, ['LWin', 'D']], [/^switch (?:the )?windows?$/, ['Menu', 'Tab']], [/^(?:snap|put) (?:it|this|this window|the window) (?:to|on) the left$/, ['LWin', 'Left']],
+  [/^(?:snap|put) (?:it|this|this window|the window) (?:to|on) the right$/, ['LWin', 'Right']], [/^take (?:a )?screen ?shot$/, ['LWin', 'ShiftKey', 'S']],
+  [/^(?:un)?mute (?:the |my )?(?:sound|volume|computer|pc|audio|speakers?)$/, ['VolumeMute']],
+  [/^(?:play|pause|resume)(?: the| my)? (?:music|song|video|track|media)$/, ['MediaPlayPause']], [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this|the) (?:song|track)$/, ['MediaNextTrack']],
+  [/^(?:play )?(?:the )?(?:previous|last) (?:song|track)$/, ['MediaPreviousTrack']], [/^go back$/, ['Menu', 'Left']], [/^go forward$/, ['Menu', 'Right']],
 ];
 const SPLIT = new RegExp(String.raw`\s*(?:,\s*and then|,\s*then|,\s*and|,|\band then|\bthen|\band)\s+(?=(?:please\s+)?${VERB}\b)`, 'i');
 const COMPOSE = /^(?:a|an|the|my|some|something|in|up|out|about|this|that|it|what|whatever)\b|\b(?:poem|essay|story|summary|summari[sz]e|paragraph|e-?mail|letter|message|reply|response|code|list of|about|answer)\b/i;
@@ -26,6 +35,22 @@ const KEYS = {
 };
 const MODIFIERS = new Set(['ControlKey', 'ShiftKey', 'Menu', 'LWin']);
 const FIELD = /^(.+?)\s+(?:in|into|in to|on)\s+(?:the\s+)?(.+?)(?:\s+(?:box|field|bar|input|text ?box))$/i;
+
+const COUNTS = { once: 1, twice: 2, one: 1, a: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const countOf = (text) => Math.min(50, Number(text) || COUNTS[text?.toLowerCase()] || 1);
+const NUMBER = '(\\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)';
+
+// "Undo", "take that back", "go back two steps", "control Z": all the ways to say it.
+function undoing(text) {
+  let match = /^(undo|redo|revert)(?:\s+(?:it|that|this|what you (?:just )?did|(?:the |your |my )?last (?:thing|one|change|action|edit|picture|drawing)|the (?:picture|drawing)))?(?:\s+(?:in|on) (?:the )?(.{2,40}))?$/i.exec(text);
+  if (match) return { do: match[1].toLowerCase() === 'redo' ? 'redo' : 'undo', ...(match[2] && { target: match[2] }) };
+  if (/^(?:take (?:it|that|this) back|put it back(?: (?:how|the way) it was)?)$/i.test(text)) return { do: 'undo' };
+  if (/^(?:press |hit |do )?(?:a )?(?:control|ctrl)[\s+-]*z$/i.test(text)) return { do: 'undo', amount: 1 };
+  if ((match = new RegExp('^(undo|redo)(?: (?:it|that))? (?:(once|twice)|' + NUMBER + ' (?:times?|steps?|changes?)|(?:the )?last ' + NUMBER + '(?: (?:times?|things?|steps?|changes?))?)$', 'i').exec(text)))
+    return { do: match[1].toLowerCase(), amount: countOf(match[2] ?? match[3] ?? match[4]) };
+  if ((match = new RegExp('^(?:step back|(?:go|move) back|undo)(?: (?:(?:the )?last |just )?' + NUMBER + ')? steps?$|^step back$|^undo the last step$', 'i').exec(text))) return { do: 'undo', amount: countOf(match[1]) };
+  return null;
+}
 
 function address(text) {
   const joined = text.trim().replace(/\s+dot\s+/gi, '.').replace(/\s+slash\s+/gi, '/').replace(/[.?!]+$/, '');
@@ -73,6 +98,9 @@ function clause(raw, last) {
     const name = match[1]?.replace(/^["“]|["”]$/g, '').replace(/\s+dot\s+/gi, '.').trim();
     return { do: 'save', ...(name && { target: name }) };
   }
+  const back = undoing(text);
+  if (back) return back.target && (VAGUE.test(back.target) || words(back.target).length > 4) ? null : back;
+  if (/^(?:no[\s,]+)?(?:(?:don.?t|do not) save(?: (?:it|that|them|anything|the changes))?|discard(?: (?:it|them|that|(?:the |my )?changes))?|(?:close (?:it )?)?without saving)$/i.test(text)) return { do: 'unsaved', text: 'discard' };
   const shortcut = SHORTCUTS.find(([phrase]) => phrase.test(text.toLowerCase()));
   if (shortcut) return { do: 'press', keys: shortcut[1] };
   if ((match = /^(?:move|send|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+|my\s+)?((?:(?:far|upper|lower)\s+)?(?:left|right|main|primary|other|next|top|bottom)|second|third)\s+(?:display|monitor|screen)$/i.exec(text))) {
@@ -81,13 +109,29 @@ function clause(raw, last) {
     if (named && (VAGUE.test(target) || words(target).length > 5)) return null;
     return { do: 'window', change: 'move', display: match[2].toLowerCase(), ...(named && { target }) };
   }
+  if ((match = /^(?:turn (?:the |my )?(?:volume|sound) |(?:the )?volume )(up|down)(?:\s+(a bit|a little|a lot))?$|^turn (?:it|the music) (up|down)$|^(louder|quieter)$/i.exec(text))) {
+    const up = /up|louder/i.test(match[1] ?? match[3] ?? match[4]);
+    return { do: 'press', keys: [up ? 'VolumeUp' : 'VolumeDown'], count: /lot/i.test(match[2]) ? 15 : match[2] ? 2 : 5 };
+  }
+  // Closing can be said in many ways. Shutting down the PC is something else.
+  let unsaved;
+  const closing = /^(?:close|exit|quit|shut|end)\b(?:\s+(?:out of|out|down|off))?(?=\s|$)/i.exec(text);
+  if (closing) {
+    const rest = text.slice(closing[0].length).trim().replace(/[\s,]+(?:(?:and|but)\s+)?(?:without saving|(?:don.?t|do not) save|discard)(?:\s+(?:it|them|that|anything|(?:the |my )?changes))?$/i, () => { unsaved = 'discard'; return ''; });
+    if (/^(?:shut|end)/i.test(text) && (!rest || /^(?:up|it|this|that)$/i.test(rest) && !/down/i.test(closing[0]) || /\b(?:computer|pc|laptop|machine|system|windows|call|meeting|door|light)s?\b/i.test(rest))) return null;
+    text = 'close ' + rest;
+  }
   if ((match = /^(close|exit|quit|minimi[sz]e|maximi[sz]e|restore)(?:\s+(.+))?$/i.exec(text))) {
     const change = /^(?:close|exit|quit)$/i.test(match[1]) ? 'close' : match[1].toLowerCase().replace(/s(?=e$)/, 'z');
     const target = (match[2] ?? '').replace(/^the\s+/i, '').replace(/\s*\b(?:app|application|program|window)$/i, '');
-    if (!target || /^(?:it|this|that)$/i.test(target)) return { do: 'window', change };
+    const more = unsaved && { unsaved };
+    if (!target || /^(?:it|this|that)$/i.test(target)) return { do: 'window', change, ...more };
     if (VAGUE.test(target) || /\b(?:and|or|tab|all|except)\b/i.test(target) || words(target).length > 5) return null;
-    return { do: 'window', change, target };
+    return { do: 'window', change, target, ...more };
   }
+  // Each press of a volume key is 2 percent.
+  if ((match = /^(?:set|turn|put)\s+(?:the\s+|my\s+)?(?:volume|sound)(?:\s+(?:up|down))?\s+(?:to|at)\s+(\d{1,3})\s*(?:%|percent)?$/i.exec(text)) && Number(match[1]) <= 100)
+    return [{ do: 'press', keys: ['VolumeDown'], count: 50 }, ...(Number(match[1]) > 1 ? [{ do: 'press', keys: ['VolumeUp'], count: Math.round(Number(match[1]) / 2) }] : [])];
   if ((match = /^(?:set|turn|drag|move)\s+(?:the\s+)?(.+?)(?:\s+slider)?(?:\s+(?:up|down))?\s+to\s+(\d{1,3})\s*(?:%|percent)?$/i.exec(text)) && Number(match[2]) <= 100)
     return { do: 'set', target: match[1], amount: Number(match[2]) };
   if ((match = /^wait(?:\s+for)?\s+(\d+|a|one|two|three|five|ten)\s+seconds?$/i.exec(text)))
@@ -114,6 +158,11 @@ function clause(raw, last) {
     if (/ (?:and|then) (?:tell|find|give|show|summari|compare|pick)/i.test(query) || (last && browsers.some((name) => score(last, name) >= 80))) return null;
     return verb || site ? { do: 'open_site', target: 'https://www.google.com/search?q=' + encodeURIComponent(query) } : { do: 'search_web', target: query };
   }
+  if ((match = /^(right|double)[- ]?click(?:\s+on)?\s+(?:the\s+)?(.+)$/i.exec(text))) {
+    if (VAGUE.test(match[2]) || words(match[2]).length > 7) return null;
+    return { do: 'click', target: match[2].replace(/^["“]|["”]$/g, ''), ...(/right/i.test(match[1]) ? { button: 'right' } : { count: 2 }) };
+  }
+  if ((match = new RegExp('^(?:press|hit)\\s+(.+?)\\s+(?:(twice)|' + NUMBER + '\\s+times)$', 'i').exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]), count: countOf(match[2] ?? match[3]) };
   if ((match = /^(?:press|hit)\s+(.+)$/i.exec(text)) && keysOf(match[1])) return { do: 'press', keys: keysOf(match[1]) };
   if ((match = /^(?:click|tap|press|hit|select|choose)(?:\s+on)?\s+(.+)$/i.exec(text))) {
     const named = /^(?:the\s+)?(.+?)(?:\s+(button|link|tab|checkbox|menu item))?$/i.exec(match[1]);
@@ -139,11 +188,15 @@ function parseCommand(raw) {
   }
   const parts = text.split(SPLIT).filter((part) => part?.trim());
   for (const [index, part] of parts.entries()) {
-    const step = clause(part, index === parts.length - 1);
-    if (!step) return null;
+    const found = clause(part, index === parts.length - 1);
+    if (!found) return null;
+    const step = Array.isArray(found) ? found[0] : found;
     // "type rock and roll" could have been cut in two. Only a key press safely follows dictated words.
     if (steps.at(-1)?.do === 'type' && !['press', 'save'].includes(step.do)) return null;
-    steps.push(step);
+    // "Close it and save" is about the question the app asks when it closes.
+    const closing = steps.at(-1)?.change === 'close' && steps.at(-1);
+    if (closing && !closing.unsaved && (step.do === 'unsaved' || step.do === 'save' && !step.target)) closing.unsaved = step.do === 'save' ? 'save' : step.text;
+    else steps.push(...[found].flat());
   }
   return steps.length && steps.length <= 8 ? steps : null;
 }

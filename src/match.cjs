@@ -39,7 +39,7 @@ function rank(query, items, nameOf = (item) => item.name) {
     .filter((entry) => entry.score >= 50).sort((a, b) => b.score - a.score);
 }
 
-const KEY_NAMES = { ControlKey: 'Ctrl', ShiftKey: 'Shift', Menu: 'Alt', LWin: 'Windows', Return: 'Enter', Back: 'Backspace', Oemplus: '+', OemMinus: '-', PageUp: 'Page Up', PageDown: 'Page Down' };
+const KEY_NAMES = { ControlKey: 'Ctrl', ShiftKey: 'Shift', Menu: 'Alt', LWin: 'Windows', Return: 'Enter', Back: 'Backspace', Oemplus: '+', OemMinus: '-', PageUp: 'Page Up', PageDown: 'Page Down', VolumeUp: 'Volume up', VolumeDown: 'Volume down', VolumeMute: 'Mute', MediaPlayPause: 'Play/Pause', MediaNextTrack: 'Next track', MediaPreviousTrack: 'Previous track' };
 const keyLabel = (keys = []) => keys.map((key) => KEY_NAMES[key] ?? key.replace(/^D(\d)$/, '$1')).join('+');
 
 module.exports = { distance, keyLabel, words, compact, score, rank };

@@ -81,7 +81,7 @@ test('a mid-task limit switches accounts from a fresh frame without replaying a 
     },
   };
   const options = {
-    pool: makePool(), controller, session, prompt: 'Click, then type in the test window.',
+    pool: makePool(), controller, session, prompt: 'Click here, then type in the test window.',
     context: '', signal: new AbortController().signal,
     progress: { remaining: 48, effects: [] },
     onAccount: (account, previous) => events.push([account.id, previous?.limit]),

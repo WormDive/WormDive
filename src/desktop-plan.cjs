@@ -4,6 +4,7 @@ const { start, choose } = require('./browsers.cjs');
 const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
+const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 const FIELDS = new Set(['field', 'document', 'dropdown']);
 const quote = (text) => '“' + text + '”';
 const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
@@ -364,9 +365,9 @@ class DesktopPlan {
     this.controller.require(session, signal);
   }
 
-  async press(session, frame, action, signal) {
+  async press(session, frame, action, signal, settle) {
     this.work = { handle: frame.foreground };
-    if (!await this.controller.input(session, frame, action, signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+    if (!await this.controller.input(session, frame, action, signal, settle)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
     this.presses++;
   }
 
@@ -383,9 +384,9 @@ class DesktopPlan {
       case 'click': {
         need('target');
         const { control, seen } = await this.find(session, target, step, signal);
-        await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: step.count ?? 1, named: true, control }, signal);
+        await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
         await this.settled(session, signal);
-        return 'clicked ' + quote(control.name);
+        return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
       }
       case 'type': {
         need('text');
@@ -404,9 +405,9 @@ class DesktopPlan {
       case 'press': {
         need('keys');
         const frame = await this.ready(session);
-        await this.press(session, frame, { type: 'press', keys: step.keys }, signal);
+        for (let i = 0; i < (step.count ?? 1); i++) await this.press(session, frame, { type: 'press', keys: step.keys }, signal, step.count > 1 ? 25 : undefined);
         await this.settled(session, signal);
-        return 'pressed ' + keyLabel(step.keys);
+        return 'pressed ' + keyLabel(step.keys) + (step.count > 1 ? ' ' + step.count + ' times' : '');
       }
       case 'scroll': {
         if (step.to) step = { ...step, amount: step.to === 'top' ? 20 : -20 };
@@ -462,6 +463,11 @@ class DesktopPlan {
           const mixed = await this.controller.mixColor(session, seen, hex, opener, signal).catch((error) => { this.controller.require(session, signal); return error; });
           this.presses++;
           if (mixed === true) { await this.settled(session, signal); return 'set the color to ' + step.text; }
+          // The window for colors was just opening. Nothing was sent, so it is safe to look again.
+          if (!step.again && /window changed.*Nothing was sent/i.test(mixed.message)) {
+            await this.settled(session, signal);
+            return this.step(session, { ...step, again: true }, signal);
+          }
           if (open) throw mixed;
           problem = mixed;
         }
@@ -473,6 +479,7 @@ class DesktopPlan {
       case 'window': {
         const change = step.change ?? (step.display ? 'move' : undefined);
         if (!change) need('change');
+        const windows = change === 'close' ? await this.allWindows() : [];
         let window;
         if (target) {
           [window] = await this.openWindows((await this.resolveApp(target)).best?.item.name ?? target);
@@ -484,18 +491,43 @@ class DesktopPlan {
         } else {
           const now = await this.state();
           if (now.own || now.foreground === '0') throw new Error('No other window is active.');
-          window = { handle: now.foreground, title: now.title, display: now.display };
+          window = { handle: now.foreground, process: now.process, title: now.title, display: now.display };
         }
         if (change === 'move') return this.moveWindow(session, window, step.display ?? 'other', signal);
+        if (change === 'close') return this.close(session, window, windows, step.unsaved, signal);
         await this.native.request('window', { window: window.handle, change, generation: session.generation });
         await this.pause(session, signal, 450);
-        if (change === 'close' && (await this.allWindows()).some(({ handle }) => handle === window.handle))
-          return 'asked ' + quote(window.title.slice(0, 60)) + ' to close';
-        return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ', close: 'closed ' }[change] + quote(window.title.slice(0, 60));
+        return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ' }[change] + quote(window.title.slice(0, 60));
+      }
+      case 'undo':
+      case 'redo': {
+        if (target) {
+          const [window] = await this.openWindows((await this.resolveApp(target)).best?.item.name ?? target);
+          if (!window) throw new Error('No open window matches ' + quote(target) + '.');
+          await this.controller.focusWindow(session, window, signal);
+        }
+        const frame = await this.ready(session);
+        if (step.do === 'undo' && !step.amount) {
+          const whole = await this.controller.undoPicture(session, frame, signal);
+          if (whole) { this.presses++; return whole; }
+        }
+        const times = Math.max(1, step.amount ?? 1);
+        for (let i = 0; i < times; i++) await this.press(session, frame, { type: 'press', keys: ['ControlKey', step.do === 'undo' ? 'Z' : 'Y'] }, signal, 70);
+        return (step.do === 'undo' ? 'undid ' : 'redid ') + (times > 1 ? 'the last ' + times + ' changes' : 'the last change');
+      }
+      case 'unsaved': {
+        need('text');
+        const front = await this.state(), box = await this.unsavedBox();
+        if (!box) throw new Error('No app is asking about unsaved changes right now.');
+        const windows = await this.allWindows(), dialog = windows.find(({ handle }) => handle === front.foreground);
+        const window = windows.find(({ handle }) => handle === dialog?.owner) ?? { handle: front.foreground, process: front.process, title: front.title };
+        return this.close(session, window, windows, step.text === 'save' ? 'save' : 'discard', signal, box);
       }
       case 'save': {
         const before = await this.state();
         await this.sameApp(session, before);
+        // "Save it" also answers an app that asks about unsaved changes before it closes.
+        if (await this.unsavedBox()) return this.step(session, { ...step, do: 'unsaved', text: 'save' }, signal);
         await this.press(session, before, { type: 'press', keys: ['ControlKey', 'S'] }, signal);
         // A new document asks for a name in a dialog. An existing one is saved at once.
         let dialog;
@@ -520,6 +552,57 @@ class DesktopPlan {
         return quote(target) + ' appeared';
       default: throw new Error('Unknown plan step.');
     }
+  }
+
+  // The question an app asks before it closes with unsaved changes, or null. It is known by its buttons, whatever the app is.
+  async unsavedBox() {
+    const seen = await this.controls(true, false).catch(() => null);
+    if (!seen) return null;
+    const buttons = visible(seen.controls).filter(({ kind }) => ['button', 'link', 'option'].includes(kind));
+    const named = (words) => buttons.find(({ name }) => words.test(name.replace(/&|…|\.\.\./g, '').trim()));
+    const text = (seen.text ?? '').trim();
+    const plain = text.length < 600 && /\b(?:save|unsaved)\b/i.test(text);
+    const discard = named(/^(?:don.?t save|do not save|discard(?: (?:all|changes|draft|and close))*|close without saving|leave without saving)$/i) ?? (plain ? named(/^no$/i) : undefined);
+    const save = named(/^(?:save(?: (?:all|changes|as|and close))*)$/i) ?? (plain ? named(/^yes$/i) : undefined);
+    return discard && (save || named(/^cancel$/i)) ? { discard, save, seen } : null;
+  }
+
+  async close(session, window, windows, unsaved, signal, box = null) {
+    // Its own dialog has the name of the app too, but it is the app that should close.
+    const main = windows.find(({ handle }) => handle === windows.find((entry) => entry.handle === window.handle)?.owner) ?? window;
+    const name = quote(main.title.slice(0, 60));
+    // In front, a question it asks can be seen.
+    if (!box) await this.controller.focusWindow(session, main, signal).catch(() => this.controller.require(session, signal));
+    const asking = box ?? ((await this.state()).foreground !== main.handle ? await this.unsavedBox() : null);
+    if (!asking) await this.native.request('window', { window: main.handle, change: 'close', generation: session.generation });
+    let answered = false;
+    for (let until = Date.now() + 5000, checks = 0; Date.now() < until;) {
+      await this.pause(session, signal, 200);
+      if (!(await this.allWindows()).some(({ handle }) => handle === main.handle)) return (unsaved === 'save' && answered ? 'saved and closed ' : 'closed ') + name;
+      const now = await this.state();
+      if (now.process !== main.process || ++checks < 2) continue;
+      if (answered) {
+        const field = unsaved === 'save' && now.foreground !== main.handle && (await this.controls(false, false)).controls.some(({ kind, name, hidden }) => !hidden && kind !== 'button' && /^file name/i.test(name));
+        if (field) throw Object.assign(new Error('Saving needs a file name. The save window is open.'), { question: 'What should I call the file?' });
+        continue;
+      }
+      const question = await this.unsavedBox();
+      if (!question) continue;
+      // The next step of the plan answers it.
+      if (!unsaved && this.answersNext) { await this.settled(session, signal); return 'asked ' + name + ' to close'; }
+      if (!unsaved) throw Object.assign(new Error(name + ' has unsaved changes and asks what to do with them. Ask the user whether to save them or close without saving.'),
+        { question: name + ' has changes that aren’t saved. Should I save them, or close it without saving?' });
+      const control = question[unsaved];
+      if (!control) throw new Error(name + ' asks about unsaved changes but has no button to ' + unsaved + ' them.');
+      session.focusedWindow = now.foreground;
+      session.focusedProcess = now.process;
+      // The user's own words are the approval. If only the AI chose this, WormDive still asks.
+      if (unsaved === 'discard' && DISCARDS.test(session.request ?? '')) session.approval = { reason: 'discard without saving', until: Date.now() + 20_000 };
+      await this.press(session, question.seen, { type: 'click', ...at(control, question.seen.bounds), count: 1, named: true, control }, signal);
+      answered = true;
+      until = Date.now() + 5000;
+    }
+    throw new Error(name + ' is still open. It may be busy, or it may ask something.');
   }
 
   async moveWindow(session, window, wanted, signal) {
@@ -578,7 +661,7 @@ class DesktopPlan {
     if (lost) await this.controller.refreshDisplays().catch(() => {});
     const interrupted = lost || this.controller.layoutChangedDuring(began) || error.message.includes('Paused for user input') || this.controller.pausedDuring(began) ||
       (/window changed|window came forward|other app is active|other window is active/i.test(error.message) && typeof idle === 'number' && idle < Date.now() - began + 700);
-    if (!interrupted || error.declined) return null;
+    if (!interrupted || error.declined || error.question) return null;
     const typed = Number(/Characters typed: (\d+)/.exec(error.message)?.[1] ?? 0);
     if (typed) return { ...step, text: (this.lead + step.text).slice(typed), target: undefined, replace: false, joined: true };
     if (['type', 'scroll', 'open_app', 'open_site', 'window', 'wait'].includes(step.do)) return step;
@@ -624,6 +707,7 @@ class DesktopPlan {
       await this.controller.waitForFollowUp(session, signal, { looking: step.do === 'wait' });
       this.presses = 0;
       this.lead = '';
+      this.answersNext = ['click', 'unsaved', 'press'].includes(plan[1]?.step.do);
       this.typesNext = plan[1]?.step.do === 'type' && !plan[1].step.target;
       const began = Date.now();
       try {
@@ -651,7 +735,7 @@ class DesktopPlan {
           } else plan[0] = { step: rest, whole };
           continue;
         }
-        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ' of ' + steps.length + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }) };
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ' of ' + steps.length + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
       }
     }
     return { performed: true, completed };

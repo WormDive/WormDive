@@ -35,17 +35,24 @@ function decode(audio) {
   }
   if (last <= first) return '';
 
-  recognizer ??= new OfflineRecognizer({
-    featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-    modelConfig: {
-      whisper: {
-        encoder: file('small.en-encoder.int8.onnx'),
-        decoder: file('small.en-decoder.int8.onnx'),
-        language: 'en', task: 'transcribe',
-      },
-      tokens: file('small.en-tokens.txt'), numThreads: 4, provider: 'cpu',
+  return recognize(samples, first, last);
+}
+
+// Loading takes a second or more, so it can happen before the first words are over.
+const load = () => recognizer ??= new OfflineRecognizer({
+  featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+  modelConfig: {
+    whisper: {
+      encoder: file('small.en-encoder.int8.onnx'),
+      decoder: file('small.en-decoder.int8.onnx'),
+      language: 'en', task: 'transcribe',
     },
-  });
+    tokens: file('small.en-tokens.txt'), numThreads: 4, provider: 'cpu',
+  },
+});
+
+function recognize(samples, first, last) {
+  load();
   const margin = SAMPLE_RATE / 4;
   const speech = samples.subarray(Math.max(0, first - margin), Math.min(samples.length, last + margin));
   const stream = recognizer.createStream();
@@ -55,6 +62,7 @@ function decode(audio) {
 }
 
 parentPort.on('message', ({ id, audio }) => {
+  if (!audio) { try { load(); } catch { /* The first request reports it. */ } return; }
   try { parentPort.postMessage({ id, text: decode(audio) }); }
   catch (error) { parentPort.postMessage({ id, error: error.message }); }
 });

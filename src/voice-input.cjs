@@ -85,7 +85,17 @@ class VoiceInput extends EventEmitter {
     this.emit('change');
   }
 
-  async finish(owner, id, audio) {
+  // What was said until a pause, so the words are ready when the pause turns out to be the end.
+  async hearPart(owner, id, audio) {
+    if (typeof id !== 'string' || !this.matches(owner, id) || this.phase !== 'recording' || this.clip.hearing) return null;
+    if (!(audio instanceof ArrayBuffer) || audio.byteLength > MAX_BYTES || audio.byteLength % 4 !== 0) throw new Error('Invalid local voice clip.');
+    const clip = this.clip;
+    clip.hearing = true;
+    clip.part = this.transcribe(audio, clip.abort.signal).catch(() => null).finally(() => { clip.hearing = false; });
+    return clip.part;
+  }
+
+  async finish(owner, id, audio, same = false) {
     if (typeof id !== 'string' || !this.matches(owner, id)) return null;
     if (this.phase === 'arming') this.cancel(owner, id);
     if (this.phase !== 'recording') return null;
@@ -103,7 +113,7 @@ class VoiceInput extends EventEmitter {
     clip.phase = 'transcribing';
     this.emit('change');
     try {
-      const text = await this.transcribe(audio, clip.abort.signal);
+      const text = (same && await clip.part) || await this.transcribe(audio, clip.abort.signal);
       return this.clip === clip && !clip.abort.signal.aborted ? text.trim().slice(0, 4000) : null;
     } catch (error) {
       if (clip.abort.signal.aborted) return null;

@@ -10,7 +10,7 @@
   const rate = 16000;
   const recordingLimit = 16000;
   // A short press keeps recording, so the mouse and keyboard are free while talking. It ends with the words or the next press.
-  const TAP = 350, PAUSE = 1200, NOTHING_SAID = 8000;
+  const TAP = 350, PAUSE = 1200, SENTENCE = 800, BREATH = 300, NOTHING_SAID = 8000;
   let clip;
   let timer;
   let level = 0;
@@ -23,6 +23,19 @@
     return seconds > 0 && seconds < 100 ? ' (' + seconds + ' s)' : '';
   }
 
+  // At a short pause the words so far are already recognized, so nothing is left to do when it was the end.
+  function offer(current) {
+    const part = current.part = {};
+    const length = current.sound.reduce((sum, chunk) => sum + chunk.length, 0), audio = new Float32Array(length);
+    let at = 0;
+    for (const chunk of current.sound) { audio.set(chunk, at); at += chunk.length; }
+    if (length < rate * 0.4) return;
+    api.call('voice-part', { id: current.id, audio: audio.buffer }).then((text) => {
+      part.known = typeof text === 'string';
+      part.whole = part.known && /[.!?]["”’]?$/.test(text) && !/(?:\.\.\.|…)$/.test(text) && !/\b(?:and|then|or|but|the|a|to|in|with|of|for)[.!?]$/i.test(text);
+    }).catch(() => {});
+  }
+
   function render() {
     if (clip?.analyser && clip.id && !clip.releasing) {
       level = sound.levelOf(clip.analyser);
@@ -31,10 +44,12 @@
       clip.listening ??= now;
       // A fan, a keyboard, or music can be loud all the time. Only a voice keeps the recording going.
       talking = voice ?? level > 2;
-      if (talking) { clip.heard = (clip.heard ?? 0) + 1; clip.last = now; }
+      if (talking) { clip.heard = (clip.heard ?? 0) + 1; clip.last = now; clip.part = null; }
       // By loudness alone, one click of the mouse is not speech yet.
       if (clip.heard >= (voice === undefined ? 4 : 2)) clip.said = true;
-      if (clip.free && (clip.said ? now - clip.last > PAUSE : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
+      if (clip.said && !clip.part && now - clip.last > BREATH) offer(clip);
+      // A finished sentence needs less waiting than words that break off.
+      if (clip.free && (clip.said ? now - clip.last > (clip.part?.whole ? SENTENCE : PAUSE) : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
     } else talking = level > 2;
     bars.push(level);
     monitor.classList.toggle('speaking', talking);
@@ -92,7 +107,7 @@
   async function begin(pointer) {
     if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], watch: sound.voiceWatch() };
+    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], sound: [], watch: sound.voiceWatch() };
     clip = current;
     try {
       current.id = await api.call('voice-start');
@@ -110,7 +125,12 @@
       const source = current.context.createMediaStreamSource(stream);
       source.connect(current.analyser);
       current.node = current.context.createScriptProcessor(1024, 1, 1);
-      current.node.onaudioprocess = ({ inputBuffer }) => { if (!current.releasing) current.watch.hear(inputBuffer.getChannelData(0)); };
+      current.node.onaudioprocess = ({ inputBuffer }) => { 
+        if (current.releasing) return;
+        const heard = inputBuffer.getChannelData(0);
+        current.watch.hear(heard);
+        current.sound.push(new Float32Array(heard));
+      };
       source.connect(current.node);
       current.node.connect(current.context.destination);
       const recorder = new MediaRecorder(stream);
@@ -161,7 +181,7 @@
       const decoded = await decode.decodeAudioData(await blob.arrayBuffer());
       const samples = decoded.getChannelData(0).slice(0, rate * (recordingLimit / 1000));
       const prefix = document.querySelector('#hud-prompt, #prompt').value;
-      await api.call('voice-finish', { id: current.id, audio: samples.buffer, prefix });
+      await api.call('voice-finish', { id: current.id, audio: samples.buffer, prefix, same: !!current.part });
     } catch (error) {
       if (current.id) await api.call('voice-cancel', current.id).catch(() => {});
       showError(error);

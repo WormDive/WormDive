@@ -181,3 +181,20 @@ test('A drawing area beyond the canvas is reported instead of painted again and 
   assert.match(result.warning, /canvas/);
   assert.ok(program.used.poured <= 4, String(program.used.poured));
 });
+
+test('Undo takes back a whole picture, but not after something else was changed', async () => {
+  const program = paintProgram();
+  const controller = new Controller(program.native, { speed: 'fast' });
+  await controller.refreshDisplays();
+  const session = controller.start('Test', 'Test', 'control');
+  const frame = { id: 'x', bounds: program.bounds, foreground: '7', process: 70, display: '1' };
+  const draw = () => controller.drawPicture(session, frame, { area: { x: 0, y: 100, toX: 1000, toY: 1000 }, width: 240, height: 216, pencil: 'Pencil', brush: 'Brush', bucket: 'Fill', shapes: PICTURE });
+  await draw();
+  assert.equal(await controller.undoPicture(session, frame), 'undid the whole picture');
+  for (const [x, y] of [[40, 60], [120, 134], [40, 200], [20, 44]]) assert.equal(program.color(x, y), '#ffffff');
+  assert.equal(await controller.undoPicture(session, frame), null);
+  await draw();
+  await controller.input(session, frame, { type: 'click', x: 167, y: 251, count: 1, control: { name: 'canvas', kind: 'document' } });
+  assert.equal(await controller.undoPicture(session, frame), null);
+  controller.stop('Done');
+});

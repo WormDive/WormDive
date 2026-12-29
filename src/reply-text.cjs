@@ -1,16 +1,19 @@
 // What WormDive says after a task it did on its own: how a person would put it, not a list of steps.
 const SHORTCUTS = { 'Ctrl+C': 'copied it', 'Ctrl+V': 'pasted it', 'Ctrl+X': 'cut it', 'Ctrl+Z': 'undid that', 'Ctrl+Y': 'redid that', 'Ctrl+A': 'selected everything',
-  'Ctrl+T': 'opened a new tab', 'Alt+Left': 'went back', 'Alt+Right': 'went forward', F5: 'refreshed the page' };
+  'Ctrl+T': 'opened a new tab', 'Alt+Left': 'went back', 'Alt+Right': 'went forward', F5: 'refreshed the page', 'Ctrl+W': 'closed the tab', 'Ctrl+Shift+T': 'opened the last tab again', 'Ctrl+Tab': 'went to the next tab', 'Ctrl+Shift+Tab': 'went to the previous tab',
+  'Ctrl++': 'zoomed in', 'Ctrl+-': 'zoomed out', 'Ctrl+0': 'set the zoom back', F11: 'switched full screen', 'Ctrl+N': 'opened a new one', 'Ctrl+P': 'opened the print window', 'Windows+D': 'showed the desktop',
+  'Alt+Tab': 'switched windows', 'Windows+Left': 'put it on the left', 'Windows+Right': 'put it on the right', 'Windows+Shift+S': 'opened the screenshot tool', 'Volume up': 'turned the sound up', 'Volume down': 'turned the sound down',
+  Mute: 'switched the sound off or on', 'Play/Pause': 'pressed play or pause', 'Next track': 'went to the next one', 'Previous track': 'went to the previous one' };
 const short = (title) => title.replace(/^\*/, '').replace(/^.*[\\/](?=[^\\/]+$)/, '');
 
 function natural(done) {
-  const pressed = /^pressed (.+)$/.exec(done);
+  const pressed = /^pressed (.+?)(?: \d+ times)?$/.exec(done);
   if (pressed) return SHORTCUTS[pressed[1]] ?? done;
   return done.replace(/“([^”]*)”/g, (_, title) => '“' + short(title) + '”');
 }
 
-function describe(completed, name = '') {
-  const done = name ? 'Done, ' + name + '.' : 'Done.';
+function describe(completed, name = '', opening = 'Done.') {
+  const done = name ? opening.replace(/\.$/, ', ' + name + '.') : opening;
   const parts = completed.filter((done) => done !== 'waited').map(natural);
   if (!parts.length) return done;
   const last = parts.pop();

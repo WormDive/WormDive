@@ -16,6 +16,7 @@ const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-in
 const { parseSignal, parseWake, parseFollowUp, parseAnswer } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, knowBrowsers } = require('./local-commands.cjs');
+const smallTalk = require('./small-talk.cjs');
 const { heardOver } = require('./echo.cjs');
 const { checkBindings } = require('./bindings.cjs');
 const { ReplyVoice, VOICES } = require('./reply-voice.cjs');
@@ -706,13 +707,30 @@ async function runLocally(steps, session, attempt, signal, already) {
   // Without a model to check the choice, only a close match may be used.
   const { text } = !steps.length ? { text: { completed: [] } } : await controller.runTool(session, 'run_plan', { steps }, signal, true);
   if (text.declined) return 'Stopped, because you declined that step.';
+  if (text.question) return text.question;
   if (text.stopped) {
     attempt.progress.effects.push(...text.completed.map((done) => 'WormDive already ' + done + '.'),
       'WormDive could not finish on its own. ' + text.stopped);
     attempt.stuck = text.stopped;
     return null;
   }
-  return describe([already, ...text.completed].filter(Boolean), personality.name);
+  return describe([already, ...text.completed].filter(Boolean), personality.name, chats(session) ? smallTalk.endWords() : undefined);
+}
+
+const chats = (session) => speaksFor(session) && smallTalk.wanted(personality.read());
+
+// "Okay, on it" while the AI thinks, and a few words now and then when it takes long. Nothing is said over the user or a reply.
+async function chat(session, request, after, signal) {
+  if (!chats(session)) return;
+  const quiet = () => controller.session !== session || session.paused || controller.review || controller.waiting || voiceInput.phase !== 'idle';
+  try {
+    await delay(500, undefined, { signal });
+    if (!quiet()) send(hud, 'speak-note', smallTalk.startWords(request, after));
+    for (const seconds of smallTalk.WAITS) {
+      await delay(seconds * 1000, undefined, { signal });
+      if (!quiet()) send(hud, 'speak-note', smallTalk.middleWords());
+    }
+  } catch { /* The task is over. */ }
 }
 
 async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
@@ -811,10 +829,10 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
   if (spoken) listenForFollowUp();
   controller.status = 'Working with ' + pool.label;
   controller.update();
-  const signal = AbortSignal.any([session.abort.signal, attempt.abort.signal]);
+  const signal = AbortSignal.any([session.abort.signal, attempt.abort.signal]), talk = new AbortController();
   (async () => {
     try {
-      await delay(720, undefined, { signal });
+      await delay(120, undefined, { signal });
       while (session.acting) await delay(40, undefined, { signal });
       if (local) {
         const answer = await runLocally(local, session, attempt, signal, early?.done);
@@ -833,6 +851,7 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
       const prompt = attempt.prompts.length > 1
         ? 'Continue from the current desktop state. A newer instruction adds to the earlier ones unless it changes or replaces them, so finish everything still open. The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')
         : instruction;
+      chat(session, text, context.includes('model: '), AbortSignal.any([signal, talk.signal]));
       const extra = await abilities.forTask(session, signal);
       const answer = await router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
@@ -864,6 +883,7 @@ async function turn({ text, mode, spoken, early }, { onAccepted, onDone }) {
       showReply();
       renderState(controller.snapshot());
     } finally {
+      talk.abort();
       await releaseTaskFocus(hold).catch(() => {});
       if (run === attempt) run = null;
       onDone({ answer: attempt.answer, failure: session.failure });
@@ -884,6 +904,8 @@ function finished(session, status) {
     time: new Date(session.began).toISOString(), seconds: Math.round((Date.now() - session.began) / 1000),
     source: session.source, mode: session.mode, request: (session.request ?? session.title).slice(0, 2000), status,
     ...(answer && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
+    // How long the AI took, to tell its time from that of this PC.
+    ...(calls && session.progress.thinking && { thinking: Math.round(session.progress.thinking / 1000) }),
   }).catch(() => {});
 }
 
@@ -1054,7 +1076,7 @@ function mcpOptions() {
 }
 
 async function finishVoice(id, message) {
-  const text = await voiceInput.finish(id, message?.id, message?.audio);
+  const text = await voiceInput.finish(id, message?.id, message?.audio, message?.same === true);
   if (text === null) return;
   if (!text) {
     showReply();
@@ -1107,6 +1129,7 @@ function setHandsFree(on, temporary = false) {
   handsFree = on ? { awakeUntil: 0, followUntil: temporary ? 0 : Date.now() + OPENING_TIME, pending: 0, temporary } : null;
   if (on && !temporary) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), OPENING_TIME + 50);
   if (on) {
+    localSpeech.prepare();
     bubbleVisible = true;
     if (temporary) renderState(controller.snapshot());
     else controller.reportError('');
@@ -1308,7 +1331,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1385,11 +1408,14 @@ function initializeIpc() {
       case 'voice-start': {
         if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
         const capture = voiceInput.begin(id);
+        localSpeech.prepare();
+        if (settings.speakReplies) replyVoice.prepare();
         controller.reportError('');
         return capture;
       }
       case 'voice-ready': return voiceInput.ready(id, value);
       case 'voice-cancel': return typeof value === 'string' ? voiceInput.cancel(id, value) : voiceInput.cancel();
+      case 'voice-part': return voiceInput.hearPart(id, value?.id, value?.audio);
       case 'voice-finish': return finishVoice(id, value);
       case 'hands-free': return setHandsFree(z.boolean().parse(value));
       case 'utterance':

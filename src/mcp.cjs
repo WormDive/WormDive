@@ -11,7 +11,8 @@ const server = new McpServer({ name: 'wormdive', version }, {
 });
 const tools = {
   begin_session: { description: 'Request user permission for one desktop task. Guide mode observes and annotates. Control mode can also use the mouse and keyboard.', schema: sessionRequest },
-  ...desktopTools,
+  // Only WormDive's own loop can end a task with the last call. Other clients end it with finish_session.
+  ...Object.fromEntries(Object.entries(desktopTools).map(([name, tool]) => [name, tool.schema.shape.reply ? { ...tool, schema: tool.schema.omit({ reply: true }) } : tool])),
   get_updates: { description: 'Read any new instructions submitted by the user from the WormDive panel.', schema: z.strictObject({}) },
   finish_session: { description: 'Return a short result to the user and release screen and input access.', schema: finished },
 };

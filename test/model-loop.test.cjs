@@ -11,16 +11,16 @@ const call = (name, args) => Response.json({
 });
 const done = () => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done' }] }] });
 
-function run(replies, { runTool, ...options } = {}) {
+function run(replies, { runTool, plan, ...options } = {}) {
   let frames = 0;
   const requests = [];
   const progress = { remaining: 48, effects: [] };
   return {
     requests, progress,
     result: runProvider({
-      config, session: { mode: 'control' }, prompt: 'Task', signal: new AbortController().signal, progress,
+      config, session: { mode: 'control' }, prompt: 'Do this task', signal: new AbortController().signal, progress,
       controller: {
-        message() {},
+        message() {}, plan,
         observe: async () => ({ text: { frameId: 'f' + ++frames }, image: 'image-' + frames }),
         runTool: runTool ?? (async () => ({ text: { performed: true } })),
       },
@@ -110,4 +110,30 @@ test('when the person takes over, WormDive waits for them to finish before answe
   const { controller, session, calls } = desktop(() => { throw new Error('Paused for user input. Wait.'); });
   await assert.rejects(controller.runTool(session, 'click', { frameId: 'f', x: 1, y: 1 }), /Paused for user input/);
   assert.equal(calls.filter(({ method }) => method === 'idle').length, 2);
+});
+
+test('a picture is taken only when it is needed', async () => {
+  const pictures = (request) => (JSON.stringify(request).match(/input_image/g) ?? []).length;
+  const plan = { state: async () => ({ title: 'Notes', app: 'notepad' }), read: async () => ({ window: 'Notes', controls: ['button “Save” 10,10'] }) };
+  const task = run([() => call('run_plan', { steps: [{ do: 'undo' }] }), () => call('run_plan', { steps: [{ do: 'undo' }], look: true }), done], { prompt: 'Make my notes bold', plan });
+  assert.equal(await task.result, 'Done');
+  assert.deepEqual(task.requests.map(pictures), [0, 0, 1]);
+  assert.match(JSON.stringify(task.requests[0]), /The window in front is “Notes”/);
+  assert.match(task.requests[1].input.at(-1).output, /button “Save”/, 'Names stand in for the picture');
+  const visible = run([done], { prompt: 'What does this error mean?', plan });
+  await visible.result;
+  assert.equal(pictures(visible.requests[0]), 1);
+  const opening = run([done], { prompt: 'Open Paint and draw this shape', plan });
+  await opening.result;
+  assert.equal(pictures(opening.requests[0]), 0);
+});
+
+test('the last action can carry the reply, which saves a turn, but only when it worked', async () => {
+  const ending = () => call('run_plan', { steps: [{ do: 'undo' }], reply: 'Okay, that’s undone.' });
+  const good = run([ending]);
+  assert.equal(await good.result, 'Okay, that’s undone.');
+  assert.equal(good.requests.length, 1);
+  const failed = run([ending, done], { runTool: async () => ({ text: { performed: false, stopped: 'No window.' } }) });
+  assert.equal(await failed.result, 'Done');
+  assert.equal(failed.requests.length, 2);
 });

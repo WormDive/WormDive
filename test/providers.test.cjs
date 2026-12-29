@@ -72,7 +72,7 @@ test('a cancelled response cannot run input', async () => {
     runTool: () => { inputs++; },
   };
   await assert.rejects(runProvider({
-    config, controller, session: { mode: 'control' }, prompt: 'Click', signal: abort.signal,
+    config, controller, session: { mode: 'control' }, prompt: 'Click this', signal: abort.signal,
     fetcher: async () => {
       abort.abort();
       return Response.json({ choices: [{ message: { tool_calls: [
@@ -126,7 +126,7 @@ test('a model without vision gets no pictures and no tools that need one', async
   const signal = new AbortController().signal;
   const seen = [];
   const run = (config, refuse) => runProvider({
-    config, session: { mode: 'control' }, prompt: 'Save my note', signal,
+    config, session: { mode: 'control' }, prompt: 'What is on my screen?', signal,
     controller: { observe: async () => ({ text: { frameId: 'f' }, image: 'PICTURE' }), message() {} },
     fetcher: async (_url, { body }) => {
       seen.push(body);
