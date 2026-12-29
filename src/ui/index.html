@@ -204,6 +204,8 @@
             <label><input type="radio" name="approvals" value="never"><span><b>Full access</b><small>Does what you ask without stopping for approval, also when it sends, pays, deletes, or runs a program file. It still asks before it throws away unsaved work.</small></span></label>
             <label><input type="radio" name="approvals" value="important"><span><b>Ask when it matters</b><small>Asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.</small></span></label>
             <label><input type="radio" name="approvals" value="always"><span><b>Always ask</b><small>Asks before every app it opens and everything it clicks, types, or presses.</small></span></label>
+            <label class="check"><input id="use-commands" type="checkbox"> Let the AI run commands on this PC (PowerShell, and other programs you have)</label>
+            <p class="hint">Commands save many clicks. One that only reads runs right away, unless you chose Always ask. Others follow your choice above. If WormDive sees that one deletes something for good, it always asks.</p>
             <p class="hint">The question appears next to the button it is about. Other programs that use WormDive never get full access.</p>
           </fieldset>
           <div class="card group">

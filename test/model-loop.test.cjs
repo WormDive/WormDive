@@ -165,6 +165,19 @@ test('the last action can carry the reply, which saves a turn, but only when it 
   assert.equal(await typed.result, 'It’s in there.');
 });
 
+test('commands are offered with what this PC has, and not when they are turned off', async () => {
+  const controller = (runsCommands) => ({ message() {}, observe: async () => ({ text: {}, image: 'i' }), runTool: async () => ({ text: { performed: true, exitCode: 0, output: '3' } }), runsCommands, commands: { about: async () => 'This PC has node.' } });
+  const on = run([() => call('run_command', { command: 'Get-Date' }), done], { controller: controller(true) });
+  await on.result;
+  assert.ok(on.requests[0].tools.some(({ name }) => name === 'run_command'));
+  assert.match(JSON.stringify(on.requests[0].input), /This PC has node/);
+  assert.match(on.progress.effects.join(), /Ran the command “Get-Date”/);
+  const off = run([done], { controller: controller(false) });
+  await off.result;
+  assert.ok(!off.requests[0].tools.some(({ name }) => name === 'run_command'));
+  assert.doesNotMatch(JSON.stringify(off.requests[0].input), /This PC has node/);
+});
+
 test('tools for drawing and games come only with such a request, and can still be reached', async () => {
   const names = (request) => request.tools.map(({ name }) => name);
   const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'click', input: '{}' }), done],

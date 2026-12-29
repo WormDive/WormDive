@@ -98,6 +98,14 @@ Choose this under **Controls**:
 - **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
 - **Always ask**: asks before every app it opens and everything it clicks, types, or presses.
 
+The AI can also run commands without a window, with PowerShell, the bash of Git if you have it, and the other programs on your PC. One command can replace many clicks, for example to count, search, rename, or convert files. WormDive checks each command itself:
+
+- One that surely only reads runs right away, unless you chose **Always ask**.
+- Any other one follows your choice above. The question shows the whole command.
+- One that it recognizes as deleting something for good is always asked about, even with **Full access**. It cannot see what a program or script does inside.
+
+Turn commands off under **Controls** if you do not want them.
+
 The question appears on a small card next to the button it is about, and that button is highlighted. Other questions appear in the bar. Press an answer or say it. For **Allow** and **Decline** say the name first, as in “WormDive, yes”. For a question with several choices, such as **Save**, **Don’t save**, and **Cancel**, the choice is enough. Without an answer in 55 seconds, WormDive does not go ahead.
 
 These checks depend on what an app reports about its controls, so watch sensitive tasks. Other programs that use WormDive never get full access.
@@ -182,7 +190,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. If you call it by the name of another assistant, it asks whether you mean it. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
 - You can turn the activation term off under **Voice**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
-- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, or the results of a file search. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
+- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
@@ -190,7 +198,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - “Play … on YouTube” finds the video through DuckDuckGo.
 - API keys are encrypted with Windows credential protection.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
-- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, the time, and how much the AI was used. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
+- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **Controls** turns it off.
 
 ## Limits
 

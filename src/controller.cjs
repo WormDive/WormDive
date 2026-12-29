@@ -2,6 +2,7 @@ const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
+const { hideKeys } = require('./commands.cjs');
 const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
 const { OwnTools, visible: visibleControls } = require('./own-tools.cjs');
 const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
@@ -76,7 +77,7 @@ class Controller extends EventEmitter {
       displays: this.displays, display: this.display, preview: this.preview,
       voicePhase: this.voicePhase, microphone: this.voicePhase === 'arming' || this.voicePhase === 'recording',
       session: session && { paused: !!session.paused, source: session.source, mode: session.mode, title: session.title },
-      review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!review.message, placed: !!review.area },
+      review: review && { id: review.id, reason: review.reason, choices: review.choices, message: !!(review.message || review.long), placed: !!review.area },
       waiting: waiting && { id: waiting.id, source: waiting.source, title: waiting.title, mode: waiting.mode },
       status: this.status, error: this.error, messages: this.messages, marks: this.markings,
       lastCapture: this.latest?.started,
@@ -262,7 +263,7 @@ class Controller extends EventEmitter {
 
   // With full access only questions marked with must, and choices, are still asked. Other programs never have full access.
   // message: the question shows words that are about to be sent, so what is said meanwhile can be a change to them.
-  askReview(session, reason, signal, { area, choices, must, message } = {}) {
+  askReview(session, reason, signal, { area, choices, must, message, long } = {}) {
     this.require(session);
     if (this.settings.approvals === 'never' && !must && !choices && session.source !== 'MCP client') return Promise.resolve(true);
     if (this.review) throw new Error('Another approval is still pending.');
@@ -270,7 +271,7 @@ class Controller extends EventEmitter {
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
-      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, message, area: area?.width > 0 && area.height > 0 ? area : null };
+      this.review = { id, reason, asked: Date.now(), resolve, timeout, choices, message, long, area: area?.width > 0 && area.height > 0 ? area : null };
       this.emit('marks');
       this.update();
       this.emit('attention');
@@ -1174,6 +1175,32 @@ class Controller extends EventEmitter {
     this.update();
   }
 
+  get runsCommands() { return !!this.commands && this.settings.useCommands !== false; }
+
+  // Runs a command without a window. What only reads goes ahead. What deletes for good is asked about even with full access.
+  async runCommand(session, { command, shell = 'powershell', about, folder, seconds, background, job, stop }, signal) {
+    if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+    if (!this.runsCommands) throw new Error('The user turned off commands. Use the other tools.');
+    const either = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
+    if (job) return this.commands.job(job, stop);
+    if (!command) throw new Error('Give a command, or the number of a job.');
+    // What was done here cannot be written down as steps on the screen.
+    session.byHand = true;
+    const risk = this.commands.risk(command, shell);
+    if (risk !== 'read' || this.settings.approvals === 'always' || session.source === 'MCP client') {
+      const reason = (risk === 'delete' ? 'This command can delete something for good. Run it?' : 'Run this command?') + (about ? '\n' + about : '') + (folder ? '\nIn ' + folder : '') + '\n\n' + command;
+      if (!await this.askReview(session, reason, signal, { must: risk === 'delete', long: true }))
+        return { performed: false, declined: true, reason: 'User declined. Do not retry it or do the same in another way.' };
+    }
+    this.require(session, signal);
+    this.status = about ?? 'Running a command';
+    this.update();
+    const result = await this.commands.run({ command, shell, folder, seconds, background }, either);
+    this.require(session, signal);
+    session.log?.push('ran “' + hideKeys(command).replace(/\s+/g, ' ').slice(0, 100) + '”');
+    return result;
+  }
+
   async runTool(session, name, raw, signal, sure = false, feed = null) {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
@@ -1182,7 +1209,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1226,6 +1253,7 @@ class Controller extends EventEmitter {
       session.log?.push('saved ' + path);
       return { text: { saved: true, path } };
     }
+    if (name === 'run_command') return { text: await this.runCommand(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);
       return { text: { shown: true } };

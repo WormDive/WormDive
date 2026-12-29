@@ -23,6 +23,7 @@ const { Activity } = require('./activity.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
 const { FileWork } = require('./file-work.cjs');
 const { Downloads } = require('./downloads.cjs');
+const { Commands } = require('./commands.cjs');
 const { Copies } = require('./copies.cjs');
 const { Pc } = require('./pc.cjs');
 const { Reminders } = require('./reminders.cjs');
@@ -97,6 +98,7 @@ const settingInput = z.strictObject({
   saveHistory: z.boolean().optional(),
   useMemory: z.boolean().optional(),
   useRecipes: z.boolean().optional(),
+  useCommands: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   nods: z.boolean().optional(),
@@ -119,7 +121,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -140,7 +142,7 @@ const recipes = new Recipes(skills);
 // The recipe that was used last, in case the user says right away that it was wrong.
 let replayed = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -821,7 +823,7 @@ function renderState(state) {
   // Long answers need more rows.
   const rows = Math.ceil((state.review?.choices ?? []).reduce((sum, choice) => sum + choice.length + 6, 0) / 58);
   // A message about to be sent is shown in full.
-  const lines = state.review?.message ? Math.min(12, Math.ceil(state.review.reason.length / 56) + state.review.reason.split('\n').length - 1) : 0;
+  const lines = state.review?.message || state.review?.long ? Math.min(12, Math.ceil(state.review.reason.length / 56) + state.review.reason.split('\n').length - 1) : 0;
   const height = (asks ? 175 + Math.max(0, rows - 1) * 46 + Math.max(0, lines - 3) * 19 : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
   const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
     settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
@@ -2075,6 +2077,7 @@ async function started() {
     home: app.getPath('home'), places: Object.fromEntries(PLACES.map((name) => [name, app.getPath(name)])),
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
+  controller.commands = new Commands({ home: app.getPath('home'), resolve: (folder) => controller.files.resolve(folder) });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
   choices = new AppChoice({ file: path.join(app.getPath('userData'), 'app-choices.json'), installed: async () => (await controller.plan.apps()).map(({ name }) => name),
@@ -2259,6 +2262,7 @@ else {
     reminders?.dispose();
     loads?.dispose();
     copies?.dispose();
+    controller?.commands?.dispose();
     hush();
     localSpeech?.close();
     voiceWatch?.close();

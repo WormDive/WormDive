@@ -30,7 +30,7 @@ const thorough = (effort) => ['high', 'xhigh', 'max'].includes(effort);
 const imageUrl = (data, mime = 'image/jpeg') => 'data:' + mime + ';base64,' + data;
 const imageSource = (data, mime = 'image/jpeg') => ({ type: 'base64', media_type: mime, data });
 const definitions = Object.entries(desktopTools).map(([name, { description, schema, type }]) => ({
-  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item'].includes(name),
+  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item', 'run_command'].includes(name),
 }));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
@@ -511,6 +511,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
           : name + (value.text?.performed ? ' was performed' + (value.text.clicked ? ' on ' + value.text.clicked : '') + '.' : ' was declined or prevented.'));
       }
       if (name === 'write_file') budget.effects.push('Saved the file ' + value.text.path + '.');
+      if (name === 'run_command' && args?.command) budget.effects.push('Ran the command “' + args.command.slice(0, 200) + '”' + (value.text.performed ? value.text.warning ? '. ' + value.text.warning : '.' : ', but the user declined it.'));
       if (name === 'confirm') {
         budget.effects.push(value.text?.approved ? value.text.answer ? 'The user chose “' + value.text.answer + '”.' : 'The user approved a specific confirmation. Ask again if its scope is unclear.' :
           'The user denied a confirmation. Respect the denial.');
@@ -637,7 +638,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ control }) => !control || session.mode !== 'guide'), [context, prompt].join('\n'));
+  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands)), [context, prompt].join('\n'));
   // A task that goes on from earlier steps starts from what the screen shows now.
   const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
@@ -652,7 +653,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
     (names ? '\nWhat is in that window now, if the task is about it: ' + JSON.stringify(names) : '');
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.
   const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
-  const history = [{ text: [context, prompt, today, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
+  const programs = tools.some(({ name }) => name === 'run_command') ? await controller.commands.about().catch(() => '') : '';
+  const history = [{ text: [context, prompt, today, programs, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
   const system = instructions + about + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
     ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');
