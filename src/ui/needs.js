@@ -7,9 +7,9 @@
 
   function render({ items, hidden }) {
     card.hidden = hidden || !items.length;
-    list.replaceChildren(...items.map(({ id, title, text, works, button, tab, level }) => {
+    list.replaceChildren(...items.map(({ id, title, text, works, button, tab, part, level }) => {
       const fix = make('button', { type: 'button', textContent: button, className: level === 'stops' ? 'primary' : '' });
-      fix.addEventListener('click', () => { if (tab) openTab(tab); else act('fix', id); });
+      fix.addEventListener('click', () => { if (tab) openTab(tab).then(() => part && openPart(part)); else act('fix', id); });
       return make('li', {}, make('div', {}, make('b', { textContent: title }), make('p', { textContent: text }), ...(works ? [make('p', { className: 'muted', textContent: works })] : [])), fix);
     }));
   }

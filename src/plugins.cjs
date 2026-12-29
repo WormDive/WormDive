@@ -8,6 +8,7 @@ const { authors } = require('./authors.cjs');
 const { safeName } = require('./files.cjs');
 const { macroFields, scheduleText, plain } = require('./macros.cjs');
 const { slug, isSkill, skillFolders, skillInfo, shortly, mentioned, JUNK } = require('./skill-files.cjs');
+const { version } = require('../package.json');
 
 const MB = 1024 * 1024;
 const LIMITS = { archive: 20 * MB, total: 50 * MB, files: 2000, manifest: 256 * 1024, skill: 200 * 1024, icon: 64 * 1024, tools: 100, schema: 30_000, text: 50_000, images: 5 * MB };
@@ -231,6 +232,7 @@ function readManifest(files, id) {
   let info;
   try { info = manifest.parse(parseJson(source)); }
   catch (error) { throw new Error('This plugin.json is not valid. ' + plain(error).message); }
+  if (info.needs && newer(info.needs, version)) throw new Error('This plugin needs WormDive ' + info.needs + ' or newer.');
   for (const { name, file } of info.skills) {
     const data = files.get(file.replaceAll('\\', '/'));
     if (!data) throw new Error('The file for the skill ' + name + ' is missing or outside the plugin: ' + file);

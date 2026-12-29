@@ -207,7 +207,7 @@ async function chooseFirstProvider() {
       const { note } = await listModels(providerConfig(id, activeAccount(id, settings.profiles)), AbortSignal.timeout(30_000));
       if (!note.startsWith('Using') || existsSync(preferencesFile)) continue;
       settings = { ...settings, provider: id };
-      controller.message('event', note + ' You can change this in Settings.');
+      controller.message('event', note + ' You can change this under AI.');
       return;
     } catch { /* Not installed or not signed in. */ }
   }
@@ -391,7 +391,7 @@ function providerConfig(id, profile) {
   let key = profile.id === DEFAULT_ACCOUNT ? process.env[providers[id].key] || '' : '';
   if (profile.secret) {
     try { key = safeStorage.decryptString(Buffer.from(profile.secret, 'base64')); }
-    catch { throw new Error('The saved API key cannot be decrypted. Replace it in Settings.'); }
+    catch { throw new Error('The saved API key cannot be decrypted. Replace it under AI.'); }
   }
   return {
     ...configFor(id, profile, key), webSearch: settings.webSearch && Boolean(providers[id].search || providers[id].client),
@@ -750,7 +750,7 @@ async function interpret(wanted) {
     if (meeting.on) await meetings.translateTo(meetings.current.id, '');
     return 'Okay, I stopped translating.' + (meeting.on ? ' I still write down what is said. Press Stop in the meeting window to end that.' : '');
   }
-  if (!aiReady()) throw new Error('Translating needs an AI. Choose one in Settings.');
+  if (!aiReady()) throw new Error('Translating needs an AI. Choose one under AI.');
   await openMeeting();
   if (meetings.current.language !== to) await meetings.translateTo(meetings.current.id, to);
   return 'I write down what is said and translate it into ' + languageName(to) + '. Tell the others if this is a call.';
@@ -1044,7 +1044,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       }
       const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || usesScreen(job, controller.plan.installed?.map(({ name }) => name));
       if (running || !screen) {
-        if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' in Settings.');
+        if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
         controller.message('user', said);
         const task = side.add({ text: job, spoken, source: providerPool(settings.provider).label, pictures: given, screen });
         onAccepted();
@@ -2199,7 +2199,7 @@ function initializeIpc() {
       case 'meeting': return meetings.handle(value, {
         translate({ to }) {
           if (to && !LANGUAGES.some(([code]) => code === to)) throw new Error('WormDive does not know this language.');
-          if (to && !aiReady()) throw new Error('Translating needs an AI. Choose one in Settings.');
+          if (to && !aiReady()) throw new Error('Translating needs an AI. Choose one under AI.');
           setMeetingLanguage(to);
         },
         start: () => meeting.start(), stop: () => meeting.stop(),
@@ -2664,7 +2664,7 @@ async function started() {
     // Somebody who only types is not asked for a microphone.
     voice: () => settings.listenAtStart || Object.keys(settings.noticesShown ?? {}).some((id) => id.startsWith('microphone')),
     // Without the download, those languages are simply not on. Half of it is a problem.
-    languages: () => moreLanguages.view.started && !moreLanguages.working ? 'What is already here is kept. Continue the download under Voice.' : '',
+    languages: () => moreLanguages.view.started && !moreLanguages.working ? 'What is already here is kept. Continue the download under Plugins, Languages.' : '',
     known: (text) => { problems.note('app', text, { source: 'This PC' }); }, onChange: (view) => send(panel, 'needs', view),
   });
   await needs.check();

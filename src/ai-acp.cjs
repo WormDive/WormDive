@@ -142,7 +142,7 @@ function acpDriver(kind, { Link, clients, problem, LEVELS }) {
           const option = value && choice(session, category);
           if (option && option.currentValue !== value && flat(option.options).some((one) => one.value === value))
             session.configOptions = (await call('session/set_config_option', { sessionId, configId: option.id, value })).configOptions ?? session.configOptions;
-          else if (category === 'model' && value && option?.currentValue !== value) throw problem(info.name + ' does not offer the model “' + value + '”. Choose another one in Settings.', 'unavailable');
+          else if (category === 'model' && value && option?.currentValue !== value) throw problem(info.name + ' does not offer the model “' + value + '”. Choose another one under AI.', 'unavailable');
         }
         const turn = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: apart ? text : system + '\n\n---\n\n' + text }, ...pictured.map((picture) => ({ type: 'image', ...picture }))] }, 2 ** 31 - 1);
         turn.then(({ stopReason, usage }) => {

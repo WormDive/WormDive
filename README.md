@@ -2,7 +2,7 @@
 
 ![WormDive](assets/wormdive.png)
 
-WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens apps, clicks, types, scrolls, drags, draws pictures, finds files, searches the web, and tells you when it is done.
+WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens apps, clicks, types, scrolls, drags, draws pictures, finds files, searches the web, and tells you when it is done. The [guides](https://wormdive.github.io/docs/) explain everything step by step.
 
 ## Start
 
@@ -13,6 +13,7 @@ A small dark bar opens at the top of the screen. Its buttons are icons. Point at
 
 - **Microphone**: click and talk. It ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free. You can also hold it down while you talk.
 - **People**: write down a meeting
+- **Round**: record the sound of the PC and your microphone
 - **Ear**: turn hands-free on or off
 - **Gear**: open the WormDive window, with your desktop, the activity, and all settings
 
@@ -31,9 +32,9 @@ To set it up:
 | Google | API key | API billing, with a limited free tier |
 | Grok | API key | API billing |
 | DeepSeek | API key | API billing |
-| Meta AI | API key | API billing |
+| Meta | API key | API billing |
 | Nous Portal | API key | API billing, with a free model |
-| OpenCode | The OpenCode program on this PC | The accounts and models that you connected in OpenCode, or its free models |
+| OpenCode | Installed program (OpenCode) | The accounts and models that you connected in OpenCode, or its free models |
 | Local or other server | Found by itself on this PC, or an address, with a key if it needs one | Ollama, LM Studio, or any OpenAI-compatible server whose model can use tools. Set its context length to at least 32,000 |
 
 - **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. With **Nothing, stop and tell me**, WormDive asks when it happens whether another AI that you have set up may go on, and says when that one may charge for requests.
@@ -104,17 +105,17 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 Under **Connections** you can add APIs, file servers, email accounts, and MCP servers. Then ask for the result, such as “upload the new photos to my website”, “how many orders came in today?”, or “answer the last email from Sam”. WormDive talks to the server directly instead of clicking through a website, which is quicker and uses less of your AI.
 
 - **API**: any web API with a key, a name and password, or no login. Its address has to start with https://, except on your own network.
-- **File server**: SFTP, FTPS, or FTP. The first time, WormDive shows the key of an SFTP server and sends your login only after you accept it. If the key changes later, it stops. Before it replaces a file on the server, it keeps the old version on this PC for about a month, up to 100 MB per file.
+- **File server**: SFTP, FTPS, or FTP. The first time, WormDive shows the key of an SFTP server and sends your login only after you accept it. If the key changes later, it stops. Before it replaces a file on the server, it keeps the old version on this PC, up to 100 MB per file. Versions older than 30 days are deleted the next time it replaces a file.
 - **Email**: reading over IMAP and sending over SMTP. WormDive looks up the servers for your address. Many providers want an app password. Microsoft has turned off passwords for most of its accounts, so use the Outlook app or website for those. Mail that WormDive removes goes to the trash.
 - **MCP server**: many services have one, such as Notion, Canva, or Hugging Face. Enter the name and WormDive looks for the address its maker has published, or paste an address, a command, or the JSON text a service gives you. If the service has its own sign-in page, it opens in your browser. A command starts a program on this PC that can do anything you can, so use only ones you trust. “Connect my Notion” opens the right place.
 
-**Test** tries a connection before you save it. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
+**Test** tries an account before you save it. An MCP server is tried when you choose **Connect**. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
 
 ### What it may do on its own
 
 Choose this under **Controls**:
 
-- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request.
+- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request, before it closes several windows at once, and before it restarts, shuts down, or signs out.
 - **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
 - **Always ask**: asks before every app it opens and everything it clicks, types, or presses.
 
@@ -150,7 +151,7 @@ It is off until you turn it on. While it is on, the bar shows a speaker button. 
 
 Without a language, your Windows language is used. The words are recognized on this PC. The lines in another language go to the AI you chose, as text only, in small requests without the screen or the chat. Lines that are clearly in your language are not sent.
 
-WormDive understands English and 24 other European languages. **Plugins > Languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others. It is used only when the first one does not understand, and there you also choose which of its languages to listen for.
+WormDive understands English and 24 other European languages. **Plugins > Languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others, for meetings and “what did they just say?”. It is used only when the first one does not understand, and there you also choose which of its languages to listen for.
 
 ### Recording sound
 
@@ -220,7 +221,7 @@ Talking to WormDive never pauses it, and moving the mouse only pauses a task tha
 
 ### Updates
 
-WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear and on **About**. That page shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off.
+WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear and on **About**. **About > Updates** shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off. It also covers plugins.
 
 ### History and errors
 
@@ -228,7 +229,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 If something WormDive needs is missing or blocked on your PC, **Overview** says what, what still works without it, and opens the right place to fix it.
 
-**About** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
+**About > Troubleshooting** lists what went wrong, with the date and time. **App** and **Plugins** switch between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
 
 ## Talking to WormDive
 
@@ -239,8 +240,8 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. If you call it by the name of another assistant, it asks whether you mean it. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
 - You can turn the activation term off under **Voice**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
-- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
-- WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
+- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection, WormDive loads the list of models, or you have a meeting translated.
+- WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day. It loads the lists of plugins and trained games from GitHub, and the speech model for more languages from Hugging Face when you ask for it. It looks up MCP servers by the name you type in the public MCP registry. A picture you ask for is made by OpenAI or Google, which get your description and the picture to change. The [privacy guide](https://wormdive.github.io/docs/privacy.html) lists every connection and every file.
 - With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
 - A recording is an ordinary sound file on this PC. It is not encrypted and is not sent anywhere. WormDive records only after you press the button or ask for it. No AI and no other program can start it through WormDive.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
@@ -248,9 +249,9 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.
 - “Play … on YouTube” finds the video through DuckDuckGo.
 - API keys and the logins of your connections are encrypted with Windows credential protection. A login goes only to the server it was entered for, never to the AI, and WormDive removes it from what the server sends back. What you ask for from a connection, such as the text of an email, does go to the AI you chose. The names, addresses, and settings of connections, and the people you agreed to write to, are in **connections.json** in the data folder, unencrypted. Old versions of files replaced on a server are in **replaced-on-servers** there.
-- To find the mail servers for your address, WormDive asks Thunderbird’s public list and your provider. It sends only the part after the @.
+- To find the mail servers for your address, WormDive asks Thunderbird’s public list, your provider, and DNS. It sends only the part after the @.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
-- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **History** turns it off.
+- History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, but no replies about what you copied or what was said on this PC. It stores the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **History** turns it off.
 
 ## Limits
 
@@ -272,7 +273,7 @@ npm run verify:desktop
 
 **npm start** and **npm run package** download the speech, voice, and word models (about 1 GB) when they are missing.
 
-**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
+**npm run verify:desktop** starts a separate test profile and uses the real mouse and keyboard, so leave the PC alone while it runs. It opens new windows of real apps, such as Notepad with its own temporary file, and leaves windows you already have open alone. It uses stand-in AI servers and costs nothing. Add `-- --first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, `--voice`, `--messages`, `--drawing`, `--everyday`, `--recipes`, or `--settings-only` for one part, and `--packaged` to test the built app. **WORMDIVE_QA_PACKAGE** can name another **WormDive.exe**.
 
 To publish a new version:
 
@@ -286,6 +287,7 @@ To publish a new version:
 | native | The Windows helper for input, capture, and reading controls. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | training | Example requests that teach WormDive what people mean. After a change, run `node scripts/setup-meaning.cjs` |
+| games | The list of trained games to download. After a change, run `npm run catalog` |
 | test, scripts | Tests, builds, and downloads |
 
 ## License

@@ -71,7 +71,7 @@ const found = new Map();
 function findClient(kind, chosen) {
   const { program, name, places } = clients[kind];
   if (chosen) {
-    if (!fs.existsSync(chosen)) throw new Error('The chosen ' + name + ' program is no longer there. Choose it again in Settings.');
+    if (!fs.existsSync(chosen)) throw new Error('The chosen ' + name + ' program is no longer there. Choose it again under AI.');
     return throughShim(chosen) ?? { command: chosen, args: [] };
   }
   const known = found.get(kind);
@@ -82,7 +82,7 @@ function findClient(kind, chosen) {
   const installed = () => places().flatMap((pattern) => { try { return fs.globSync(pattern.replaceAll('\\', '/')); } catch { return []; } })
     .sort((left, right) => fs.statSync(right).mtimeMs - fs.statSync(left).mtimeMs);
   const start = onPath.map(throughShim).find(Boolean) ?? installed().map(throughShim).find(Boolean);
-  if (!start) throw new Error(name + ' was not found on this PC. Install it, or choose its program file in Settings.');
+  if (!start) throw new Error(name + ' was not found on this PC. Install it, or choose its program file under AI.');
   found.set(kind, start);
   return start;
 }

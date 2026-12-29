@@ -31,7 +31,7 @@ class ProviderRouter {
         if (!pool.fallbackEnabled || (config && !error.limit && !missing(config, error))) break;
       }
     }
-    throw last ?? new Error('Choose an account for ' + pool.label + ' in Settings.');
+    throw last ?? new Error('Choose an account for ' + pool.label + ' under AI.');
   }
 
   // offer: asked when nothing else is left. It returns more accounts when the user agrees to one.
@@ -98,8 +98,8 @@ class ProviderRouter {
       }
     }
     if (lastError) throw new Error(lastError.message + (ordered.length > 1 ? ' Nothing else that you set up is available either.' : ''));
-    if (limited) throw new Error('Every account is waiting for its limit to reset. Choose a different one in Settings.');
-    throw new Error('Choose an account for ' + pool.label + ' in Settings.');
+    if (limited) throw new Error('Every account is waiting for its limit to reset. Choose a different one under AI.');
+    throw new Error('Choose an account for ' + pool.label + ' under AI.');
   }
 }
 

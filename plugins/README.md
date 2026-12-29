@@ -2,7 +2,7 @@
 
 A plugin is a folder with a `plugin.json` file. It can add macros, advice for the AI, and tools that run as small programs. You can write a useful one without any code.
 
-WormDive keeps installed plugins as ordinary folders next to this page, so you can open them and read everything they contain. The `macros` folder is a good one to copy.
+WormDive keeps installed plugins as ordinary folders next to this page, so you can open them and read everything they contain. **Macros**, which you can download under **Get more**, is a good one to copy.
 
 ## Your first plugin
 

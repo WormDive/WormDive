@@ -443,3 +443,9 @@ test('The people who made a plugin are named, and only a GitHub account can be o
   assert.equal(authorPage('sam-1'), 'https://github.com/sam-1');
   for (const name of ['-sam', 'sam-', 'a--b', 'a/b', 'a?b', '', 'x'.repeat(40)]) assert.throws(() => authorPage(name), name);
 });
+
+test('A plugin from a file that needs a newer WormDive is not added', async (t) => {
+  const { plugins, source } = setup(t);
+  await assert.rejects(plugins.importFrom(source({ 'plugin.json': { ...base, needs: '99.0.0' } })), /needs WormDive 99\.0\.0 or newer/);
+  assert.equal((await plugins.importFrom(source({ 'plugin.json': { ...base, needs: '0.0.1' } }, 'older'))).id, 'sample');
+});

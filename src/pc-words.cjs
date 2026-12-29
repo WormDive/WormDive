@@ -34,7 +34,7 @@ const INTO = '(?: (?:in|into|to) ([\\p{L} ]{3,30}))?';
 const PEOPLE = '(?:he|she|they|it|(?:that|this|the) (?:person|guy|man|woman|lady|girl|boy|kid|speaker|narrator|host|teacher|streamer|voice|video))';
 const into = (name, make) => { const to = name ? languageCode(name) : 'own'; return to && make(to); };
 const TRANSLATED = [
-  [new RegExp(`^(?:please |can you |could you )?translate (?:what (?:${PEOPLE} (?:just |has just |.?s just )?(?:said|say|was saying|were saying)|was (?:just )?said)|(?:the )?last (?:(\\d{1,3}|half a) )?(seconds?|minutes?)|the last (?:bit|part|sentence|thing (?:he|she|they) said))${INTO}$`, 'u'),
+  [new RegExp(`^(?:please |can you |could you )?translate (?:what (?:${PEOPLE} (?:just |has just |.?s just )?(?:said|was saying|were saying)|was (?:just )?said)|(?:the )?last (?:(\\d{1,3}|half a) )?(seconds?|minutes?)|the last (?:bit|part|sentence|thing (?:he|she|they) said))${INTO}$`, 'u'),
     (_, length, unit, name) => into(name, (translate) => { const seconds = lasting(length || (unit && '1'), unit); return pc('heard', { sure: true, translate, ...(seconds && { seconds }) }); })],
   [new RegExp(`^(?:please |can you |could you |start )*(?:translate|translating) (?:(?:this|the|my) (?:call|meeting|video|stream|movie|film|lecture|conversation|podcast|show)|(?:what|everything) (?:they|people|everyone|everybody) (?:say|says|are saying|is saying))${INTO}$`, 'u'), (_, name) => into(name, (to) => pc('translate', { to }))],
   [/^(?:please )?(?:stop|quit|don.?t) translat(?:e|ing)(?: (?:this|the|my) (?:call|meeting|video|stream|movie|film|lecture|conversation|podcast|show))?$/, () => pc('translate', { to: '' })],

@@ -77,12 +77,12 @@ function configFor(provider, profile, key) {
   if (!model) throw new Error('Enter the exact API model ID for ' + defaults.label + '.');
   let base;
   try { base = new URL(provider === 'compatible' ? profile.base : defaults.base); }
-  catch { throw new Error('Enter the API base URL in Settings.'); }
+  catch { throw new Error('Enter the API base URL under AI.'); }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
   if (base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback))
     throw new Error('Use HTTPS or a local loopback HTTP endpoint.');
   if (base.username || base.password || base.search || base.hash) throw new Error('Enter a plain API base URL.');
-  if (!key && provider !== 'compatible' && !(profile.listing && defaults.openList)) throw new Error('Add an API key for ' + defaults.label + ' in Settings.');
+  if (!key && provider !== 'compatible' && !(profile.listing && defaults.openList)) throw new Error('Add an API key for ' + defaults.label + ' under AI.');
   return { ...defaults, model, key, blind: !!profile.blind, effort: profile.effort || '', local: loopback, base: base.href.replace(/\/+$/, '') };
 }
 

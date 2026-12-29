@@ -8,7 +8,7 @@ Help making WormDive faster, smarter, and more capable is welcome.
 
 WormDive is free for personal and educational use. Anyone, including a business, may also try it out, test it, and change its code. Using it for real work in a business or any other organization needs a paid commercial license, unless you contribute.
 
-Sign the [CLA](CLA.md) and have a Qualifying Contribution merged, and you may use WormDive commercially for 12 months. This covers projects that you alone own and one small business that you own and run, together with 10 or fewer people and under US$1,000,000 a year in revenue. Each new Qualifying Contribution starts the 12 months again.
+Sign the [CLA](CLA.md) and have a Qualifying Contribution merged, and you may use WormDive commercially for 12 months. This covers projects that you alone own and one small business of which you own at least half and which you run, together with 10 or fewer people and under US$1,000,000 a year in revenue. Each new Qualifying Contribution starts the 12 months again.
 
 Only a person can get this, not a company. It does not cover your employer, work for clients, or reselling. [CLA.md](CLA.md) has the exact terms and decides if this summary differs.
 

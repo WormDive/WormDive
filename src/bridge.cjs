@@ -163,8 +163,8 @@ class PipeClient {
           reject(new Error('WormDive request cancelled or expired.'));
         };
         signal?.addEventListener('abort', cancel, { once: true });
-        // A large picture takes minutes.
-        timeout = setTimeout(cancel, name === 'draw_picture' ? 10 * 60_000 : 125_000);
+        // A large picture and a long command take minutes.
+        timeout = setTimeout(cancel, name === 'draw_picture' || name === 'run_command' ? 11 * 60_000 : 125_000);
         socket.write(JSON.stringify({ id, name, args }) + '\n');
       });
     } finally {

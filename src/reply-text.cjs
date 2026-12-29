@@ -27,7 +27,7 @@ function describe(completed, name = '', opening = 'Done.') {
 
 // Technical reports stay in the history. The person hears what it means for them.
 function explain(message, provider = 'your AI provider') {
-  if (/^Add an API key for (.+) in Settings/.test(message)) return 'I need the AI for that one, and there is no key for ' + /for (.+) in Settings/.exec(message)[1] + ' yet. You can add it in the WormDive window, under AI.';
+  if (/^Add an API key for (.+) under AI/.test(message)) return 'I need the AI for that one, and there is no key for ' + /for (.+) under AI/.exec(message)[1] + ' yet. You can add it in the WormDive window, under AI.';
   if (/usage limit|(?:hit|reached) your limit|weekly limit|session limit/i.test(message)) {
     const reset = /\b(?:resets?|try again) (?:at |in )?[^.·\n]{2,40}/i.exec(message)?.[0];
     return 'Your ' + provider + ' plan is used up for now' + (reset ? ' (' + reset.trim() + ')' : '') + '. Simple commands still work. In the WormDive window, under AI, you can choose what I use when that happens.';

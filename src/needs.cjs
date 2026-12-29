@@ -75,7 +75,7 @@ class Needs {
         return free < 500 * MB ? { level: 'limits', title: 'The disk is almost full', text: 'Only ' + Math.round(free / MB) + ' MB are free. Recordings, downloads, and saving can fail.', ...this.system.space ?? { button: 'Open storage settings', go: { url: 'ms-settings:storagesense' } } } : null;
       },
       microphone: async () => { const found = this.voice() ? await this.system.microphone() : null; return found && { level: 'limits', works: 'Typing works.', ...found }; },
-      languages: async () => { const text = this.languages(); return text ? { level: 'limits', title: 'The download of more languages is not finished', text, works: 'The other languages work.', button: 'Open Voice', go: { tab: 'voice' } } : null; },
+      languages: async () => { const text = this.languages(); return text ? { level: 'limits', title: 'The download of more languages is not finished', text, works: 'The other languages work.', button: 'Open Languages', go: { tab: 'plugins', part: 'languages' } } : null; },
       ai: async () => { const lack = await this.ai(); return lack && { level: 'hint', works: 'Simple commands work without an AI.', button: 'Choose an AI', go: { tab: 'ai' }, ...lack }; },
       internet: async () => await this.online() ? null : { level: 'hint', title: 'There is no internet connection', text: 'Most AIs and all downloads need it.', works: 'Simple commands, speech, and an AI on this PC work without it.', button: 'Open network settings', go: { url: 'ms-settings:network-status' } },
     };
@@ -104,7 +104,7 @@ class Needs {
   // Hidden until something else is found.
   hide() { this.hidden = this.key(); this.onChange(this.view()); }
   key() { return this.found.map(({ id }) => id).join(); }
-  view() { return { items: this.found.map(({ go, ...item }) => ({ ...item, ...(go?.tab && { tab: go.tab }) })), hidden: !!this.found.length && this.hidden === this.key() }; }
+  view() { return { items: this.found.map(({ go, ...item }) => ({ ...item, ...(go?.tab && { tab: go.tab, ...(go.part && { part: go.part }) }) })), hidden: !!this.found.length && this.hidden === this.key() }; }
   get stopped() { return this.found.some(({ level }) => level === 'stops'); }
   goal(id) { return this.found.find((item) => item.id === id)?.go; }
 }

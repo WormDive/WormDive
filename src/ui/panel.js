@@ -499,7 +499,7 @@ function renderHistory() {
 
 byId('history-find').addEventListener('input', renderHistory);
 byId('clear-history').addEventListener('click', async () => {
-  if (!window.confirm('Delete the saved task history from this PC?')) return;
+  if (!window.confirm('Delete the task history and the map of mouse and keyboard from this PC?')) return;
   await call('clear-history');
   showHistory();
 });

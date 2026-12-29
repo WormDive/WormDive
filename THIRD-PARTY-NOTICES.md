@@ -22,7 +22,7 @@ WormDive includes or downloads these parts. Each keeps its own license, which th
 | [Koffi](https://github.com/Koromix/koffi) | Calling Windows | MIT | `node_modules/koffi/LICENSE.txt` |
 | [ssh2](https://github.com/mscdex/ssh2), [basic-ftp](https://github.com/patrickjuchli/basic-ftp), [Nodemailer](https://github.com/nodemailer/nodemailer), [ImapFlow](https://github.com/postalsys/imapflow), [MailParser](https://github.com/nodemailer/mailparser), and the packages they need | File servers and email under Connections | MIT, MIT-0, ISC, BSD 3-Clause, Unlicense | The license file in each folder of `node_modules` |
 | [franc](https://github.com/wooorm/franc) and the packages it needs | Noticing which language a text is in | MIT | [franc](https://github.com/wooorm/franc/blob/main/license), and the license file in the folders of the others |
-| [Chart.js](https://github.com/chartjs/Chart.js) | Charts in Settings | MIT | `node_modules/chart.js/LICENSE.md` |
+| [Chart.js](https://github.com/chartjs/Chart.js) | Charts under AI, Compare models | MIT | `node_modules/chart.js/LICENSE.md` |
 | [Font Awesome Free](https://fontawesome.com/license/free) icons | Icons | CC BY 4.0 | [Creative Commons](https://creativecommons.org/licenses/by/4.0/) |
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk), [Zod](https://github.com/colinhacks/zod), and the packages they need | Tools and checking input | MIT, ISC, BSD | The license file in each folder of `node_modules` |
 
