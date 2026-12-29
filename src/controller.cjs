@@ -4,9 +4,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
 const { figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
 const { OwnTools } = require('./own-tools.cjs');
-const { DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
+const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
-const { keyLabel, rank } = require('./match.cjs');
+const { keyLabel, rank, score } = require('./match.cjs');
 
 function inputStep({ action, ...fields }, index) {
   const missing = { click: ['x', 'y'], scroll: ['x', 'y'], type: ['text'], press: ['keys'] }[action]
@@ -432,21 +432,42 @@ class Controller extends EventEmitter {
     return session.frame;
   }
 
+  // What is at a position, as the app describes it.
+  async under(action, { bounds }) {
+    const restorePath = this.clearPath?.(action, bounds);
+    try {
+      return await this.native.request('elementAt', {
+        x: Math.round(bounds.x + (bounds.width - 1) * action.x / 1000), y: Math.round(bounds.y + (bounds.height - 1) * action.y / 1000),
+      });
+    } finally { restorePath?.(); }
+  }
+
+  // A position read from a picture can be off. When the model says what it wants to click, that decides.
+  async aim({ name, ...action }, frame) {
+    if (action.type !== 'click') return { action };
+    const control = await this.under(action, frame).catch(() => undefined);
+    if (!name || score(name, control?.name) >= 60) return { action, control };
+    const seen = await this.plan.controls(false, false).catch(() => null);
+    if (seen?.foreground !== frame.foreground) return { action, control };
+    const { bounds } = frame;
+    const near = rank(name, seen.controls.filter((item) => !item.hidden && item.kind !== 'document')).map((entry) => {
+      const place = at(entry.item, bounds);
+      return { ...entry, place, away: Math.hypot((place.x - action.x) * bounds.width, (place.y - action.y) * bounds.height) / 1000 };
+    });
+    // The best name counts, and among equal ones the nearest. A loose match has to be close by.
+    const [best] = near.filter((entry) => entry.score === near[0].score).sort((a, b) => a.away - b.away);
+    if (!best || best.score < 72 || (best.score < 84 && best.away > bounds.height / 5)) return { action, control };
+    return { action: { ...action, ...best.place }, control: best.item, moved: true };
+  }
+
   // Ask before a risky press, whatever the model did or did not say. One approval covers one press.
   async guard(session, frame, action, signal) {
     let risk = null, control = action.control, focused = null;
     const each = this.settings.approvals === 'always' && !session.granted && action.type !== 'move';
     try {
       if (action.type === 'click' && (action.button ?? 'left') === 'left') {
-        if (!control) {
-          const restorePath = this.clearPath?.(action, frame.bounds);
-          try {
-            control = await this.native.request('elementAt', {
-              x: Math.round(frame.bounds.x + (frame.bounds.width - 1) * action.x / 1000),
-              y: Math.round(frame.bounds.y + (frame.bounds.height - 1) * action.y / 1000),
-            });
-          } finally { restorePath?.(); }
-        }
+        // Null means that it was asked already and has no name.
+        if (control === undefined) control = await this.under(action, frame);
         // What answers a question about unsaved work can be called anything, such as “No”.
         risk = action.control?.discards ? { kind: 'delete', text: 'throw away unsaved work', name: control.name } : controlRisk(control);
       } else if (action.type === 'press' && action.keys.some((key) => ['Return', 'Space', 'Delete'].includes(key))) {
@@ -1152,20 +1173,25 @@ class Controller extends EventEmitter {
       if (tool.type === 'react') return { text: await this.react(session, frame, input, signal) };
       if (name === 'draw_picture') return { text: await this.drawPicture(session, frame, input, signal) };
       const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...input, type: tool.type }];
-      for (const [index, action] of actions.entries()) {
+      const clicked = [];
+      for (const [index, planned] of actions.entries()) {
         try {
-          if (!await this.input(session, frame, action, signal))
+          const { action, control, moved } = await this.aim(planned, frame);
+          this.require(session, signal);
+          const hit = action.type === 'click' ? control?.name?.slice(0, 80) : '';
+          if (action.type === 'click') clicked.push((hit ? '“' + hit + '”' : 'something without a name') + (moved ? ', where it really is and not at your position' : ''));
+          if (!await this.input(session, frame, { ...action, control }, signal))
             return { text: { performed: index > 0, declined: true, reason: 'User declined' + (steps ? ' step ' + (index + 1) : '') + '. Do not retry the same action.' } };
           session.log?.push({
             type: 'typed ' + action.text?.length + ' characters', press: 'pressed ' + keyLabel(action.keys),
-          }[action.type] ?? { move: 'moved the cursor', click: 'clicked', drag: 'dragged', draw: 'drew', scroll: 'scrolled' }[action.type]);
+          }[action.type] ?? { move: 'moved the cursor', click: hit ? 'clicked “' + hit + '”' : 'clicked', drag: 'dragged', draw: 'drew', scroll: 'scrolled' }[action.type]);
         } catch (error) {
           if (!steps) throw error;
           throw new Error('Step ' + (index + 1) + ' of ' + steps.length + ' stopped. ' +
             (index ? 'Steps before it were performed. ' : 'No earlier step ran. ') + error.message);
         }
       }
-      return { text: { performed: true } };
+      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }) } };
     } catch (error) {
       if (this.session !== session) throw error;
       if (this.layoutChangedDuring(began)) throw new Error('A display was connected, removed, or changed, so this was interrupted. Look again before you continue. ' + error.message);

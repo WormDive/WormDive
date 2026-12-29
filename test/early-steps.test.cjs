@@ -222,3 +222,14 @@ for (const [mode, expected] of [['steps', 'Both done.'], ['steps-lost', /not car
     else { assert.match(answer, expected); assert.deepEqual(task.what(), [1]); }
   });
 }
+
+test('Nous Portal is told which app is asking, and nobody else is', async () => {
+  for (const provider of ['nous', 'grok', 'google', 'openai', 'anthropic', 'compatible']) {
+    const format = configFor(provider, { model: 'm', base: 'http://localhost:1/v1' }, 'k').format;
+    const say2 = { chat: say.compatible, responses: say.openai, messages: say.anthropic }[format];
+    const task = run(provider, [() => stream(say2('Ready'), { gap: 1 })]);
+    assert.equal(await task.result, 'Ready');
+    if (provider === 'nous') assert.match(JSON.stringify(task.requests[0].tags), /^\["product=wormdive","client=wormdive-v\d/);
+    else assert.equal('tags' in task.requests[0], false, provider);
+  }
+});

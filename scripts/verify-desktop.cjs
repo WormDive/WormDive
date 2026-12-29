@@ -891,7 +891,10 @@ async function verifyFollowUp({ folder, panel, hud }) {
     const current = await readState();
     if (current.error) throw new Error(current.error + ' ' + JSON.stringify(current.messages));
     return !current.session && current.messages.filter(({ role }) => role === 'model').length === 2;
-  }, 35_000);
+  }, 35_000).catch(async (error) => {
+    const { messages, status, session, handsFree, voicePhase } = await readState();
+    throw new Error(error.message + ' ' + JSON.stringify({ messages, status, session, handsFree, voicePhase, typed: target.text, label: await hud.evaluate('document.querySelector(".mic-state").textContent') }));
+  });
   const { messages } = await readState();
   const asked = messages.filter(({ role }) => role === 'user').map(({ text }) => text);
   assert.equal(asked.length, 2, asked.join(' | '));

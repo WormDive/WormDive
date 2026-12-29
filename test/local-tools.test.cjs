@@ -25,6 +25,14 @@ test('Names are matched the way people say them', () => {
   assert.equal(score('save', 'Do not save'), 84);
 });
 
+test('A row that runs its parts together is found by what comes first', () => {
+  assert.ok(score('Dan', 'DanServer Tag: ABCD, In voice, Playing a long game name') >= 84);
+  assert.ok(score('Inbox', 'Inbox12 unread') >= 84);
+  assert.equal(score('YouTube', 'YouTube'), 100);
+  assert.ok(score('Dan', 'Danish keyboard layout and more settings') < 60);
+  assert.ok(score('Dan', 'JordanServer Tag: ABCD') < 60);
+});
+
 test('Plain commands for any app, site, or control become steps', () => {
   const cases = {
     'Open Notepad.': [{ do: 'open_app', target: 'Notepad' }],
@@ -242,6 +250,30 @@ test('A risky press waits for the user even when the model did not ask', async (
   run.session.approval = { reason: 'Send the message to Sam?', until: Date.now() + 1000 };
   assert.equal((await run.plan([{ do: 'click', target: 'Send' }])).performed, true);
   assert.equal((await run.plan([{ do: 'click', target: 'Send' }])).declined, true);
+});
+
+test('A click by position lands on what the model named, and says what it hit', async () => {
+  const rows = [box('Tickety, Online', 60, 500), box('SamServer Tag: ABC, In voice, Playing a game', 60, 200), box('Samantha', 60, 300), box('Send Message', 700, 900)];
+  const click = async (fields, element, name = 'click') => {
+    const run = desktop({ controls: rows, element });
+    run.session.frame = { id: 'f', time: Date.now(), foreground: '1', bounds: run.native.front.bounds };
+    const { text } = await run.controller.runTool(run.session, name, { frameId: 'f', ...fields });
+    return { text, actions: run.log.map(([, { action }]) => action), log: run.session.log };
+  };
+  const moved = await click({ x: 100, y: 510, name: 'Sam' }, rows[0]);
+  assert.deepEqual([moved.actions[0].x, moved.actions[0].y], [110, 210], 'It was well above the guess');
+  assert.match(moved.text.clicked, /^“SamServer Tag/);
+  assert.match(moved.log.at(-1), /^clicked “SamServer/);
+  assert.ok(!('name' in moved.actions[0]) && !('control' in moved.actions[0]));
+  const right = await click({ x: 100, y: 205, name: 'Sam' }, rows[1]);
+  assert.deepEqual([right.actions[0].x, right.actions[0].y], [100, 205], 'A click that hits stays where it is');
+  const silent = await click({ x: 100, y: 510 }, rows[0]);
+  assert.deepEqual([silent.actions[0].y, silent.text.clicked], [510, '“Tickety, Online”'], 'Without a name, the model still learns what it hit');
+  const unknown = await click({ x: 400, y: 400, name: 'the red ball' }, null);
+  assert.deepEqual([unknown.actions[0].x, unknown.text.clicked], [400, 'something without a name']);
+  const steps = await click({ steps: [{ action: 'click', x: 100, y: 510, name: 'Sam' }, { action: 'type', text: 'hi' }] }, rows[0], 'perform_steps');
+  assert.equal(steps.actions[0].y, 210);
+  assert.equal(steps.actions[1].text, 'hi');
 });
 
 test('A click by position on a risky control also waits for the user', async () => {

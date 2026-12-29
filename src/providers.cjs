@@ -3,6 +3,7 @@ const { desktopTools, jsonSchema, instructions } = require('./protocol.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
+const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
 const { followMessages, readAnswer, EarlyPlan } = require('./answer-stream.cjs');
 
@@ -17,7 +18,9 @@ const providers = {
     note: 'Google lets you use some models free, within limits. On its free tier, Google may use what you send, including screens, to improve its products.',
   },
   grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
-  nous: { label: 'Nous Portal', family: 'Nous Portal', method: 'API key', model: '', base: 'https://inference-api.nousresearch.com/v1', key: 'NOUS_API_KEY', format: 'chat', openList: true },
+  nous: { label: 'Nous Portal', family: 'Nous Portal', method: 'API key', model: '', base: 'https://inference-api.nousresearch.com/v1', key: 'NOUS_API_KEY', format: 'chat', openList: true,
+    // It wants to know which app a request comes from, and refuses requests without it.
+    fields: { tags: ['product=wormdive', 'client=wormdive-v' + version] } },
   compatible: { label: 'Your AI server', family: 'Local or other server', method: 'Server', model: '', base: '', key: 'WORMDIVE_API_KEY', format: 'chat' },
 };
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -144,7 +147,7 @@ function prepare(config, history, system, tools, test = false) {
     }
   }
   return {
-    model, messages, max_tokens: config.room ?? (thorough(effort) ? 16_000 : 4096),
+    ...config.fields, model, messages, max_tokens: config.room ?? (thorough(effort) ? 16_000 : 4096),
     ...(effort && { reasoning_effort: effort }),
     tools: tools.map(({ name, description, schema }) => ({
       type: 'function', function: { name, description, parameters: config.plainSchema ? plainSchema(schema) : schema },
@@ -437,7 +440,7 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
       const value = await controller.runTool(session, name, args, signal, false, feed);
       if (acts) {
         budget.effects.push(value.text?.completed ? 'Plan: ' + (value.text.completed.join(', ') || 'nothing completed') + '.' + (value.text.stopped ? ' Then stopped. ' + value.text.stopped.slice(0, 200) : '')
-          : name + (value.text?.performed ? ' was performed.' : ' was declined or prevented.'));
+          : name + (value.text?.performed ? ' was performed' + (value.text.clicked ? ' on ' + value.text.clicked : '') + '.' : ' was declined or prevented.'));
       }
       if (name === 'write_file') budget.effects.push('Saved the file ' + value.text.path + '.');
       if (name === 'confirm') {

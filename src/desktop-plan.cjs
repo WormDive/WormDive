@@ -864,4 +864,4 @@ class DesktopPlan {
   }
 }
 
-module.exports = { DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };
+module.exports = { at, DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };

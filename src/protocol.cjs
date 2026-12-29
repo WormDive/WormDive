@@ -4,6 +4,7 @@ const frame = z.string().min(1).describe('The frameId returned by the most recen
 const coordinate = z.number().int().min(0).max(1000);
 const point = { frameId: frame, x: coordinate, y: coordinate };
 const button = z.enum(['left', 'right', 'middle']).optional();
+const clickName = z.string().trim().min(1).max(200).optional().describe('For a click: the words on the control, or its name. Leave it out for a place without one, such as a canvas or a game.');
 const key = z.enum([
   'ControlKey', 'ShiftKey', 'Menu', 'LWin', 'Return', 'Escape', 'Tab', 'Space', 'Back',
   'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Right', 'Up', 'Down',
@@ -60,8 +61,8 @@ const desktopTools = {
     windowId: z.uuid(),
   }, 'focus'),
   move: tool('Move the Windows cursor to a point in the observed screen.', point, 'move'),
-  click: tool('Click a visible control. Use count 2 for a double click.', {
-    ...point, button, count: z.number().int().min(1).max(2).optional(),
+  click: tool('Click a visible control by position. Give its name too whenever it has words or a name: WormDive then makes sure that the click lands on it. The result says what was clicked. If that is not what you meant, the click missed. Use count 2 for a double click.', {
+    ...point, name: clickName, button, count: z.number().int().min(1).max(2).optional(),
   }, 'click'),
   drag: tool('Hold a mouse button and drag from x,y to toX,toY.', {
     ...point, toX: coordinate, toY: coordinate, button,
@@ -154,7 +155,7 @@ const desktopTools = {
     frameId: frame,
     steps: z.array(z.strictObject({
       action: z.enum(['click', 'type', 'press', 'scroll']),
-      x: coordinate.optional(), y: coordinate.optional(), button,
+      x: coordinate.optional(), y: coordinate.optional(), name: clickName, button,
       count: z.number().int().min(1).max(2).optional(),
       text: z.string().min(1).max(4000).optional(),
       keys: z.array(key).min(1).max(5).optional(),

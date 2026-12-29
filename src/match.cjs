@@ -16,6 +16,16 @@ function distance(a, b) {
 
 // 100 is the same name. Below 50 is not a match.
 function score(query, name) {
+  const plain = scoreWords(query, name);
+  // Web apps can run the parts of a row together, as in "SamServer Tag: ABC" or "Inbox12 unread". What it is comes first.
+  const parts = String(name ?? '').replace(/(\p{Ll})(?=\p{Lu})|(\p{L})(?=\p{N})/gu, '$& ');
+  if (plain >= 88 || parts === name) return plain;
+  const wanted = words(query), have = words(parts);
+  const first = wanted.length > 0 && have.length > wanted.length && wanted.every((word, i) => word === have[i]);
+  return Math.max(plain, first ? 88 : 0);
+}
+
+function scoreWords(query, name) {
   const wanted = words(query), have = words(name);
   if (!wanted.length || !have.length) return 0;
   const a = wanted.join(''), b = have.join('');
