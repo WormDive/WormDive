@@ -15,6 +15,7 @@
   <script src="visual.js" defer></script>
   <script src="updates.js" defer></script>
   <script src="languages.js" defer></script>
+  <script src="recordings.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
   <script src="connections.js" defer></script>
@@ -289,6 +290,12 @@
             <label class="check"><input id="listen-at-start" type="checkbox"> Turn on hands-free when WormDive starts</label>
             <label class="check"><input id="follow-ups" type="checkbox"> Listen for changes during a spoken task and shortly after</label>
             <label class="check"><input id="auto-send" type="checkbox"> Send as soon as I stop talking</label>
+          </div>
+          <div class="card group">
+            <div class="tab-head"><h3>Recordings</h3><button type="button" id="recording-folder" class="plain">Open folder</button></div>
+            <p class="hint">Press the round button in the bar, or say “start recording” and “stop recording”. The file stays on this PC and goes to no AI. If you record a call, tell the others. Many places require it.</p>
+            <label>Record <select id="recording-from"><option value="both">This PC and my microphone</option><option value="pc">Only the sound of this PC</option><option value="microphone">Only my microphone</option></select></label>
+            <p id="recording-note" class="hint" role="status"></p>
           </div>
           <div class="card group">
             <h3>More languages</h3>

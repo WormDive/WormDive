@@ -55,6 +55,7 @@ const { settingsFor } = require('./connect-mail.cjs');
 const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech, AnyLanguage } = require('./local-speech.cjs');
+const { Recorder, SOURCES, saved } = require('./recorder.cjs');
 const { MoreLanguages } = require('./more-languages.cjs');
 const { LANGUAGES, languageIn, languageName, translate } = require('./translate.cjs');
 const { VoiceWatch } = require('./voice-watch.cjs');
@@ -109,6 +110,7 @@ const settingInput = z.strictObject({
   soundNotices: z.boolean().optional(),
   recentSound: z.boolean().optional(),
   meetingLanguage: z.string().max(12).optional(),
+  recordingFrom: z.enum(['both', 'pc', 'microphone']).optional(),
   nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
@@ -129,7 +131,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -173,7 +175,7 @@ let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies
 // The kind of work and the app of the last request that needed one, for "I don't like this app".
 let chosen = null;
 let theirMouse;
-let meetings, meeting, meetingWindow, moreLanguages;
+let meetings, meeting, meetingWindow, moreLanguages, recorder;
 let reply, replyHeight = 80, replySpot = 'top';
 let priorWindow;
 let taskFocus;
@@ -653,11 +655,43 @@ const Heard = z.strictObject({
   audio: z.instanceof(Float32Array).refine((audio) => audio.length <= 16000 * 30),
 });
 
+const recordingId = z.number().int().positive();
+const Recording = z.discriminatedUnion('what', [
+  ...['view', 'folder', 'toggle'].map((what) => z.strictObject({ what: z.literal(what) })),
+  z.strictObject({ what: z.literal('from'), from: z.enum(SOURCES) }),
+  z.strictObject({ what: z.literal('ready'), id: recordingId, error: z.string().max(1000).optional(), missing: z.enum(['', 'pc', 'microphone']).optional() }),
+  z.strictObject({ what: z.literal('data'), id: recordingId, data: z.instanceof(Uint8Array).refine((data) => data.length <= 4_000_000) }),
+  z.strictObject({ what: z.literal('finished'), id: recordingId }),
+  z.strictObject({ what: z.literal('broke'), id: recordingId, error: z.string().max(1000) }),
+]);
+
+// The bar can be hidden, so the icon by the clock says it too.
+function tellTray() {
+  tray?.setToolTip(recorder?.since ? 'WormDive: recording' : handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
+}
+
 // One press opens the window and starts. While a meeting is written down, it only opens the window.
 async function openMeeting() {
   meetingWindow.show();
   meetingWindow.focus();
   await meeting.start();
+}
+
+// "Start recording", from the button or in words. source: only for this one, when the user named it.
+async function record(act, source) {
+  if (act === 'start') {
+    const said = await recorder.start(source ?? settings.recordingFrom);
+    return said + (/this PC/.test(said) ? ' If this is a call, tell the others.' : '') + ' Say “stop recording” or press the button to end it.';
+  }
+  if (act === 'folder') {
+    const place = recorder.folder();
+    mkdirSync(place, { recursive: true });
+    const problem = await shell.openPath(place);
+    if (problem) throw new Error(problem);
+    return 'Here are your recordings.';
+  }
+  const done = await recorder.stop();
+  return done ? saved(done) : 'Nothing is being recorded.';
 }
 
 // The language of the user's Windows
@@ -731,7 +765,7 @@ function friendly() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, recentSound: settings.recentSound, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: settings.recentSound, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -852,7 +886,7 @@ function renderState(state) {
   send(panel, 'state', shared);
   renderCard();
   const attention = state.review || state.waiting, asks = state.waiting || (state.review && !state.review.placed);
-  tray?.setToolTip(handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
+  tellTray();
   if (!bubbleVisible && !state.session && !attention && state.voicePhase === 'idle') {
     hud.hide();
     reply.hide();
@@ -1909,7 +1943,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -1941,6 +1975,26 @@ function initializeIpc() {
         if (act === 'cancel') await moreLanguages.cancel();
         if (act === 'remove') { anyLanguage.rest(); meeting.now?.speech.rest(); await moreLanguages.remove(); }
         return moreLanguages.view;
+      }
+      case 'recording': {
+        const input = Recording.parse(value);
+        if (['ready', 'data', 'finished', 'broke'].includes(input.what) && id !== hud.webContents.id) throw new Error('Recording request denied.');
+        switch (input.what) {
+          case 'view': return { from: settings.recordingFrom, folder: recorder.folder() };
+          case 'from': persistSettings({ ...settings, recordingFrom: input.from }); return;
+          case 'folder': await record('folder'); return;
+          case 'toggle': {
+            const on = !!recorder.since, said = await record(on ? 'stop' : 'start');
+            // The red button is the answer to the first press.
+            if (on || /does not work/.test(said)) answerHere(said, on ? 'Stop recording' : 'Start recording', false);
+            return;
+          }
+          case 'ready': return recorder.answered(input.id, input);
+          case 'data': return recorder.data(input.id, input.data);
+          case 'finished': return recorder.finished(input.id);
+          case 'broke': return recorder.broke(input.id, input.error);
+        }
+        return;
       }
       case 'meeting-languages': return { languages: LANGUAGES, own: ownLanguage(), chosen: settings.meetingLanguage, ai: aiReady() ? providers[settings.provider].label : '' };
       case 'meeting': return meetings.handle(value, {
@@ -2117,6 +2171,11 @@ async function started() {
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
+  recorder = new Recorder({
+    folder: () => path.join(process.env.WORMDIVE_HOME ? home : app.getPath('music'), 'WormDive recordings'), listen: (order) => send(hud, 'record', order),
+    changed: () => { tellTray(); renderState(controller.snapshot()); }, problem: (error) => controller.reportError(error.message),
+  });
+  recorder.recover().catch(() => {});
   moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: (view) => send(panel, 'languages', view) });
   anyLanguage = new AnyLanguage(localSpeech, { folder: moreLanguages.folder, installed: () => moreLanguages.installed });
   try { meaning = new Meaning(app.isPackaged ? path.join(process.resourcesPath, 'meaning') : path.join(__dirname, '..', 'build', 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); }
@@ -2212,7 +2271,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, hearing: controller.hearing, interpret, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
     open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
     folder,
   });
@@ -2229,17 +2288,17 @@ async function started() {
   controller.clearPath = clearPath;
   controller.userBusy = (looking) => composing || (keysHeld && !looking);
   const permitsMicrophone = (contents) => contents && [panel.webContents, hud.webContents].includes(contents) &&
-    (voiceInput.canRecord(contents.id) || ((handsFree || meeting.on) && contents === hud.webContents) || (audioTest && contents === panel.webContents));
+    (voiceInput.canRecord(contents.id) || ((handsFree || meeting.on || recorder.now) && contents === hud.webContents) || (audioTest && contents === panel.webContents));
   // Reading the names of microphones and choosing speakers is always allowed for these two windows. Listening is not.
   electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     [panel.webContents, hud.webContents].includes(contents) && details.isMainFrame &&
     (permission === 'speaker-selection' || (permission === 'media' && details.mediaType === 'audio')));
   electronSession.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(permission === 'display-capture' ? Boolean((meeting.on || settings.recentSound) && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
+    respond(permission === 'display-capture' ? Boolean((meeting.on || recorder.now || settings.recentSound) && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
       details.mediaTypes[0] === 'audio' && Boolean(permitsMicrophone(contents))));
-  // Only the sound of the PC, only for a meeting or when the user turned it on, and never a picture.
+  // Only the sound of the PC, only for a meeting, a recording, or when the user turned it on, and never a picture.
   electronSession.defaultSession.setDisplayMediaRequestHandler((request, respond) =>
-    respond((meeting.on || settings.recentSound) && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
+    respond((meeting.on || recorder.now || settings.recentSound) && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
   for (const window of [panel, hud]) {
     const id = window.webContents.id;
     window.on('hide', () => {

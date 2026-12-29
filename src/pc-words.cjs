@@ -44,7 +44,18 @@ const TRANSLATED = [
   }],
 ];
 
+// "Record this call", "record my voice", "stop recording". The screen and other apps are not meant.
+const THIS_PC = '(?:this|the|my) (?:pc|computer|laptop|desktop)';
+const RECORD = [
+  [new RegExp(`^(?:please )?(?:(?:start|begin) (?:a |the |an )?(?:new )?(?:(?:audio|sound|voice) )?recording(?: (?:now|this|audio|sound|(?:this|the) (?:call|meeting|conversation|lecture|stream|song|video|podcast|interview)))?|record (?:this|(?:this|the) (?:call|meeting|conversation|lecture|stream|song|podcast|interview)|audio|everything (?:they|we|people) say))$`), () => pc('record', { act: 'start' })],
+  [new RegExp(`^(?:please )?(?:(?:start|begin) recording|record) (?:only |just )?(?:(?:the |my )?(?:sound|audio) (?:of|on|from) ${THIS_PC}|what ${THIS_PC} (?:plays|is playing)|(?:the |my )?(?:${PC}|desktop|system|speaker)(?:.?s)? (?:sound|audio))(?: only)?$`), () => pc('record', { act: 'start', source: 'pc' })],
+  [/^(?:please )?(?:(?:start|begin) recording|record|take|make) (?:only |just )?(?:my (?:voice|microphone|mic)|me|a voice (?:memo|note|recording|message))(?: only)?$/, () => pc('record', { act: 'start', source: 'microphone' })],
+  [/^(?:please )?(?:stop|end|finish|save) (?:(?:the|this|my) )?(?:(?:audio|sound|voice) )?recording(?: (?:now|this|(?:this|the) (?:call|meeting|conversation|lecture|stream|song|podcast|interview)))?$|^(?:please )?recording off$/, () => pc('record', { act: 'stop' })],
+  [/^(?:open|show(?: me)?|where are) (?:my |the )?(?:(?:audio|sound|voice) )?recordings(?: folder)?$/, () => pc('record', { act: 'folder' })],
+];
+
 const FACTS = [
+  ...RECORD,
   ...TRANSLATED,
   ...HEARD,
   [/^(?:what(?:.?s| is) the (?:current )?time|what time is it|(?:tell|give) me (?:the time|what time it is)|do you (?:know what time it is|have the time))(?: (?:right )?now)?$/, () => pc('time')],
@@ -245,7 +256,7 @@ function pcWords(text) {
 // What an AI may ask for by the same names.
 const ACTS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.

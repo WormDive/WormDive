@@ -142,6 +142,14 @@ Without a language, your Windows language is used. The words are recognized on t
 
 WormDive understands English and 24 other European languages. **Voice > More languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others. It is used only when the first one does not understand.
 
+### Recording sound
+
+Press the **round** button in the bar, or say “start recording” and “stop recording”. WormDive records the sound of the PC and your microphone together. Say “record my voice” or “record the sound of my PC” for only one of them, or choose it under **Voice**. While it records, the button is red and shows the time.
+
+The recording is saved as an .m4a file in **WormDive recordings** in your Music folder, about 60 MB for an hour. “Open my recordings” shows it. It goes to no AI. If WormDive or the PC goes off in between, what was recorded is still there at the next start.
+
+It records sound only, not the screen. Tell the other people if you record a call. Many places require it.
+
 ### Meetings
 
 Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done.
@@ -220,6 +228,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
+- A recording is an ordinary sound file on this PC. It is not encrypted and is not sent anywhere. WormDive records only after you press the button or ask for it. No AI and no other program can start it through WormDive.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.

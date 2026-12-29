@@ -3392,6 +3392,49 @@
     "the other way a bit",
     "easy, that is too much"
    ]
+  },
+  {
+   "do": "start recording",
+   "like": [
+    "save the audio of this call",
+    "keep a copy of what they say as audio",
+    "tape this conversation",
+    "I want to listen to this call again later",
+    "capture the sound of this meeting",
+    "make an audio file of this lecture",
+    "put this call on tape",
+    "get this on tape",
+    "keep the audio of this interview",
+    "can you record what's playing",
+    "record this talk for me",
+    "start taping",
+    "save this song playing right now as audio",
+    "capture this audio",
+    "let's get this recorded",
+    "make a recording of the call",
+    "begin an audio recording please",
+    "record the conversation we're having",
+    "I need a recording of this"
+   ]
+  },
+  {
+   "do": "stop recording",
+   "like": [
+    "that's enough recording",
+    "you can stop the tape",
+    "end the audio capture",
+    "cut the recording",
+    "finish up the recording and save it",
+    "stop taping",
+    "quit recording now",
+    "done recording",
+    "turn the recording off",
+    "we're done, save the audio",
+    "stop capturing the sound",
+    "wrap up the recording",
+    "cut the tape",
+    "okay stop the audio recording"
+   ]
   }
  ],
  "other": [
@@ -5150,6 +5193,31 @@
   "learn Spanish with me",
   "what does the menu say in English",
   "translate this picture",
-  "translate the chat"
+  "translate the chat",
+  "record my screen",
+  "make a screen recording",
+  "record this game",
+  "start recording in {app}",
+  "record a macro",
+  "play the last recording",
+  "delete the last recording",
+  "send the recording to my boss",
+  "what is the world record for the 100 meters",
+  "check my health records",
+  "record a video with the webcam",
+  "take a video of my screen",
+  "find my old recordings from March",
+  "edit the recording",
+  "clip the last 30 seconds of gameplay",
+  "look up the DNS records",
+  "buy a record player",
+  "put on a record by the Beatles",
+  "save this file",
+  "save the song to my playlist",
+  "record a loom",
+  "update my records",
+  "broken record",
+  "transcribe this recording",
+  "rename the recording"
  ]
 }

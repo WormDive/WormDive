@@ -153,7 +153,7 @@ class Meaning {
 
   deedOf(steps, parse) {
     if (!steps?.length || steps.length > 2) return null;
-    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate]));
+    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate, step.act, step.source]));
     this.kinds ??= this.deeds.filter((deed) => !['again', 'less'].includes(deed.do)).map((deed) => ({ deed, kind: kind(parse(deed.do.replace('{app}', 'Blender'))) }));
     const own = kind(steps);
     return this.kinds.find((entry) => entry.kind === own)?.deed ?? null;
