@@ -169,7 +169,7 @@ internal static partial class Desktop
             case "foreground":
                 RememberForeground(GetForegroundWindow());
                 return Interlocked.Read(ref lastExternalWindow).ToString();
-            case "action": Act(request); return true;
+            case "action": return Act(request);
             case "look": return TakeLook(request);
             case "seek": return SeekLook(request);
             case "react": return React(request);
@@ -1334,15 +1334,16 @@ internal static partial class Desktop
     }
 
     private static int typed;
-    private static bool acted;
+    private static bool acted, unsure;
 
     // Say how far an interrupted input got, so it can continue instead of starting over.
-    private static void Act(Dictionary<string, object> request)
+    private static object Act(Dictionary<string, object> request)
     {
         typed = 0;
         acted = false;
         Remember();
-        try { ActNow(request); }
+        unsure = false;
+        try { ActNow(request); return unsure ? (object)"unsure" : true; }
         catch (InvalidOperationException error)
         {
             bool typing = (string)((Dictionary<string, object>)request["action"])["type"] == "type";
@@ -1350,8 +1351,65 @@ internal static partial class Desktop
         }
     }
 
+    // Watches the field that is typed into, so that text only counts once it is there. The app may be waiting for this program meanwhile, so it looks on its own thread.
+    private sealed class Arrival : IDisposable
+    {
+        private volatile bool arrived, ended;
+        // Whether the field says what is in it, and whether it always tells the truth about that. Editors on web pages may not.
+        public readonly bool Readable, Certain;
+        public bool Arrived { get { return arrived; } }
+
+        public Arrival(string body)
+        {
+            if (body.Trim().Length < 3) return;
+            AutomationElement field = null;
+            string before = null, selected = null;
+            bool own = false;
+            try
+            {
+                Timed(delegate
+                {
+                    AutomationElement element = AutomationElement.FocusedElement;
+                    before = Written(element);
+                    if (before == null) return null;
+                    AutomationElement.AutomationElementInformation info = element.Current;
+                    own = info.NativeWindowHandle != 0 && info.ClassName.IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0;
+                    object pattern;
+                    if (element.TryGetCurrentPattern(TextPattern.Pattern, out pattern))
+                        foreach (System.Windows.Automation.Text.TextPatternRange range in ((TextPattern)pattern).GetSelection()) selected = range.GetText(20000);
+                    field = element;
+                    return null;
+                }, body.Length < 40 ? 400 : 1500, false);
+            }
+            catch (InvalidOperationException) { return; }
+            // Only the start of a very long text is read, so a change at its end would be missed. The same words over themselves change nothing.
+            if (field == null || before.Length >= 20000 || Bare(selected) == Bare(body)) return;
+            Readable = true;
+            Certain = own;
+            new Thread(delegate()
+            {
+                while (!ended && !arrived)
+                {
+                    try { string now = Written(field); if (now != null && now != before) arrived = true; }
+                    catch (Exception) { return; }
+                    Thread.Sleep(20);
+                }
+            }) { IsBackground = true }.Start();
+        }
+
+        private static string Bare(string text) { return (text ?? "").Replace("\r", "").Replace("\n", "").Trim(); }
+
+        public bool Wait(int limit)
+        {
+            for (Stopwatch clock = Stopwatch.StartNew(); !arrived && clock.ElapsedMilliseconds < limit; ) Thread.Sleep(10);
+            return arrived;
+        }
+
+        public void Dispose() { ended = true; }
+    }
+
     // Longer text is pasted, as a person would do. Returns how many characters that covered. The rest is typed.
-    private static int Paste(string text, string foreground, int version)
+    private static int Paste(string text, string foreground, int version, Arrival arrival)
     {
         // Enter and Tab at the end are meant as keys.
         string body = text.TrimEnd('\r', '\n', '\t');
@@ -1363,7 +1421,7 @@ internal static partial class Desktop
         Exception problem = null;
         var thread = new Thread(delegate()
         {
-            try { using (var board = new PasteBoard(body)) pasted = board.Paste(delegate
+            try { using (var board = new PasteBoard(body, arrival)) pasted = board.Paste(delegate
             {
                 CheckControl(version);
                 if (foreground != GetForegroundWindow().ToInt64().ToString())
@@ -1410,11 +1468,13 @@ internal static partial class Desktop
             Ole = RegisterClipboardFormat("DataObject"), OlePrivate = RegisterClipboardFormat("Ole Private Data");
         private const int Limit = 64 * 1024 * 1024;
         private readonly string text;
+        private readonly Arrival arrival;
         private bool taken, byOther;
         private IntPtr bitmap;
 
-        public PasteBoard(string text)
+        public PasteBoard(string text, Arrival arrival)
         {
+            this.arrival = arrival;
             this.text = text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
             CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
         }
@@ -1435,23 +1495,34 @@ internal static partial class Desktop
             finally { CloseClipboard(); }
             try
             {
-                press();
+                // A program that watches the clipboard opens it now. While it does, the app could not paste and would not say so.
                 Stopwatch clock = Stopwatch.StartNew();
+                for (long busy = 0; clock.ElapsedMilliseconds < 600 && clock.ElapsedMilliseconds - busy < 40; Thread.Sleep(3))
+                {
+                    Application.DoEvents();
+                    if (GetOpenClipboardWindow() != IntPtr.Zero) busy = clock.ElapsedMilliseconds;
+                }
+                press();
+                clock.Restart();
                 long read = -1;
                 bool asked = false;
                 // Another program that watches the clipboard can read it before the app does.
-                while (read < 0 ? clock.ElapsedMilliseconds < 2000 : clock.ElapsedMilliseconds - read < (byOther ? 1200 : 200))
+                while (read < 0 ? clock.ElapsedMilliseconds < 2000 : clock.ElapsedMilliseconds - read < (byOther || arrival.Certain ? 1200 : 200))
                 {
                     Application.DoEvents();
+                    if (arrival.Arrived) return true;
                     if (taken && read < 0) read = clock.ElapsedMilliseconds;
                     Thread.Sleep(5);
                 }
                 // A busy app would still paste later, so the text must not be typed as well.
                 IntPtr answer;
-                if (!taken) asked = SendMessageTimeout(GetForegroundWindow(), 0, IntPtr.Zero, IntPtr.Zero, 2, 1000, out answer) != IntPtr.Zero;
-                for (clock.Restart(); asked && !taken && clock.ElapsedMilliseconds < 300; Thread.Sleep(5)) Application.DoEvents();
-                if (!taken && !asked) throw new InvalidOperationException("The app does not respond, so the text may appear later. Observe again.");
-                if (taken && !asked) return true;
+                if (!taken || arrival.Certain) asked = SendMessageTimeout(GetForegroundWindow(), 0, IntPtr.Zero, IntPtr.Zero, 2, 1000, out answer) != IntPtr.Zero;
+                for (clock.Restart(); asked && !taken && !arrival.Arrived && clock.ElapsedMilliseconds < 300; Thread.Sleep(5)) Application.DoEvents();
+                if (arrival.Arrived) return true;
+                if ((!taken || arrival.Certain) && !asked) throw new InvalidOperationException("The app does not respond, so the text may appear later. Observe again.");
+                // The field is still as it was, so the keyboard has to do it.
+                if (arrival.Certain) return false;
+                if (taken && !asked) { unsure = byOther && arrival.Readable; return true; }
                 for (clock.Restart(); taken && clock.ElapsedMilliseconds < 200; Thread.Sleep(5)) Application.DoEvents();
                 return taken;
             }
@@ -1628,34 +1699,46 @@ internal static partial class Desktop
             string text = (string)action["text"];
             int chunk = speed == "fast" ? 64 : speed == "deliberate" ? 3 : 12;
             string foreground = (string)request["foreground"];
-            typed = Paste(text, foreground, version);
-            for (int offset = typed; offset < text.Length; )
+            // Enter at the end can send the text and empty the field, so it is checked before that.
+            int words = text.TrimEnd('\r', '\n', '\t').Length;
+            using (var arrival = new Arrival(text.Substring(0, words)))
             {
-                CheckControl(version);
-                if (foreground != GetForegroundWindow().ToInt64().ToString())
-                    throw new InvalidOperationException("Typing paused because the focused window changed.");
-                var inputs = new List<Input>();
-                int end = Math.Min(text.Length, offset + chunk);
-                if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end++;
-                while (offset < end)
+                typed = Paste(text, foreground, version, arrival);
+                bool check = typed == 0 && arrival.Certain;
+                for (int offset = typed; offset < text.Length; )
                 {
-                    char value = text[offset++];
-                    if (value == '\r' && offset < text.Length && text[offset] == '\n') continue;
-                    if (value == '\n' || value == '\r' || value == '\t')
+                    if (check && offset >= words)
                     {
-                        ushort key = value == '\t' ? (ushort)Keys.Tab : (ushort)Keys.Return;
-                        inputs.Add(Key(key, 0, 0));
-                        inputs.Add(Key(key, 0, 2));
+                        check = false;
+                        if (!arrival.Wait(1500)) { typed = 0; throw new InvalidOperationException("The text did not arrive in the field."); }
                     }
-                    else
+                    CheckControl(version);
+                    if (foreground != GetForegroundWindow().ToInt64().ToString())
+                        throw new InvalidOperationException("Typing paused because the focused window changed.");
+                    var inputs = new List<Input>();
+                    int end = Math.Min(check ? words : text.Length, offset + chunk);
+                    if (end < words && char.IsHighSurrogate(text[end - 1])) end++;
+                    while (offset < end)
                     {
-                        inputs.Add(Key(0, value, 4));
-                        inputs.Add(Key(0, value, 6));
+                        char value = text[offset++];
+                        if (value == '\r' && offset < text.Length && text[offset] == '\n') continue;
+                        if (value == '\n' || value == '\r' || value == '\t')
+                        {
+                            ushort key = value == '\t' ? (ushort)Keys.Tab : (ushort)Keys.Return;
+                            inputs.Add(Key(key, 0, 0));
+                            inputs.Add(Key(key, 0, 2));
+                        }
+                        else
+                        {
+                            inputs.Add(Key(0, value, 4));
+                            inputs.Add(Key(0, value, 6));
+                        }
                     }
+                    Send(inputs.ToArray());
+                    typed = offset;
+                    if (speed != "fast" && offset < text.Length) Thread.Sleep(speed == "deliberate" ? 32 : 16);
                 }
-                Send(inputs.ToArray());
-                typed = offset;
-                if (speed != "fast" && offset < text.Length) Thread.Sleep(speed == "deliberate" ? 32 : 16);
+                if (check && !arrival.Wait(1500)) { typed = 0; throw new InvalidOperationException("The text did not arrive in the field."); }
             }
             return;
         }

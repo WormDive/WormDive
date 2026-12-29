@@ -741,6 +741,7 @@ class DesktopPlan {
         if (!target && !step.replace && !step.joined) this.lead = await this.spaceBefore(frame, step.text);
         if (step.replace) await this.press(session, frame, { type: 'press', keys: ['ControlKey', 'A'] }, signal);
         await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
+        if (this.controller.unseen) this.doubt = 'typed the text, but could not see it in the field. Look for it before you tell the user that it is there, and do not type it again if it is';
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
       }
       case 'hand': return this.controller.byHand.again(this, session, step, signal);

@@ -71,7 +71,8 @@ function desktop({ displays = [main], windows = [], doc = '', controls = [], tit
         case 'idle': return 60_000;
         case 'action':
           if (fields.action.x !== undefined) assert.deepEqual(fields.bounds, bounds(), 'Coordinates belong to the display that is used');
-          await onAction?.(fields.action, this);
+          const answer = await onAction?.(fields.action, this);
+          if (answer) return answer;
           if (fields.action.type === 'type') this.doc += fields.action.text;
           return true;
         default: return true;
@@ -101,6 +102,24 @@ test('Text typed by separate commands reads as separate words, and is reported a
   assert.deepEqual((await run.plan({ do: 'type', text: 'hi' })).completed, ['typed “hi”']);
   assert.deepEqual((await run.plan({ do: 'type', text: 'again' })).completed, ['typed “again”']);
   assert.equal(run.native.doc, 'hi again');
+});
+
+test('Text that did not arrive is never reported as typed', async () => {
+  let answer = 'unsure';
+  const run = desktop({ onAction: ({ type }) => {
+    if (type !== 'type') return;
+    if (answer) return answer;
+    throw new Error('The text did not arrive in the field. Characters typed: 0.');
+  } });
+  await run.start();
+  assert.match((await run.plan({ do: 'type', text: 'milk' })).note, /could not see it in the field/);
+  answer = '';
+  const lost = await run.plan({ do: 'type', text: 'milk' });
+  assert.equal(lost.performed, false);
+  assert.deepEqual(lost.completed, []);
+  assert.match(lost.stopped, /did not arrive/);
+  answer = true;
+  assert.equal((await run.plan({ do: 'type', text: 'milk' })).note, undefined);
 });
 
 test('Text is left unchanged when the caret is unknown, a field is named, text is replaced, or a code file is open', async () => {

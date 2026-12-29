@@ -550,11 +550,11 @@ class Controller extends EventEmitter {
     const ended = this.activity?.begin({ action, bounds: frame.bounds, control, app: frame.app, task: session.request });
     let worked = false;
     try {
-      await this.native.request('action', {
+      this.unseen = await this.native.request('action', {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground,
         generation, speed: this.settings.speed,
         protectedWindows: this.protectedWindows?.() ?? [], action,
-      });
+      }) === 'unsure';
       worked = true;
     } finally {
       ended?.(worked);
@@ -1362,7 +1362,8 @@ class Controller extends EventEmitter {
             (index ? 'Steps before it were performed. ' : 'No earlier step ran. ') + error.message);
         }
       }
-      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }) } };
+      const unseen = actions.at(-1)?.type === 'type' && this.unseen;
+      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }), ...(unseen && { note: 'The text could not be seen in the field. Look for it before you tell the user that it is there, and do not type it again if it is.' }) } };
     } catch (error) {
       if (this.session !== session) throw error;
       if (this.layoutChangedDuring(began)) throw new Error('A display was connected, removed, or changed, so this was interrupted. Look again before you continue. ' + error.message);
