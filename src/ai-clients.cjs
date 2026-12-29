@@ -219,7 +219,7 @@ const claude = {
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
     ], {
-      ...options, extra: { ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+      ...options, extra: { ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1' },
       onMessage(message, link) {
         if (message.type === 'control_response') {
           const { request_id: id, subtype, error, response } = message.response;
@@ -263,14 +263,15 @@ const claude = {
       };
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+  async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, onEvent, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
     const link = this.open(options, [
-      '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
+      ...(onEvent ? ['--include-partial-messages'] : []), '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
       '--tools', webSearch ? 'WebSearch' : '', '--allowedTools', 'mcp__wormdive' + (webSearch ? ',WebSearch' : ''), '--system-prompt', system,
       ...(options.model && options.model !== 'default' ? ['--model', options.model] : []), ...(options.effort ? ['--effort', options.effort] : []),
     ], (message) => {
+      if (message.type === 'stream_event') { if (!message.parent_tool_use_id) onEvent?.(message.event); return; }
       if (message.type === 'assistant') {
         const said = message.message.content.filter(({ type }) => type === 'text').map((part) => part.text).join('\n').trim();
         if (said && !message.error) onText(said);

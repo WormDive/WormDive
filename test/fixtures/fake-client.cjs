@@ -19,6 +19,22 @@ async function codexTurn(input) {
 async function claudeTurn(content) {
   const mcp = (method, params) => ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'wormdive', message: { jsonrpc: '2.0', id: 1, method, params } } }));
   const listed = await mcp('tools/list', {});
+  if (mode.startsWith('steps')) {
+    // Claude Code passes on each piece that Claude writes, and starts over by itself when an answer breaks off.
+    const plan = { steps: [{ do: 'click', target: 'One' }, { do: 'click', target: 'Two' }], reply: 'Both done.' }, json = JSON.stringify(plan);
+    const write = async (upTo) => {
+      send({ type: 'stream_event', event: { type: 'message_start', message: { usage: {} } } });
+      send({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'x', name: 'mcp__wormdive__run_plan', input: {} } } });
+      for (let at = 0; at < upTo; at += 12) {
+        send({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: json.slice(at, Math.min(upTo, at + 12)) } } });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+    };
+    if (mode === 'steps-lost') { await write(json.indexOf('Two')); await write(json.length); } else await write(json.length);
+    const { mcp_response: { result } } = await mcp('tools/call', { name: 'run_plan', arguments: plan });
+    send({ type: 'result', subtype: 'success', is_error: false, result: JSON.stringify(result), usage: {} });
+    return;
+  }
   const result = await mcp('tools/call', { name: 'click', arguments: { x: 5, y: 6 } });
   const text = JSON.stringify({ tools: listed.mcp_response.result.tools.map(({ name }) => name), tool: result.mcp_response.result, input: content, args });
   if (mode === 'hang') return;

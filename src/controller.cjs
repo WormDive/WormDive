@@ -999,7 +999,7 @@ class Controller extends EventEmitter {
     this.update();
   }
 
-  async runTool(session, name, raw, signal, sure = false) {
+  async runTool(session, name, raw, signal, sure = false, feed = null) {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
     if (!tool) throw new Error('Unknown desktop tool.');
@@ -1142,7 +1142,7 @@ class Controller extends EventEmitter {
           this.require(session, signal);
           this.pump();
         }
-        return { text: await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal) };
+        return { text: await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal, feed) };
       }
       if (target) {
         await this.focusWindow(session, target, signal);

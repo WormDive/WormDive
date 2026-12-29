@@ -913,7 +913,7 @@ async function verifyFollowUp({ folder, panel, hud }) {
 async function verifyLocalTools({ folder, panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   const target = await testWindows.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
-  let calls = 0, problem, plan, results = [];
+  let calls = 0, problem, plan, results = [], written = 0;
   const fake = await listen(async (request, response) => {
     try {
       let source = '';
@@ -922,9 +922,20 @@ async function verifyLocalTools({ folder, panel, hud }) {
       calls++;
       const last = body.messages.at(-1).role === 'user' && calls % 2 === 1 ? null : body.messages.findLast(({ role }) => role === 'tool')?.content;
       if (last) results.push(JSON.parse(last));
+      else {
+        // This model writes slowly, as real ones do.
+        assert.equal(body.stream, true);
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        const send = (value) => response.write('data: ' + JSON.stringify(value) + '\n\n');
+        const part = (made, more) => send({ choices: [{ delta: { tool_calls: [{ index: 0, ...more, function: made }] } }] });
+        part({ name: 'run_plan', arguments: '' }, { id: 'p' + calls, type: 'function' });
+        for (const text of JSON.stringify({ steps: plan }).match(/[^]{1,12}/g)) { part({ arguments: text }); await delay(150); }
+        send({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+        written = Date.now();
+        return response.end('data: [DONE]\n\n');
+      }
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ message: last ? { content: 'Plan finished.' }
-        : { tool_calls: [{ id: 'p' + calls, type: 'function', function: { name: 'run_plan', arguments: JSON.stringify({ steps: plan }) } }] } }] }));
+      response.end(JSON.stringify({ choices: [{ message: { content: 'Plan finished.' } }] }));
     } catch (error) {
       problem = error;
       response.writeHead(400);
@@ -986,7 +997,13 @@ async function verifyLocalTools({ folder, panel, hud }) {
   };
   assert.doesNotMatch(testWindows.titleOf(testWindows.front()), /Wikipedia/);
   try {
-    await ask('Look that up for me');
+    let opened;
+    await ask('Look that up for me', async () => {
+      await eventually('The page opened', () => /Wikipedia/.test(testWindows.titleOf(testWindows.front())), 20_000);
+      opened = Date.now();
+      assert.equal(written, 0, 'The page is open before the plan is written');
+    });
+    console.log('The page was in front ' + ((opened - began) / 1000).toFixed(1) + ' s after the request, and the plan was written ' + ((written - opened) / 1000).toFixed(1) + ' s later.');
     assert.ok(results[0].performed && !results[0].stopped, JSON.stringify(results[0]).slice(0, 600));
     assert.equal(calls, 2);
     assert.match(testWindows.titleOf(testWindows.front()), /^Lumbricus terrestris - Wikipedia/);

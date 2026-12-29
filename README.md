@@ -55,7 +55,7 @@ A web search opens in your default browser with the search engine chosen there. 
 
 Simple commands run on this PC and use no AI at all. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
 
-WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go.
+WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go. It also carries out the first steps of a plan while the AI is still writing the later ones, if the AI service sends its answer piece by piece.
 
 Ask it to show, find, or explain something on a page, as in “show me where the return policy is”. It marks the words like a highlighter pen, or draws a box around a button. The marks move with the page. They go about 45 seconds after the task, or when a new task starts.
 

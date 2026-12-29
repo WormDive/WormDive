@@ -766,7 +766,8 @@ class DesktopPlan {
     this.controller.update();
   }
 
-  async run(session, steps, signal) {
+  // feed: steps that are still being written. They are done as they come.
+  async run(session, steps, signal, feed = null) {
     const completed = [];
     let pauses = 0;
     // The window being worked in. An interrupted step returns there and never continues in another one.
@@ -776,20 +777,26 @@ class DesktopPlan {
     };
     this.work = null;
     if (!['open_app', 'open_site', 'search_web'].includes(steps[0]?.do)) await note();
-    const plan = steps.map((step) => ({ step, whole: step }));
+    const plan = feed ? [] : steps.map((step) => ({ step, whole: step }));
     session.working = { completed, plan };
     // Something the user adds while this runs joins the end.
-    const next = () => {
+    const next = async () => {
+      if (feed) {
+        const ready = await feed.take(plan.length, [signal, session.abort.signal]);
+        plan.push(...ready.map((step) => ({ step, whole: step })));
+        if (!feed.complete) return plan.length;
+      }
       plan.push(...(session.added ?? []).splice(0).map((step) => ({ step, whole: step })));
       return plan.length;
     };
-    while (next()) {
+    while (await next()) {
       const { step, whole } = plan[0];
       await this.controller.waitForFollowUp(session, signal, { looking: step.do === 'wait' });
       this.presses = 0;
       this.lead = '';
-      this.answersNext = ['click', 'unsaved', 'press'].includes(plan[1]?.step.do);
-      this.typesNext = plan[1]?.step.do === 'type' && !plan[1].step.target;
+      const after = plan[1]?.step ?? feed?.peek();
+      this.answersNext = ['click', 'unsaved', 'press'].includes(after?.do);
+      this.typesNext = after?.do === 'type' && !after.target;
       const began = Date.now();
       try {
         if (this.controller.settings?.approvals === 'always' && !ASKS_ITSELF.has(step.do) && !whole.allowed) {
@@ -824,9 +831,10 @@ class DesktopPlan {
           } else plan[0] = { step: rest, whole };
           continue;
         }
-        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ' of ' + steps.length + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message, ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
       }
     }
+    if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };
     return { performed: true, completed };
   }
 
