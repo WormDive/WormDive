@@ -2734,6 +2734,50 @@
    ]
   },
   {
+   "do": "translate what they just said",
+   "like": [
+    "what was that in English",
+    "what does that mean what she just said",
+    "he said something in Spanish, what was it",
+    "I don't speak that language, what did he say",
+    "what did she say in my language",
+    "tell me in English what they just said",
+    "that was in French, what did they say",
+    "translate that last sentence they said",
+    "what is he saying in English",
+    "put what she just said into English",
+    "she's speaking Japanese, what did she say",
+    "can you translate what the man in the video said",
+    "what did the foreign guy just say",
+    "what was that German sentence he said",
+    "interpret what she just said for me",
+    "translate the last bit of the video",
+    "I don't understand Korean, what did they just say",
+    "what did the woman say, in English please",
+    "give me the English of what he just said",
+    "translate what I just heard"
+   ]
+  },
+  {
+   "do": "translate this call",
+   "like": [
+    "translate everything they say from now on",
+    "interpret this call for me",
+    "be my interpreter",
+    "give me live subtitles in English",
+    "translate this Spanish stream while I watch",
+    "I need a live translation of this meeting",
+    "translate as they talk",
+    "keep translating what they say",
+    "live translate this video",
+    "show me English subtitles for this call",
+    "translate the whole conversation as it goes",
+    "I need an interpreter for this meeting",
+    "translate what everyone is saying in this call",
+    "follow along and translate the lecture"
+   ]
+  },
+  {
    "do": "open clipboard history",
    "like": [
     "show everything I copied",
@@ -5087,6 +5131,25 @@
   "go back thirty seconds in the video",
   "tell them what I said",
   "what did my notes say about the meeting",
-  "summarize this page"
+  "summarize this page",
+  "translate this page",
+  "translate the message from my landlord",
+  "translate this email to English",
+  "open google translate",
+  "translate the selected text",
+  "turn on subtitles on youtube",
+  "what language is this",
+  "translate this file into German",
+  "write a reply in Spanish",
+  "how do I say good night in Korean",
+  "translate my essay",
+  "change the language of Windows to French",
+  "change the subtitles to English",
+  "translate this comment",
+  "add subtitles to my video",
+  "learn Spanish with me",
+  "what does the menu say in English",
+  "translate this picture",
+  "translate the chat"
  ]
 }

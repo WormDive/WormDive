@@ -15,6 +15,7 @@
       <i aria-hidden="true"></i><span id="state-text" role="status">Not listening</span><span id="elapsed" role="timer" aria-live="off" hidden></span>
     </div>
     <div class="buttons">
+      <label class="translate">Translate to <select id="language"><option value="">Off</option></select></label>
       <button type="button" id="show-past" class="plain" aria-expanded="false" aria-controls="past">Past meetings</button>
       <button type="button" id="toggle" class="primary">Start</button>
     </div>
@@ -29,7 +30,7 @@
     <main class="shown">
       <div id="empty" class="meeting-empty">
         <h1>Write down a meeting</h1>
-        <p>WormDive listens to the sound of this PC and to your microphone, and writes who said what. All of it stays on this PC.</p>
+        <p>WormDive listens to the sound of this PC and to your microphone, and writes who said what. All of it stays on this PC, unless you have it translated.</p>
         <p class="tell">Tell the other people in the call that it is being transcribed, since many places require it.</p>
       </div>
       <div id="meeting" class="meeting-shown" hidden>
@@ -45,6 +46,7 @@
           </div>
         </div>
         <div id="speakers" class="speakers" role="group" aria-label="Speakers. Choose one to rename it."></div>
+        <p id="translate-note" class="hint translate-note" role="status" hidden></p>
         <div id="tell" class="strip" hidden>
           <p>Tell the other people in the call that it is being transcribed, since many places require it.</p>
           <button type="button" id="told" class="plain">OK</button>

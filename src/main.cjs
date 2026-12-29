@@ -54,7 +54,9 @@ const { Connections } = require('./connections.cjs');
 const { settingsFor } = require('./connect-mail.cjs');
 const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
-const { LocalSpeech } = require('./local-speech.cjs');
+const { LocalSpeech, AnyLanguage } = require('./local-speech.cjs');
+const { MoreLanguages } = require('./more-languages.cjs');
+const { LANGUAGES, languageIn, languageName, translate } = require('./translate.cjs');
 const { VoiceWatch } = require('./voice-watch.cjs');
 const getForegroundWindow = user32.func('uintptr_t __stdcall GetForegroundWindow()');
 const setForegroundWindow = user32.func('int __stdcall SetForegroundWindow(uintptr_t window)');
@@ -106,6 +108,7 @@ const settingInput = z.strictObject({
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   recentSound: z.boolean().optional(),
+  meetingLanguage: z.string().max(12).optional(),
   nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
   cursorGlow: z.boolean().optional(),
@@ -126,7 +129,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -137,7 +140,7 @@ function testSound(on) {
   if (on) send(hud, 'speak', '');
 }
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
-let voiceInput, localSpeech, voiceWatch, abilities, games, gameStore;
+let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
@@ -170,7 +173,7 @@ let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies
 // The kind of work and the app of the last request that needed one, for "I don't like this app".
 let chosen = null;
 let theirMouse;
-let meetings, meeting, meetingWindow;
+let meetings, meeting, meetingWindow, moreLanguages;
 let reply, replyHeight = 80, replySpot = 'top';
 let priorWindow;
 let taskFocus;
@@ -657,6 +660,38 @@ async function openMeeting() {
   await meeting.start();
 }
 
+// The language of the user's Windows
+const ownLanguage = () => new Intl.Locale(app.getPreferredSystemLanguages()[0] ?? app.getLocale() ?? 'en').language;
+
+// Lines in another language. This is a small request of its own, without the screen or the chat.
+const translateLines = (lines, to, onUsage) => translate(lines, to, (question) => router.ask({ pool: providerPool(settings.provider), question, signal: AbortSignal.timeout(90_000), onUsage }));
+
+// What the lines of a meeting cost is told once, at its end.
+let translating = { calls: 0, input: 0, output: 0, cached: 0 };
+function tellTranslationCost() {
+  if (meeting?.on || !translating.calls) return;
+  reportUsage(translating, 'Translating the meeting used ');
+  translating = { calls: 0, input: 0, output: 0, cached: 0 };
+}
+
+function setMeetingLanguage(to) {
+  if (settings.meetingLanguage !== to) persistSettings({ ...settings, meetingLanguage: to });
+}
+
+// "Translate this call": the meeting window writes down what is said, with the translation below.
+async function interpret(wanted) {
+  const to = wanted === 'own' ? ownLanguage() : wanted;
+  setMeetingLanguage(to);
+  if (!to) {
+    if (meeting.on) await meetings.translateTo(meetings.current.id, '');
+    return 'Okay, I stopped translating.' + (meeting.on ? ' I still write down what is said. Press Stop in the meeting window to end that.' : '');
+  }
+  if (!aiReady()) throw new Error('Translating needs an AI. Choose one in Settings.');
+  await openMeeting();
+  if (meetings.current.language !== to) await meetings.translateTo(meetings.current.id, to);
+  return 'I write down what is said and translate it into ' + languageName(to) + '. Tell the others if this is a call.';
+}
+
 // The person moved or clicked the mouse. It counts as theirs until it has been still for a moment.
 function mouseTaken() {
   if (!controller.session) return;
@@ -938,7 +973,7 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   const recipe = understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
   const meant = understood || recipe || existing || unsure || mode !== 'control' || !settings.localFirst ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
-  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && parseCommand(meant.say)) : null;
+  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step)) : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
@@ -1062,7 +1097,7 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
           onAccepted();
           session.secret = secret(local);
           controller.message('model', answer, session.secret);
-          controller.message('event', 'Done on this PC. No model calls.');
+          if (!local.some(({ translate }) => translate)) controller.message('event', 'Done on this PC. No model calls.');
           showReply();
           controller.end(session, 'Finished', true);
           return;
@@ -1249,10 +1284,10 @@ function finished(session, status) {
   }).catch(() => {});
 }
 
-function reportUsage({ calls, input, output, cached, searches }) {
+function reportUsage({ calls, input, output, cached, searches }, lead = 'Used ') {
   if (!calls) return;
   const count = (value) => value.toLocaleString('en-US');
-  controller.message('event', 'Used ' + calls + (calls === 1 ? ' model call' : ' model calls') +
+  controller.message('event', lead + calls + (calls === 1 ? ' model call' : ' model calls') +
     (input ? ' · ' + count(input) + ' tokens in' + (cached ? ' (' + count(cached) + ' cached)' : '') + ' · ' + count(output) + ' out' : '') +
     (searches ? ' · ' + searches + (searches === 1 ? ' web search' : ' web searches') : ''));
 }
@@ -1869,7 +1904,7 @@ function initializeIpc() {
     if (![panel, hud, reply, overlay, card, meetingWindow].some((window) => window.webContents.id === id) ||
         event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
     if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
-    if (id === meetingWindow.webContents.id && action !== 'meeting') throw new Error('Meeting request denied.');
+    if (id === meetingWindow.webContents.id && !['meeting', 'meeting-languages'].includes(action)) throw new Error('Meeting request denied.');
     if (id === card.webContents.id && !['review', 'card-size'].includes(action)) throw new Error('Card request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
@@ -1900,7 +1935,20 @@ function initializeIpc() {
       case 'audio-devices': return { microphone: settings.microphone, speaker: settings.speaker };
       // Blocked, missing, or muted sound is told once, with the Windows settings one click away.
       case 'microphone-result': return void soundAccess.microphone({ ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
+      case 'languages': {
+        const act = z.enum(['view', 'download', 'cancel', 'remove']).parse(value);
+        if (act === 'download') moreLanguages.download();
+        if (act === 'cancel') await moreLanguages.cancel();
+        if (act === 'remove') { anyLanguage.rest(); meeting.now?.speech.rest(); await moreLanguages.remove(); }
+        return moreLanguages.view;
+      }
+      case 'meeting-languages': return { languages: LANGUAGES, own: ownLanguage(), chosen: settings.meetingLanguage, ai: aiReady() ? providers[settings.provider].label : '' };
       case 'meeting': return meetings.handle(value, {
+        translate({ to }) {
+          if (to && !LANGUAGES.some(([code]) => code === to)) throw new Error('WormDive does not know this language.');
+          if (to && !aiReady()) throw new Error('Translating needs an AI. Choose one in Settings.');
+          setMeetingLanguage(to);
+        },
         start: () => meeting.start(), stop: () => meeting.stop(),
         copy: (text) => clipboard.writeText(text),
         open: async (file) => { const problem = await shell.openPath(file); if (problem) throw new Error(problem); },
@@ -2069,6 +2117,8 @@ async function started() {
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
+  moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: (view) => send(panel, 'languages', view) });
+  anyLanguage = new AnyLanguage(localSpeech, { folder: moreLanguages.folder, installed: () => moreLanguages.installed });
   try { meaning = new Meaning(app.isPackaged ? path.join(process.resourcesPath, 'meaning') : path.join(__dirname, '..', 'build', 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); }
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
@@ -2098,12 +2148,19 @@ async function started() {
     title: 'WormDive meeting', width: Math.min(760, room.width - 20), height: Math.min(680, room.height - 20),
     minWidth: Math.min(420, room.width - 20), minHeight: Math.min(440, room.height - 20),
   });
-  meetings = new Meetings(path.join(app.getPath('userData'), 'meetings'));
+  meetings = new Meetings(path.join(app.getPath('userData'), 'meetings'), {
+    translate: (lines, to) => translateLines(lines, to, ({ input, output, cached }) => {
+      translating = { calls: translating.calls + 1, input: translating.input + input, output: translating.output + output, cached: translating.cached + cached };
+    }),
+    language: () => aiReady() ? settings.meetingLanguage : '',
+  });
+  meetings.on('translated', (id) => { send(meetingWindow, 'meeting-translated', id); tellTranslationCost(); });
   meetings.on('update', (update) => send(meetingWindow, 'meeting', update));
   meeting = new MeetingListener({
-    meetings, look: (request) => native.request('talking', request), speech: () => new LocalSpeech(modelDir),
+    meetings, look: (request) => native.request('talking', request), 
+    speech: () => new AnyLanguage(new LocalSpeech(modelDir), { folder: moreLanguages.folder, installed: () => moreLanguages.installed }),
     prints: () => new VoicePrints(path.join(modelDir, 'voices.onnx')), listen: (on) => send(hud, 'listen', on),
-    changed: () => renderState(controller.snapshot()),
+    changed: () => { tellTranslationCost(); renderState(controller.snapshot()); },
   });
   meeting.problem = (error) => controller.reportError(error.message);
   overlay = windowFor('overlay.html', {
@@ -2131,7 +2188,12 @@ async function started() {
     local: (file) => controller.files.resolve(file), downloads: app.getPath('downloads'), kept: path.join(app.getPath('userData'), 'replaced-on-servers'),
   });
   controller.hearing = new Hearing({
-    on: () => settings.recentSound, turn: keepSound, ask: (id) => send(hud, 'recent-sound', id), transcribe: (audio) => recognize(audio),
+    on: () => settings.recentSound, turn: keepSound, ask: (id) => send(hud, 'recent-sound', id), transcribe: (audio) => anyLanguage.hear(audio, AbortSignal.timeout(90_000)), own: ownLanguage,
+    async translate(words, to) {
+      const [line] = await translateLines([words], to, ({ input, output, cached }) => reportUsage({ calls: 1, input, output, cached }));
+      if (line === undefined) throw new Error('The AI gave no translation.');
+      return line;
+    },
   });
   reminders = new Reminders({ file: path.join(app.getPath('userData'), 'reminders.json'), ring, hush, onProblem: (text) => { problems.note('app', text); } });
   const folder = (name) => name === 'screenshots' ? path.join(app.getPath('pictures'), 'Screenshots') : app.getPath(name);
@@ -2150,7 +2212,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, hearing: controller.hearing, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
+    native, reminders, loads, copies, hearing: controller.hearing, interpret, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
     open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
     folder,
   });
@@ -2321,7 +2383,8 @@ else {
     copies?.dispose();
     controller?.commands?.dispose();
     hush();
-    localSpeech?.close();
+    anyLanguage?.close();
+    moreLanguages?.cancel();
     voiceWatch?.close();
     meetings?.stop().catch(() => {});
     replyVoice?.close();

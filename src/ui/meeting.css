@@ -49,6 +49,11 @@ main.shown { width: 100%; max-width: none; height: auto; min-height: 0; margin: 
 .turn header button:hover { text-decoration: underline; }
 .turn time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .turn p { margin-top: 1px; overflow-wrap: anywhere; }
+.turn .translation { margin-top: 3px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
+.turn .translation:empty { display: none; }
+.translate { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+.translate select { width: 132px; }
+.translate-note { padding: 0 16px 10px; }
 [data-tone="0"] { color: #ff9d97; }
 [data-tone="1"] { color: #8fc3f5; }
 [data-tone="2"] { color: #a5d6a0; }

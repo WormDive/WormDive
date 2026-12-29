@@ -1,7 +1,9 @@
-const { ProviderError, runProvider } = require('./providers.cjs');
+const { ProviderError, askOnce, runProvider } = require('./providers.cjs');
 
 // A server that is down or refuses the key. A mistake in the request itself would fail everywhere.
 const DOWN = [401, 408, 500, 502, 503, 504, 529];
+const missing = (config, error) => config.client ? /was not found|could not start|no longer there|did not answer/.test(error.message)
+  : !error.limit && (DOWN.includes(error.status) || (error instanceof TypeError && error.message === 'fetch failed'));
 
 class ProviderRouter {
   constructor() {
@@ -11,6 +13,26 @@ class ProviderRouter {
   key(pool, account) { return (account.provider ?? pool.provider) + ':' + account.id; }
 
   reset(provider, id) { this.limits.delete(provider + ':' + id); }
+
+  // One question without the desktop. It uses the accounts in the same order as a task and never asks the user about another one.
+  async ask({ pool, question, signal, fetcher, onUsage }) {
+    let last;
+    for (const account of pool.accounts) {
+      const id = this.key(pool, account), hold = this.limits.get(id);
+      if (hold?.retryAt > Date.now()) { last ??= new Error('Every account is waiting for its limit to reset.'); continue; }
+      let config;
+      try {
+        config = pool.resolve(account);
+        return await askOnce(config, question, signal, { fetcher, onUsage });
+      } catch (error) {
+        signal.throwIfAborted();
+        last = error;
+        if (config && error.limit) this.limits.set(id, { limit: error.limit, retryAt: error.retryAt ?? Date.now() + 60_000 });
+        if (!pool.fallbackEnabled || (config && !error.limit && !missing(config, error))) break;
+      }
+    }
+    throw last ?? new Error('Choose an account for ' + pool.label + ' in Settings.');
+  }
 
   // offer: asked when nothing else is left. It returns more accounts when the user agrees to one.
   async run({ pool, preferred, offer, onAccount, onResponse, controller, session, prompt, context, signal, progress, fetcher, extra }) {
@@ -66,10 +88,9 @@ class ProviderRouter {
         });
       } catch (error) {
         signal.throwIfAborted();
-        const missing = config.client ? /was not found|could not start|no longer there|did not answer/.test(error.message)
-          : !error.limit && (DOWN.includes(error.status) || (error instanceof TypeError && error.message === 'fetch failed'));
-        if (!missing && !(error instanceof ProviderError && error.limit)) throw error;
-        if (missing) Object.assign(error, { limit: 'unavailable', retryAt: Date.now() + 60_000 });
+        const gone = missing(config, error);
+        if (!gone && !(error instanceof ProviderError && error.limit)) throw error;
+        if (gone) Object.assign(error, { limit: 'unavailable', retryAt: Date.now() + 60_000 });
         if (!await more(account, error) && !pool.fallbackEnabled) throw error;
         this.limits.set(id, { limit: error.limit, retryAt: error.retryAt });
         previous = { account, limit: error.limit };

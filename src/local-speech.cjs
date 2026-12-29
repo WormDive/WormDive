@@ -1,15 +1,16 @@
 const { Worker } = require('node:worker_threads');
 const { join } = require('node:path');
 
+// languages: the folder of the optional model for more languages. It then does the work instead of the included one.
 class LocalSpeech {
-  constructor(modelDir) {
-    this.modelDir = modelDir;
+  constructor(modelDir, languages) {
+    Object.assign(this, { modelDir, languages });
     this.nextId = 0;
   }
 
   getWorker() {
     if (this.worker) return this.worker;
-    const worker = new Worker(join(__dirname, 'voice-worker.cjs'), { workerData: { modelDir: this.modelDir } });
+    const worker = new Worker(join(__dirname, 'voice-worker.cjs'), { workerData: { modelDir: this.modelDir, languages: this.languages } });
     this.worker = worker;
     worker.on('error', () => {
       if (this.worker === worker) this.worker = null;
@@ -23,7 +24,10 @@ class LocalSpeech {
   // Loads the model while someone is still talking.
   prepare() { this.getWorker().postMessage({}); }
 
-  transcribe(audio, signal) {
+  async transcribe(audio, signal) { return (await this.hear(audio, signal)).text; }
+
+  // { text }, and with "apart" also { parts }. A part that is not sure was probably said in a language the model does not know.
+  hear(audio, signal, apart) {
     signal.throwIfAborted();
     const worker = this.getWorker();
     const id = ++this.nextId;
@@ -49,13 +53,13 @@ class LocalSpeech {
         if (reply.id !== id) return;
         cleanup();
         if (reply.error) reject(new Error('Local transcription failed: ' + reply.error));
-        else resolve(reply.text);
+        else resolve({ text: reply.text, parts: reply.parts });
       };
       worker.on('message', message);
       worker.once('error', failure);
       worker.once('exit', failure);
       signal.addEventListener('abort', abort, { once: true });
-      try { worker.postMessage({ id, audio }, [audio]); }
+      try { worker.postMessage({ id, audio, apart }, [audio]); }
       catch (error) { cleanup(); reject(error); }
     });
   }
@@ -68,5 +72,43 @@ class LocalSpeech {
   }
 }
 
-module.exports = { LocalSpeech };
+const REST = 2 * 60_000, MARGIN = 4000;
+
+// Hears the languages of the included model, which is quick, and the others with the optional one, if it is there.
+class AnyLanguage {
+  constructor(speech, { folder, installed }) { Object.assign(this, { speech, folder, installed, busy: 0 }); }
+
+  // { text, sure, known }: known is the part of the text that was surely understood.
+  async hear(audio, signal) {
+    const copy = this.installed() ? audio.slice(0) : null, { parts } = await this.speech.hear(audio, signal, true);
+    const open = parts.filter(({ sure }) => !sure);
+    if (open.length && copy) await this.again(open, new Float32Array(copy), signal);
+    const join = (list) => list.map(({ text }) => text).filter(Boolean).join(' ');
+    return { text: join(parts), sure: parts.every(({ sure }) => sure), known: join(parts.filter(({ sure }) => sure)) };
+  }
+
+  async again(parts, samples, signal) {
+    clearTimeout(this.timer);
+    this.busy++;
+    try {
+      this.more ??= new LocalSpeech(this.speech.modelDir, this.folder);
+      for (const part of parts) {
+        part.text = (await this.more.hear(samples.slice(Math.max(0, part.first - MARGIN), part.last + MARGIN).buffer, signal)).text;
+        part.sure = true;
+      }
+    } finally {
+      // It takes a gigabyte of memory, so it leaves again.
+      if (!--this.busy) {
+        this.timer = setTimeout(() => this.rest(), REST);
+        this.timer.unref?.();
+      }
+    }
+  }
+
+  async transcribe(audio, signal) { return (await this.hear(audio, signal)).text; }
+  rest() { clearTimeout(this.timer); this.more?.close(); this.more = null; }
+  close() { this.rest(); this.speech.close(); }
+}
+
+module.exports = { LocalSpeech, AnyLanguage };
 

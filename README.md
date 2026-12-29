@@ -133,14 +133,23 @@ Say “listen to this PC”, or turn it on under **Voice**. From then on WormDiv
 
 It is off until you turn it on. While it is on, the bar shows a speaker button. Press it, or say “stop listening to this PC”, to turn it off. It hears the PC and not the room, does not tell who spoke, and leaves out WormDive's own voice.
 
+### Translation
+
+- Ask “what did he just say in English?” or “translate the last 20 seconds into Spanish”. This needs “listen to this PC”.
+- Say “translate this call” or “translate what they say to German”, or choose a language in the meeting window. WormDive then writes down what is said with the translation below each line. This also works for videos, streams, and past meetings. “Stop translating” ends it.
+
+Without a language, your Windows language is used. The words are recognized on this PC. The lines in another language go to the AI you chose, as text only, in small requests without the screen or the chat. Lines that are clearly in your language are not sent.
+
+WormDive understands English and 24 other European languages. **Voice > More languages** downloads a second speech model (about 1 GB) for Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others. It is used only when the first one does not understand.
+
 ### Meetings
 
 Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done.
 
 - **Names** come from the app: WormDive learns what it shows around or next to the person who is talking, such as the ring in Discord. This takes a few changes of speaker, and earlier lines get the name too.
 - Without a name on the screen, voices are told apart by their sound and called Speaker 1, Speaker 2, and so on. Choose a speaker to type a name or to join two that are the same person.
-- Everything happens on this PC, and no sound is kept. The text is saved in the **meetings** folder in your WormDive data folder until you delete it. **Open file** opens it as a markdown file.
-- It understands English. Music and people who talk at the same time make mistakes more likely.
+- Everything happens on this PC, except a translation if you turn it on, and no sound is kept. The text is saved in the **meetings** folder in your WormDive data folder until you delete it. **Open file** opens it as a markdown file.
+- Music and people who talk at the same time make mistakes more likely.
 - Tell the other people that the call is being transcribed. Many places require it.
 
 ### Personality
@@ -211,7 +220,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection or WormDive loads the list of models.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day.
 - With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
-- A meeting is written down on this PC and is not sent to any AI. The meetings folder is not encrypted.
+- A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.
 - “Play … on YouTube” finds the video through DuckDuckGo.

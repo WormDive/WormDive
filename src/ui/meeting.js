@@ -12,6 +12,9 @@ let renaming = null;
 let startedAt = 0;
 let lastWidth = 0;
 let problem = '';
+let ai = '';
+let chosen = ''; // The language for the next meeting
+let translating = false;
 
 function make(tag, properties, ...children) {
   const element = Object.assign(document.createElement(tag), properties);
@@ -76,7 +79,7 @@ function tick() {
 function renderShown() {
   byId('empty').hidden = !!shown;
   byId('meeting').hidden = !shown;
-  if (!shown) return;
+  if (!shown) { renderLanguage(); return; }
   const title = byId('title');
   if (document.activeElement !== title) title.value = shown.title;
   byId('about').textContent = dateText(shown.started) + (shown.running ? '' : ', ' + lengthText(shown.length));
@@ -84,10 +87,20 @@ function renderShown() {
   byId('tell').hidden = !shown.running || told === shown.id;
   byId('elsewhere').hidden = !live || shown === live;
   byId('waiting').hidden = shown.turns.length > 0;
+  renderLanguage();
   if (shown.problem !== problem) {
     problem = shown.problem;
     report(problem ? new Error(problem) : null);
   }
+}
+
+function renderLanguage() {
+  const language = shown ? shown.language : chosen;
+  if (document.activeElement !== byId('language')) byId('language').value = language;
+  byId('language').disabled = translating;
+  const text = !language ? '' : translating ? 'Translating…' : shown?.note || 'Lines in other languages go to ' + (ai || 'the AI you chose') + ' to be translated.';
+  if (byId('translate-note').textContent !== text) byId('translate-note').textContent = text;
+  byId('translate-note').hidden = !text;
 }
 
 function renderSpeakers() {
@@ -115,12 +128,13 @@ function toneOf(id) {
 }
 
 function fill(row, turn, speaker) {
-  const [head, text] = row.children;
+  const [head, text, other] = row.children;
   const [name, time] = head.children;
   const said = text.textContent;
   // Only what is new is added, so a screen reader does not read the whole turn again.
   if (said && turn.text.startsWith(said)) { if (turn.text.length > said.length) text.append(turn.text.slice(said.length)); }
   else text.textContent = turn.text;
+  if (other.textContent !== (turn.translation ?? '')) other.textContent = turn.translation ?? '';
   label(name, turn.speaker, speaker);
   if (time.textContent !== clock(turn.at)) time.textContent = clock(turn.at);
 }
@@ -135,7 +149,7 @@ function label(button, id, speaker) {
 function newRow() {
   // The names above the transcript are there for the Tab key. Hundreds more of them would only be in the way.
   return make('article', { className: 'turn' },
-    make('header', {}, make('button', { type: 'button', tabIndex: -1, title: 'Rename' }), make('time', {})), make('p', {}));
+    make('header', {}, make('button', { type: 'button', tabIndex: -1, title: 'Rename' }), make('time', {})), make('p', {}), make('p', { className: 'translation' }));
 }
 
 function renderTurns(from) {
@@ -284,6 +298,22 @@ byId('toggle').addEventListener('click', async () => {
   renderTop();
 });
 
+byId('language').addEventListener('change', async () => {
+  const to = byId('language').value, id = shown?.id;
+  translating = !!to && !!shown && !shown.running;
+  byId('language').blur();
+  if (shown) shown.language = to; else chosen = to;
+  renderLanguage();
+  const meeting = await ask('translate', { ...(id && { id }), to });
+  translating = false;
+  // The current one gets its changes as updates.
+  if (meeting && meeting.id === shown?.id) changed(meeting);
+  if (meeting !== undefined) chosen = to;
+  else if (id && shown?.id === id) { const now = await api.call('meeting', { what: 'read', id }).catch(() => null); if (now && shown?.id === id) shown.language = now.language; }
+  else if (!id) chosen = '';
+  renderLanguage();
+});
+
 byId('copy').addEventListener('click', async () => {
   if (await ask('copy', { id: shown.id }) === undefined) return;
   const button = byId('copy');
@@ -373,6 +403,23 @@ new ResizeObserver(() => {
 }).observe(transcript);
 
 api.on('meeting', update);
+// The last lines can still be on their way when a meeting ends.
+api.on('meeting-translated', async (id) => {
+  if (translating || shown?.id !== id || shown.running) return;
+  const meeting = await api.call('meeting', { what: 'read', id }).catch(() => null);
+  if (meeting && shown?.id === id) changed(meeting);
+});
+const askLanguages = () => api.call('meeting-languages').then(({ languages, own, chosen: last, ai: name }) => {
+  // The user's own language comes first.
+  const option = ([code, text]) => make('option', { value: code, textContent: text });
+  if (byId('language').options.length < 2) byId('language').append(...languages.filter(([code]) => code === own).map(option), ...languages.filter(([code]) => code !== own).map(option));
+  ai = name;
+  chosen = last;
+  renderLanguage();
+}).catch(report);
+// The AI can be another one the next time this window is used.
+askLanguages();
+window.addEventListener('focus', askLanguages);
 setInterval(tick, 500);
 renderTop();
 refresh().then(loadPast);

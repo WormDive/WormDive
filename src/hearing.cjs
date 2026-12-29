@@ -1,4 +1,5 @@
 const { spoken } = require('./meeting.cjs');
+const { languageName } = require('./translate.cjs');
 
 const RATE = 16000, LONGEST = 35, USUAL = 15, WAIT = 3000;
 
@@ -19,7 +20,8 @@ function newest(audio, seconds) {
 // Answers what was just said on this PC. The page keeps the sound, and it is turned into words only when somebody asks.
 // ask: tells the page to hand over the sound for this number.
 class Hearing {
-  constructor({ on, turn, ask, transcribe }) { Object.assign(this, { isOn: on, turn, ask, transcribe, next: 0, waiting: new Map() }); }
+  // transcribe: gives { text, sure, known }. translate: gives a line in another language, or null when it already was. own: the user's language.
+  constructor({ on, turn, ask, transcribe, translate, own = () => 'en' }) { Object.assign(this, { isOn: on, turn, ask, transcribe, translate, own, unclear: false, next: 0, waiting: new Map() }); }
 
   get on() { return this.isOn(); }
 
@@ -37,14 +39,21 @@ class Hearing {
       this.waiting.set(id, (value) => { clearTimeout(timer); resolve(value); });
       this.ask(id);
     });
-    const listen = async (part) => part.length < RATE / 4 ? '' : spoken(await this.transcribe(part.slice().buffer), part.length / RATE);
+    this.unclear = false;
+    const listen = async (part) => {
+      if (part.length < RATE / 4) return '';
+      const { text, sure, known } = await this.transcribe(part.slice().buffer);
+      this.unclear = !sure && !known;
+      return spoken(sure ? text : known || text, part.length / RATE);
+    };
     const part = newest(audio, Math.min(seconds, LONGEST));
     // The last words can be a little longer ago than usual.
     return await listen(part) || (part.length < audio.length ? listen(audio) : '');
   }
 
   // sure: the user surely means the sound. Otherwise it can also be about a message or a person, which the AI has to find out.
-  async answer({ seconds, turn, sure }) {
+  // translate: a language, or "own" for the user's.
+  async answer({ seconds, turn, sure, translate }) {
     if (turn !== undefined) {
       this.turn(turn);
       return turn ? 'Okay, from now on I keep the last half minute of this PC’s sound. Ask me “what did they just say?” any time.' : 'Okay, I stopped listening to this PC.';
@@ -54,6 +63,15 @@ class Hearing {
       throw new Error('The user may mean something on the screen or in this conversation. If it was said out loud, WormDive did not hear it, and “listen to this PC” turns that on.');
     }
     const words = await this.words(seconds);
+    // What the included model makes of an unknown language is not worth reading.
+    if (this.unclear) return 'Somebody talked, but I could not make it out. It may be a language that I do not know yet. You can add more languages under Voice.';
+    if (words && translate) {
+      const to = translate === 'own' ? this.own() : translate, name = languageName(to);
+      try {
+        const line = await this.translate(words, to);
+        return line === null ? 'That was already in ' + name + ': “' + words + '”' : 'In ' + name + ': “' + line + '”';
+      } catch (error) { return 'I heard: “' + words + '” I could not translate it. ' + error.message; }
+    }
     if (words) return 'I heard: “' + words + '”';
     if (sure) return 'I heard nobody talk on this PC in the last half minute.';
     throw new Error('Nobody talked on this PC in the last half minute, so the user probably means something on the screen or in this conversation.');

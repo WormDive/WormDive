@@ -156,8 +156,28 @@
   const RETRY = 5000;
   let meeting = null;
 
+  // Windows gives the sound of the PC to one capture at a time, so everything that listens shares it.
+  const live = new Map();
+  let opening = Promise.resolve();
+
+  // again: the last one fell silent, so an old capture is not used any more.
+  function openDesktop(wanted, again = false) {
+    const next = opening.then(async () => {
+      for (const [stream, since] of live) {
+        const [track] = stream.getAudioTracks();
+        if (again && Date.now() - since > RETRY) track.stop();
+        if (track.readyState !== 'live') live.delete(stream);
+      }
+      const [shared] = live.keys(), stream = shared?.clone() ?? await captureDesktop(wanted);
+      live.set(stream, shared ? live.get(shared) : Date.now());
+      return stream;
+    });
+    opening = next.catch(() => {});
+    return next;
+  }
+
   // main.cjs answers this with the sound of the PC. Without video nothing of the screen is ever captured.
-  async function openDesktop(wanted) {
+  async function captureDesktop(wanted) {
     for (let left = 5; ; left--) {
       try {
         return await navigator.mediaDevices.getDisplayMedia({
@@ -193,13 +213,13 @@
     current.onLevel?.(source, 0);
   }
 
-  async function open(current, source) {
+  async function open(current, source, again) {
     close(current, source);
     const capture = { tried: Date.now() };
     current.captures[source] = capture;
     const wanted = () => meeting === current && current.captures[source] === capture;
     try {
-      const stream = await (source === 'desktop' ? openDesktop(wanted) : window.wormdiveSound.openMicrophone());
+      const stream = await (source === 'desktop' ? openDesktop(wanted, again) : window.wormdiveSound.openMicrophone());
       if (!wanted()) { release(stream); return; }
       capture.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => { if (wanted()) open(current, source); });
@@ -254,7 +274,7 @@
       if (!stuck || Date.now() - stuck <= RETRY) continue;
       if (!capture.failed && !capture.works)
         report(current, source, new Error(source === 'desktop' ? 'The sound of this PC does not arrive.' : 'The microphone does not respond.'));
-      open(current, source);
+      open(current, source, true);
     }
   }
 
@@ -291,7 +311,7 @@
       const current = meeting;
       if (!current) return;
       for (const source of current.sources) if (current.captures[source]?.failed) open(current, source);
-      if (isPlain(current.captures.desktop)) open(current, 'desktop');
+      if (isPlain(current.captures.desktop)) open(current, 'desktop', true);
       const used = current.captures.microphone;
       if (!used?.stream) return;
       const { microphone } = await window.wormdive.call('audio-devices');

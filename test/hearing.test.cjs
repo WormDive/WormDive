@@ -28,7 +28,7 @@ test('The last part begins at a quiet moment', () => {
 
 function hearing({ on = true, audio = new Float32Array(16000 * 20), says = () => 'The meeting moves to Friday.' } = {}) {
   const turned = [], lengths = [];
-  const made = new Hearing({ on: () => on, turn: (value) => turned.push(value), ask: (id) => setImmediate(() => made.got(id, audio)), transcribe: async (sound) => { lengths.push(sound.byteLength / 64000); return says(lengths.length); } });
+  const made = new Hearing({ on: () => on, turn: (value) => turned.push(value), ask: (id) => setImmediate(() => made.got(id, audio)), transcribe: async (sound) => { lengths.push(sound.byteLength / 64000); return { text: says(lengths.length), sure: true }; } });
   return { made, turned, lengths };
 }
 const step = (text) => parseCommand(text)?.[0];
@@ -38,6 +38,7 @@ test('Questions about what was said are told from questions about messages', asy
     assert.equal(step(text)?.sure, true, text);
   assert.equal(step('what did she just say in the last 20 seconds?').seconds, 20);
   assert.equal(step('what was said in the last half a minute').seconds, 30);
+  assert.equal(step('what did they say in the last 30 seconds').seconds, 30);
   assert.equal(step('what did he say?').sure, false);
   assert.equal(step('listen to this PC').turn, true);
   assert.equal(step('stop listening to my computer').turn, false);

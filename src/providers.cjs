@@ -260,7 +260,7 @@ function retryTime(value, limit, now = Date.now()) {
 function streamed(config, body) {
   if (config.format === 'chat') return { ...body, stream: true, ...(!config.plainStream && { stream_options: { include_usage: true } }) };
   // Claude holds each part of a tool call back until it is complete, unless the tool says otherwise. Other providers do not know this setting.
-  if (config.format === 'messages' && !config.plainStream) return { ...body, stream: true, tools: body.tools.map((tool) => tool.name === 'run_plan' ? { ...tool, eager_input_streaming: true } : tool) };
+  if (config.format === 'messages' && body.tools && !config.plainStream) return { ...body, stream: true, tools: body.tools.map((tool) => tool.name === 'run_plan' ? { ...tool, eager_input_streaming: true } : tool) };
   return { ...body, stream: true };
 }
 
@@ -420,6 +420,31 @@ async function testProvider(config, image, signal, fetcher) {
   if (!call || !/\bblue\b/i.test(argsOf(call)?.color ?? ''))
     throw new Error(config.blind ? 'The model did not use the tool it was asked to use. Choose another model.' : 'The model did not return the expected vision tool result. Choose a model that supports images and function calls.');
   return config;
+}
+
+// One plain question without the desktop: no tools, no picture, and only little thinking. onUsage gets what it cost.
+async function askOnce(config, { system, text }, signal, { fetcher, onUsage = () => {} } = {}) {
+  config = { ...config, webSearch: false, ...(config.effort && { effort: 'low' }) };
+  if (config.client) {
+    let used = null;
+    try {
+      return await runClient(config.client, { ...config, signal }, {
+        system, tools: [], text, webSearch: false, onTool: async () => ({ text: 'There are no tools.', error: true }), onText() {}, onUsage: (usage) => { used = usage; },
+      });
+    } finally { onUsage(used ?? usageOf()); }
+  }
+  for (;;) {
+    const body = prepare(config, [{ text }], system, []);
+    for (const name of ['tools', 'tool_choice', 'parallel_tool_calls']) delete body[name];
+    try {
+      const answer = await requestWithRetry(config, body, signal, fetcher, false, {});
+      onUsage(answer.usage);
+      return answer.text;
+    } catch (error) {
+      config = adapted(config, error);
+      if (!config) throw error;
+    }
+  }
 }
 
 class RepeatedClick extends Error {}
@@ -748,5 +773,5 @@ async function runProvider({ extra, config, controller, session, prompt, context
   throw new Error('The session reached its 48-step limit. Check the current desktop before continuing.');
 }
 
-module.exports = { EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, runProvider, ProviderError, accountLimit, retryTime };
+module.exports = { EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, askOnce, runProvider, ProviderError, accountLimit, retryTime };
 

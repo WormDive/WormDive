@@ -137,6 +137,7 @@ class Pc {
       case 'copies': return this.copies.list();
       case 'calendar': return calendar((script) => this.shell(script), /^(?:today|tomorrow|week)$/.test(text) ? text : 'today');
       case 'heard': return this.hearing.answer(step);
+      case 'translate': return this.interpret(step.to);
       case 'mail': { const own = await this.unread?.(); return own ? unread(own) : mail((script) => this.shell(script)); }
       case 'memory': return 'This PC has ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory, and ' + Math.round(os.freemem() / 2 ** 30) + ' GB of it is free.';
       case 'processor': return 'The processor is ' + os.cpus()[0].model.trim().replace(/\s+/g, ' ') + '.';

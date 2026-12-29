@@ -14,6 +14,7 @@
   <script src="plugins.js" defer></script>
   <script src="visual.js" defer></script>
   <script src="updates.js" defer></script>
+  <script src="languages.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
   <script src="connections.js" defer></script>
@@ -288,6 +289,13 @@
             <label class="check"><input id="listen-at-start" type="checkbox"> Turn on hands-free when WormDive starts</label>
             <label class="check"><input id="follow-ups" type="checkbox"> Listen for changes during a spoken task and shortly after</label>
             <label class="check"><input id="auto-send" type="checkbox"> Send as soon as I stop talking</label>
+          </div>
+          <div class="card group">
+            <h3>More languages</h3>
+            <p class="hint">WormDive understands English and 24 other European languages. With this download it also understands Chinese, Japanese, Korean, Arabic, Hindi, Turkish, and others in meetings and in “what did they just say?”. It runs on this PC and takes about 1 GB of disk space, and 1 GB of memory while it is used.</p>
+            <div class="row"><button type="button" id="languages-act">Download</button><button type="button" id="languages-remove" class="plain" hidden>Remove</button></div>
+            <progress id="languages-progress" max="100" aria-label="Download of more languages" hidden></progress>
+            <p id="languages-note" class="hint" role="status"></p>
           </div>
           <div class="card group">
             <h3>Speaking</h3>

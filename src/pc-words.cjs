@@ -1,5 +1,6 @@
 const { shapeOf, textOf, pictureWork } = require('./shapes.cjs');
 const { fileWork } = require('./file-work.cjs');
+const { languageCode } = require('./translate.cjs');
 const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
 
 // Windows 11 has the notifications on another key.
@@ -17,16 +18,34 @@ const press = (...keys) => ({ do: 'press', keys });
 const SETTING = { sound: 'sound', audio: 'sound', display: 'display', 'screen resolution': 'display', resolution: 'display', wallpaper: 'personalization-background', background: 'personalization-background', 'desktop background': 'personalization-background' };
 
 // "What did that person say?" sure: only the sound can be meant. "What did he say?" can also be about a message.
-const spokenWords = (sure) => (_, length, unit) => pc('heard', { sure, ...(length && { seconds: Math.max(3, Math.min(35, Math.round((length === 'half a' ? 0.5 : Number(length) || 1) * (/^m/.test(unit) ? 60 : 1)))) }) });
+const lasting = (length, unit) => length ? Math.max(3, Math.min(35, Math.round((length === 'half a' ? 0.5 : Number(length)) * (/^m/.test(unit) ? 60 : 1)))) : undefined;
+const spokenWords = (sure) => (_, length, unit) => { const seconds = lasting(length || (unit && '1'), unit); return pc('heard', { sure, ...(seconds && { seconds }) }); };
 const LAST = '(?: (?:in|for|during|over) the (?:last|past)(?: (\\d{1,3}|half a))? (seconds?|minutes?))?';
 const HEARD = [
   [new RegExp(`^(?:please )?(?:start |keep )?(?:listen(?:ing)?|hear) to (?:what(?:.?s| is) (?:playing|said) on )?(?:(?:the|my) (?:sound|audio) (?:of|on|from) )?(?:this|the|my) (?:pc|computer|laptop)(?: from now on)?$`), () => pc('heard', { turn: true })],
   [new RegExp(`^(?:please )?(?:stop|do not|don.?t) (?:listen(?:ing)?|hear(?:ing)?) to (?:(?:the|my) (?:sound|audio) (?:of|on|from) )?(?:this|the|my) (?:pc|computer|laptop)(?: any ?more)?$`), () => pc('heard', { turn: false })],
   [new RegExp(`^(?:sorry |wait |hey )?(?:what (?:did|does|do|has|have|was|were) (?:(?:he|she|they|it|that|this) just (?:say|said|saying)|(?:that|this|the) (?:person|guy|man|woman|lady|girl|boy|kid|dude|speaker|narrator|host|teacher|streamer|voice|announcer|reporter|caller)s? (?:just )?(?:say|said|saying))|what (?:was|were|got|has been) (?:just |they just )?(?:said|being said))(?: just now| right now)?${LAST}$`), spokenWords(true)],
+  [new RegExp(`^what (?:did|was|were) (?:he|she|they) (?:say|saying)${LAST}$`), (found, length, unit) => unit && spokenWords(true)(found, length, unit)],
   [new RegExp(`^(?:what (?:did|was|were) (?:he|she|they) (?:say|saying))(?: (just(?: now)?|again))?$`), (_, now) => pc('heard', { sure: /^just/.test(now) })],
 ];
 
+// "What did he just say in English?", "translate the last 20 seconds", and "translate this call into Spanish". Without a language it is the user's own.
+const INTO = '(?: (?:in|into|to) ([\\p{L} ]{3,30}))?';
+const PEOPLE = '(?:he|she|they|it|(?:that|this|the) (?:person|guy|man|woman|lady|girl|boy|kid|speaker|narrator|host|teacher|streamer|voice|video))';
+const into = (name, make) => { const to = name ? languageCode(name) : 'own'; return to && make(to); };
+const TRANSLATED = [
+  [new RegExp(`^(?:please |can you |could you )?translate (?:what (?:${PEOPLE} (?:just |has just |.?s just )?(?:said|say|was saying|were saying)|was (?:just )?said)|(?:the )?last (?:(\\d{1,3}|half a) )?(seconds?|minutes?)|the last (?:bit|part|sentence|thing (?:he|she|they) said))${INTO}$`, 'u'),
+    (_, length, unit, name) => into(name, (translate) => { const seconds = lasting(length || (unit && '1'), unit); return pc('heard', { sure: true, translate, ...(seconds && { seconds }) }); })],
+  [new RegExp(`^(?:please |can you |could you |start )*(?:translate|translating) (?:(?:this|the|my) (?:call|meeting|video|stream|movie|film|lecture|conversation|podcast|show)|(?:what|everything) (?:they|people|everyone|everybody) (?:say|says|are saying|is saying))${INTO}$`, 'u'), (_, name) => into(name, (to) => pc('translate', { to }))],
+  [/^(?:please )?(?:stop|quit|don.?t) translat(?:e|ing)(?: (?:this|the|my) (?:call|meeting|video|stream|movie|film|lecture|conversation|podcast|show))?$/, () => pc('translate', { to: '' })],
+  [/^(.{6,120}) (?:in|into|to) ([\p{L} ]{3,30})$/u, (_, question, name) => {
+    const translate = languageCode(name), step = translate && match(HEARD, question);
+    return step && step.turn === undefined && { ...step, sure: true, translate };
+  }],
+];
+
 const FACTS = [
+  ...TRANSLATED,
   ...HEARD,
   [/^(?:what(?:.?s| is) the (?:current )?time|what time is it|(?:tell|give) me (?:the time|what time it is)|do you (?:know what time it is|have the time))(?: (?:right )?now)?$/, () => pc('time')],
   [/^(?:what (?:month|year) is it|what(?:.?s| is) (?:the date|today.?s date|the date today|today)|what day (?:is it|is today|is it today|of the week is it)|what(?:.s| is) the day(?: today)?|(?:tell|give) me (?:the|today.?s) date)$/, () => pc('date')],
@@ -226,7 +245,7 @@ function pcWords(text) {
 // What an AI may ask for by the same names.
 const ACTS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.

@@ -47,13 +47,13 @@
     told = false;
   }
 
-  async function start(recent = new RecentSound()) {
+  async function start(recent = new RecentSound(), again = false) {
     close();
     const current = capture = { recent, heard: Date.now() }, wanted = () => capture === current;
     // A device that went away or fell silent is opened again.
-    current.timer = setInterval(() => { if (Date.now() - current.heard > STUCK) start(recent); }, 1000);
+    current.timer = setInterval(() => { if (Date.now() - current.heard > STUCK) start(recent, true); }, 1000);
     try {
-      const { openDesktop, isPlain } = window.wormdiveMeetingAudio, stream = await openDesktop(wanted);
+      const { openDesktop, isPlain } = window.wormdiveMeetingAudio, stream = await openDesktop(wanted, again);
       if (!wanted()) { stream.getTracks().forEach((track) => track.stop()); return; }
       current.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => { if (wanted()) start(recent); });

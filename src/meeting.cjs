@@ -10,6 +10,8 @@ const SAVE_EVERY = 3000;
 const LONG_TURN = 600;
 const LONG_PAUSE = 20_000;
 const ECHO = 3000;
+// How much is translated at a time, and how long a running meeting collects lines before it asks again.
+const BATCH = { lines: 40, letters: 4000 }, GATHER = 3000, AGAIN = 30_000;
 
 const plain = (text) => text.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const words = (text) => plain(text).split(' ').filter(Boolean);
@@ -94,7 +96,9 @@ function isEcho(mic, desktop) {
 class Meeting extends EventEmitter {
   constructor(folder, { id, title, started }) {
     super();
-    Object.assign(this, { folder, id, title, started, ended: null, problem: '', revision: 0 });
+    Object.assign(this, { folder, id, title, started, ended: null, problem: '', revision: 0, language: '', note: '' });
+    // For each language, what the lines are in it. null means that a line needs no translation.
+    this.translations = new Map();
     this.file = path.join(folder, id + '.md');
     this.data = path.join(folder, id + '.jsonl');
     this.pieces = [];
@@ -132,13 +136,15 @@ class Meeting extends EventEmitter {
     if (!about || !Number.isFinite(about.started)) throw new Error('The data of that meeting is damaged.');
     const meeting = new Meeting(folder, { id, title: clean(about.title, 120) || 'Meeting', started: about.started });
     const pieces = new Map();
-    for (const { piece, drop, speaker, merge, title, end } of events) {
+    for (const { piece, drop, speaker, merge, title, end, language, translated } of events) {
       if (piece) pieces.set(piece.n, piece);
       if (drop) pieces.delete(drop);
       if (speaker) meeting.speakers.set(speaker.id, speaker);
       if (merge) meeting.merged.set(merge[0], merge[1]);
       if (title) meeting.title = title;
       if (end) meeting.ended = end.at;
+      if (language !== undefined) meeting.language = language;
+      if (translated) meeting.keepTranslation(translated.to, translated.lines);
     }
     meeting.pieces = [...pieces.values()].sort((a, b) => a.began - b.began || a.n - b.n);
     for (const piece of meeting.pieces) {
@@ -290,6 +296,55 @@ class Meeting extends EventEmitter {
     return from;
   }
 
+  // An empty language turns it off.
+  translateTo(language) {
+    if (language === this.language) return;
+    this.language = language;
+    this.note = '';
+    this.write({ language });
+    this.changed(0);
+  }
+
+  keepTranslation(to, lines) {
+    const known = this.translations.get(to) ?? this.translations.set(to, new Map()).get(to);
+    for (const [n, text] of Object.entries(lines)) known.set(Number(n), text);
+  }
+
+  // The next lines without a translation, oldest first, as { n, text }.
+  untranslated() {
+    const known = this.translations.get(this.language), found = [];
+    let letters = 0;
+    if (this.language) for (const { n, text } of this.pieces) {
+      if (known?.has(n)) continue;
+      letters += text.length;
+      if (found.length && (letters > BATCH.letters || found.length === BATCH.lines)) break;
+      found.push({ n, text });
+    }
+    return found;
+  }
+
+  translated(to, lines) {
+    this.keepTranslation(to, lines);
+    this.write({ translated: { to, lines } });
+    this.note = '';
+    const first = this.pieces.findIndex(({ n }) => n in lines);
+    this.changed(first < 0 ? this.turns.length : Math.max(0, this.turns.findLastIndex((turn) => turn.first <= first)));
+  }
+
+  tell(note) {
+    if (note === this.note) return;
+    this.note = note;
+    this.changed(this.turns.length);
+  }
+
+  // What a turn says in the chosen language, or nothing when all of it already is.
+  inLanguage(index) {
+    const known = this.translations.get(this.language);
+    if (!known) return '';
+    const parts = this.pieces.slice(this.turns[index].first, this.turns[index + 1]?.first);
+    return parts.some(({ n }) => known.get(n)) ? parts.map(({ n, text }) => known.get(n) ?? (known.has(n) ? text : '…')).join(' ') : '';
+  }
+
   // Only those who said something, in the order they first spoke.
   present() {
     return [...new Set(this.pieces.map((piece) => piece.speaker))].map((id) => {
@@ -301,8 +356,8 @@ class Meeting extends EventEmitter {
   view(from = 0) {
     return {
       id: this.id, title: this.title, started: this.started, length: this.length, running: this.running,
-      revision: this.revision, problem: this.problem, speakers: this.present(),
-      from, turns: this.turns.slice(from).map(({ at, speaker, text }) => ({ at, speaker, text })),
+      revision: this.revision, problem: this.problem, speakers: this.present(), language: this.language, note: this.note,
+      from, turns: this.turns.slice(from).map(({ at, speaker, text }, i) => { const translation = this.inLanguage(from + i); return { at, speaker, text, ...(translation && { translation }) }; }),
     };
   }
 
@@ -399,7 +454,7 @@ class Meeting extends EventEmitter {
       '- Date: ' + new Date(this.started).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }),
       '- Length: ' + lengthText(this.length),
       '- Speakers: ' + ([...names.values()].map(safe).join(', ') || 'none yet'), '',
-      ...this.turns.flatMap(({ at, speaker, text }) => ['**' + safe(names.get(speaker)) + '** ' + clock(at) + '  ' + safe(text), '']),
+      ...this.turns.flatMap(({ at, speaker, text }, i) => { const other = this.inLanguage(i); return ['**' + safe(names.get(speaker)) + '** ' + clock(at) + '  ' + safe(text), '', ...(other ? ['> ' + safe(other), ''] : [])]; }),
     ].join('\n');
   }
 
@@ -407,7 +462,7 @@ class Meeting extends EventEmitter {
     const names = new Map(this.present().map(({ id, name }) => [id, name]));
     return [
       this.title + ', ' + new Date(this.started).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }), '',
-      ...this.turns.map(({ at, speaker, text }) => names.get(speaker) + ' ' + clock(at) + '  ' + text),
+      ...this.turns.map(({ at, speaker, text }, i) => { const other = this.inLanguage(i); return names.get(speaker) + ' ' + clock(at) + '  ' + text + (other && '\n    ' + other); }),
     ].join('\n') + '\n';
   }
 }
@@ -420,14 +475,15 @@ const Request = z.discriminatedUnion('what', [
   z.strictObject({ what: z.literal('rename'), id, speaker, name: z.string().max(200) }),
   z.strictObject({ what: z.literal('merge'), id, speaker, into: speaker }),
   z.strictObject({ what: z.literal('title'), id, title: z.string().max(400) }),
+  z.strictObject({ what: z.literal('translate'), id: id.optional(), to: z.string().max(12) }),
 ]);
 
 // All meetings in one folder, and the one that is running. "update" is emitted with what the window needs to know.
 class Meetings extends EventEmitter {
-  constructor(folder) {
+  // translate: turns lines into another language, as { lines, to } to a list. language: the one for new meetings.
+  constructor(folder, { translate, language = () => '' } = {}) {
     super();
-    this.folder = folder;
-    this.current = null;
+    Object.assign(this, { folder, translate, language, current: null, translating: new Map() });
     this.queue = Promise.resolve();
   }
 
@@ -443,12 +499,49 @@ class Meetings extends EventEmitter {
       const meeting = await Meeting.create(this.folder, about);
       meeting.on('change', (update) => this.emit('update', update));
       this.current = meeting;
+      meeting.translateTo(this.language());
       this.emit('update', meeting.view());
       return meeting;
     });
   }
 
-  add(line) { return this.current?.add(line) ?? null; }
+  add(line) {
+    const n = this.current?.add(line) ?? null;
+    if (n !== null && this.current.language) this.catchUp(this.current.id).catch(() => {});
+    return n;
+  }
+
+  // Translates every line of a meeting that has none yet, and what is added meanwhile.
+  catchUp(name) {
+    const running = this.translating.get(name);
+    if (running) return running;
+    const work = (async () => {
+      for (;;) {
+        const { language, lines, live } = await this.with(name, (meeting) => ({ language: meeting.language, lines: meeting.untranslated(), live: meeting.running }));
+        if (!lines.length) return;
+        try {
+          const found = await this.translate(lines.map(({ text }) => text), language);
+          await this.with(name, (meeting) => { meeting.translated(language, Object.fromEntries(lines.map(({ n }, i) => [n, found[i] ?? null]))); }, true);
+          // People go on talking. A few lines together cost less than one by one.
+          if (live) await wait(GATHER);
+        } catch (error) {
+          if (!live) throw error;
+          await this.with(name, (meeting) => { meeting.tell('Not translated: ' + error.message); });
+          await wait(AGAIN);
+          if (this.current?.id !== name) return;
+        }
+      }
+    })().finally(() => { this.translating.delete(name); this.emit('translated', name); });
+    this.translating.set(name, work);
+    return work;
+  }
+
+  async translateTo(name, to) {
+    await this.with(name, (meeting) => { meeting.translateTo(to); }, true);
+    if (to && this.current?.id === name) this.catchUp(name).catch(() => {});
+    else if (to) await this.catchUp(name);
+    return this.read(name);
+  }
 
   // Call this once the last clips have been transcribed. What comes later is not written down.
   stop() {
@@ -551,7 +644,7 @@ class Meetings extends EventEmitter {
 
   // Everything the meeting window can ask for. "start" and "stop" turn the sound capture on and off and call
   // start() and stop() here. "copy" gets text and "open" gets a path.
-  async handle(value, { start, stop, copy, open }) {
+  async handle(value, { start, stop, copy, open, translate }) {
     const request = Request.parse(value);
     switch (request.what) {
       case 'state': return this.current?.view() ?? null;
@@ -562,6 +655,8 @@ class Meetings extends EventEmitter {
       case 'rename': return this.rename(request.id, request.speaker, request.name);
       case 'merge': return this.merge(request.id, request.speaker, request.into);
       case 'title': return this.retitle(request.id, request.title);
+      // Without a meeting it is only kept for the next one.
+      case 'translate': await translate(request); return request.id ? this.translateTo(request.id, request.to) : null;
       case 'copy': await copy((await this.export(request.id, 'txt')).text); return null;
       case 'open': await open(await this.path(request.id)); return null;
       case 'delete': await this.remove(request.id); return this.list();
