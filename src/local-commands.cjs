@@ -1,4 +1,5 @@
 const { words, score } = require('./match.cjs');
+const { everyday } = require('./everyday.cjs');
 
 // Names of the installed browsers, as soon as they are known.
 let browsers = [];
@@ -19,7 +20,7 @@ const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|ar
 const unnamed = (target) => SENTENCE.test(target) || ASIDE.test(target);
 // All the ways to say where to go.
 const GO = 'go (?:back |over |in)?to|navigate to|head (?:back |over )?to|jump (?:back |over )?to|hop (?:over to|onto|on|into)|take me (?:back )?to|bring me (?:back )?to|switch (?:back |over )?to|bring up|pull up';
-const VERB = '(?:open|launch|start|run|' + GO + '|visit|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click)';
+const VERB = '(?:open|launch|start|run|' + GO + '|visit|focus|click|tap|press|hit|select|choose|type|write|enter|scroll|search|google|wait|close|exit|quit|minimi[sz]e|maximi[sz]e|restore|copy|paste|cut|undo|redo|save|refresh|reload|go back|go forward|set|turn|drag|move|zoom|mute|unmute|print|shut|step back|take (?:it|that) back|revert|don.?t save|do not save|discard|(?:right|double)[- ]?click|hide|snap|drag|highlight|rename|bold|italici[sz]e|underline|paste|delete the|center|split|hover|unmaximi[sz]e|unminimi[sz]e|bring back|make (?:it|this|that|a new)|put (?:it|this|that|the window))';
 // Shortcuts that mean the same in nearly every Windows app.
 const SHORTCUTS = [
   [/^copy(?: (?:it|that|this))?$/, ['ControlKey', 'C']], [/^paste(?: (?:it|that|this|here))?$/, ['ControlKey', 'V']], [/^cut(?: (?:it|that|this))?$/, ['ControlKey', 'X']],
@@ -29,9 +30,8 @@ const SHORTCUTS = [
   [/^(?:reopen|bring back|open) (?:the )?(?:last|closed|last closed) tab(?: again)?$/, ['ControlKey', 'ShiftKey', 'T']],
   [/^(?:go to (?:the )?|switch to (?:the )?)?next tab$/, ['ControlKey', 'Tab']], [/^(?:go to (?:the )?|switch to (?:the )?)?(?:previous|last) tab$/, ['ControlKey', 'ShiftKey', 'Tab']],
   [/^zoom in(?: (?:a bit|a little|more))?$/, ['ControlKey', 'Oemplus']], [/^zoom out(?: (?:a bit|a little|more))?$/, ['ControlKey', 'OemMinus']], [/^(?:reset|normal) zoom$|^zoom (?:back )?to normal$/, ['ControlKey', 'D0']],
-  [/^(?:go |make it |exit |leave )?full ?screen$/, ['F11']], [/^print(?: (?:it|this|that|this page|the page))?$/, ['ControlKey', 'P']],
-  [/^show (?:me )?(?:the |my )?desktop$/, ['LWin', 'D']], [/^switch (?:the )?windows?$/, ['Menu', 'Tab']], [/^(?:snap|put) (?:it|this|this window|the window) (?:to|on) the left$/, ['LWin', 'Left']],
-  [/^(?:snap|put) (?:it|this|this window|the window) (?:to|on) the right$/, ['LWin', 'Right']], [/^take (?:a )?screen ?shot$/, ['LWin', 'ShiftKey', 'S']],
+  [/^print(?: (?:it|this|that|this page|the page))?$/, ['ControlKey', 'P']],
+  [/^show (?:me )?(?:the |my )?desktop$/, ['LWin', 'D']], [/^switch (?:the )?windows?$/, ['Menu', 'Tab']], [/^take (?:a )?screen ?shot$/, ['LWin', 'ShiftKey', 'S']],
   [/^(?:un)?mute (?:the |my )?(?:sound|volume|computer|pc|audio|speakers?)$/, ['VolumeMute']],
   [/^(?:play|pause|resume)(?: the| my)? (?:music|song|video|track|media)$/, ['MediaPlayPause']], [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this|the) (?:song|track)$/, ['MediaNextTrack']],
   [/^(?:play )?(?:the )?(?:previous|last) (?:song|track)$/, ['MediaPreviousTrack']], [/^go back$/, ['Menu', 'Left']], [/^go forward$/, ['Menu', 'Right']],
@@ -122,6 +122,9 @@ function clause(raw) {
   const back = undoing(text);
   if (back) return back.target && (VAGUE.test(back.target) || words(back.target).length > 4) ? null : back;
   if (/^(?:no[\s,]+)?(?:(?:don.?t|do not) save(?: (?:it|that|them|anything|the changes))?|discard(?: (?:it|them|that|(?:the |my )?changes))?|(?:close (?:it )?)?without saving)$/i.test(text)) return { do: 'unsaved', text: 'discard' };
+  // Null means that it is about these things but needs the AI.
+  const usual = everyday(text, { vague: (name) => VAGUE.test(name) || unnamed(name), words });
+  if (usual !== undefined) return usual;
   const shortcut = SHORTCUTS.find(([phrase]) => phrase.test(text.toLowerCase()));
   if (shortcut) return { do: 'press', keys: shortcut[1] };
   // An address opens in a new tab by itself. Which page a plain name means is for the AI.
@@ -135,7 +138,7 @@ function clause(raw) {
     const tab = { do: 'click', target: match[2], kind: 'tab' };
     return /^close$/i.test(match[1]) ? [tab, { do: 'press', keys: ['ControlKey', 'W'] }] : tab;
   }
-  if ((match = /^(?:move|send|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:the\s+|my\s+)?((?:(?:far|upper|lower)\s+)?(?:left|right|main|primary|other|next|top|bottom)|second|third)\s+(?:display|monitor|screen)$/i.exec(text))) {
+  if ((match = /^(?:move|send|put|throw|stick|bring|drag|snap|shove)\s+(.+?)\s+(?:over\s+)?(?:to|on|onto)\s+(?:the\s+|my\s+)?((?:(?:far|upper|lower)\s+)?(?:left|right|main|primary|other|next|top|bottom)|second|third)\s+(?:display|monitor|screen)$/i.exec(text))) {
     const target = match[1].replace(/^the\s+/i, '').replace(/\s*\b(?:app|application|program|window)$/i, '');
     const named = target && !/^(?:it|this|that)$/i.test(target);
     if (named && (VAGUE.test(target) || words(target).length > 5)) return null;
@@ -233,7 +236,7 @@ function inside(before, step, part) {
 
 function parseCommand(raw) {
   let text = begin(raw);
-  if (text.length > 400 || /\?\s*$/.test(text) && !ASKS.test(text.split(/[.!?]\s+/).at(-1).replace(NOISE, ''))) return null;
+  if (text.length > 400 || /\?\s*$/.test(text) && !ASKS.test(text.split(/[.!?]\s+/).at(-1).replace(NOISE, '').replace(FILLER, ''))) return null;
   const steps = [];
   const place = /^(?:please\s+)?in\s+(?:the\s+)?([^,]{2,50}),\s+/i.exec(text);
   if (place) {
@@ -242,8 +245,12 @@ function parseCommand(raw) {
     text = text.slice(place[0].length);
   }
   const parts = text.split(SPLIT).filter((part) => part?.trim() && !EMPTY.test(part));
+  // The question mark belongs to the whole sentence: "Can you select everything and copy it?"
+  let asked = false, begins = true;
   for (const part of parts) {
-    if (/\?\s*$/.test(part) && !ASKS.test(part.replace(NOISE, ''))) return null;
+    if (begins) asked = ASKS.test(part.replace(NOISE, ''));
+    begins = /[.!?]\s*$/.test(part);
+    if (/\?\s*$/.test(part) && !asked) return null;
     const found = clause(part);
     if (!found) return null;
     const step = Array.isArray(found) ? found[0] : found;

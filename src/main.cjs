@@ -365,6 +365,15 @@ function send(target, channel, data) {
     target.webContents.send(channel, data);
 }
 
+// Shows a window without taking the focus. In a window that never has the focus, Electron loses every press of the mouse
+// after it was hidden once, unless the page may rest at the moment it is shown.
+function showQuietly(window) {
+  if (window.isVisible()) return;
+  window.webContents.setBackgroundThrottling(true);
+  window.showInactive();
+  window.webContents.setBackgroundThrottling(false);
+}
+
 // Windows that let clicks through at the moment.
 const through = new WeakSet();
 
@@ -666,7 +675,7 @@ function renderReply(state, desktop, bar) {
     working, spot: replySpot, error: !!state.error,
     text: working ? said?.text ?? '' : state.error || last('model'), status: working ? state.status : '', ...settings.replyColors,
   });
-  if (!reply.isVisible()) reply.showInactive();
+  showQuietly(reply);
 }
 
 // A question about something on the screen appears right next to it, and the thing itself is highlighted.
@@ -684,7 +693,7 @@ function renderCard() {
   const top = below ? to.y + gap : above ? from.y - gap - size.height : work.y + work.height - size.height - 16;
   placeWindow(card, { x: left, y: Math.round(Math.max(work.y + 8, top)), ...size });
   send(card, 'state', { id: review.id, reason: review.reason, choices: review.choices, side: below ? 'below' : above ? 'above' : 'inside', at: Math.round(Math.max(22, Math.min(size.width - 22, middle - left))) });
-  if (!card.isVisible()) card.showInactive();
+  showQuietly(card);
   card.moveTop();
 }
 
@@ -697,7 +706,7 @@ function say({ text, place, color, background }) {
 
 // Full-screen apps, "show desktop", and other windows that stay on top must not cover or hide the bubble.
 function keepOnTop() {
-  if (!hud.isVisible()) hud.showInactive();
+  showQuietly(hud);
   if (!hud.isAlwaysOnTop()) hud.setAlwaysOnTop(true, 'screen-saver');
   hud.moveTop();
   if (card.isVisible()) card.moveTop();

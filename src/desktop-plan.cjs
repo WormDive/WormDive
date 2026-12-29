@@ -7,6 +7,11 @@ const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|li
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
 const ASKS_ITSELF = new Set(['click', 'drag', 'press', 'wait']);
+const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
+const placedText = (change, name) => change === 'bigger' || change === 'smaller' ? 'made ' + name + ' ' + change :
+  change === 'center' ? 'centered ' + name : change.startsWith('shift ') ? 'moved ' + name + ' ' + change.slice(6) + ' a little' : 'put ' + name + (change.includes(' ') ? ' in the ' : ' on the ') + change + (change.includes(' ') ? ' corner' : '');
+// The desktop itself is a window too.
+const SHELL = /^Program Manager$/;
 const FIELDS = new Set(['field', 'document', 'dropdown']);
 const quote = (text) => '“' + text + '”';
 const typedText = (text) => text.length <= 40 && !/\n/.test(text) ? quote(text) : text.length + ' characters';
@@ -20,7 +25,7 @@ function stepText({ do: what, target, text, keys, amount, change, to }) {
     open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
     press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
     undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
-    window: { minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move' }[change ?? 'move'] + (on || ' the active window'),
+    window: ({ minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move', bigger: 'Enlarge', smaller: 'Shrink' }[change ?? 'move'] ?? 'Move') + (on || ' the active window'),
   }[what] ?? 'Do the next step';
 }
 
@@ -468,6 +473,7 @@ class DesktopPlan {
         return this.searchWeb(session, target, signal, step.browser);
       case 'click': {
         need('target');
+        await this.fits(step, await this.state());
         return this.clickOn(session, step, await this.find(session, target, step, signal), signal);
       }
       case 'type': {
@@ -487,10 +493,12 @@ class DesktopPlan {
       case 'press': {
         need('keys');
         const frame = await this.ready(session);
+        await this.fits(step, frame);
         for (let i = 0; i < (step.count ?? 1); i++) await this.press(session, frame, { type: 'press', keys: step.keys }, signal, step.count > 1 ? 25 : undefined);
         await this.settled(session, signal);
         return 'pressed ' + keyLabel(step.keys) + (step.count > 1 ? ' ' + step.count + ' times' : '');
       }
+      case 'pointer': return this.pointer(session, step, signal);
       case 'scroll': {
         if (step.to) step = { ...step, amount: step.to === 'top' ? 20 : -20 };
         need('amount');
@@ -498,14 +506,16 @@ class DesktopPlan {
         const frame = seen?.seen ?? await this.follow(session, await this.state());
         const place = seen ? at(seen.control, frame.bounds) : await this.middle(frame);
         for (let i = 0; i < (step.to ? 8 : 1); i++)
-          await this.press(session, frame, { type: 'scroll', ...place, vertical: Math.min(20, step.amount), horizontal: 0 }, signal);
+          await this.press(session, frame, { type: 'scroll', ...place, vertical: Math.min(20, step.amount), horizontal: step.across ?? 0 }, signal);
         // Pages glide on for a moment.
         await this.settled(session, signal);
         if (step.to) return 'scrolled to the ' + step.to;
+        if (step.across) return 'scrolled ' + (step.across > 0 ? 'right' : 'left');
         return 'scrolled ' + (step.amount > 0 ? 'up' : 'down');
       }
       case 'drag': {
         need('target', 'onto');
+        await this.fits(step, await this.ready(session));
         await this.find(session, target, step, signal);
         const { control: onto, seen } = await this.find(session, step.onto, { sure: step.sure }, signal);
         // The list may have moved while the second name was found.
@@ -561,13 +571,16 @@ class DesktopPlan {
       case 'window': {
         const change = step.change ?? (step.display ? 'move' : undefined);
         if (!change) need('change');
+        if (step.every) return this.everyWindow(session, step, signal);
+        if (change === 'beside') return this.sideBySide(session, signal);
+        if (change === 'back') return this.bringBack(session, signal);
         const windows = change === 'close' ? await this.allWindows() : [];
         let window;
         if (target) {
           [window] = await this.openWindows((await this.resolveApp(target)).best?.item.name ?? target);
           if (!window) {
             const [first, second] = rank(target, await this.allWindows(), (entry) => entry.title);
-            if (first && !(second?.score === first.score)) window = first.item;
+            if (first && !(second?.score === first.score) && (!step.sure || first.score >= 72)) window = first.item;
           }
           if (!window) throw new Error('No open window matches ' + quote(target) + '.');
         } else {
@@ -577,8 +590,13 @@ class DesktopPlan {
         }
         if (change === 'move') return this.moveWindow(session, window, step.display ?? 'other', signal);
         if (change === 'close') return this.close(session, window, windows, step.unsaved, signal);
+        if (change === 'full') return this.fullScreen(session, window, target, signal);
+        // A window that gets a new place should also be seen.
+        if (target && PLACED.test(change)) await this.controller.focusWindow(session, window, signal);
         await this.native.request('window', { window: window.handle, change, generation: session.generation });
-        await this.pause(session, signal, 450);
+        if (change === 'minimize') this.away = window;
+        await this.pause(session, signal, PLACED.test(change) ? 250 : 450);
+        if (PLACED.test(change)) return placedText(change, quote(window.title.slice(0, 60)));
         return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ' }[change] + quote(window.title.slice(0, 60));
       }
       case 'undo':
@@ -634,6 +652,94 @@ class DesktopPlan {
         return quote(target) + ' appeared';
       default: throw new Error('Unknown plan step.');
     }
+  }
+
+  // Keys for text must not reach a list of files, and keys for files must not reach a text.
+  async fits(step, frame) {
+    if (step.files && frame.app !== 'explorer') throw new Error('No folder is open in front.');
+    if (step.field && !FIELDS.has((await this.native.request('focused').catch(() => null))?.kind)) throw new Error('The cursor is not in a text field.');
+    if (step.selected && !await this.native.request('selected').catch(() => false)) throw new Error('No text is selected.');
+  }
+
+  async everyWindow(session, { change, target, except }, signal) {
+    const front = await this.state();
+    const handles = async (name) => new Set((await this.openWindows((await this.resolveApp(name)).best?.item.name ?? name)).map(({ handle }) => handle));
+    const only = target ? await handles(target) : null;
+    // "Close everything else" keeps the window in front.
+    const kept = except === undefined ? new Set() : except ? await handles(except) : new Set([front.foreground]);
+    if (except && !kept.size) throw new Error('No open window matches ' + quote(except) + '.');
+    const windows = (await this.allWindows()).filter((window) => !window.owner && !SHELL.test(window.title) && (!only || only.has(window.handle)) && !kept.has(window.handle) && !(change === 'minimize' && window.minimized));
+    if (!windows.length) throw new Error(target ? 'No open window matches ' + quote(target) + '.' : 'There is no other open window.');
+    if (change === 'close' && windows.length > 1) {
+      const names = [...new Set(windows.map(({ title }) => quote(title.slice(0, 40))))];
+      if (!await this.controller.askReview(session, 'Close ' + windows.length + ' windows? ' + names.slice(0, 6).join(', ') + (names.length > 6 ? ', and more' : ''), signal, { must: true })) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+      this.controller.require(session, signal);
+    }
+    for (const window of windows) {
+      if (change === 'close') await this.close(session, window, await this.allWindows(), undefined, signal);
+      else await this.native.request('window', { window: window.handle, change, generation: session.generation });
+    }
+    await this.pause(session, signal, 300);
+    return (change === 'close' ? 'closed ' : 'minimized ') + (windows.length === 1 ? quote(windows[0].title.slice(0, 60)) : windows.length + ' windows');
+  }
+
+  async sideBySide(session, signal) {
+    const windows = (await this.allWindows()).filter((window) => !window.minimized && !window.owner && !SHELL.test(window.title)).slice(0, 2);
+    if (windows.length < 2) throw new Error('Two open windows are needed for that.');
+    for (const [index, change] of [[1, 'right'], [0, 'left']]) {
+      await this.controller.focusWindow(session, windows[index], signal);
+      await this.native.request('window', { window: windows[index].handle, change, generation: session.generation });
+      await this.pause(session, signal, 200);
+    }
+    return 'put ' + windows.map(({ title }) => quote(title.slice(0, 40))).join(' and ') + ' side by side';
+  }
+
+  // The window WormDive put away last, or else the last one in the row that is away.
+  async bringBack(session, signal) {
+    const hidden = (await this.allWindows()).filter(({ minimized }) => minimized);
+    const window = hidden.find(({ handle, process }) => handle === this.away?.handle && process === this.away.process) ?? (hidden.length === 1 ? hidden[0] : null);
+    if (!window) throw new Error('It is not clear which window to bring back.');
+    await this.controller.focusWindow(session, window, signal);
+    return 'brought back ' + quote(window.title.slice(0, 60));
+  }
+
+  // The app's own full screen where it has one, and otherwise the largest window.
+  async fullScreen(session, window, named, signal) {
+    if (named) await this.controller.focusWindow(session, window, signal);
+    const covers = async () => {
+      const { bounds, foreground } = await this.state(), area = (await this.allWindows()).find(({ handle }) => handle === foreground)?.area;
+      return !!area && area.x <= bounds.x && area.y <= bounds.y && area.x + area.width >= bounds.x + bounds.width && area.y + area.height >= bounds.y + bounds.height;
+    };
+    const frame = await this.ready(session), before = await covers();
+    await this.press(session, frame, { type: 'press', keys: ['F11'] }, signal);
+    await this.pause(session, signal, 600);
+    if (before !== await covers()) return before ? 'left full screen' : 'made ' + quote(window.title.slice(0, 60)) + ' full screen';
+    await this.native.request('window', { window: window.handle, change: before ? 'restore' : 'maximize', generation: session.generation });
+    await this.pause(session, signal, 300);
+    return (before ? 'restored ' : 'maximized ') + quote(window.title.slice(0, 60));
+  }
+
+  // Works from where the mouse is now, or moves it onto something without a click.
+  async pointer(session, step, signal) {
+    const frame = await this.ready(session);
+    if (step.target) {
+      const { control, seen } = await this.find(session, step.target, step, signal);
+      await this.press(session, seen, { type: 'move', ...at(control, seen.bounds) }, signal);
+      return 'pointed at ' + quote(control.name);
+    }
+    const now = await this.native.request('cursor');
+    if (now.display !== this.controller.display) throw new Error('The mouse is on another display.');
+    const { bounds } = frame, spot = { x: now.x, y: now.y, width: 0, height: 0 };
+    if (step.act === 'move') {
+      const far = step.far * bounds.width / 1920, [x, y] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[step.way] ?? [0, 0];
+      const to = step.way === 'middle' ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 } :
+        { x: Math.min(bounds.x + bounds.width - 2, Math.max(bounds.x + 1, now.x + x * far)), y: Math.min(bounds.y + bounds.height - 2, Math.max(bounds.y + 1, now.y + y * far)) };
+      await this.press(session, frame, { type: 'move', ...at({ ...to, width: 0, height: 0 }, bounds) }, signal);
+      return 'moved the mouse';
+    }
+    await this.press(session, frame, { type: 'click', ...at(spot, bounds), count: step.act === 'double' ? 2 : 1, ...(step.act === 'right' && { button: 'right' }) }, signal);
+    await this.settled(session, signal);
+    return step.act === 'right' ? 'right-clicked there' : step.act === 'double' ? 'double-clicked there' : 'clicked there';
   }
 
   // The question an app asks before it closes with unsaved changes, or null. It is known by its buttons, whatever the app is.

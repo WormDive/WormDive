@@ -64,6 +64,15 @@ function clickOn(process, x, y) {
   return true;
 }
 
+// A press of a real mouse has a way to go and takes a moment.
+async function pressAt(x, y) {
+  for (let step = 8; step >= 0; step--) { windows.setCursor(x - step * 6, y - step * 3); await delay(12); }
+  windows.mouse(2, 0, 0, 0, 0);
+  await delay(90);
+  windows.mouse(4, 0, 0, 0, 0);
+}
+const under = (x, y) => titleOf(windows.top(windows.at({ x, y }), 2));
+
 class AppWindow {
   constructor(child, handle, editorClass) {
     Object.assign(this, { child, handle, process: child.pid });
@@ -161,5 +170,6 @@ const isVisible = (window) => !!windows.visible(window);
 const closeAll = () => { for (const app of started) app.close(); };
 
 module.exports = {
+  setCursor: (x, y) => windows.setCursor(x, y),
   clipboardChanges: () => windows.clipboardChanges(),
-  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, ownerAt, foregroundProcess, closeAll };
+  openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, titleOf, cursor, nudge, press, escape, clickOn, pressAt, under, ownerAt, foregroundProcess, closeAll };

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
-const { mkdtemp, rm, readFile, readdir, stat, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, rm, readFile, readdir, stat, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { dirname, join, resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -47,7 +47,7 @@ function start(command, args, env, stdio = 'ignore') {
 }
 
 let replyPage;
-let answerQuestion, pictureOfCard;
+let answerQuestion, clickQuestion, pictureOfCard;
 const replyText = () => replyPage.evaluate('document.querySelector("#text").textContent');
 const replyPlace = () => replyPage.evaluate('({ spot: document.querySelector("#reply").dataset.spot, x: screenX, y: screenY, width: innerWidth, height: innerHeight, needed: document.querySelector("#reply").scrollHeight })');
 
@@ -644,7 +644,7 @@ function checkUnseen() {
 
 // The same basic tools in real Windows apps: files, folders, drag and drop, and drawing.
 async function verifyGeneral(approve, readState) {
-  const { access, mkdir } = require('node:fs/promises');
+  const { access } = require('node:fs/promises');
   const { homedir } = require('node:os');
   const paints = () => execFileSync('tasklist', ['/fi', 'imagename eq mspaint.exe', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
     .split('\n').filter((line) => /^"mspaint/i.test(line)).map((line) => line.split('","')[1]);
@@ -916,6 +916,141 @@ async function verifyFollowUp({ folder, panel, hud }) {
 }
 
 // Real apps and a real page in the default browser. Plain commands must not reach the provider at all.
+// Windows, text, the mouse, and scrolling in real windows, in everyday words and without any AI.
+async function verifyEveryday({ folder, panel, hud }) {
+  const { NativeDesktop } = require('../src/native.cjs');
+  const readState = () => panel.evaluate('window.wormdive.call("state")');
+  const one = await testWindows.openNotepad(folder, 'Everyday One ' + unique(folder), 'first line');
+  const two = await testWindows.openNotepad(folder, 'Everyday Two ' + unique(folder), 'other text');
+  const native = new NativeDesktop(join(root, 'build', 'WormDiveNative.exe'));
+  await new Promise((done) => native.once('ready', done));
+  // No request may get this far. When one does, the answer says why.
+  const fake = await listen(async (request, response) => {
+    let source = '';
+    for await (const chunk of request) source += chunk;
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ choices: [{ message: { content: 'NEEDED THE AI: ' + JSON.stringify(JSON.parse(source).messages.at(-1).content).slice(-900) } }] }));
+  });
+  await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
+    provider: 'compatible', model: 'everyday-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', speakReplies: false,
+  }) + ')');
+  const window = async (target) => (await native.request('findWindows', { query: '' })).find(({ handle }) => handle === String(target.handle));
+  const shown = (await native.request('displays')).find(({ primary }) => primary).bounds;
+  const say = async (text, pattern) => {
+    await delay(500);
+    const began = Date.now();
+    await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text, mode: 'control' }) + ').then(() => true)');
+    const reply = await eventually('Finished: ' + text, async () => {
+      const current = await readState();
+      if (current.error) throw new Error(current.error);
+      // Only the latest messages are kept, so their number says nothing.
+      const asked = current.messages.findLastIndex(({ role }) => role === 'user');
+      return !current.session && current.messages[asked]?.text === text && current.messages.slice(asked).findLast(({ role }) => role === 'model')?.text;
+    }, 15_000);
+    assert.doesNotMatch(reply, /NEEDED THE AI/, text);
+    if (pattern) assert.match(reply, pattern, text);
+    console.log(((Date.now() - began) / 1000).toFixed(1) + ' s  ' + text + '  ->  ' + reply);
+    await delay(150);
+    return reply;
+  };
+  try {
+    const names = [one, two].map(({ title }) => title.replace(/\.txt.*/, ''));
+    await say('Put ' + names[0] + ' on the left and ' + names[1] + ' on the right', /left.*right/);
+    const [a, b] = [(await window(one)).area, (await window(two)).area];
+    assert.ok(Math.abs(a.width - b.width) < 6 && Math.abs(a.x + a.width - b.x) < 24 && Math.abs(a.width * 2 - shown.width) < 60, JSON.stringify({ a, b, shown }));
+    await say('Make the window smaller', /smaller/);
+    const small = (await window(two)).area;
+    assert.ok(small.width < b.width && small.height < b.height, 'It got smaller');
+    await say('Center the window', /centered/);
+    const middle = (await window(two)).area;
+    assert.ok(Math.abs(middle.x + middle.width / 2 - shown.x - shown.width / 2) < 40, JSON.stringify({ middle, shown }));
+    await say('Move this window to the left a little', /moved/);
+    assert.ok((await window(two)).area.x < middle.x - 20);
+    await say("Why don't you hide this for me?", /minimized/);
+    assert.equal((await window(two)).minimized, true);
+    await say('Bring it back', /brought back/);
+    assert.equal((await window(two)).minimized, false);
+    await say('Maximize ' + names[1], /maximized/);
+    await say('un-maximize this', /restored/);
+    assert.ok((await window(two)).area.width < shown.width - 20);
+    await say('Put it in the top right corner', /top right corner/);
+    const corner = (await window(two)).area;
+    assert.ok(corner.x > shown.x + shown.width / 3 && corner.height < shown.height * .6, JSON.stringify(corner));
+
+    await two.focus();
+    await say('Delete everything');
+    await eventually('The text is gone', () => two.text === '', 3000);
+    await say('Type good morning my friend');
+    await say('Delete the last word');
+    await eventually('One word less', () => two.text.trim() === 'good morning my', 3000);
+    await say('Undo that');
+    await say('Select everything and cut it');
+    await eventually('The text was cut', () => two.text === '', 3000);
+    await say('Paste it here');
+    await eventually('The text is back', () => /good morning/.test(two.text), 3000);
+    await say('Go to the end');
+    await say('New line');
+    await say('Type second');
+    await eventually('A second line', () => /good morning[^]*\n[^]*second/.test(two.text), 3000);
+    await say('Go to the top');
+    await say('Move the mouse to the middle', /moved the mouse/);
+    const mouse = await native.request('cursor');
+    assert.ok(Math.abs(mouse.x - shown.x - shown.width / 2) < 4, JSON.stringify(mouse));
+    await say('Hover over Format', /pointed at/);
+    await say('Click here', /clicked there/);
+    testWindows.press(27); testWindows.press(27);
+
+    // The answers next to a question work with the mouse.
+    for (const answer of ['Cancel', 'Don’t save']) {
+      await delay(600);
+      await hud.evaluate('window.wormdive.call("prompt",' + JSON.stringify({ text: 'Close this window', mode: 'control' }) + ').then(() => true)');
+      const review = await eventually('It asks about the text', async () => (await readState()).review, 8000);
+      const clicked = await clickQuestion(answer);
+      console.log('Clicked “' + answer + '” ' + JSON.stringify({ placed: review.placed, ...clicked }));
+      await eventually('The click on “' + answer + '” counts', async () => !(await readState()).review, 3000);
+      await eventually('Finished', async () => !(await readState()).session, 8000);
+      assert.equal(two.open, answer === 'Cancel');
+    }
+
+    // The buttons of the bar too, after it was hidden.
+    for (let turn = 0; turn < 2; turn++) {
+      await hud.evaluate('window.wormdive.call("hide-bubble").then(() => true)');
+      await eventually('The bar is hidden', async () => !(await readState()).bubbleShown, 3000);
+      await delay(300);
+      testWindows.press(17, 18, 87);
+      await eventually('The bar is back', async () => (await readState()).bubbleShown, 3000);
+      await delay(500);
+      const before = (await readState()).handsFree;
+      const spot = await hud.evaluate(`(() => { const box = document.querySelector('#hud-listen').getBoundingClientRect();
+        return { x: Math.round((screenX + box.x + box.width / 2) * devicePixelRatio), y: Math.round((screenY + box.y + box.height / 2) * devicePixelRatio) }; })()`);
+      await testWindows.pressAt(spot.x, spot.y);
+      await eventually('The ear in the bar reacts to the mouse', async () => (await readState()).handsFree !== before, 4000);
+    }
+    console.log('The bar reacts to the mouse after it was hidden.');
+
+    // Files, in a folder of this test.
+    const place = join(folder, 'Everyday Files');
+    await mkdir(join(place, 'Papers'), { recursive: true });
+    await writeFile(join(place, 'Budget.txt'), 'numbers');
+    const there = (path) => stat(join(place, path)).then(() => true, () => false);
+    spawn(join(process.env.SystemRoot, 'explorer.exe'), [place], { stdio: 'ignore' });
+    const folderInFront = () => /(?:^|\\)Everyday Files$/.test(testWindows.titleOf(testWindows.front()));
+    try {
+      await eventually('The folder is open', async () => (await native.request('findWindows', { query: 'Everyday Files' })).length, 10_000);
+      await delay(900);
+      if (!folderInFront()) await say('Go to Everyday Files');
+      assert.ok(folderInFront(), testWindows.titleOf(testWindows.front()));
+      await say('Make a new folder called Work');
+      await eventually('The new folder', () => there('Work'), 4000);
+      await say('Rename Budget to Summary');
+      await eventually('The new name', () => there('Summary.txt'), 4000);
+      await say('Drag Summary into Papers', /dragged/);
+      await eventually('The file is in the other folder', () => there('Papers/Summary.txt'), 5000);
+    } finally { if (folderInFront()) testWindows.press(18, 115); }
+  } finally { native.close?.(); native.child?.kill(); }
+}
+
 async function verifyLocalTools({ folder, panel, hud }) {
   const readState = () => panel.evaluate('window.wormdive.call("state")');
   const target = await testWindows.openNotepad(folder, 'Local Tools ' + unique(folder), 'Old words that go away.');
@@ -1394,6 +1529,22 @@ async function verify(folder, sockets) {
       await writeFile(process.env.WORMDIVE_QA_CAPTURE + '-' + name + '.png', Buffer.from(data, 'base64'));
     }
   };
+  // With the real mouse, as a person does it: move there, press, hold for a moment, and let go.
+  clickQuestion = async (words, wait = 700) => {
+    const page = await hud.evaluate('window.wormdive.call("state").then(({ review }) => !!review?.placed)') ? cardPage : hud;
+    const spot = await eventually('The answer “' + words + '” is there', () => page.evaluate(`(() => {
+      const button = [...document.querySelectorAll('button')].find((button) => button.textContent === ${JSON.stringify(words)} && button.getClientRects().length);
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      window.seenEvents = [];
+      for (const name of ['pointerdown', 'pointerup', 'click']) document.addEventListener(name, (event) => window.seenEvents.push(name + ' ' + event.target.tagName + ' ' + event.isTrusted), true);
+      return { x: Math.round((screenX + box.x + box.width / 2) * devicePixelRatio), y: Math.round((screenY + box.y + box.height / 2) * devicePixelRatio), card: document.title };
+    })()`));
+    await delay(wait);
+    await testWindows.pressAt(spot.x, spot.y);
+    await delay(300);
+    return { ...spot, on: testWindows.under(spot.x, spot.y), events: await page.evaluate('window.seenEvents') };
+  };
   // A question about something on the screen has its card next to that thing, and other questions are in the bar.
   answerQuestion = async (words) => {
     const page = await hud.evaluate('window.wormdive.call("state").then(({ review }) => !!review?.placed)') ? cardPage : hud;
@@ -1412,6 +1563,10 @@ async function verify(folder, sockets) {
   }
   if (followUp) {
     await verifyFollowUp({ folder, panel, hud });
+    return;
+  }
+  if (process.argv.includes('--everyday')) {
+    await verifyEveryday({ folder, panel, hud });
     return;
   }
   if (process.argv.includes('--local-tools')) {

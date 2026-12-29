@@ -3,6 +3,9 @@ const SHORTCUTS = { 'Ctrl+C': 'copied it', 'Ctrl+V': 'pasted it', 'Ctrl+X': 'cut
   'Ctrl+T': 'opened a new tab', 'Alt+Left': 'went back', 'Alt+Right': 'went forward', F5: 'refreshed the page', 'Ctrl+W': 'closed the tab', 'Ctrl+Shift+T': 'opened the last tab again', 'Ctrl+Tab': 'went to the next tab', 'Ctrl+Shift+Tab': 'went to the previous tab',
   'Ctrl++': 'zoomed in', 'Ctrl+-': 'zoomed out', 'Ctrl+0': 'set the zoom back', F11: 'switched full screen', 'Ctrl+N': 'opened a new one', 'Ctrl+P': 'opened the print window', 'Windows+D': 'showed the desktop',
   'Alt+Tab': 'switched windows', 'Windows+Left': 'put it on the left', 'Windows+Right': 'put it on the right', 'Windows+Shift+S': 'opened the screenshot tool', 'Volume up': 'turned the sound up', 'Volume down': 'turned the sound down',
+  'Windows+M': 'minimized everything', 'Windows+Shift+M': 'brought the windows back', 'Windows+Tab': 'showed all windows', 'Ctrl+B': 'switched bold', 'Ctrl+I': 'switched italics', 'Ctrl+U': 'switched underlining',
+  'Ctrl+Backspace': 'deleted the last word', 'Ctrl+End': 'went to the end', 'Ctrl+Home': 'went to the beginning', 'Shift+Enter': 'started a new line', 'Ctrl+Shift+V': 'pasted it as plain text', 'Ctrl+D': 'added a bookmark', 'Ctrl+F': 'opened the search',
+  Backspace: 'deleted it', Delete: 'deleted it',
   Mute: 'switched the sound off or on', 'Play/Pause': 'pressed play or pause', 'Next track': 'went to the next one', 'Previous track': 'went to the previous one' };
 const short = (title) => title.replace(/^\*/, '').replace(/^.*[\\/](?=[^\\/]+$)/, '');
 

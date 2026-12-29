@@ -66,7 +66,7 @@ test('Anything that needs judgement goes to the model', () => {
   for (const text of [
     'What does this button do?', 'Write a poem about worms', 'type a reply to this email', 'open the second link', 'click it', 'click the cheapest one and buy it',
     'Open Notepad and write a story', 'type rock and roll and open the door', 'find me a good laptop', 'open my latest invoice', 'make the text bigger',
-    'Search the web for laptops and tell me the best one', 'type my address', 'close everything',
+    'Search the web for laptops and tell me the best one', 'type my address',
   ]) assert.equal(parseCommand(text), null, text);
 });
 
@@ -391,7 +391,7 @@ test('Closing, undoing, and other everyday commands are understood however they 
   assert.deepEqual(parseCommand('go to the YouTube tab'), [{ do: 'click', target: 'YouTube', kind: 'tab' }]);
   assert.equal(parseCommand('open example.com in a new tab')[0].do, 'open_site');
   assert.deepEqual(parseCommand('right click Budget'), [{ do: 'click', target: 'Budget', button: 'right' }]);
-  for (const text of ['shut down the computer', 'shut down', 'end the meeting', 'undo everything', 'close all windows', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
+  for (const text of ['shut down the computer', 'shut down', 'end the meeting', 'undo everything', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
   for (const text of ['exit out of paint', 'control Z', 'full screen', 'volume up']) assert.equal(parseFollowUp(text).kind, 'command', text);
 });
 

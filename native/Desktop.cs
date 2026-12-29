@@ -132,6 +132,8 @@ internal static class Desktop
             case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
             case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
             case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
+            case "cursor": return Cursor();
+            case "selected": return Timed(delegate { return (object)HasSelection(); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
             case "locate": return Timed(delegate { return Locate(request); }, 5000, false);
             case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
@@ -512,7 +514,90 @@ internal static class Desktop
     private static bool ChangeWindow(IntPtr window, string change)
     {
         if (change == "close") return PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
-        return ShowWindowAsync(window, change == "minimize" ? 6 : change == "maximize" ? 3 : 9);
+        if (change == "minimize" || change == "maximize" || change == "restore") return ShowWindowAsync(window, change == "minimize" ? 6 : change == "maximize" ? 3 : 9);
+        return PlaceWindow(window, change);
+    }
+
+    // Puts a window in a part of its display: left, right, top, bottom, two of these for a corner, or center.
+    // Also makes it bigger or smaller around its middle, or shifts it a little.
+    private static bool PlaceWindow(IntPtr window, string change)
+    {
+        uint process;
+        if (!Controllable(window, out process)) throw new InvalidOperationException("The window closed.");
+        DisplayArea display = AreaOfMonitor(MonitorFromWindow(window, 2));
+        if (display == null) throw new InvalidOperationException("The window is not on a display.");
+        Rectangle work = display.Work;
+        for (int turn = 0; turn < 2 && (IsZoomed(window) || IsIconic(window)); turn++)
+        {
+            ShowWindowAsync(window, 9);
+            bool iconic = IsIconic(window);
+            for (int i = 0; i < 40 && (iconic ? IsIconic(window) : IsZoomed(window)); i++) Thread.Sleep(25);
+        }
+        Thread.Sleep(60);
+        Rectangle now = WindowArea(window), seen = now;
+        // Windows 10 and 11 draw an invisible border around a window, which would leave a gap.
+        Rect frame;
+        if (DwmGetWindowAttribute(window, 9, out frame, Marshal.SizeOf(typeof(Rect))) == 0 && frame.right > frame.left)
+            seen = Rectangle.FromLTRB(frame.left, frame.top, frame.right, frame.bottom);
+        bool resizable = (GetWindowLong(window, -16) & 0x40000) != 0;
+        Rectangle to = seen;
+        if (change.StartsWith("shift "))
+        {
+            int across = work.Width / 12, down = work.Height / 12;
+            to.Offset(change.EndsWith("left") ? -across : change.EndsWith("right") ? across : 0, change.EndsWith("up") ? -down : change.EndsWith("down") ? down : 0);
+        }
+        else if (change == "bigger" || change == "smaller")
+        {
+            if (!resizable) throw new InvalidOperationException("That window cannot be resized.");
+            double by = change == "bigger" ? 1.25 : 0.8;
+            to.Width = Math.Min(work.Width, Math.Max(320, (int)(seen.Width * by)));
+            to.Height = Math.Min(work.Height, Math.Max(220, (int)(seen.Height * by)));
+            to.X = seen.X + (seen.Width - to.Width) / 2;
+            to.Y = seen.Y + (seen.Height - to.Height) / 2;
+        }
+        else if (change == "center")
+        {
+            to.X = work.X + (work.Width - to.Width) / 2;
+            to.Y = work.Y + (work.Height - to.Height) / 2;
+        }
+        else
+        {
+            bool left = change.Contains("left"), right = change.Contains("right"), top = change.Contains("top"), bottom = change.Contains("bottom");
+            if (!left && !right && !top && !bottom) throw new InvalidOperationException("Unknown window change.");
+            if (resizable) to.Size = new Size(left || right ? work.Width / 2 : work.Width, top || bottom ? work.Height / 2 : work.Height);
+            to.X = right ? work.Right - to.Width : work.X;
+            to.Y = bottom ? work.Bottom - to.Height : work.Y;
+        }
+        if (!change.StartsWith("shift "))
+        {
+            to.X = Math.Max(work.X, Math.Min(to.X, work.Right - to.Width));
+            to.Y = Math.Max(work.Y, Math.Min(to.Y, work.Bottom - to.Height));
+        }
+        // The title bar stays in reach.
+        else to.Y = Math.Max(work.Y, Math.Min(to.Y, work.Bottom - 40));
+        const uint Quiet = 0x4014;
+        if (!SetWindowPos(window, IntPtr.Zero, to.X - (seen.X - now.X), to.Y - (seen.Y - now.Y), to.Width + now.Width - seen.Width, to.Height + now.Height - seen.Height,
+            Quiet | (to.Size == seen.Size ? 1u : 0u))) throw new InvalidOperationException("Windows did not allow that window to be moved.");
+        for (int i = 0; i < 24 && WindowArea(window) == now && to != seen; i++) Thread.Sleep(25);
+        return true;
+    }
+
+    private static object Cursor()
+    {
+        Point point;
+        if (!GetCursorPos(out point)) throw new InvalidOperationException("The desktop cursor is unavailable.");
+        DisplayArea display = AreaOfMonitor(MonitorFromPoint(point, 2));
+        return new { x = point.X, y = point.Y, display = display == null ? null : display.Id };
+    }
+
+    // Whether some text is selected where the user is writing.
+    private static bool HasSelection()
+    {
+        AutomationElement element = AutomationElement.FocusedElement;
+        object pattern;
+        if (element == null || element.Current.ProcessId == appProcess || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return false;
+        foreach (System.Windows.Automation.Text.TextPatternRange range in ((TextPattern)pattern).GetSelection()) if (range.GetText(1).Length > 0) return true;
+        return false;
     }
 
     // Keep the window's relative place, and never let it be larger than the display it goes to.
@@ -2014,6 +2099,8 @@ internal static class Desktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out uint value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect value, int size);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
