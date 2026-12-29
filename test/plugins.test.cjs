@@ -5,7 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { setTimeout: delay } = require('node:timers/promises');
+const http = require('node:http');
+const { createHash } = require('node:crypto');
 const { Plugins } = require('../src/plugins.cjs');
+const { PluginStore } = require('../src/plugin-store.cjs');
+const { build, target } = require('../scripts/build-catalog.cjs');
 const { Macros } = require('../src/macros.cjs');
 
 const SERVER = path.join(__dirname, 'fixtures', 'plugin-server.cjs');
@@ -258,84 +262,119 @@ test('A plugin turned off while it connects never stays connected', async (t) =>
   assert.equal(closed, 1);
 });
 
-const BUNDLED = path.join(__dirname, '..', 'plugins');
+const OURS = path.join(__dirname, '..', 'plugins');
 
-test('The Macros plugin comes turned on, and runs nothing by itself', async (t) => {
-  const { plugins, make, root, folder } = setup(t, { bundled: BUNDLED });
-  const [view] = await plugins.list();
-  assert.deepEqual([plugins.problem, view.id, view.enabled, view.bundled, view.features], ['', 'macros', true, true, ['macros']]);
+test('The Macros plugin runs nothing by itself, and nothing is installed without a download', async (t) => {
+  const { plugins, root, folder } = setup(t, { guide: path.join(OURS, 'README.md') });
+  assert.deepEqual(await plugins.list(), []);
+  assert.ok(fs.readFileSync(path.join(folder, 'README.md')).equals(fs.readFileSync(path.join(OURS, 'README.md'))));
+  const view = await plugins.importFrom(path.join(OURS, 'macros'));
+  assert.deepEqual([view.enabled, view.official, view.features], [false, false, ['macros']], 'Added by hand, so it waits');
+  await plugins.setEnabled('macros', true, view.fingerprint);
   assert.match(view.access[0], /Turns on macros/);
-  assert.deepEqual(await plugins.features(), ['macros']);
+  assert.match(view.icon, /^data:image\/svg\+xml;base64,/);
   assert.match(await plugins.readSkill((await plugins.skills())[0].id), /step/);
-  assert.ok(fs.readFileSync(path.join(folder, 'README.md')).equals(fs.readFileSync(path.join(BUNDLED, 'README.md'))));
-  assert.ok(fs.existsSync(path.join(folder, 'macros', 'plugin.json')));
   const macros = new Macros({ file: path.join(root, 'macros.json') });
   for (const { plugin, ...macro } of await plugins.macros()) {
     assert.equal(macro.schedule, null);
     macros.save(macro);
   }
   assert.ok(macros.list().length >= 3);
-  await plugins.setEnabled('macros', false);
-  assert.deepEqual(await plugins.features(), []);
-  assert.equal((await make().list())[0].enabled, false, 'Turned off stays off');
-  await plugins.remove('macros');
-  const later = make();
-  assert.deepEqual(await later.list(), [], 'Removed stays removed');
-  const back = await later.importFrom(path.join(BUNDLED, 'macros'));
-  assert.deepEqual([back.enabled, back.bundled], [false, true], 'It can be brought back on purpose');
 });
 
-test('App updates respect what the user did with a bundled plugin', async (t) => {
-  const { make, source, json, folder } = setup(t);
-  const ship = (version, extra = {}) => ['on', 'off', 'gone', 'edited'].forEach((id) => source({ 'plugin.json': { ...base, id, version, ...extra } }, 'shipped/' + id));
-  ship('1.9.0');
-  const bundled = path.join(folder, '..', 'shipped');
-  const first = make({ bundled });
-  assert.ok((await first.list()).every(({ enabled }) => enabled));
-  await first.setEnabled('off', false);
-  await first.remove('gone');
-  fs.writeFileSync(path.join(folder, 'edited', 'plugin.json'), JSON.stringify({ ...base, id: 'edited', name: 'Mine' }));
-  const states = async (plugins) => Object.fromEntries((await plugins.list()).map(({ id, name, version, enabled, changed, bundled }) => [id, [name, version, enabled, changed, bundled]]));
-  assert.deepEqual((await states(first)).edited, ['Mine', '1.0.0', false, true, false]);
-  await first.setEnabled('edited', true);
-  ship('1.10.0');
-  source({ 'plugin.json': { ...base, id: 'added' } }, 'shipped/added');
-  const expected = {
-    added: ['Sample', '1.0.0', true, false, true], edited: ['Mine', '1.0.0', true, false, false],
-    off: ['Sample', '1.10.0', false, false, true], on: ['Sample', '1.10.0', true, false, true],
+// A list and its files on this PC, as they would be on the internet.
+async function shop(t, entries) {
+  const files = new Map();
+  let list = [];
+  const offer = (all) => {
+    files.clear();
+    list = all.map(({ version = '1.0.0', id = 'sample', extra = {}, more = {}, lie }) => {
+      const plugin = { ...base, id, version, ...extra };
+      const content = { 'plugin.json': JSON.stringify(lie ? { ...plugin, ...lie } : plugin), ...more };
+      for (const [name, text] of Object.entries(content)) files.set('/plugins/' + id + '/' + name, text);
+      return { plugin, files: Object.entries(content).map(([name, text]) => ({ name, size: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') })) };
+    });
   };
-  assert.deepEqual(await states(make({ bundled })), expected);
-  ship('1.2.0');
-  const latest = make({ bundled });
-  assert.deepEqual(await states(latest), expected, 'An older app does not go back');
-  for (const id of ['on', 'gone'])
-    await assert.rejects(latest.importFrom(json({ ...base, id, name: 'Impostor' })), /comes with WormDive/);
-  assert.deepEqual(await states(latest), expected);
-  fs.writeFileSync(path.join(folder, 'approved.json'), '{ broken');
-  const unsure = await states(make({ bundled }));
-  assert.ok(!unsure.gone && Object.values(unsure).every(([, , enabled]) => !enabled), 'A lost record turns nothing on');
-  assert.deepEqual(await states(make({ bundled })), unsure);
+  offer(entries);
+  const server = http.createServer((request, response) => {
+    if (request.url === '/plugins/catalog.json') return response.end(JSON.stringify({ plugins: list }));
+    const text = files.get(decodeURIComponent(request.url));
+    response.statusCode = text === undefined ? 404 : 200;
+    response.end(text);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  return { source: 'http://127.0.0.1:' + server.address().port + '/plugins/catalog.json', offer, files };
+}
+
+test('A plugin is downloaded, checked, turned on, and updated', async (t) => {
+  const { plugins } = setup(t), { source, offer, files } = await shop(t, [{ extra: { features: ['macros'] }, more: { 'notes/read me.md': 'x'.repeat(5000) } }]);
+  const seen = [], store = new PluginStore({ source, version: '1.0.0', plugins, onChange: () => { const [first] = store.view([]).plugins; if (first?.progress != null) seen.push(first.progress); } });
+  const view = async () => store.view(await plugins.list());
+  await store.check();
+  let [entry] = (await view()).plugins;
+  assert.deepEqual([entry.installed, entry.update, entry.progress], [null, false, null]);
+  assert.match(entry.access[0], /Turns on macros/);
+  await assert.rejects(store.download('sample', 'other'), /has changed/);
+  const got = await store.download('sample', entry.mark);
+  assert.deepEqual([got.enabled, got.official, got.version], [true, true, '1.0.0']);
+  assert.ok(seen.at(0) === 0 && seen.at(-1) === 99, 'The progress was shown: ' + seen);
+  assert.equal((await view()).updates, 0);
+
+  offer([{ version: '1.1.0', extra: { features: ['macros'] } }]);
+  await store.check();
+  assert.equal((await view()).updates, 0, 'It does not look again at once');
+  await store.check(true);
+  [entry] = (await view()).plugins;
+  assert.deepEqual([entry.update, entry.edited, (await view()).updates], [true, false, 1]);
+  assert.deepEqual([(await store.download('sample', entry.mark)).enabled, (await plugins.list())[0].version], [true, '1.1.0'], 'It can do the same, so it stays on');
+
+  offer([{ version: '1.2.0', extra: { features: ['macros'], macros: [{ name: 'New', steps: ['do it'] }] } }]);
+  await store.check(true);
+  assert.equal((await store.download('sample', (await view()).plugins[0].mark)).enabled, false, 'It can do more now, so the user is asked');
+  offer([{ version: '1.3.0', extra: { features: ['macros'], macros: [{ name: 'New', steps: ['do it'] }] } }]);
+  await store.check(true);
+  assert.equal((await store.download('sample', (await view()).plugins[0].mark)).enabled, false, 'Turned off stays off');
+
+  offer([{ version: '1.4.0', extra: { needs: '2.0.0' } }]);
+  await store.check(true);
+  [entry] = (await view()).plugins;
+  assert.equal(entry.needs, '2.0.0');
+  await assert.rejects(store.download('sample', entry.mark), /needs WormDive 2\.0\.0/);
+
+  offer([{ version: '1.5.0' }]);
+  await store.check(true);
+  files.set('/plugins/sample/plugin.json', JSON.stringify({ ...base, name: 'Swapped' }));
+  await assert.rejects(store.download('sample', (await view()).plugins[0].mark), /does not match/);
+  offer([{ version: '1.6.0', lie: { features: ['macros'] } }]);
+  await store.check(true);
+  await assert.rejects(store.download('sample', (await view()).plugins[0].mark), /not what the list says/);
+  assert.equal((await plugins.list())[0].version, '1.3.0', 'Nothing broken was installed');
+  const offline = new PluginStore({ source: 'http://127.0.0.1:9/catalog.json', version: '1.0.0', plugins });
+  await offline.check();
+  assert.match(offline.view([]).error, /Could not reach/);
 });
 
-test('Folders dropped in by hand wait for approval, and a bundled name gives them no trust', async (t) => {
-  const { plugins, make, source, folder } = setup(t);
+test('The published list fits the plugins next to it', async () => {
+  assert.equal(fs.readFileSync(target, 'utf8'), await build(), 'Run npm run catalog');
+});
+
+test('Folders dropped in by hand wait for approval, and get no trust from an earlier copy', async (t) => {
+  const { plugins, source, folder } = setup(t);
   source({ 'plugin.json': { ...base, features: ['macros', 'macros'] } }, 'installed/sample');
   const [view] = await plugins.list();
-  assert.deepEqual([view.enabled, view.changed, view.bundled, view.features], [false, false, false, ['macros']]);
+  assert.deepEqual([view.enabled, view.changed, view.official, view.features], [false, false, false, ['macros']]);
   await plugins.setEnabled('sample', true, view.fingerprint);
   fs.rmSync(path.join(folder, 'sample'), { recursive: true });
   assert.deepEqual(await plugins.list(), []);
   source({ 'plugin.json': { ...base, features: ['macros'] }, 'more.txt': 'x' }, 'installed/sample');
   assert.equal((await plugins.list())[0].enabled, false);
-  source({ 'plugin.json': { ...base, name: 'Theirs' } }, 'shipped/sample');
-  const [own] = await make({ bundled: path.join(folder, '..', 'shipped') }).list();
-  assert.deepEqual([own.name, own.enabled, own.bundled], ['Sample', false, false]);
   await assert.rejects(plugins.importFrom(source({ 'plugin.json': { ...base, features: ['everything'] } }, 'odd')), /not valid/);
 });
 
 test('The examples in the guide work as written', async (t) => {
   const { plugins, source } = setup(t);
-  const guide = fs.readFileSync(path.join(BUNDLED, 'README.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(OURS, 'README.md'), 'utf8');
   const blocks = (kind) => [...guide.matchAll(new RegExp('```' + kind + '\\r?\\n([\\s\\S]*?)```', 'g'))].map(([, text]) => text);
   const [small, dice] = blocks('json');
   await plugins.importFrom(source({ 'plugin.json': small }, 'small'));

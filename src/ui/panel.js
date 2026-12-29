@@ -398,6 +398,8 @@ async function showHistory() {
     keep.addEventListener('click', async () => {
       byId('history-dialog').close();
       await openSettings('plugins');
+      await pluginPage.load();
+      if (!pluginPage.canMacro()) return;
       pluginPage.edit({ name: entry.request.slice(0, 60), steps: entry.request.split('\n').filter(Boolean) });
     });
     row.append(keep);

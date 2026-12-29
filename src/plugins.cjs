@@ -8,7 +8,7 @@ const { safeName } = require('./files.cjs');
 const { macroFields, scheduleText, plain } = require('./macros.cjs');
 
 const MB = 1024 * 1024;
-const LIMITS = { archive: 20 * MB, total: 50 * MB, files: 2000, manifest: 256 * 1024, skill: 200 * 1024, tools: 100, schema: 30_000, text: 50_000, images: 5 * MB };
+const LIMITS = { archive: 20 * MB, total: 50 * MB, files: 2000, manifest: 256 * 1024, skill: 200 * 1024, icon: 64 * 1024, tools: 100, schema: 30_000, text: 50_000, images: 5 * MB };
 const TIMEOUTS = { connect: 30_000, call: 60_000, tools: 10_000, retry: 30_000 };
 const ID = /^(?!(?:con|prn|aux|nul|com\d|lpt\d)$)[a-z0-9][a-z0-9-]{0,39}$/;
 const MANIFEST = 'plugin.json';
@@ -32,6 +32,8 @@ const manifest = z.strictObject({
   name: visible(60),
   version: visible(30),
   description: visible(500),
+  icon: visible(200).optional(),
+  needs: z.string().regex(/^\d+\.\d+\.\d+$/, 'Use a version of WormDive such as 1.2.0.').optional(),
   features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
   macros: z.array(z.strictObject({ ...macroFields, name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
   skills: z.array(z.strictObject({ name: visible(60), description: visible(500), file: visible(200) })).max(50).refine(unique, 'Two skills have the same name.').default([]),
@@ -166,7 +168,17 @@ function readManifest(files) {
     if (!data) throw new Error('The file for the skill ' + name + ' is missing or outside the plugin: ' + file);
     if (!/\.(?:md|txt)$/i.test(file) || data.length > LIMITS.skill) throw new Error('A skill must be a .md or .txt file under ' + LIMITS.skill / 1024 + ' KB: ' + file);
   }
+  if (info.icon) {
+    const data = files.get(info.icon.replaceAll('\\', '/'));
+    if (!data || !/\.(?:svg|png)$/i.test(info.icon) || data.length > LIMITS.icon) throw new Error('The icon must be a .svg or .png file in the plugin, under ' + LIMITS.icon / 1024 + ' KB: ' + info.icon);
+  }
   return info;
+}
+
+// As a picture for the screen. Scripts in it do not run there.
+function iconOf({ icon }, files) {
+  const data = icon && files.get(icon.replaceAll('\\', '/'));
+  return data ? 'data:image/' + (/svg$/i.test(icon) ? 'svg+xml' : 'png') + ';base64,' + data.toString('base64') : '';
 }
 
 // 1.10.0 is newer than 1.9.2.
@@ -277,9 +289,9 @@ async function patiently(work) {
 }
 
 class Plugins {
-  constructor({ folder, bundled, connect = connectServer, onChange = () => {}, onProblem = () => {}, timeouts }) {
-    Object.assign(this, { folder: path.resolve(folder), bundled, connect, onChange, onProblem, timeouts: { ...TIMEOUTS, ...timeouts } });
-    this.problem = '';
+  // guide: the page about writing plugins, which is kept in the folder.
+  constructor({ folder, guide, connect = connectServer, onChange = () => {}, onProblem = () => {}, timeouts }) {
+    Object.assign(this, { folder: path.resolve(folder), guide, connect, onChange, onProblem, timeouts: { ...TIMEOUTS, ...timeouts } });
     this.told = new Map();
     this.plugins = new Map();
     this.connections = new Map();
@@ -296,24 +308,24 @@ class Plugins {
   }
 
   // approved: the fingerprint of every file in each plugin the user turned on. No match means no approval.
-  // bundled: the same for the version of each bundled plugin that WormDive installed. It stays after removal, so the plugin stays away.
+  // official: the same for each plugin that was downloaded from the list of WormDive. In the file it has an older name.
   async readState() {
     let source;
     try { source = await fs.readFile(path.join(this.folder, STATE), 'utf8'); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      return { approved: new Map(), bundled: new Map() };
+      return { approved: new Map(), official: new Map() };
     }
     try {
       const pairs = z.array(z.tuple([z.string(), z.string()]));
       const saved = z.object({ approved: z.record(z.string(), pairs), bundled: z.record(z.string(), z.object({ version: z.string(), files: pairs })) }).parse(JSON.parse(source));
-      return { approved: new Map(Object.entries(saved.approved)), bundled: new Map(Object.entries(saved.bundled)) };
-    } catch { return { approved: new Map(), bundled: new Map(), damaged: true }; }
+      return { approved: new Map(Object.entries(saved.approved)), official: new Map(Object.entries(saved.bundled)) };
+    } catch { return { approved: new Map(), official: new Map() }; }
   }
 
-  async writeState({ approved, bundled }) {
+  async writeState({ approved, official }) {
     const target = path.join(this.folder, STATE), temporary = target + '.tmp';
-    await fs.writeFile(temporary, JSON.stringify({ approved: Object.fromEntries(approved), bundled: Object.fromEntries(bundled) }), { mode: 0o600 });
+    await fs.writeFile(temporary, JSON.stringify({ approved: Object.fromEntries(approved), bundled: Object.fromEntries(official) }), { mode: 0o600 });
     await patiently(() => fs.rename(temporary, target));
   }
 
@@ -345,36 +357,6 @@ class Plugins {
     }
   }
 
-  // Runs once per start. New bundled plugins start turned on. What the user turned off, removed, or edited is left alone.
-  async installBundled(present) {
-    this.shipped = new Map();
-    if (!this.bundled) return;
-    const guide = await fs.readFile(path.join(this.bundled, GUIDE)).catch(() => null);
-    const copy = path.join(this.folder, GUIDE);
-    if (guide && !(await fs.readFile(copy).catch(() => null))?.equals(guide)) await fs.writeFile(copy, guide).catch(() => {});
-    const state = await this.readState();
-    for (const entry of await fs.readdir(this.bundled, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const files = await readFolder(path.join(this.bundled, entry.name));
-      const { id, version } = readManifest(files);
-      this.shipped.set(id, hashes(files));
-      const known = state.bundled.get(id), record = { version, files: hashes(files) };
-      // Without a readable record there is no telling what the user turned off, so nothing is turned on.
-      const trusted = !known && !state.damaged;
-      if (known && (!present.includes(id) || !newer(version, known.version))) continue;
-      if (present.includes(id)) {
-        const current = await readFolder(path.join(this.folder, id)).then(hashes, () => null);
-        if (!same(current, record.files)) {
-          if (!known || !same(current, known.files)) continue;
-          await this.install(id, files);
-        }
-      } else if (!state.damaged) await this.install(id, files);
-      if (trusted || state.approved.has(id)) state.approved.set(id, record.files);
-      state.bundled.set(id, record);
-      await this.writeState(state);
-    }
-  }
-
   // The approved files, or null when any of them changed. New files, such as a log the plugin writes, do not matter.
   async approvedFiles(id, expected) {
     const files = new Files();
@@ -393,16 +375,16 @@ class Plugins {
 
   async scan() {
     await fs.mkdir(this.folder, { recursive: true });
-    let folders = await this.folders();
+    const folders = await this.folders();
     // Finish or undo an import that was cut off.
     for (const name of folders.filter((name) => /^\.(?:new|old)-/.test(name))) {
       const id = name.slice(5), full = path.join(this.folder, name);
       if (name.startsWith('.old-') && ID.test(id) && !folders.includes(id)) { await fs.rename(full, path.join(this.folder, id)); folders.push(id); }
       else await fs.rm(full, { recursive: true, force: true });
     }
-    if (!this.shipped) {
-      await this.installBundled(folders).catch((error) => { this.problem = 'The plugins that come with WormDive could not be set up: ' + error.message; this.onProblem('', this.problem); });
-      folders = await this.folders();
+    if (!this.loaded && this.guide) {
+      const text = await fs.readFile(this.guide).catch(() => null), copy = path.join(this.folder, GUIDE);
+      if (text && !(await fs.readFile(copy).catch(() => null))?.equals(text)) await fs.writeFile(copy, text).catch(() => {});
     }
     const state = await this.readState();
     // A plugin that was deleted by hand needs approval if it ever comes back.
@@ -416,11 +398,11 @@ class Plugins {
         const files = known || await readFolder(path.join(this.folder, id));
         const info = readManifest(files);
         if (info.id !== id) throw new Error('This plugin is in a folder with another name: ' + id);
-        next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files),
-          // An edited copy is the user's own, so it no longer counts as bundled.
-          bundled: same(known ? expected : hashes(files), state.bundled.get(id)?.files) });
+        next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files), picture: iconOf(info, files),
+          // An edited copy is the user's own, so it no longer counts as official.
+          official: same(known ? expected : hashes(files), state.official.get(id)?.files) });
       } catch (error) {
-        next.set(id, { id, name: id, version: '', description: '', features: [], macros: [], skills: [], mcpServers: {}, enabled: false, changed: false, bundled: false, files: [], problem: error.message });
+        next.set(id, { id, name: id, version: '', description: '', features: [], macros: [], skills: [], mcpServers: {}, enabled: false, changed: false, official: false, files: [], problem: error.message });
       }
     }
     const lost = [...this.plugins.values()].filter(({ id, enabled }) => enabled && !next.get(id)?.enabled);
@@ -437,9 +419,9 @@ class Plugins {
 
   load() { return this.serial(async () => { if (!this.loaded) await this.scan(); }); }
 
-  view({ id, name, version, description, enabled, changed, bundled, problem = '', files, features, macros, skills, mcpServers }) {
+  view({ id, name, version, description, enabled, changed, official, problem = '', picture = '', files, features, macros, skills, mcpServers }) {
     return {
-      id, name, version, description, enabled, changed, bundled, problem, fingerprint: sha256(JSON.stringify(files)),
+      id, name, version, description, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
       access: access({ features, macros, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
       skills: skills.map(({ name, description }) => ({ name, description })),
       servers: Object.entries(mcpServers).map(([server, spec]) => ({
@@ -451,14 +433,16 @@ class Plugins {
 
   list() { return this.serial(async () => { await this.scan(); return [...this.plugins.values()].map((plugin) => this.view(plugin)); }); }
 
-  async importFrom(source) {
-    const files = await readSource(source);
-    const { id, version } = readManifest(files);
+  async importFrom(source) { return this.put(await readSource(source)); }
+
+  // official: it comes from the list of WormDive, where the user saw what it can do before the download. So it starts turned on.
+  // An update stays as it was, and is off until the user allows it when it can do something new.
+  async put(files, { official = false } = {}) {
+    const info = readManifest(files), { id, version } = info;
     const view = await this.serial(async () => {
       await this.scan();
-      const wanted = hashes(files), shipped = this.shipped.get(id);
-      if (shipped && !same(shipped, wanted)) throw new Error('The id ' + id + ' belongs to a plugin that comes with WormDive. Give this plugin another id.');
-      const existing = this.plugins.get(id);
+      const wanted = hashes(files), existing = this.plugins.get(id);
+      const allowed = official && (!existing || existing.enabled && same(access(existing), access(info)));
       try {
         if (!same((await this.readState()).approved.get(id), wanted)) await this.approve(id, null);
         if (existing) {
@@ -466,9 +450,10 @@ class Plugins {
           await this.shut(id);
         }
         await this.install(id, files);
-        if (shipped) {
+        if (official) {
           const state = await this.readState();
-          state.bundled.set(id, { version, files: wanted });
+          state.official.set(id, { version, files: wanted });
+          if (allowed) state.approved.set(id, wanted);
           await this.writeState(state);
         }
       } finally { await this.scan(); }
@@ -661,4 +646,4 @@ class Plugins {
   }
 }
 
-module.exports = { Plugins };
+module.exports = { Plugins, Files, LIMITS, manifest, access, newer, readFolder, readManifest, iconOf, same };

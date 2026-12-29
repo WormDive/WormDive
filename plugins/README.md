@@ -40,10 +40,12 @@ Unknown fields are refused, so a spelling mistake shows up at once. The first fo
 
 | Field | What it is | Limits |
 | --- | --- | --- |
-| `id` | Permanent name, the same as the folder name | 1 to 40 lowercase letters, numbers, and hyphens. It cannot start with a hyphen or belong to a plugin that comes with WormDive |
+| `id` | Permanent name, the same as the folder name | 1 to 40 lowercase letters, numbers, and hyphens. It cannot start with a hyphen |
 | `name` | Name people see | 60 characters |
 | `version` | For example `1.2.0` | 30 characters |
 | `description` | What it is for | 500 characters |
+| `icon` | A picture in the plugin | A `.svg` or `.png` file up to 64 KB. A square one looks best |
+| `needs` | The oldest WormDive that can use it | For example `1.2.0` |
 | `features` | Parts of WormDive to turn on | Only `"macros"` for now |
 | `macros` | Ready-made tasks | 50 |
 | `skills` | Advice the AI can read | 50 |
@@ -125,7 +127,9 @@ The AI sees this tool as `dice__roller__roll`. For larger servers, the official 
 
 WormDive remembers exactly what you approved. If one of those files changes, the plugin turns off and is marked as changed until you approve it again. Files that a plugin adds later do not count until your next approval, which includes everything in the folder. A plugin that saves data or a log should therefore keep it somewhere else. If you add a file, mention it in `plugin.json` or in a file you already approved.
 
-Plugins that come with WormDive are turned on the first time. If you turn one off or remove it, it stays that way. App updates also leave it alone once you edit it. To build on one, copy it under a new `id`.
+Plugins under **More plugins** come from the WormDive project. The page shows what each one can do before you choose **Download**, so it is turned on right away. An update stays on only when it can do the same as before. To build on one, copy it under a new `id`, or the next update replaces your changes.
+
+To offer a plugin there, add its folder to `plugins` in the WormDive source code, run `npm run catalog`, and open a pull request. Raise `version` with every change.
 
 ## Test it
 

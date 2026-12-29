@@ -1,6 +1,7 @@
 // Joins plugins, macros, and memory to the rest of WormDive: tools for the AI, "run my macro", and the Plugins page.
 const { Macros, scheduleText } = require('./macros.cjs');
 const { Plugins } = require('./plugins.cjs');
+const { PluginStore } = require('./plugin-store.cjs');
 
 const SKILL_TOOL = {
   name: 'read_skill', description: 'Read the full instructions of a skill from the list of installed skills.',
@@ -26,13 +27,14 @@ const MEMORY_TOOLS = [
 const plainName = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 class Abilities {
-  constructor({ controller, memory, personality, folder, bundled, macroFile, isIdle, runTask, onChange, onProblem }) {
+  constructor({ controller, memory, personality, folder, guide, store, macroFile, isIdle, runTask, onChange, onProblem }) {
     this.controller = controller;
     // Returns the memory, or null while it is turned off.
     this.memory = memory;
     this.personality = personality;
     this.on = false;
-    this.plugins = new Plugins({ folder, bundled, onProblem, onChange: () => { this.refresh().catch(() => {}); onChange(); } });
+    this.plugins = new Plugins({ folder, guide, onProblem, onChange: () => { this.refresh().catch(() => {}); onChange(); } });
+    this.store = new PluginStore({ ...store, plugins: this.plugins, onChange });
     this.macros = new Macros({ file: macroFile, isIdle: async () => this.on && await isIdle(), run: runTask, onChange });
   }
 
@@ -55,8 +57,9 @@ class Abilities {
   }
 
   async view() {
+    const plugins = await this.plugins.list();
     return {
-      plugins: await this.plugins.list(), features: await this.plugins.features(), running: this.macros.running,
+      plugins, store: this.store.view(plugins), features: await this.plugins.features(), running: this.macros.running,
       macros: this.macros.list().map((macro) => ({ ...macro, when: scheduleText(macro.schedule) })),
     };
   }

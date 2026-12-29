@@ -129,9 +129,9 @@ Say “remember that my notes are in Documents” and later tasks can use it. As
 
 ### Plugins and macros
 
-**Plugins** in Settings lists what is installed. **Add plugin** imports a .zip or a plugin folder. WormDive shows what a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
+**Plugins** in Settings lists what is installed. **More plugins** shows what you can add, with what each one can do. **Download** fetches it, checks it, and turns it on. When there is a newer version, **Update** appears next to an installed plugin. **Add plugin** imports a .zip or a plugin folder. WormDive shows what such a plugin can do, and it stays off until you allow it. **Open plugins folder** shows each plugin's files. See [plugins/README.md](plugins/README.md) to write one.
 
-**Macros** is the first plugin and the example to copy. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
+**Macros** is a plugin to download and the example to copy. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
 
@@ -145,7 +145,7 @@ WormDive asks GitHub for the newest release when it starts and every six hours. 
 
 ### Errors
 
-**Settings > Developer** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
+**Settings > Developer** has two pages. **Visual** is a map of your screens with every move, click, drag, and key press WormDive made. Point at a mark to see what it was, with the date and time. Your own input is never recorded, and the map is gone when WormDive closes. **Messages** lists what went wrong, with the date and time. **Show** switches between WormDive itself and plugins. For a plugin it also shows what its program writes to standard error. **Copy** puts the list on the clipboard for a bug report.
 
 ## Talking to WormDive
 
@@ -198,7 +198,7 @@ To publish a new version:
 | --- | --- |
 | src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI |
 | native | The Windows helper for input, capture, and reading controls |
-| plugins | Plugins that ship with WormDive |
+| plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | test, scripts | Tests, builds, and downloads |
 
 ## License

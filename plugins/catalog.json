@@ -1,0 +1,85 @@
+{
+ "plugins": [
+  {
+   "plugin": {
+    "id": "macros",
+    "name": "Macros",
+    "version": "1.1.0",
+    "description": "Save tasks as macros, repeat them, and run them at set times. Comes with a few to start from. None of them runs by itself.",
+    "icon": "icon.svg",
+    "features": [
+     "macros"
+    ],
+    "macros": [
+     {
+      "name": "Clear my desktop",
+      "steps": [
+       "Minimize every open window on the shared display. Do not close anything."
+      ]
+     },
+     {
+      "name": "Morning catch-up",
+      "steps": [
+       "Open the default web browser and search the web for today's weather where I am.",
+       "Search the web for today's top news headlines and tell me the three biggest in one sentence each."
+      ]
+     },
+     {
+      "name": "Quick note",
+      "steps": [
+       "Open Notepad with a new, empty document and type today's date on the first line, then start a new line."
+      ]
+     },
+     {
+      "name": "Summarize this page",
+      "steps": [
+       "Read the page or document in the active window and tell me its main points in three short sentences. Do not change anything."
+      ]
+     },
+     {
+      "name": "Find recent downloads",
+      "steps": [
+       "Find the files added to my downloads folder in the last 7 days and tell me the newest five. Do not open, move, or delete anything."
+      ]
+     },
+     {
+      "name": "Save my work",
+      "steps": [
+       "Save the document in the active window. If it has never been saved, stop and ask me what to call it."
+      ]
+     }
+    ],
+    "skills": [
+     {
+      "name": "Writing macro steps",
+      "description": "How to word the steps of a macro so that they work every time. Read this before you create or change a macro.",
+      "file": "skills/writing-steps.md"
+     }
+    ]
+   },
+   "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiM3YTJiMzIiLz48cGF0aCBkPSJNMjAgMjNoMjBhOSA5IDAgMCAxIDAgMThIMjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZTNkZiIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMjkgMzJsLTkgOSA5IDkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZTNkZiIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48Y2lyY2xlIGN4PSIyMCIgY3k9IjIzIiByPSI1IiBmaWxsPSIjZmY4Zjg2Ii8+PC9zdmc+Cg==",
+   "files": [
+    {
+     "name": "README.md",
+     "size": 1320,
+     "sha256": "66b5e6a8137fc749d8fe42e81474914be3b03e9b3998fc8b540288c424ffe84b"
+    },
+    {
+     "name": "icon.svg",
+     "size": 394,
+     "sha256": "835c5663792cbca854414190a54d45b42a8f2b9ccf254b4d1439e0351fe64a6d"
+    },
+    {
+     "name": "plugin.json",
+     "size": 1735,
+     "sha256": "62588343a3a2a30dd06a85361fc4b47ef8dcd40ebd464613537622ff9f0fa464"
+    },
+    {
+     "name": "skills/writing-steps.md",
+     "size": 1109,
+     "sha256": "57a9a712bfcb4a40e09fc32c3599f00b9888fe6d228835251270e7e392ce281b"
+    }
+   ]
+  }
+ ]
+}

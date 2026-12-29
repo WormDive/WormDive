@@ -2,7 +2,7 @@
 const pluginPage = (() => {
   const byId = (id) => document.getElementById(id);
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  let view = { plugins: [], macros: [], running: null };
+  let view = { plugins: [], store: { plugins: [] }, macros: [], running: null };
   let editing = null;
 
   const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -26,26 +26,64 @@ const pluginPage = (() => {
     }
   }
 
+  // Icon, name, and one line under it.
+  function heading({ name, icon }, line) {
+    const title = make('div', '', 'plugin-title'), words = make('div');
+    if (icon) title.append(Object.assign(document.createElement('img'), { src: icon, alt: '' }));
+    words.append(make('strong', name), make('span', line, 'muted'));
+    title.append(words);
+    return title;
+  }
+
+  const size = (bytes) => bytes < 1e6 ? Math.max(1, Math.round(bytes / 1000)) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB';
+
+  // How far a download is, or why it cannot be had.
+  function state({ progress, needs, name }) {
+    if (needs) return [make('p', 'Version ' + needs + ' of WormDive or newer is needed.', 'muted')];
+    if (progress === null) return [];
+    const bar = Object.assign(document.createElement('progress'), { max: 100, value: progress });
+    bar.setAttribute('aria-label', 'Downloading ' + name);
+    return [bar, make('p', 'Downloading, ' + progress + '%', 'muted')];
+  }
+
+  async function download(offer) {
+    if (offer.edited && !window.confirm('You have your own version of “' + offer.name + '”. Replace its files with the ones from WormDive?')) return;
+    if (await act('download', { id: offer.id, fingerprint: offer.mark })) say(offer.name + ' ' + offer.version + (offer.installed ? ' is up to date.' : ' is installed.'));
+  }
+
+  function accessOf(lines, open) {
+    const access = make('details'), list = make('ul');
+    access.open = open;
+    list.append(...lines.map((line) => make('li', line)));
+    access.append(make('summary', 'What it can do'), list);
+    return access;
+  }
+
+  // The click on Download also allows what is listed here, so the list is open.
+  function storeCard(offer) {
+    const card = make('article', '', 'card'), head = make('div', '', 'tab-head');
+    head.append(heading(offer, 'Version ' + offer.version + ', ' + size(offer.size)));
+    if (offer.progress === null && !offer.needs) head.append(button('Download', () => download(offer), 'primary'));
+    card.append(head, make('p', offer.description), ...state(offer), accessOf(offer.access, true));
+    return card;
+  }
+
   function pluginCard(plugin) {
     const card = make('article', '', 'card');
     const head = make('div', '', 'tab-head');
-    const title = make('div');
-    title.append(make('strong', plugin.name), make('span', ' ' + plugin.version + (plugin.bundled ? ' · Included with WormDive' : ''), 'muted'));
+    const title = heading(plugin, plugin.version), offer = view.store.plugins.find(({ id, update }) => update && id === plugin.id);
     const tools = make('div', '', 'account-actions');
+    if (offer && offer.progress === null && !offer.needs) tools.append(button('Update to ' + offer.version, () => download(offer), 'primary'));
     if (plugin.enabled) tools.append(button('Turn off', () => act('enable', { id: plugin.id, enabled: false })));
     else if (!plugin.problem) tools.append(button('Allow and turn on', () => act('enable', { id: plugin.id, enabled: true, fingerprint: plugin.fingerprint }), 'primary'));
     tools.append(button('Remove', () => { if (window.confirm('Remove the plugin “' + plugin.name + '”? Its files are deleted from the plugins folder.')) act('remove', { id: plugin.id }); }, 'plain'));
     head.append(title, tools);
     card.append(head, make('p', plugin.description));
+    if (offer) card.append(...state(offer));
     if (plugin.problem) card.append(make('p', plugin.problem, 'error'));
     if (plugin.changed) card.append(make('p', 'Its files changed since you allowed it. Check it and turn it on again.', 'error'));
-    const access = make('details');
     // Anything not yet allowed shows what it can do without a click.
-    access.open = !plugin.enabled;
-    const list = make('ul');
-    list.append(...plugin.access.map((line) => make('li', line)));
-    access.append(make('summary', 'What it can do'), list);
-    card.append(access);
+    card.append(accessOf(plugin.access, !plugin.enabled));
     for (const server of plugin.servers) if (server.problem) card.append(make('p', server.name + ': ' + server.problem, 'error'));
     return card;
   }
@@ -68,11 +106,18 @@ const pluginPage = (() => {
 
   function render() {
     byId('plugin-list').replaceChildren(...view.plugins.map(pluginCard));
+    if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Download one below, or add your own.', 'muted'));
+    const more = view.store.plugins.filter(({ installed }) => !installed);
+    byId('store-list').replaceChildren(...more.map(storeCard));
+    byId('store-note').textContent = view.store.error || (!view.store.checked ? 'Looking for plugins…' : more.length ? '' : 'You have every plugin there is.');
+    showBadge();
     const on = view.features.includes('macros');
     byId('macros').hidden = !on;
     byId('macro-list').replaceChildren(...view.macros.map(macroCard));
     if (on && !view.macros.length) byId('macro-list').append(make('p', 'No macros yet.', 'muted'));
   }
+
+  function showBadge() { for (const badge of document.querySelectorAll('[data-plugin-badge]')) badge.hidden = !view.store.updates; }
 
   function showWhen() {
     const when = byId('macro-when').value;
@@ -112,12 +157,17 @@ const pluginPage = (() => {
   }
 
   byId('macro-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); saveMacro(); } });
-  window.wormdive.on('plugins-changed', () => { if (!byId('tab-plugins').hidden && byId('preferences').open) act('list'); });
+  // Only for the badge while the page is not open.
+  const refresh = async () => { const next = await window.wormdive.call('plugins', { what: 'list' }).catch(() => null); if (next) { view = next; render(); } };
+  window.wormdive.on('plugins-changed', refresh);
+  byId('check-plugins').addEventListener('click', async () => { byId('store-note').textContent = 'Checking…'; if (await act('check') && !view.store.error) say(view.store.updates ? 'There are newer versions.' : 'Everything is up to date.'); });
   byId('macro-when').addEventListener('change', showWhen);
   byId('new-macro').addEventListener('click', () => edit());
   byId('save-macro').addEventListener('click', saveMacro);
   byId('cancel-macro').addEventListener('click', () => { byId('macro-editor').hidden = true; });
   byId('import-plugin').addEventListener('click', () => act('import'));
   byId('open-plugin-folder').addEventListener('click', () => act('folder'));
-  return { load: () => act('list'), edit };
+  // Macros are a plugin of their own, which has to be there first.
+  const canMacro = () => { const on = !!view.features?.includes('macros'); if (!on) say('Download and turn on the Macros plugin first.'); return on; };
+  return { load: () => act('list'), edit, canMacro };
 })();

@@ -11,6 +11,7 @@
     "node": ">=22.12"
   },
   "updates": "https://api.github.com/repos/WormDive/WormDive/releases/latest",
+  "plugins": "https://raw.githubusercontent.com/WormDive/WormDive/main/plugins/catalog.json",
   "main": "src/main.cjs",
   "scripts": {
     "postinstall": "node scripts/build-native.cjs",
@@ -20,6 +21,7 @@
     "start": "electron .",
     "test": "node --test \"test/*.test.cjs\"",
     "verify:desktop": "node scripts/verify-desktop.cjs",
+    "catalog": "node scripts/build-catalog.cjs",
     "package": "electron-builder --win dir",
     "prerelease": "npm run setup:voice",
     "release": "electron-builder --win zip"
@@ -70,8 +72,8 @@
         "to": "reply-voice"
       },
       {
-        "from": "plugins",
-        "to": "plugins"
+        "from": "plugins/README.md",
+        "to": "plugins/README.md"
       }
     ],
     "win": {

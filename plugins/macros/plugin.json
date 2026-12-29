@@ -1,8 +1,9 @@
 {
   "id": "macros",
   "name": "Macros",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Save tasks as macros, repeat them, and run them at set times. Comes with a few to start from. None of them runs by itself.",
+  "icon": "icon.svg",
   "features": [
     "macros"
   ],

@@ -19,6 +19,7 @@ const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const { quiet, secret } = require('./pc-words.cjs');
 const { compact } = require('./match.cjs');
+const { Activity } = require('./activity.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
 const { FileWork } = require('./file-work.cjs');
 const { Downloads } = require('./downloads.cjs');
@@ -174,10 +175,14 @@ async function chooseFirstProvider() {
 
 async function managePlugins(raw) {
   const { what, id, macro, enabled, fingerprint } = z.object({
-    what: z.enum(['list', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro']),
+    what: z.enum(['list', 'check', 'download', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro']),
     id: z.string().max(80).optional(), macro: z.unknown().optional(), enabled: z.boolean().optional(), fingerprint: z.string().max(100).optional(),
   }).parse(raw);
-  const { plugins, macros } = abilities;
+  const { plugins, macros, store } = abilities;
+  // The list comes at once, and what is new follows by itself.
+  if (what === 'list') store.check();
+  if (what === 'check') await store.check(true);
+  if (what === 'download') { await store.download(id, fingerprint); await abilities.refresh(); }
   if (what === 'import') {
     const { canceled, filePaths } = await dialog.showOpenDialog(panel, {
       title: 'Choose a plugin: its .zip, or the plugin.json in its folder', properties: ['openFile'], filters: [{ name: 'Plugins', extensions: ['zip', 'json'] }],
@@ -1633,7 +1638,7 @@ async function watchForUpdates() {
   const result = await updater.finish().catch(() => null);
   if (result?.ok) { controller.message('model', 'WormDive is now version ' + app.getVersion() + '.'); showReply(); }
   else if (result) controller.reportError('The update could not be put in place, so WormDive is still version ' + app.getVersion() + '. ' + result.error);
-  const look = () => { if (settings.checkUpdates && !quitting) updater.check(); };
+  const look = () => { if (settings.checkUpdates && !quitting) { updater.check(); abilities.store.check(); } };
   setTimeout(look, 5000);
   setInterval(look, 6 * 60 * 60_000);
 }
@@ -1714,6 +1719,9 @@ function initializeIpc() {
         if (what === 'copy') clipboard.writeText(asText(entries));
         return entries;
       }
+      case 'activity':
+        if (z.enum(['list', 'clear']).parse(value) === 'clear') controller.activity.clear();
+        return { displays: controller.displays.map(({ bounds: { x, y, width, height } }) => ({ x, y, width, height })), entries: controller.activity.entries };
       case 'history': return history.list();
       case 'clear-history': return history.clear();
       case 'memory': return manageMemory(value);
@@ -1830,6 +1838,7 @@ async function started() {
     path.join(__dirname, '..', 'build', 'WormDiveNative.exe');
   native = new NativeDesktop(helper);
   controller = new Controller(native, settings);
+  controller.activity = new Activity({ cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()), onChange: () => send(panel, 'activity', null) });
   const modelDir = app.isPackaged ? path.join(process.resourcesPath, 'voice-model') :
     path.join(__dirname, '..', 'build', 'voice-model');
   localSpeech = new LocalSpeech(modelDir);
@@ -2006,7 +2015,9 @@ async function started() {
   await refresh();
   abilities = new Abilities({
     controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
-    bundled: app.isPackaged ? path.join(process.resourcesPath, 'plugins') : path.join(__dirname, '..', 'plugins'),
+    guide: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'), 'plugins', 'README.md'),
+    // A test profile can use a list of its own.
+    store: { source: process.env.WORMDIVE_HOME && process.env.WORMDIVE_PLUGIN_LIST || require('../package.json').plugins, version: app.getVersion() },
     // A scheduled macro waits until nobody is using the PC.
     isIdle: async () => !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle', { any: true }) > 15_000,
     runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),

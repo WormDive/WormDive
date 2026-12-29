@@ -539,13 +539,17 @@ class Controller extends EventEmitter {
       this.update();
     }
     const restorePath = this.clearPath?.(action, frame.bounds);
+    const ended = this.activity?.begin({ action, bounds: frame.bounds, control, app: frame.app, task: session.request });
+    let worked = false;
     try {
       await this.native.request('action', {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground,
         generation, speed: this.settings.speed,
         protectedWindows: this.protectedWindows?.() ?? [], action,
       });
+      worked = true;
     } finally {
+      ended?.(worked);
       restorePath?.();
     }
     await delay(settle, undefined, { signal: session.abort.signal });
