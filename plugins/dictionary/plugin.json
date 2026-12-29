@@ -1,7 +1,7 @@
 {
   "id": "dictionary",
   "name": "Dictionary",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Teaches WormDive slang and other everyday ways to say things, so more requests run at once without the AI. You can add your own words too.",
   "authors": [
     { "name": "WormDive", "github": "WormDive" }
@@ -182,12 +182,6 @@
     {"say": "slide this to the right", "means": "move this window to the right half"},
     {"say": "stick this on the right", "means": "move this window to the right half"},
     {"say": "snag a screenshot", "means": "take a screenshot"},
-    {"say": "grab a screenshot", "means": "take a screenshot"},
-    {"say": "snap a screenshot", "means": "take a screenshot"},
-    {"say": "grab a screen shot", "means": "take a screenshot"},
-    {"say": "screenshot that", "means": "take a screenshot"},
-    {"say": "screen cap this", "means": "take a screenshot"},
-    {"say": "grab a screencap", "means": "take a screenshot"},
     {"say": "snap my screen", "means": "take a screenshot"},
     {"say": "cap my screen", "means": "take a screenshot"},
     {"say": "smash enter", "means": "press enter"},

@@ -138,6 +138,7 @@ class Pc {
       case 'calendar': return calendar((script) => this.shell(script), /^(?:today|tomorrow|week)$/.test(text) ? text : 'today');
       case 'heard': return this.hearing.answer(step);
       case 'record': return this.record(step.act, step.source);
+      case 'screenshot': return this.screenshot(/^(?:window|all)$/.test(text) ? text : 'screen', !!step.meanwhile);
       case 'translate': return this.interpret(step.to);
       case 'mail': { const own = await this.unread?.(); return own ? unread(own) : mail((script) => this.shell(script)); }
       case 'memory': return 'This PC has ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory, and ' + Math.round(os.freemem() / 2 ** 30) + ' GB of it is free.';
@@ -151,6 +152,20 @@ class Pc {
       case 'speakers': return this.speakers(text);
       default: throw new Error('Unknown request to the PC.');
     }
+  }
+
+  // meanwhile: a task is running, and a picture that opens would get in its way.
+  async screenshot(of, meanwhile) {
+    const folder = this.folder('screenshots'), now = new Date(this.now()), two = (number) => String(number).padStart(2, '0');
+    const name = 'Screenshot ' + [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-') + ' ' + [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('');
+    await fs.mkdir(folder, { recursive: true });
+    let file = path.join(folder, name + '.png');
+    for (let count = 2; await fs.stat(file).catch(() => null); count++) file = path.join(folder, name + ' ' + count + '.png');
+    await this.native.request('shot', { of, file, display: this.display() });
+    this.copyPicture(file);
+    // The picture is there either way, so a missing viewer is no failure.
+    const problem = meanwhile || await this.openFile(file);
+    return 'Took a screenshot' + (of === 'window' ? ' of that window' : of === 'all' ? ' of every screen' : '') + '. It’s ' + (problem ? '' : 'open, ') + 'copied' + (problem ? ' ' : ', ') + 'and saved in your Screenshots folder.';
   }
 
   shell(script) {

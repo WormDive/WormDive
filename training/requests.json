@@ -1007,7 +1007,6 @@
     "record what's on the screen as a picture",
     "get me an image of what's showing",
     "I need proof of this, capture it",
-    "snip the screen",
     "snapshot please",
     "make screenshot",
     "prtsc",
@@ -1019,7 +1018,58 @@
     "quick screenshot",
     "make a still of the display",
     "take a screenshot of everything",
-    "i need a pic of what's on my monitor"
+    "i need a pic of what's on my monitor",
+    "could you grab what's on my display real quick",
+    "save this view as a picture",
+    "I wanna keep a picture of what's up right now",
+    "snap this for me",
+    "get a capture",
+    "pic of my screen",
+    "take a shot of the screen",
+    "screen snap",
+    "save what I'm seeing right now",
+    "make an image of this screen",
+    "shot of my display please",
+    "copy my screen as an image"
+   ]
+  },
+  {
+   "do": "take a screenshot of this window",
+   "like": [
+    "capture just this window",
+    "grab only the app I'm in",
+    "picture of this window only",
+    "snap the active window",
+    "screenshot the app that's open",
+    "window screenshot",
+    "only capture the program in front",
+    "get an image of this app",
+    "save a picture of the current window",
+    "screenshot just the browser window I have open",
+    "take a pic of this app not the whole screen",
+    "capture the front window",
+    "screen grab of this program",
+    "just this window, take a picture",
+    "one window screenshot"
+   ]
+  },
+  {
+   "do": "open the snipping tool",
+   "like": [
+    "let me select an area to capture",
+    "screenshot a piece of the screen",
+    "I want to crop out a part of the screen",
+    "snip something",
+    "let me drag a box for a screenshot",
+    "capture a selected region",
+    "snip a section",
+    "cut out a piece of my screen",
+    "let me pick what to screenshot",
+    "start the snip tool",
+    "partial screenshot",
+    "grab a small area of the screen",
+    "choose a region to capture",
+    "bring up the screen snipper"
    ]
   },
   {
@@ -5218,6 +5268,20 @@
   "update my records",
   "broken record",
   "transcribe this recording",
-  "rename the recording"
+  "rename the recording",
+  "send the last screenshot to Dan",
+  "delete my old screenshots",
+  "what does this screenshot say",
+  "crop the screenshot",
+  "take a picture with my webcam",
+  "edit the screenshot I took",
+  "upload the screenshot to imgur",
+  "when did I take that screenshot",
+  "take a screenshot every five minutes",
+  "put the screenshot in my document",
+  "take a photo with the camera",
+  "screenshot the whole page from top to bottom",
+  "record a video of my screen",
+  "print this page"
  ]
 }

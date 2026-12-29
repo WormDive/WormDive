@@ -129,6 +129,7 @@ internal static partial class Desktop
                     displays.Add(new { id = screen.Id, primary = screen.Primary, bounds = Bounds(screen.Bounds) });
                 return displays;
             case "capture": return Capture(request);
+            case "shot": return SaveShot(request);
             case "findWindows": return FindWindows(request);
             case "checkWindow":
                 CheckControl(Int(request, "generation"), true);
@@ -939,6 +940,46 @@ internal static partial class Desktop
             }
             return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), data = Shot.Data };
         }
+    }
+
+    // A picture for the user, in full size. of: the screen or the window they work in, or every screen.
+    private static object SaveShot(Dictionary<string, object> request)
+    {
+        string of = (string)request["of"];
+        IntPtr window = GetForegroundWindow();
+        uint process, cloaked;
+        GetWindowThreadProcessId(window, out process);
+        if (window == IntPtr.Zero || process == appProcess)
+        {
+            // The bar of WormDive has the focus while somebody types in it. Then the window behind it is meant.
+            window = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr candidate, IntPtr data)
+            {
+                uint owner;
+                GetWindowThreadProcessId(candidate, out owner);
+                if (owner == appProcess || !IsWindowVisible(candidate) || IsIconic(candidate) || Title(candidate) == "" ||
+                    DwmGetWindowAttribute(candidate, 14, out cloaked, sizeof(uint)) == 0 && cloaked != 0) return true;
+                window = candidate;
+                return false;
+            }, IntPtr.Zero);
+        }
+        string shown = DisplayOf(window);
+        Rectangle area = of == "all" ? SystemInformation.VirtualScreen : Display(shown ?? (string)request["display"]).Bounds;
+        if (of == "window")
+        {
+            Rect frame;
+            if (window == IntPtr.Zero || shown == null || DwmGetWindowAttribute(window, 9, out frame, Marshal.SizeOf(typeof(Rect))) != 0) throw new InvalidOperationException("No window is open.");
+            // A maximized window reaches a little past the edge.
+            area = Rectangle.Intersect(Rectangle.FromLTRB(frame.left, frame.top, frame.right, frame.bottom), SystemInformation.VirtualScreen);
+            if (area.Width < 1 || area.Height < 1) throw new InvalidOperationException("That window is not on the screen.");
+        }
+        using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
+        using (Graphics reader = Graphics.FromImage(image))
+        {
+            Grab(reader, image, area.Location, area.Size);
+            image.Save((string)request["file"], ImageFormat.Png);
+        }
+        return new { width = area.Width, height = area.Height, title = Title(window) };
     }
 
     private static readonly Stopwatch Clock = Stopwatch.StartNew();

@@ -76,6 +76,7 @@ const FACTS = [
   [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
 ];
 
+const TAKE = '(?:take|grab|get|make|snap|do)(?: me)? (?:a |another )?(?:quick |new |full )?', SHOT = '(?:screen ?shot|screen ?cap(?:ture)?|screen ?grab|print ?screen)';
 const RULES = [
   // Said as they are meant: the keys for these only switch to the other state.
   [new RegExp(`^(un)?mute(?: (?:it|this|that|everything|${MY}(?:sound|volume|audio|speakers?|${PC})))?$|^(?:turn|switch) (?:the |my )?(?:sound|audio) (?:back )?(on|off)$|^(?:turn|switch) (?:back )?(on|off) (?:the |my )?(?:sound|audio)$|^(?:the )?sound (on|off)$`), (_, un, a, b, c) => pc('mute', { change: un || [a, b, c].includes('on') ? 'off' : 'on' })],
@@ -110,7 +111,11 @@ const RULES = [
   [/^(?:open|show(?: me)?) (?:my |the )?(?:browser |browsing |chrome |edge |firefox )?history$/, () => ({ ...press('ControlKey', 'H'), browser: true })],
   [/^zoom (?:to |at )?100 ?(?:%|percent)?$|^reset (?:the )?zoom$/, () => press('ControlKey', 'D0')],
   [/^go up (?:a|one) (?:folder|level)$|^go to the (?:parent folder|folder above)$/, () => ({ ...press('Menu', 'Up'), files: true })],
-  [/^(?:screen ?shot|snip) (?:this|it|my screen|the screen)$|^take a (?:screen ?shot|picture) of (?:my|the|this) screen$/, () => press('LWin', 'ShiftKey', 'S')],
+  // The whole screen at once, one window, or a part that the user marks in the tool of Windows
+  [new RegExp(`^(?:${TAKE})?${SHOT} (?:of )?(?:all|both|every)(?: of)?(?: (?:the|my))? ?(?:screens?|monitors?|displays?)$`), () => pc('screenshot', { text: 'all' })],
+  [new RegExp(`^(?:${TAKE})?${SHOT} (?:of )?(?:just |only )?(?:this|the|my)(?: (?:current|active|open|front))? (?:window|app|program|page|tab)(?: only)?$`), () => pc('screenshot', { text: 'window' })],
+  [new RegExp(`^(?:${TAKE})?${SHOT}(?: (?:of )?(?:this|that|it|everything|(?:my|the|this)(?: (?:whole|entire|full))? (?:screen|monitor|display|desktop)))?(?: (?:right )?now)?$|^take a picture of (?:my|the|this) screen$`), () => pc('screenshot')],
+  [new RegExp(`^(?:open |start |use )?(?:the )?snipping tool$|^snip(?: (?:this|it|that|(?:my|the) screen))?$|^(?:take |make )?(?:a )?snip$|^(?:${TAKE})?${SHOT} (?:of )?(?:(?:just |only )?(?:a )?part|an area|a (?:region|section|piece))(?: of (?:my|the|this) screen)?$`), () => press('LWin', 'ShiftKey', 'S')],
   [/^(?:go to |play )?the next song$|^skip (?:this|the|to the next) (?:song|track)$/, () => press('MediaNextTrack')],
   [/^go back (?:a|one) (?:song|track)$/, () => press('MediaPreviousTrack')],
   [/^change (?:the |my )?(sound|audio|display|screen resolution|resolution|wallpaper|(?:desktop )?background)(?: settings)?$/, (_, what) => pc('settings', { text: SETTING[what] })],
@@ -254,13 +259,13 @@ function pcWords(text) {
 }
 
 // What an AI may ask for by the same names.
-const ACTS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
+const ACTS = ['screenshot', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'screenshot']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.
-const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth']);
+const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch', 'screenshot'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth']);
 const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_ONLY.has(step.target));
 
 // What is on the clipboard can be a password, so no AI gets to read it.

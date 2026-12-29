@@ -32,7 +32,7 @@ const SHORTCUTS = [
   [/^(?:go to (?:the )?|switch to (?:the )?)?next tab$/, ['ControlKey', 'Tab']], [/^(?:go to (?:the )?|switch to (?:the )?)?(?:previous|last) tab$/, ['ControlKey', 'ShiftKey', 'Tab']],
   [/^zoom in(?: (?:a bit|a little|more))?$/, ['ControlKey', 'Oemplus']], [/^zoom out(?: (?:a bit|a little|more))?$/, ['ControlKey', 'OemMinus']], [/^(?:reset|normal) zoom$|^zoom (?:back )?to normal$/, ['ControlKey', 'D0']],
   [/^print(?: (?:it|this|that|this page|the page))?$/, ['ControlKey', 'P']],
-  [/^show (?:me )?(?:the |my )?desktop$/, ['LWin', 'D']], [/^switch (?:the )?windows?$/, ['Menu', 'Tab']], [/^take (?:a )?screen ?shot$/, ['LWin', 'ShiftKey', 'S']],
+  [/^show (?:me )?(?:the |my )?desktop$/, ['LWin', 'D']], [/^switch (?:the )?windows?$/, ['Menu', 'Tab']],
   [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this|the) (?:song|track)$/, ['MediaNextTrack']],
   [/^(?:play )?(?:the )?(?:previous|last) (?:song|track)$/, ['MediaPreviousTrack']], [/^go back$/, ['Menu', 'Left']], [/^go forward$/, ['Menu', 'Right']],
 ];

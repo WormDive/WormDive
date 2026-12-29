@@ -49,7 +49,7 @@
    "plugin": {
     "id": "dictionary",
     "name": "Dictionary",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "description": "Teaches WormDive slang and other everyday ways to say things, so more requests run at once without the AI. You can add your own words too.",
     "authors": [
      {
@@ -747,30 +747,6 @@
       "means": "take a screenshot"
      },
      {
-      "say": "grab a screenshot",
-      "means": "take a screenshot"
-     },
-     {
-      "say": "snap a screenshot",
-      "means": "take a screenshot"
-     },
-     {
-      "say": "grab a screen shot",
-      "means": "take a screenshot"
-     },
-     {
-      "say": "screenshot that",
-      "means": "take a screenshot"
-     },
-     {
-      "say": "screen cap this",
-      "means": "take a screenshot"
-     },
-     {
-      "say": "grab a screencap",
-      "means": "take a screenshot"
-     },
-     {
       "say": "snap my screen",
       "means": "take a screenshot"
      },
@@ -994,8 +970,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 14293,
-     "sha256": "a68f01562a19a176fb7e2e25a2ba5e68d73d067971bda3829e7d26f470ac4687"
+     "size": 13913,
+     "sha256": "bbdf5034c515fcce5090da52624bdbf7012987c2b14f7e51fcd7d439c02b2fe5"
     }
    ]
   },

@@ -991,7 +991,7 @@ async function turn({ text: said, mode, spoken, early, unsure }, { onAccepted, o
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
-    const answer = await Promise.all(understood.map((step) => controller.plan.pc.do(step))).then((said) => said.join(' '), () => null);
+    const answer = await Promise.all(understood.map((step) => controller.plan.pc.do({ ...step, meanwhile: !!existing }))).then((said) => said.join(' '), () => null);
     if (answer !== null) {
     controller.message('user', said);
     onAccepted();
@@ -2287,7 +2287,8 @@ async function started() {
   copies.start();
   controller.plan.pc = new Pc({
     native, reminders, loads, copies, hearing: controller.hearing, interpret, record, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: () => clipboard.readText(),
-    open: (page) => shell.openExternal(page), openFile: (file) => shell.openPath(file),
+    open: (page) => shell.openExternal(page), openFile: (file) => native.request('allowForeground', { any: true }).catch(() => {}).then(() => shell.openPath(file)),
+    display: () => controller.display, copyPicture: (file) => clipboard.writeImage(nativeImage.createFromPath(file)),
     folder,
   });
   controller.plan.openAddress = (url) => shell.openExternal(url);
