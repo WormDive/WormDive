@@ -16,7 +16,7 @@ $out=@(@{count=$count})+@($all|select -First 5|%{@{from=$_.SenderName;subject=$_
 
 const ELSEWHERE = 'The classic Outlook app is not set up on this PC. Open the ONE that the user uses in the browser, such as the one with an open tab, read it from the page, and answer in a few sentences. Change nothing there.';
 
-async function calendar(shell, when = 'today', now = new Date()) {
+async function calendar(shell, when = 'today') {
   const [from, count, called] = { today: [0, 1, 'today'], tomorrow: [1, 1, 'tomorrow'], week: [0, 7, 'in the next seven days'] }[when];
   const said = await shell(CALENDAR.replace('FROM', from).replace('COUNT', count));
   if (said === 'none') throw new Error(ELSEWHERE.replace('ONE', 'calendar'));

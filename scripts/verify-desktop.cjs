@@ -1767,7 +1767,7 @@ async function verifyTalkOver({ panel, hud }) {
     + quiet.toFixed(1) + ' s after "be quiet", and took a request over the reply.');
 }
 
-async function verifyMeeting({ folder, hud, source }) {
+async function verifyMeeting({ hud, source }) {
   const { ReplyVoice } = require('../src/reply-voice.cjs');
   const voices = new ReplyVoice(join(root, 'build', 'reply-voice'));
   const lines = [
@@ -1956,7 +1956,7 @@ async function verify(folder, sockets) {
     return;
   }
   if (process.argv.includes('--meeting')) {
-    await verifyMeeting({ folder, hud, source });
+    await verifyMeeting({ hud, source });
     return;
   }
   if (process.argv.includes('--voice-only')) {

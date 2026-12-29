@@ -127,4 +127,4 @@ class ByHand {
   }
 }
 
-module.exports = { ByHand, HAND, scale };
+module.exports = { ByHand, scale };

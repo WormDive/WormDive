@@ -174,7 +174,7 @@ async function chooseFirstProvider() {
   for (const [id, { client }] of Object.entries(providers)) {
     if (!client) continue;
     try {
-      const { models, note } = await listModels(providerConfig(id, activeAccount(id, settings.profiles)), AbortSignal.timeout(30_000));
+      const { note } = await listModels(providerConfig(id, activeAccount(id, settings.profiles)), AbortSignal.timeout(30_000));
       if (!note.startsWith('Using') || existsSync(preferencesFile)) continue;
       settings = { ...settings, provider: id };
       controller.message('event', note + ' You can change this in Settings.');

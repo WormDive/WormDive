@@ -616,4 +616,4 @@ class GameStore {
   }
 }
 
-module.exports = { Games, GameStore, readShared, movesFrom, playParts, lessonFrom, stillPictures, endOf, moment, moments, gridFor, WATCHED, sha256 };
+module.exports = { Games, GameStore, readShared, movesFrom, playParts, stillPictures, endOf, moment, moments, gridFor, sha256 };

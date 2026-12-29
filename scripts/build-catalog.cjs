@@ -40,4 +40,4 @@ if (require.main === module) {
   build().then((text) => fs.writeFileSync(target, text));
   fs.writeFileSync(playedTarget, buildGames());
 }
-module.exports = { build, target, buildGames, playedTarget };
+module.exports = { build, target };

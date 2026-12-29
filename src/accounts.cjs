@@ -18,13 +18,7 @@ function providerProfiles(provider, profiles) {
       accounts: stored.accounts,
     };
   }
-  // A previous WormDive install stored one credential directly under the provider.
-  const { model, base, secret } = stored;
-  const account = defaultAccount(provider);
-  return {
-    active: account.id, fallbackEnabled: true,
-    accounts: [{ ...account, model: model ?? account.model, base: base ?? account.base, ...(secret ? { secret } : {}) }],
-  };
+  return { active: DEFAULT_ACCOUNT, fallbackEnabled: true, accounts: [defaultAccount(provider)] };
 }
 
 function activeAccount(provider, profiles) {

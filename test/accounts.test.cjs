@@ -4,14 +4,6 @@ const { providerProfiles, savedAccount, removeAccount, accountPlan } = require('
 const { ProviderRouter } = require('../src/provider-router.cjs');
 const { accountLimit, configFor, retryTime } = require('../src/providers.cjs');
 
-test('legacy profiles keep their model, encrypted key, and provider', () => {
-  const group = providerProfiles('openai', { openai: { model: 'saved-model', secret: 'saved-encrypted-data' } });
-  assert.equal(group.active, 'default');
-  assert.equal(group.accounts[0].model, 'saved-model');
-  assert.equal(group.accounts[0].secret, 'saved-encrypted-data');
-  assert.equal(providerProfiles('anthropic', {}).accounts[0].name, 'Default');
-});
-
 test('accounts are independent, can be selected, and have a priority and eligibility for fallback', () => {
   const encrypt = (key) => 'encrypted:' + key;
   let group = providerProfiles('openai', {});

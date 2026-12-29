@@ -7,8 +7,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const koffi = require('koffi');
 
 const user32 = koffi.load('user32.dll');
-const Point = koffi.struct('QaPoint', { x: 'int32', y: 'int32' });
-const Rect = koffi.struct('QaRect', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+koffi.struct('QaPoint', { x: 'int32', y: 'int32' });
+koffi.struct('QaRect', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
 const windows = {
   setDpi: user32.func('intptr_t __stdcall SetThreadDpiAwarenessContext(intptr_t context)'),
   findChild: user32.func('uintptr_t __stdcall FindWindowExW(uintptr_t parent, uintptr_t after, str16 className, str16 title)'),
@@ -173,6 +173,5 @@ const isVisible = (window) => !!windows.visible(window);
 const closeAll = () => { for (const app of started) app.close(); };
 
 module.exports = {
-  setCursor: (x, y) => windows.setCursor(x, y),
   clipboardChanges: () => windows.clipboardChanges(),
   openNotepad, openCharacterMap, contextMenuOf, windowOf, isVisible, front, bring, titleOf, cursor, nudge, press, escape, clickOn, pressAt, under, ownerAt, foregroundProcess, closeAll };

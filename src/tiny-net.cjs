@@ -199,4 +199,4 @@ class Adam {
   }
 }
 
-module.exports = { TinyNet, Adam, randomFrom, countNumbers, encode, decode, onlyKeys, LIMITS };
+module.exports = { TinyNet, Adam, randomFrom, encode, decode, onlyKeys, LIMITS };

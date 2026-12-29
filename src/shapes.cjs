@@ -341,4 +341,4 @@ function largest(rows) {
   return best;
 }
 
-module.exports = { shapeOf, textOf, shapeEdit, pictureWork, layout, largest, told, toolFor, known };
+module.exports = { shapeOf, textOf, shapeEdit, pictureWork, layout, largest, told, known };

@@ -136,7 +136,7 @@ function fit(recipe, request, list) {
   // Speech recognition and fingers miss a letter now and then.
   const heard = list.map(({ word }) => word.length > 4 && !own.includes(word) && own.find((part) => part[0] === word[0] && Math.abs(part.length - word.length) < 2 && distance(part, word) === 1) || word);
   const line = heard.join(' '), starts = [];
-  for (const [i, word] of heard.entries()) starts.push(i ? starts[i - 1] + heard[i - 1].length + 1 : 0);
+  for (const i of heard.keys()) starts.push(i ? starts[i - 1] + heard[i - 1].length + 1 : 0);
   const touching = (i) => typeof say[i - 1] === 'number' || typeof say[i + 1] === 'number';
   const pattern = (more) => '^' + say.map((part, i) => {
     if (typeof part === 'string') return LOOSE.has(part) ? '(?:a|an|the|my)' : (i && typeof say[i - 1] === 'string' ? MAYBE : '') + quoteWords(part);
@@ -236,4 +236,4 @@ class Recipes {
   }
 }
 
-module.exports = { Recipes, recipeFrom, fit, ask, valid, wording };
+module.exports = { Recipes, fit, ask, valid, wording };
