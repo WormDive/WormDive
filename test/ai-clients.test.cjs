@@ -43,6 +43,13 @@ for (const kind of ['codex', 'claude']) {
     }
   });
 
+  test(kind + ' still reports its use when the last step ends the task', async () => {
+    const { options } = task('last'), began = Date.now();
+    assert.equal(await runProvider({ ...options, config: config(kind) }), 'All done.');
+    assert.ok(Date.now() - began < 5000);
+    assert.deepEqual([options.progress.input, options.progress.output, options.progress.cached], [70, 7, 20]);
+  });
+
   test(kind + ' hands over to an API key when its plan runs out, and stops at once when cancelled', async () => {
     const { options } = task('limit');
     const router = new ProviderRouter();

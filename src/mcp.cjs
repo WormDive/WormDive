@@ -3,11 +3,11 @@ const { version } = require('../package.json');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { z } = require('zod');
 const { PipeClient, sessionRequest, finished } = require('./bridge.cjs');
-const { desktopTools, instructions } = require('./protocol.cjs');
+const { desktopTools, instructions, special } = require('./protocol.cjs');
 
 const bridge = new PipeClient();
 const server = new McpServer({ name: 'wormdive', version }, {
-  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + instructions,
+  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + [instructions, ...Object.values(special).map(({ note }) => note)].join(' '),
 });
 const tools = {
   begin_session: { description: 'Request user permission for one desktop task. Guide mode observes and annotates. Control mode can also use the mouse and keyboard.', schema: sessionRequest },

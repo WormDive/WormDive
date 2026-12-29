@@ -164,3 +164,28 @@ test('the last action can carry the reply, which saves a turn, but only when it 
   const typed = run([() => call('type_text', { frameId: 'f', text: 'a', reply: 'It’s in there.' })]);
   assert.equal(await typed.result, 'It’s in there.');
 });
+
+test('tools for drawing and games come only with such a request, and can still be reached', async () => {
+  const names = (request) => request.tools.map(({ name }) => name);
+  const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'click', input: '{}' }), done],
+    { prompt: 'Open Notepad', runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; } }), ran = [];
+  assert.equal(await plain.result, 'Done');
+  assert.ok(names(plain.requests[0]).includes('more_tools') && !names(plain.requests[0]).some((name) => ['draw_picture', 'react'].includes(name)));
+  assert.doesNotMatch(plain.requests[0].instructions, /multiplayer|draw_picture/);
+  const told = JSON.parse(plain.requests[1].input.at(-1).output);
+  assert.match(told.about, /90 times a second/);
+  assert.match(told.note, /multiplayer/);
+  assert.ok(told.input.properties.rules);
+  assert.deepEqual(ran, [['react', { seconds: 1 }]], 'It runs under its own name, so the same rules apply');
+  assert.match(JSON.stringify(plain.requests[3].input.at(-1)), /Choose one of these tools/);
+  assert.equal(JSON.stringify(plain.requests[0].tools), JSON.stringify(plain.requests[3].tools), 'The list stays the same, so it can be reused');
+  assert.ok(plain.progress.each.tools > 1000);
+
+  const draws = run([done], { prompt: 'Draw a house' });
+  await draws.result;
+  assert.ok(names(draws.requests[0]).includes('draw_picture') && !names(draws.requests[0]).includes('react'));
+  assert.match(draws.requests[0].instructions, /use draw_picture in a paint program/);
+  const later = run([done], { prompt: 'Make it better', context: 'user: Draw a house' });
+  await later.result;
+  assert.ok(names(later.requests[0]).includes('draw_picture'), 'A remark about a picture still has the tools');
+});

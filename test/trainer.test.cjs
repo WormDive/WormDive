@@ -184,8 +184,10 @@ test('Moves hold only keys for games and never a shortcut', () => {
   for (const moves of [null, [], [[]], [[], ['LWin']], [[], ['Menu', 'Tab']], [[], ['W', 'ControlKey']], [[], ['VolumeUp']], [[], ['left']], [[], ['Left', 'Left']], [['A', 'B'], ['B', 'A']],
     [[], ['A', 'B', 'C', 'D', 'E']], [[], 'Left'], [[], [7]], [[], [['Left']]], Array.from({ length: 33 }, () => [])]) assert.throws(() => checkMoves(moves), Error, JSON.stringify(moves));
   // Every name is one that the rest of WormDive knows.
-  const known = JSON.stringify(require('../src/protocol.cjs').jsonSchema(desktopTools.react.schema));
-  for (const key of KEYS) assert.ok(known.includes('"' + key + '"'), key);
+  const { keys } = desktopTools.press_keys.schema.shape;
+  for (const key of KEYS) assert.deepEqual(keys.parse([key]), [key]);
+  assert.deepEqual(keys.parse(['ctrl', 'Alt', 'enter', 'a', '1']), ['ControlKey', 'Menu', 'Return', 'A', 'D1']);
+  assert.throws(() => keys.parse(['constructor']));
 });
 
 test('A model from somebody else is checked before use', () => {

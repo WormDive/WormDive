@@ -131,7 +131,7 @@ const codex = {
         if (message.id !== undefined && !message.method) return link.answer(message.id, message.error?.message, message.result);
         if (message.id === undefined) return onNotice(message.method, message.params, link);
         const reply = (body) => link.send({ id: message.id, ...body });
-        if (message.method === 'item/tool/call' && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => reply({ result: {
+        if (message.method === 'item/tool/call' && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => result.last ? link.last?.(message.params) : reply({ result: {
           success: !result.error,
           contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : [])],
         } }), (error) => reply({ error: { code: -32000, message: error.message } }));
@@ -165,7 +165,7 @@ const codex = {
   async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
-    let last = '';
+    let last = '', ending = false;
     const link = this.open(options, (method, params) => {
       if (method === 'item/completed' && params.item.type === 'agentMessage') { last = params.item.text; onText(last); }
       if (method === 'thread/tokenUsage/updated') {
@@ -174,6 +174,7 @@ const codex = {
       }
       if (method === 'turn/completed') {
         const { status, error } = params.turn;
+        if (ending) return finish(last);
         if (status === 'completed') return finish(last);
         const kind = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
         failTurn(problem(error?.message ?? 'Codex stopped before it finished.',
@@ -183,6 +184,12 @@ const codex = {
     try {
       const { call, signedIn } = await this.start(link);
       if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
+      // The task is over. Codex tells what it used only when the turn ends, and an answer to the call would make it think once more.
+      link.last = ({ threadId, turnId }) => {
+        ending = true;
+        call('turn/interrupt', { threadId, turnId }).catch(() => {});
+        setTimeout(() => finish(last), 800).unref();
+      };
       // The user's own Codex setup may connect other tools. They would act without WormDive's approvals.
       const own = (await call('config/read', { includeLayers: false })).config?.mcp_servers ?? {};
       const config = { web_search: webSearch ? 'live' : 'disabled' };
@@ -221,11 +228,13 @@ const claude = {
       if (method === 'tools/list') return { tools: tools.map(({ name, description, schema }) => ({ name, description, inputSchema: schema })) };
       if (method === 'tools/call') {
         const result = await onTool(params.name, params.arguments ?? {});
+        // The task is over, so Claude is not asked to say it again.
+        if (result.last) { link.last?.(); return new Promise(() => {}); }
         return { isError: !!result.error, content: [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', mimeType: result.mime ?? 'image/jpeg', data: result.image }] : [])] };
       }
       return {};
     };
-    return new Link('claude', options.program, [
+    const link = new Link('claude', options.program, [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
     ], {
@@ -243,6 +252,7 @@ const claude = {
           (error) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, error: { code: -32000, message: error.message } } } }));
       },
     });
+    return link;
   },
   hello: (link, more = {}) => link.ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'initialize', ...more } }), 40_000),
   // Asks the program itself, so the saved sign-in is never opened here.
@@ -276,12 +286,27 @@ const claude = {
   async run(options, { system, tools, text, image, mime = 'image/jpeg', onTool, onText, onUsage, onEvent, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
+    const none = { input: 0, output: 0, cached: 0 };
+    let spent = none, latest = none, now = none;
     const link = this.open(options, [
       ...(onEvent ? ['--include-partial-messages'] : []), '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
       '--tools', webSearch ? 'WebSearch' : '', '--allowedTools', 'mcp__wormdive' + (webSearch ? ',WebSearch' : ''), '--system-prompt', system,
       ...(options.model && options.model !== 'default' ? ['--model', options.model] : []), ...(options.effort ? ['--effort', options.effort] : []),
     ], (message) => {
-      if (message.type === 'stream_event') { if (!message.parent_tool_use_id) onEvent?.(message.event); return; }
+      if (message.type === 'stream_event') {
+        if (message.parent_tool_use_id) return;
+        // The total comes only when Claude ends by itself, so what each answer reports is added up until then.
+        const { type, message: begun, usage = begun?.usage } = message.event ?? {};
+        if (type === 'message_start') { spent = { ...now }; }
+        if ((type === 'message_start' || type === 'message_delta') && usage) {
+          const more = { input: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0), output: usage.output_tokens ?? 0, cached: usage.cache_read_input_tokens ?? 0 };
+          latest = type === 'message_start' ? more : { ...latest, input: Math.max(latest.input, more.input), cached: Math.max(latest.cached, more.cached), output: more.output };
+          now = { input: spent.input + latest.input, output: spent.output + latest.output, cached: spent.cached + latest.cached };
+          onUsage(now);
+        }
+        onEvent?.(message.event);
+        return;
+      }
       if (message.type === 'assistant') {
         const said = message.message.content.filter(({ type }) => type === 'text').map((part) => part.text).join('\n').trim();
         if (said && !message.error) onText(said);
@@ -298,6 +323,8 @@ const claude = {
           : /rate limit|overloaded|\b(?:429|529)\b/i.test(detail) ? 'rate' : /log ?in|sign ?in|authenticat|\b401\b/i.test(detail) ? 'unavailable' : undefined));
       }
     }, tools, onTool);
+    // What the last answer used is reported right after its call.
+    link.last = () => { setTimeout(() => finish(''), 60); };
     try {
       await this.hello(link, { sdkMcpServers: ['wormdive'] });
       link.send({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [

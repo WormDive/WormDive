@@ -9,6 +9,7 @@ let next = 100;
 const ask = (build) => new Promise((resolve) => { const id = String(++next); waiting.set(id, resolve); send(build(id)); });
 
 async function codexTurn(input) {
+  if (mode === 'last') { ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { reply: 'All done.' }, callId: 'c', threadId: 't', turnId: 'u' } })).then(() => send({ method: 'error-answered' })); return; }
   const result = await ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: 't', turnId: 'u' } }));
   const refused = await ask((id) => ({ id, method: 'item/commandExecution/requestApproval', params: {} }));
   send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 90, outputTokens: 9, cachedInputTokens: 30 } } } });
@@ -19,6 +20,12 @@ async function codexTurn(input) {
 async function claudeTurn(content) {
   const mcp = (method, params) => ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'wormdive', message: { jsonrpc: '2.0', id: 1, method, params } } }));
   const listed = await mcp('tools/list', {});
+  if (mode === 'last') {
+    send({ type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 5, cache_read_input_tokens: 20, cache_creation_input_tokens: 45, output_tokens: 1 } } } });
+    mcp('tools/call', { name: 'click', arguments: { reply: 'All done.' } });
+    send({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 7 } } });
+    return;
+  }
   if (mode.startsWith('steps')) {
     // Claude Code passes on each piece that Claude writes, and starts over by itself when an answer breaks off.
     const plan = { steps: [{ do: 'click', target: 'One' }, { do: 'click', target: 'Two' }], reply: 'Both done.' }, json = JSON.stringify(plan);
@@ -51,6 +58,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: 't' } }, 'turn/start': {},
     };
     if (message.id !== undefined) send({ id: message.id, result: results[message.method] });
+    // The real program tells what it used once the turn is broken off.
+    if (message.method === 'turn/interrupt' && message.params.threadId === 't' && message.params.turnId === 'u') {
+      send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 70, outputTokens: 7, cachedInputTokens: 20 } } } });
+      send({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } });
+    }
     if (message.method === 'thread/start') process.stderr.write(JSON.stringify(message.params));
     if (message.method === 'thread/start') globalThis.thread = message.params;
     if (message.method === 'turn/start') codexTurn({ turn: message.params, thread: globalThis.thread });

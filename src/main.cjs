@@ -1215,11 +1215,12 @@ function finished(session, status) {
   const answer = status === 'Finished' ? controller.messages.findLast(({ role }) => role === 'model')?.text : session.failure;
   if (speaksFor(session) && answer) send(hud, 'speak', answer);
   if (!settings.saveHistory) return;
-  const { calls = 0, input = 0, output = 0, searches = 0 } = session.progress ?? {};
+  const { calls = 0, input = 0, output = 0, cached = 0, searches = 0, pictures = 0, each } = session.progress ?? {};
   history.add({
     time: new Date(session.began).toISOString(), seconds: Math.round((Date.now() - session.began) / 1000),
     source: session.source, mode: session.mode, request: (session.request ?? session.title).slice(0, 2000), status,
     ...(answer && !session.secret && { result: answer.slice(0, 2000) }), steps: session.log.slice(0, 200), calls, tokens: input + output, searches,
+    ...(input && { spent: { input, output, cached, pictures, ...each } }),
     // How long the AI took, to tell its time from that of this PC.
     ...(calls && session.progress.thinking && { thinking: Math.round(session.progress.thinking / 1000) }),
     ...(session.progress?.trail && { trail: session.progress.trail }),

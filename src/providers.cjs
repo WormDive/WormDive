@@ -1,5 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { desktopTools, jsonSchema, instructions } = require('./protocol.cjs');
+const { desktopTools, jsonSchema, instructions, special } = require('./protocol.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
 const { kindOf } = require('./small-talk.cjs');
@@ -34,8 +34,27 @@ const definitions = Object.entries(desktopTools).map(([name, { description, sche
 }));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
-const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'react', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
+const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'react', 'turn_view', 'watch_motion', 'perform_steps', 'annotate', 'more_tools']);
 const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use run_plan with the names of apps, windows, and controls, and read_controls to learn what is on screen and to check results. If a task can only be done by looking, such as a game, a drawing, or a picture, say that a model that can see the screen is needed.';
+
+// What is sent with every call costs the most, so tools for special work are left out unless the request is about such work.
+// If that guess is wrong, the AI still reaches them through one small tool, without a change to the list.
+function chooseTools(tools, words) {
+  const away = Object.values(special).filter(({ fits }) => !fits.test(words));
+  const spare = tools.filter(({ name }) => away.some((group) => group.tools.includes(name)));
+  if (!spare.length) return { tools, spare, note: Object.values(special).map(({ note }) => ' ' + note).join('') };
+  return {
+    spare, note: Object.values(special).filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
+    tools: [...tools.filter((tool) => !spare.includes(tool)), {
+      name: 'more_tools', description: 'More tools, for special work. ' + Object.entries(special).filter(([, group]) => away.includes(group) && group.tools.some((name) => spare.some((tool) => tool.name === name)))
+        .map(([kind, group]) => ({ drawing: 'To draw or paint', games: 'For games and fast movement' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
+      schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
+    }],
+  };
+}
+
+// About four characters are one token. Exact counts come only from the provider, and only for a whole call.
+const tokensOf = (value) => Math.round((typeof value === 'string' ? value : JSON.stringify(value)).length / 4);
 
 function configFor(provider, profile, key) {
   if (!Object.hasOwn(providers, provider)) throw new Error('Select an AI provider.');
@@ -453,7 +472,7 @@ function countRepeats(budget, name, args) {
 }
 
 // Runs one tool for the model and describes what happened, with the new screen when the tool changed it.
-function toolRunner({ controller, session, signal, budget, tools, extra }) {
+function toolRunner({ controller, session, signal, budget, tools, spare = [], extra }) {
   // Send the new screen with an input's result. A separate observe would cost another model call.
   const look = async () => {
     await delay(320, undefined, { signal });
@@ -463,9 +482,24 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
   const names = () => namesInView(controller, signal, true);
   const run = async (name, read, feed) => {
     signal.throwIfAborted();
+    if (name === 'more_tools' && spare.length) {
+      let wanted;
+      try {
+        const { tool, input } = read() ?? {};
+        wanted = spare.find((entry) => entry.name === tool);
+        if (!wanted) throw new Error('Choose one of these tools: ' + spare.map((entry) => entry.name).join(', ') + '.');
+        if (input) return await run(tool, () => typeof input === 'string' ? JSON.parse(input) : input);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof RepeatedClick) throw error;
+        return { text: JSON.stringify({ error: error.message }), error: true };
+      }
+      const { note } = Object.values(special).find(({ tools: names }) => names.includes(wanted.name));
+      return { text: JSON.stringify({ tool: wanted.name, about: wanted.description, input: wanted.schema, note, next: 'Call more_tools with tool and input.' }) };
+    }
     const acts = !!desktopTools[name]?.type;
     try {
-      if (!tools.some((tool) => tool.name === name)) throw new Error('This tool is unavailable in the selected mode.');
+      if (![...tools, ...spare].some((tool) => tool.name === name)) throw new Error('This tool is unavailable in the selected mode.');
       let args = read();
       if (extra?.tools.some((tool) => tool.name === name)) return await extra.run(name, args ?? {});
       const repeats = countRepeats(budget, name, args);
@@ -515,8 +549,11 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
   // How long the AI thought before each tool, and how long the tool took, in seconds.
   const timed = async (...call) => {
     const began = Date.now(), thought = began - (budget.since ?? began);
-    try { return await run(...call); }
-    finally {
+    try {
+      const result = await run(...call);
+      if (result.image) budget.pictures = (budget.pictures ?? 0) + 1;
+      return result;
+    } finally {
       const seconds = (time) => (time / 1000).toFixed(1);
       budget.trail = [...(budget.trail ?? []), call[0] + ' ' + seconds(thought) + '+' + seconds(Date.now() - began)].slice(-60);
       budget.since = Date.now();
@@ -534,8 +571,8 @@ function toolRunner({ controller, session, signal, budget, tools, extra }) {
 }
 
 // The user's own AI client keeps the conversation and calls the tools until it is done.
-async function runWithClient({ config, controller, session, signal, budget, tools, extra, system, first, onResponse }) {
-  const perform = toolRunner({ controller, session, signal, budget, tools, extra });
+async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, onResponse }) {
+  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });
   const stop = new AbortController();
   let said = '', failure, ended, early = null, trouble = '';
   // Claude Code passes on what Claude is writing. Codex sends a tool call only when it is complete.
@@ -577,8 +614,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
           if (!reply) return outcome;
           // The client would think once more only to say this.
           ended = reply;
-          stop.abort();
-          return outcome;
+          return { ...outcome, last: true };
         } catch (error) {
           // Nothing more may run after a hard stop, so close the client instead of reporting it as a tool error.
           failure = error;
@@ -601,7 +637,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const tools = [...definitions, ...(extra?.tools ?? [])].filter(({ control }) => !control || session.mode !== 'guide');
+  const { tools, spare, note: about } = chooseTools([...definitions, ...(extra?.tools ?? [])].filter(({ control }) => !control || session.mode !== 'guide'), [context, prompt].join('\n'));
   // A task that goes on from earlier steps starts from what the screen shows now.
   const sight = !config.blind && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
@@ -617,13 +653,16 @@ async function runProvider({ extra, config, controller, session, prompt, context
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.
   const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
   const history = [{ text: [context, prompt, today, observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image }];
-  const system = instructions + (session.mode === 'control'
+  const system = instructions + about + (session.mode === 'control'
     ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
     ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');
   const budget = progress ?? { remaining: 48, effects: [] };
   budget.since = Date.now();
-  if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, extra, system, first: history[0], onResponse });
-  const perform = toolRunner({ controller, session, signal, budget, tools, extra });
+  // What goes along with every call, and what this request brought, to show where the tokens went.
+  if (history[0].image) budget.pictures = (budget.pictures ?? 0) + 1;
+  budget.each = { tools: tokensOf(tools), instructions: tokensOf(system), request: tokensOf(history[0].text) };
+  if (config.client) return runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first: history[0], onResponse });
+  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });
   let broken = 0;
   while (budget.remaining > 0) {
     budget.remaining--;

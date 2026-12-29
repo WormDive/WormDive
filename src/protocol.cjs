@@ -1,12 +1,12 @@
 const { ACTS } = require('./pc-words.cjs');
 const { z } = require('zod');
 
-const frame = z.string().min(1).describe('The frameId returned by the most recent observe.');
+const frame = z.string().min(1).describe('From the latest look at the screen.');
 const coordinate = z.number().int().min(0).max(1000);
 const point = { frameId: frame, x: coordinate, y: coordinate };
 const button = z.enum(['left', 'right', 'middle']).optional();
-const clickName = z.string().trim().min(1).max(200).optional().describe('For a click: the words on the control, or its name. Leave it out for a place without one, such as a canvas or a game.');
-const key = z.enum([
+const clickName = z.string().trim().min(1).max(200).optional().describe('The words on the control, or its name, if it has one.');
+const KEYS = [
   'ControlKey', 'ShiftKey', 'Menu', 'LWin', 'Return', 'Escape', 'Tab', 'Space', 'Back',
   'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown', 'Left', 'Right', 'Up', 'Down',
   'OemMinus', 'Oemplus', 'OemComma', 'OemPeriod', 'OemQuestion', 'OemSemicolon',
@@ -15,9 +15,18 @@ const key = z.enum([
   ...Array.from({ length: 10 }, (_, i) => 'D' + i),
   ...Array.from({ length: 24 }, (_, i) => 'F' + (i + 1)),
   'VolumeUp', 'VolumeDown', 'VolumeMute', 'MediaPlayPause', 'MediaNextTrack', 'MediaPreviousTrack', 'PrintScreen', 'Apps',
-]);
+];
+// Other usual names for them. The whole list in every tool would cost more than all the other words about keys.
+const SAME_KEY = {
+  ctrl: 'ControlKey', control: 'ControlKey', shift: 'ShiftKey', alt: 'Menu', win: 'LWin', windows: 'LWin', meta: 'LWin', cmd: 'LWin', enter: 'Return', esc: 'Escape', spacebar: 'Space', backspace: 'Back', del: 'Delete', ins: 'Insert',
+  pgup: 'PageUp', pgdn: 'PageDown', arrowleft: 'Left', arrowright: 'Right', arrowup: 'Up', arrowdown: 'Down', '-': 'OemMinus', '=': 'Oemplus', '+': 'Oemplus', ',': 'OemComma', '.': 'OemPeriod', '/': 'OemQuestion', ';': 'OemSemicolon',
+  "'": 'OemQuotes', '[': 'OemOpenBrackets', ']': 'OemCloseBrackets', '\\': 'OemPipe', '`': 'Oemtilde', ' ': 'Space',
+};
+const keyNames = new Map(KEYS.map((name) => [name.toLowerCase(), name]));
+const key = z.string().max(30).transform((name) => keyNames.get(name.toLowerCase()) ?? SAME_KEY[name.toLowerCase()] ?? (/^\d$/.test(name) ? 'D' + name : name)).pipe(z.enum(KEYS));
+const keyList = (most) => z.array(key).min(1).max(most);
 // Saves a whole turn at the end of a task.
-const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply to them. If it all works, the task ends with it and you get no further turn.');
+const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply. If it all works, the task ends with it.');
 const tool = (description, fields = {}, type) => ({ description, schema: z.strictObject(fields), type });
 
 const desktopTools = {
@@ -25,7 +34,22 @@ const desktopTools = {
     display: z.string().trim().min(1).max(100).optional().describe('Another display to switch to: an id or position from displays.'),
     waitSeconds: z.number().int().min(0).max(15).optional(),
   }),
-  run_plan: tool('Carry out a whole plan in one call. Targets are names, not positions, so later steps can use apps, pages, and controls that are not open yet. This is the fastest and cheapest way to work: use it first and put in every step you can predict. When something may or may not come up, such as a dialog, a sign-in note, or a cookie notice, give the steps for it if with its words, and the steps for the other case unless with the same words, so that no new call is needed. When the last step has a result that can be seen, such as a new page or a saved note, add a wait step for its words and set reply: WormDive then checks it itself, and you need no further turn. Steps: open_app (any installed app or open window; uses a window WormDive opened before, or opens a new one, so what the user already has open is left alone; set new to false when the user means a window that is already open, or to true for another window), open_site (a web address in the default browser), search_web (in the default browser with the search engine chosen there; when the user names a search engine or a site to search, use open_site with its search address instead). Both take browser only when the user names one, click (the visible name of a button, link, tab, menu, or item; count 2 is a double click, button right opens its menu), type (text into the named target field, or the focused field without a target; replace clears it first), send (send text as a chat message, reply, comment, or e-mail body that is ready to go: it types text into the message field in view, or into target, shows the user the exact words, sends them, and looks whether they arrived; give person, the name as the app shows it, so that it cannot go to the wrong chat; replace overwrites a draft that is already there; it asks the user itself, so do not call confirm for it; the only way to send a message, never type and press Return), press (keys, count times; also volume and media keys), undo and redo (take back or repeat the last change of the active or target app, amount times; undo without an amount right after draw_picture takes back that whole picture), scroll (amount in notches, positive is up, or to top or bottom), drag (drag the named item and drop it onto another named item), set (move the named slider to amount percent), color (make text, a #rrggbb or a color name, the active color of a paint or design app in one step, also when its window for colors is already open; never click through such a window yourself), window (minimize, maximize, restore, close, or move the target app or the active window; left, right, top, and bottom give it that half of its display, center, bigger, and smaller do what they say, so never drag a title bar or an edge for that; if closing asks about unsaved changes, unsaved says what the user wants, save or discard, and without it WormDive asks them; move takes display, such as left, right, main, or other), unsaved (answer the question about unsaved changes that is open now: text save or discard), save (save the active document; target is the file name if the app asks for one), wait (until the target text appears; with optional the plan goes on without it), pc (Windows itself, without clicking through Settings; target is one of ' + ACTS.join(', ') + '; text on or off for wifi and bluetooth, up or down for brightness or amount for a level, the device name for speakers, a sentence for files such as move all pdfs from downloads to documents, zip the pictures on my desktop, sort my downloads by type, or rename the screenshots in pictures to Trip, the name for music, today, tomorrow, or week for calendar, and for remind what to say, with when as a local time like 2027-01-31T17:00). Each click and field waits for its control to appear. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead.', {
+  run_plan: tool('Carry out a whole plan in one call, the fastest and cheapest way to work. Use it first, with every step you can predict. Targets are names, not positions, so later steps can use apps, pages, and controls that are not open yet. For something that may or may not come up, such as a dialog, a sign-in note, or a cookie notice, give the steps for it if with its words, and those for the other case unless with the same words. When the last step has a result that can be seen, such as a new page or a saved note, end with a wait for its words and set reply: WormDive checks it, and you need no further turn. Each click and field waits for its control to appear. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead. Steps:\n' +
+    'open_app: any installed app or open window. What the user already has open is left alone; new false means a window that is already open, new true another one.\n' +
+    'open_site: a web address. search_web: with the search engine of the browser; if the user names a search engine or a site to search, use open_site with its search address. Both use the default browser; give browser only when the user names one.\n' +
+    'click: the visible name of a button, link, tab, menu, or item. count 2 is a double click, button right opens its menu.\n' +
+    'type: text into the field target, or into the focused one. replace clears it first.\n' +
+    'send: the only way to send a chat message, reply, comment, or e-mail body; never type and press Return. It types text into the message field in view, or into target, shows the user the exact words, sends them, and looks whether they arrived. Give person, the name as the app shows it. replace overwrites a draft. It asks the user itself, so do not call confirm for it.\n' +
+    'press: keys, count times; also volume and media keys.\n' +
+    'undo, redo: the last change of the active or target app, amount times. undo without amount right after draw_picture takes back that whole picture.\n' +
+    'scroll: amount in notches, positive is up, or to top or bottom.\n' +
+    'drag: the item target onto the item in onto. set: the slider target to amount percent.\n' +
+    'color: text, a #rrggbb or a color name, becomes the active color of a paint or design app, also when its window for colors is open; never click through such a window.\n' +
+    'window: change for the target app or the active window. left, right, top, and bottom give it that half of its display, so never drag a title bar or an edge. If closing asks about unsaved changes, unsaved says what the user wants; without it WormDive asks them. move takes display, such as left, right, main, or other.\n' +
+    'unsaved: answers the question about unsaved changes that is open now; text is save or discard.\n' +
+    'save: the active document; target is the file name if the app asks for one.\n' +
+    'wait: until target appears; with optional the plan goes on without it.\n' +
+    'pc: Windows itself, without Settings. target is one of ' + ACTS.join(', ') + '. text is on or off for wifi and bluetooth, up or down for brightness, or amount for a level; the device name for speakers; a sentence for files, such as move all pdfs from downloads to documents, zip the pictures on my desktop, sort my downloads by type, or rename the screenshots in pictures to Trip; the name for music; today, tomorrow, or week for calendar; for remind what to say, with when as a local time like 2027-01-31T17:00.', {
     steps: z.array(z.strictObject({
       do: z.enum(['open_app', 'open_site', 'search_web', 'click', 'type', 'press', 'scroll', 'send', 'drag', 'set', 'color', 'undo', 'redo', 'unsaved', 'window', 'save', 'wait', 'pc']),
       target: z.string().trim().min(1).max(500).optional(),
@@ -42,7 +66,7 @@ const desktopTools = {
       change: z.enum(['minimize', 'maximize', 'restore', 'close', 'move', 'left', 'right', 'top', 'bottom', 'center', 'bigger', 'smaller']).optional(),
       display: z.string().trim().min(1).max(100).optional(),
       when: z.string().max(30).optional(),
-      keys: z.array(key).min(1).max(5).optional(),
+      keys: keyList(5).optional().describe('Modifiers first, such as ["Ctrl","Shift","T"]. Names such as Enter, Escape, Down, PageUp, F5, A, 1, VolumeUp, MediaPlayPause'),
       count: z.number().int().min(1).max(50).optional(),
       button: z.enum(['left', 'right']).optional(),
       unsaved: z.enum(['save', 'discard']).optional(),
@@ -69,7 +93,7 @@ const desktopTools = {
     windowId: z.uuid(),
   }, 'focus'),
   move: tool('Move the Windows cursor to a point in the observed screen.', point, 'move'),
-  click: tool('Click a visible control by position. Give its name too whenever it has words or a name: WormDive then makes sure that the click lands on it. The result says what was clicked. If that is not what you meant, the click missed. Use count 2 for a double click.', {
+  click: tool('Click a visible control by position. Give its name too whenever it has one: WormDive then makes sure that the click lands on it. If the result names something else, the click missed. count 2 is a double click.', {
     ...point, name: clickName, button, count: z.number().int().min(1).max(2).optional(), reply,
   }, 'click'),
   drag: tool('Hold a mouse button and drag from x,y to toX,toY.', {
@@ -125,8 +149,8 @@ const desktopTools = {
   type_text: tool('Type Unicode text into the currently focused field. Text added after existing text needs its own leading space. Use press_keys for shortcuts.', {
     frameId: frame, text: z.string().min(1).max(4000), reply,
   }, 'type'),
-  press_keys: tool('Press one key or a chord. Put modifiers first, for example ["ControlKey","A"].', {
-    frameId: frame, keys: z.array(key).min(1).max(5),
+  press_keys: tool('Press one key or a chord. Put modifiers first, for example ["Ctrl","A"].', {
+    frameId: frame, keys: keyList(5),
     holdMs: z.number().int().min(0).max(5000).optional().describe('Keep the keys down this long. Games usually need 60 or more.'), reply,
   }, 'press'),
   write_file: tool('Save finished text straight to a new file of any text type, for example research notes as Markdown or the source files of a new project. Missing folders are created, so call it once per file to build a whole project. Faster and more reliable than typing into an app. An existing file is never replaced: a number is added to the name. Set open to show a document in its usual app afterwards.', {
@@ -150,7 +174,7 @@ const desktopTools = {
       share: z.number().min(0.01).max(100).optional(),
       do: z.enum(['press', 'hold', 'click', 'follow', 'turn']),
       speed: z.number().int().min(1).max(100).optional(),
-      keys: z.array(key).min(1).max(3).optional(),
+      keys: keyList(3).optional(),
       atX: coordinate.optional(), atY: coordinate.optional(),
       holdMs: z.number().int().min(10).max(3000).optional(),
       cooldownMs: z.number().int().min(0).max(10_000).optional(),
@@ -169,7 +193,7 @@ const desktopTools = {
       x: coordinate.optional(), y: coordinate.optional(), name: clickName, button,
       count: z.number().int().min(1).max(2).optional(),
       text: z.string().min(1).max(4000).optional(),
-      keys: z.array(key).min(1).max(5).optional(),
+      keys: keyList(5).optional(),
       vertical: z.number().int().min(-20).max(20).optional(),
       horizontal: z.number().int().min(-20).max(20).optional(),
     })).min(2).max(6), reply,
@@ -208,10 +232,28 @@ const desktopTools = {
   }),
 };
 
+// Limits that a model keeps anyway are left out of what it reads, and are still checked here.
+const slim = (part) => Array.isArray(part) ? part.map(slim) : part && typeof part === 'object' ? Object.fromEntries(Object.entries(part)
+  .filter(([name, value]) => !(typeof value === 'number' && ['minLength', 'maxLength', 'minItems'].includes(name)) && !(name === 'additionalProperties' && value === false) && !(name === 'pattern' && typeof value === 'string') &&
+    !(['minimum', 'maximum'].includes(name) && typeof value === 'number' && part.minimum === 0 && part.maximum === 1000))
+  .map(([name, value]) => [name, slim(value)])) : part;
+
 function jsonSchema(schema) {
   const { $schema, ...value } = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' });
-  return value;
+  return slim(value);
 }
+
+// Work that few requests need. These tools and what to know about them are listed only for a request that sounds like it.
+const special = {
+  drawing: {
+    tools: ['draw', 'draw_picture'], fits: /\b(?:draw\w*|paint\w*|sketch\w*|doodl\w*|illustrat\w*|cartoons?|canvas|art|artwork|signature)\b/i,
+    note: 'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
+  },
+  games: {
+    tools: ['react', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
+    note: 'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
+  },
+};
 
 const instructions = [
   'You are the vision and planning model for WormDive. Interact using the supplied desktop tools only.',
@@ -223,7 +265,7 @@ const instructions = [
   'When asked to write a document or notes to a file, prepare the full text and use write_file, unless the user wants it typed in an app.',
   'Not every request is a task. When the user chats, thinks aloud, asks for an opinion, or asks something you know, answer in words, with no tool and without looking at the screen. When it needs current facts, use web_search if you have it, otherwise the quickest source of text, close what you opened for it, and answer in words. Open or change something only when they ask for that. If it is unclear which they want, answer and offer the action in a few words.',
   'For keyboard or mouse input, inspect the current frame and use its frameId. Every input invalidates that frame. Combine predictable inputs with perform_steps; otherwise use one input per frame.',
-  'Every app and web page is different and can change, so work from what it shows now and not from what you remember of it. Choose the quickest reliable way a skilled user would for the task at hand: a keyboard shortcut, the search or filter of the page or app itself, find in page, a menu, or reading the text. If one way does not work, try another. For research, open or search the source that fits best and check important facts in a second one.',
+  'Work from what an app or page shows now, not from what you remember of it. Choose the quickest reliable way a skilled user would: a keyboard shortcut, the search or filter of the page or app itself, find in page, a menu, or reading the text. If one way does not work, try another. For research, open or search the source that fits best and check important facts in a second one.',
   'To move or repeat text that is already on the screen, select it, copy it, and paste it with the keys instead of typing it again. WormDive pastes longer text for you when you type it, and keeps the user’s clipboard.',
   'After a successful input, inspect its effect and move on to the next requested action. Repeat an input only if fresh evidence shows the action is still needed.',
   'Coordinates are normalized 0 through 1000 across the full screenshot. Verify that the requested result is visible before reporting success.',
@@ -232,13 +274,11 @@ const instructions = [
   'When the user dictates a message, what they say in several parts belongs together: send all of it, in their order and with their words, as one message. Leave out only what they say to you, such as “send that” or “no, wait”, and slips they correct themselves. If the end or the point of it seems to be missing, ask for the rest before you send. Never say that something was sent, saved, or changed unless a result or the screen shows it.',
   'Never ask the user to share credentials in conversation. Pause for a user to enter sign-in or verification details themselves.',
   'WormDive also asks the user itself before a control that sends, buys, or deletes. If that is declined, stop.',
-  'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
-  'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   'Work in as few calls as you can. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, contractions, plain words, the result soon. Now and then begin with a small word such as “Okay,”, “Alright,”, or “So,”, link thoughts the way people do, and close naturally when it fits. Vary it, use at most one or two in a reply, and leave them out of anything you write into apps or files. Never list steps, tool names, keys, or coordinates.',
-  'When the user judges the last result instead of naming a change, such as “you can do better” or “better quality”, that is a request to improve it. Look at the result, find what is weakest in it, and redo it clearly better with more care and detail, in place of the old one and with what the user asked for unchanged. The same goes for any short remark after a task, such as “too formal”, “wrong tab”, or “a bit louder”: take it as a change to what was just done. If a remark clearly has nothing to do with the task, it is only talk: change nothing and answer in a few words. Do not only apologize, ask what they mean, or repeat what you did.',
+  'When the user judges the last result instead of naming a change, such as “you can do better” or “better quality”, that is a request to improve it. Find what is weakest in the result and redo it clearly better, in place of the old one, with what the user asked for unchanged. Take any short remark after a task, such as “too formal”, “wrong tab”, or “a bit louder”, as a change to what was just done. If a remark clearly has nothing to do with the task, it is only talk: change nothing and answer in a few words. Do not only apologize, ask what they mean, or repeat what you did.',
   'A picture of the screen costs time. Ask for one only when names and text are not enough, and put your final reply into the reply field of the last call when that call finishes the task.',
   'If you cannot complete or verify the task, report the current state clearly.',
 ].join(' ');
 
-module.exports = { desktopTools, jsonSchema, instructions };
+module.exports = { desktopTools, jsonSchema, instructions, special };
 

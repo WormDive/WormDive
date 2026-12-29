@@ -409,6 +409,14 @@ function answer(approved, choice) {
   if (request) call(state.review ? 'review' : 'session', { id: request.id, approved, ...(choice && { choice }) });
 }
 
+// Where the tokens of a task went. The provider counts only whole calls, so the parts are estimates.
+function spentText({ calls, spent: { input, output, cached, pictures, tools = 0, instructions = 0, request = 0 } }) {
+  const count = (value) => Math.round(value).toLocaleString('en-US'), every = (tools + instructions + request) * calls;
+  return count(input + output) + ' tokens: ' + count(input) + ' read by the AI' + (cached ? ' (' + count(cached) + ' of them repeated, which usually costs less)' : '') + ' and ' + count(output) + ' written by it. ' +
+    'Each call carries about ' + count(tools) + ' for tools, ' + count(instructions) + ' for instructions, and ' + count(request) + ' for your request.' +
+    (input - every > 500 ? ' About ' + count(input - every) + ' were earlier steps and what was on the screen' + (pictures ? ', with ' + pictures + (pictures === 1 ? ' picture' : ' pictures') : '') + '.' : '');
+}
+
 async function showHistory() {
   const entries = await call('history');
   if (!entries) return;
@@ -422,6 +430,7 @@ async function showHistory() {
     row.append(title);
     if (entry.steps?.length) row.append(line('p', 'Did: ' + entry.steps.join(', ') + '.'));
     if (entry.result) row.append(line('p', entry.result));
+    if (entry.spent) row.append(line('p', spentText(entry)));
     const keep = Object.assign(line('button', 'Save as macro'), { type: 'button' });
     keep.addEventListener('click', async () => {
       await openTab('plugins');
