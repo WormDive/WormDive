@@ -54,6 +54,40 @@ const RECORD = [
   [/^(?:open|show(?: me)?|where are) (?:my |the )?(?:(?:audio|sound|voice) )?recordings(?: folder)?$/, () => pc('record', { act: 'folder' })],
 ];
 
+// How much of what is over is meant, and whether only the sound or only the picture: "the last fifteen seconds", "the last 10", "the sound of the last minute".
+const PAST_SPAN = new RegExp(String.raw`\b(?:the |my |these )?(?:last|past|previous|final) (${SPAN}|half minute|minute(?: and a half)?|\d{1,3}(?= *$|,))`);
+function pastDetails(text) {
+  let rest = text.toLowerCase().replace(/[’]/g, "'").replace(/[.!?]+$/, '').replace(/\b(\d+) ?s\b/g, '$1 seconds').replace(/\s+/g, ' ').trim();
+  const found = PAST_SPAN.exec(rest), length = found?.[1], seconds = length && Math.round(/^\d+$/.test(length) ? Number(length) : (span(/^minute/.test(length) ? 'a ' + length : length.replace('half minute', 'half a minute')) ?? 0) / 1000);
+  if (seconds) rest = rest.replace(found[0], 'the last moments');
+  const silent = / (?:without|with no) (?:the |any )?(?:sound|audio)$/, alone = / (?:(?:of|as|in) (?:the |an |my )?(?:sound|audio)(?: (?:only|file|clip|recording))?|(?:only|just) (?:the )?(?:sound|audio)|(?:sound|audio) only)$|\b(?:only |just )?(?:the )?(?:sound|audio) (?:of|from|for|in) (?=the last|what)/;
+  const without = silent.test(rest), sound = !without && alone.test(rest);
+  rest = rest.replace(silent, '').replace(alone, '').replace(/\s+/g, ' ').trim();
+  return { rest, more: { ...(seconds && { seconds }), ...(sound && { sound: true }), ...(without && { silent: true }) } };
+}
+
+// "Clip that", "save the last 20 seconds", "what just happened, record that". It is about what is over already, so "record this" is not one of them.
+const PAST = "(?:(?:the |my )?(?:last|past|previous|final) (?:(?:few|couple of|couple) )?(?:seconds|minutes|moments?|bit|part)|what (?:just|has just|.?s just) (?:happened|played)|(?:the )?(?:thing|part) that just happened)";
+const SCREEN = '(?: (?:of|on|from) (?:(?:my|the|this) )?(?:screen|display|monitor|game|desktop|gameplay|pc|computer))?';
+const ASKED = '(?:please |hey |quick |quickly |now |yo |oh |wow |okay |ok |can you |could you |would you |just |only )*';
+const KEEP = '(?:keep(?:ing)?|remember(?:ing)?|buffer(?:ing)?)';
+const saveMoments = () => pc('moments', { act: 'save' });
+const CLIPS = [
+  [new RegExp(`^${ASKED}(?:clip (?:that|it)|record that)(?: (?:please|now|for me|one|moment|play|last (?:bit|part|moment|play)))?(?:,? ?(?:for |but |and )?(?:only |just )?the last moments)?$|^(?:please )?clip (?:this|this moment|this please)$|^${ASKED}(?:save|make|create|take|get|grab) (?:me )?(?:a|that|this|the) (?:video |screen |game )?clip(?: of (?:that|this|it|what just happened|my screen|the screen|the last moments))?$`), saveMoments],
+  [new RegExp(`^${ASKED}(?:start |begin |turn on )?${KEEP} (?:always )?(?:my last moments|the last moments (?:from now on|all the time|in memory))(?: of (?:my |the )?screen)?(?: (?:in memory|from now on|all the time))?$|^(?:please )?(?:(?:start|begin|turn on) ${KEEP}|always ${KEEP}) the last moments(?: of (?:my |the )?screen)?(?: (?:in memory|from now on|all the time))?$`), () => pc('moments', { act: 'on' })],
+  [/^(?:please )?(?:turn on|enable|switch on|start) (?:the )?(?:(?:screen |game )?clips|(?:screen |game )?clipping|clip mode|(?:instant )?replays?(?: buffer)?)$|^(?:please )?turn (?:the )?(?:clips|clipping|(?:instant )?replays?(?: buffer)?) on$/, () => pc('moments', { act: 'on' })],
+  [new RegExp(`^(?:please )?(?:turn off|disable|switch off|stop) (?:the )?(?:(?:screen |game )?clips|(?:screen |game )?clipping|clip mode|(?:instant )?replays?(?: buffer)?)$|^(?:please )?turn (?:the )?(?:clips|clipping|(?:instant )?replays?(?: buffer)?) off$|^(?:please )?(?:stop|quit|do not|don.?t) (?:${KEEP}|captur(?:e|ing)) (?:(?:my |the )?last (?:moments|minute|seconds)(?: of (?:my |the )?screen)?|(?:my |the )?screen)(?: any ?more)?$`), () => pc('moments', { act: 'off' })],
+  [new RegExp(`^${ASKED}(?:clip|record|save|keep|capture|grab|get)(?: me)?(?: only| just)?(?: (?:a )?(?:video|clip|recording) of)? ${PAST}${SCREEN}(?: (?:as|to|in) (?:a )?(?:video|clip|file))?(?: (?:please|for me|only))?$`), saveMoments],
+  [/^(?:please )?(?:open|show(?: me)?|where are) (?:my |the |all (?:my |the )?)?(?:saved |screen |game |video )?clips(?: folder)?$/, () => pc('moments', { act: 'folder' })],
+  [/^(?:please )?(?:open|show(?: me)?|play|watch) (?:my |the |that )(?:(?:last|latest|newest|most recent) )?(?:saved |screen |game |video )?clip(?: again)?$/, () => pc('moments', { act: 'play' })],
+];
+function clipWords(text) {
+  const { rest, more } = pastDetails(text), step = match(CLIPS, rest);
+  return step && (step.act === 'save' ? { ...step, ...more } : step.act === 'on' ? { ...step, ...(more.seconds && { seconds: more.seconds }) } : step);
+}
+// Other words for the same thing were understood as it. How much was meant still counts.
+const pastOf = (steps, text) => steps?.map((step) => step.target === 'moments' && ['save', 'on'].includes(step.act) ? { ...pastDetails(text).more, ...step } : step) ?? steps;
+
 const FACTS = [
   ...RECORD,
   ...TRANSLATED,
@@ -234,7 +268,7 @@ const match = (rules, text) => {
 };
 
 // A question that this PC knows the answer to.
-const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); return match(FACTS, plain) ?? sum(plain); };
+const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); return clipWords(plain) ?? match(FACTS, plain) ?? sum(plain); };
 
 // "Play Thriller by Michael Jackson". Without "by", "song", or the name of a player it could be a game or something of the user's.
 const NOT_NAMED = /^(?:some|any|something|anything|it|this|that|these|those|one|another|more)\b|\b(?:my|best|good|favou?rite|new(?:est)?|latest|like|similar|next|last|again|random|top|or|then|game|and (?:then|turn|open|make|set))\b/i;
@@ -259,9 +293,9 @@ function pcWords(text) {
 }
 
 // What an AI may ask for by the same names.
-const ACTS = ['screenshot', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
+const ACTS = ['screenshot', 'clip', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'screenshot']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'screenshot']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.
@@ -271,4 +305,4 @@ const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_O
 // What is on the clipboard can be a password, so no AI gets to read it.
 const secret = (steps) => !!steps?.some(({ target }) => target === 'clipboard' || target === 'copies');
 
-module.exports = { textOf, secret, needsName, pcWords, reminder, fact, quiet, ACTS };
+module.exports = { pastOf, textOf, secret, needsName, pcWords, reminder, fact, quiet, ACTS };

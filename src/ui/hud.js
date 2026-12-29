@@ -40,8 +40,6 @@ function render(value) {
   form.classList.toggle('compact', !state.composing);
   promptBox.placeholder = answers ? 'Or say it in your own words…' : state.session ? 'Add to or change this task…' : { arming: 'Opening the microphone…', recording: 'Listening…', transcribing: 'Writing that down…' }[state.voicePhase] ??
     (state.showingReply ? 'What next?' : 'Ask WormDive…');
-  byId('hud-mic').setAttribute('aria-pressed', state.microphone);
-  byId('hud-listen').setAttribute('aria-pressed', !!state.handsFree && !state.temporaryListening);
   byId('hud-pause').hidden = !state.session || !!request;
   const paused = !!state.session?.paused, [pause, play] = byId('hud-pause').children;
   byId('hud-pause').title = paused ? 'Continue' : 'Pause';
@@ -94,7 +92,6 @@ byId('hud-tasks').addEventListener('click', () => call('show'));
 byId('hide').addEventListener('click', () => call('hide-bubble'));
 byId('hud-pause').addEventListener('click', () => call('pause'));
 byId('hud-stop').addEventListener('click', () => call('stop'));
-byId('hud-listen').addEventListener('click', () => call('hands-free', !state?.handsFree || !!state.temporaryListening));
 byId('hud-guide').addEventListener('click', () => selectMode('guide'));
 byId('hud-control').addEventListener('click', () => selectMode('control'));
 // The bubble does not take focus until the user reaches for the input box.

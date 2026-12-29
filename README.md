@@ -11,17 +11,16 @@ WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens
 
 A small dark bar opens at the top of the screen. Its buttons are icons. Point at one to see what it does:
 
-- **Microphone**: click and talk. It ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free. You can also hold it down while you talk.
+- **Microphone**: turn hands-free on or off. Under **Voice > Listening** you can make it a push-to-talk button instead: click and talk, or hold it down while you talk. A click ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free.
 - **People**: write down a meeting
 - **Round**: record the sound of the PC and your microphone
-- **Ear**: turn hands-free on or off
 - **Gear**: open the WormDive window, with your desktop, the activity, and all settings
 
 To set it up:
 
 1. Open the WormDive window with the gear. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
 2. Pick a model and a reasoning level. Both lists come from your own account, with free and best value models first. **Save and test** checks that the model can see and use tools.
-3. Click the microphone and speak, press the ear and say “WormDive, …”, or type in the bar.
+3. Click the microphone and say “WormDive, …”, or type in the bar.
 
 ### Ways to connect
 
@@ -82,7 +81,7 @@ When you name no app, WormDive asks Windows which of your apps suit the work and
 
 Whatever needs a choice, an answer, or a closer look goes to the AI, such as “search for the best laptop under $500”. “Go to the YouTube tab” and “Close the YouTube tab” find a tab of the browser in front by its name.
 
-WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or a press of Talk while you are still speaking. If you hold the keys to talk, it waits until you let go. It also carries out the first steps of a plan while the AI is still writing the later ones, if the AI service sends its answer piece by piece.
+WormDive opens the app or site a request starts with right away: while the AI is still thinking about the rest, and with hands-free or push to talk while you are still speaking. If you hold the keys to talk, it waits until you let go. It also carries out the first steps of a plan while the AI is still writing the later ones, if the AI service sends its answer piece by piece.
 
 Ask it to show, find, or explain something on a page, as in “show me where the return policy is”. It marks the words like a highlighter pen, or draws a box around a button. The marks move with the page. They go about 45 seconds after the task, or when a new task starts.
 
@@ -95,7 +94,7 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 - **Send messages.** Say “tell Dan I am on my way”, and take your time: a dictated message gets longer pauses. If you say “send Dan a message” and stop there, WormDive asks what it should say. It writes the message, shows you the exact words with **Send** and **Don’t send**, and after sending it looks for the message in the chat. If it cannot find it there, it says so. It does not write in a chat that shows another person’s name, or over something you had already typed there. With full access it shows the words for a moment and sends them without asking.
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
-- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press Talk and say the change: WormDive knows what the last task was until you quit it.
+- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press the push-to-talk keys and say the change: WormDive knows what the last task was until you quit it.
 - **Several tasks at once:** “Meanwhile, find the biggest files in my downloads.” Work that needs no screen, such as files, mail, and lookups, runs side by side, three tasks at a time unless you change it. There is only one mouse, so work on the screen waits its turn. Ask “what are you doing?” or say “stop the download one”.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
 - **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
@@ -133,7 +132,7 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 
 ### Keys, voice, and the bar
 
-- **Controls** sets the keys for the text box, talking, hands-free, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
+- **Controls** sets the keys for the text box, talking, hands-free, clips, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
 - **Voice** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
 - If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
@@ -159,7 +158,13 @@ Press the **round** button in the bar, or say “start recording” and “stop 
 
 The recording is saved as an .m4a file in **WormDive recordings** in your Music folder, about 60 MB for an hour. “Open my recordings” shows it. It goes to no AI. If WormDive or the PC goes off in between, what was recorded is still there at the next start.
 
-It records sound only, not the screen. Tell the other people if you record a call. Many places require it.
+It records sound only. Tell the other people if you record a call. Many places require it.
+
+### Clips of the screen
+
+Say “keep my last moments”, or turn it on under **Voice > Recording**. It is off until then. WormDive then keeps the last 30 seconds of your screen with the sound of the PC, or the last minute or 2 minutes if you choose that. When something happened that you want to keep, press the extra button in the bar or Ctrl+Alt+R, or say “clip that”.
+
+“Record the last 15 seconds” saves only that much, “save the last 20 seconds of audio” only the sound, and “clip that without sound” only the picture. Clips are .mp4 files in **WormDive clips** in your Videos folder. “Show my clips” opens it. Your graphics card makes the video if it can. With an RTX 3060 Ti, all of WormDive then took about a fifth of one processor core. Right-click the button or say “stop keeping my last moments” to end it.
 
 ### Meetings
 
@@ -244,6 +249,7 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day. It loads the lists of plugins and trained games from GitHub, and the speech model for more languages from Hugging Face when you ask for it. It looks up MCP servers by the name you type in the public MCP registry. A picture you ask for is made by OpenAI or Google, which get your description and the picture to change. The [privacy guide](https://wormdive.github.io/docs/privacy.html) lists every connection and every file.
 - With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
 - A recording is an ordinary sound file on this PC. It is not encrypted and is not sent anywhere. WormDive records only after you press the button or ask for it. No AI and no other program can start it through WormDive.
+- With “keep my last moments” on, the last moments of your screen and its sound are kept in memory only, and the oldest part is dropped all the time. Only what you save becomes a file, in **WormDive clips** in your Videos folder. It shows everything that was on that screen. Neither goes to an AI. An AI can save a clip when you ask in unusual words, but it cannot turn this on. Locking the PC empties the memory.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.

@@ -31,14 +31,19 @@ class Hearing {
     this.waiting.delete(id);
   }
 
-  async words(seconds = USUAL) {
+  // The kept sound as it is, 16,000 samples a second.
+  async sound() {
     if (!this.on) throw new Error('WormDive is not listening to the sound of this PC. The user can say “listen to this PC” to change that.');
     const id = ++this.next;
-    const audio = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('The sound of this PC could not be read.')); }, WAIT);
       this.waiting.set(id, (value) => { clearTimeout(timer); resolve(value); });
       this.ask(id);
     });
+  }
+
+  async words(seconds = USUAL) {
+    const audio = await this.sound();
     this.unclear = false;
     const listen = async (part) => {
       if (part.length < RATE / 4) return '';
@@ -78,4 +83,4 @@ class Hearing {
   }
 }
 
-module.exports = { Hearing, newest };
+module.exports = { Hearing, newest, RATE };

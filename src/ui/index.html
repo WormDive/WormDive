@@ -293,6 +293,7 @@
             <label>Talk (press, or hold) <input id="bind-talk" data-binding readonly placeholder="Not set"></label>
             <label>Hands-free on or off <input id="bind-hands-free" data-binding readonly placeholder="Not set"></label>
             <label>Show or hide the bar <input id="bind-bubble" data-binding readonly placeholder="Not set"></label>
+            <label>Save a clip, while clips are on <input id="bind-clip" data-binding readonly placeholder="Not set"></label>
           </fieldset>
         </div>
       </section>
@@ -314,6 +315,11 @@
           </div>
         </div>
         <div class="part" id="part-listening" hidden>
+          <div class="card group">
+            <h3>The microphone button in the bar</h3>
+            <label class="check"><input id="push-to-talk" type="checkbox"> Push to talk, instead of hands-free</label>
+            <p class="hint">Hands-free listens until you click again. Push to talk takes one request: click and talk, or hold it down. The keys for both always work.</p>
+          </div>
           <div class="card group">
             <h3>Hands-free</h3>
             <label class="check"><input id="need-name" type="checkbox"> Requests start with the activation term</label>
@@ -347,6 +353,18 @@
             <label>Record <select id="recording-from"><option value="both">This PC and my microphone</option><option value="pc">Only the sound of this PC</option><option value="microphone">Only my microphone</option></select></label>
             <p class="hint">The file stays on this PC and goes to no AI. If you record a call, tell the others. Many places require it.</p>
             <p id="recording-note" class="hint" role="status"></p>
+          </div>
+          <div class="card group">
+            <div class="tab-head"><h3>Clips of the screen</h3><button type="button" id="moments-folder">Open folder</button></div>
+            <label class="check"><input id="moments-on" type="checkbox"> Keep the last moments of my screen, so that I can save them</label>
+            <div class="two-columns">
+              <label>How much <select id="moments-length"><option value="30">The last 30 seconds</option><option value="60">The last minute</option><option value="120">The last 2 minutes</option></select></label>
+              <label>Pictures per second <select id="moments-rate"><option value="30">30</option><option value="60">60, smoother for games</option></select></label>
+            </div>
+            <label id="moments-screens" hidden>Screen <select id="moments-screen"></select></label>
+            <label class="check"><input id="moments-voice" type="checkbox"> Also my microphone</label>
+            <div class="note"><p class="hint">While this is on, the bar shows a button for it. Press it, or say “clip that”, to save.</p><details class="help"><summary aria-label="More about clips">?</summary><p>Everything on that screen and the sound of this PC is in a clip, private messages too. It stays in memory, where the oldest part is dropped all the time, and goes to no AI. Only what you save becomes a file. Locking the PC empties it. The key for it is under Controls, Keys.</p></details></div>
+            <p id="moments-note" class="hint" role="status"></p>
           </div>
         </div>
       </section>

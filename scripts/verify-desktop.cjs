@@ -184,6 +184,13 @@ const addFan = (hud) => hud.evaluate(`(() => {
   return true;
 })()`);
 
+// The microphone button in the bar takes one request, instead of turning hands-free on.
+const pushToTalk = (panel) => panel.evaluate(`window.wormdive.call('settings').then((now) => {
+  const { accounts, active, fallbackEnabled } = now.profiles[now.provider], account = accounts.find(({ id }) => id === active);
+  return window.wormdive.call('save', { provider: now.provider, model: account.model, base: account.base, accountId: account.id, accountName: account.name, priority: account.priority, includeInFallback: account.fallback !== false,
+    fallbackEnabled, key: '', removeKey: false, speed: now.speed, shortcut: now.shortcut, approvals: now.approvals, pushToTalk: true });
+}).then(() => true)`);
+
 // tap: one short press, so the mouse and keyboard stay free, and the end is found by itself.
 async function verifyVoice(hud, sample, tap = false) {
   const readState = () => hud.evaluate('window.wormdive.call("state")');
@@ -339,6 +346,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
   };
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify(preferences) + ')');
   assert.equal(await hud.evaluate('document.querySelector("#hud-composer button[type=submit]").disabled'), true);
+  await pushToTalk(panel);
   const transcript = await verifyVoice(hud, voice);
   assert.equal(calls, 0, 'Releasing the microphone must not call the provider');
 
@@ -452,9 +460,9 @@ async function verifyHandsFree({ folder, panel, hud, appPid }) {
   assert.equal((await readState()).handsFree, false, 'Listening is off until the user turns it on');
   await addFan(hud);
   await hud.evaluate('window.wormdive.voiceMode("control")');
-  await click(hud, '#hud-listen');
+  await click(hud, '#hud-mic');
   await eventually('The bubble shows that it is listening', () => hud.evaluate(
-    'document.querySelector("#hud-listen").getAttribute("aria-pressed") === "true" && !document.querySelector(".mic-monitor").hidden'));
+    'document.querySelector("#hud-mic").getAttribute("aria-pressed") === "true" && !document.querySelector(".mic-monitor").hidden'));
   const bubble = testWindows.windowOf(appPid, 'WormDive controls');
   assert.ok(bubble && testWindows.isVisible(bubble));
   let hidden = 0;
@@ -513,7 +521,7 @@ async function verifyEarlyStart({ hud, voice }) {
   const before = new Set((await windows()).map(({ handle }) => handle));
   const mine = async () => (await windows()).filter(({ handle }) => !before.has(handle));
   try {
-    await click(hud, '#hud-listen');
+    await click(hud, '#hud-mic');
     await eventually('Listening', async () => (await readState()).handsFree);
     const began = Date.now();
     await eventually('Paint opened', async () => (await mine()).length, 15_000).catch(async (error) => {
@@ -890,7 +898,7 @@ async function verifyFollowUp({ folder, panel, hud }) {
       setTimeout(() => this.dispatchEvent(new Event('ended')), 50);
     }; true`);
   await hud.evaluate('window.wormdive.voiceMode("control")');
-  await click(hud, '#hud-listen');
+  await click(hud, '#hud-mic');
   await eventually('The first command and the unnamed change both ran', async () => {
     const current = await readState();
     if (current.error) throw new Error(current.error + ' ' + JSON.stringify(current.messages));
@@ -1083,10 +1091,10 @@ async function verifyEveryday({ folder, panel, hud }) {
       await eventually('The bar is back', async () => (await readState()).bubbleShown, 3000);
       await delay(500);
       const before = (await readState()).handsFree;
-      const spot = await hud.evaluate(`(() => { const box = document.querySelector('#hud-listen').getBoundingClientRect();
+      const spot = await hud.evaluate(`(() => { const box = document.querySelector('#hud-mic').getBoundingClientRect();
         return { x: Math.round((screenX + box.x + box.width / 2) * devicePixelRatio), y: Math.round((screenY + box.y + box.height / 2) * devicePixelRatio) }; })()`);
       await testWindows.pressAt(spot.x, spot.y);
-      await eventually('The ear in the bar reacts to the mouse', async () => (await readState()).handsFree !== before, 4000);
+      await eventually('The microphone in the bar reacts to the mouse', async () => (await readState()).handsFree !== before, 4000);
     }
     console.log('The bar reacts to the mouse after it was hidden.');
 
@@ -1221,7 +1229,7 @@ async function verifyMessages({ panel, hud, folder }) {
     answer = 'The boat is ready, and we leave at seven.';
     const calls = asked.length;
     began = Date.now();
-    await click(hud, '#hud-listen');
+    await click(hud, '#hud-mic');
     await eventually('It asks for the words', async () => (await readState()).messages.some(({ text }) => text === 'What should it say?'), 25_000);
     assert.equal(asked.length, calls, 'Half a message is not sent to the AI');
     await review(answer);
@@ -1613,7 +1621,7 @@ async function verifyAgain({ panel, hud }) {
   });
   await panel.evaluate('window.wormdive.call("save",' + JSON.stringify({
     provider: 'compatible', model: 'again-qa', base: 'http://127.0.0.1:' + fake.address().port + '/v1', accountId: 'default', accountName: 'Default', priority: 10,
-    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
+    includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important', pushToTalk: true,
   }) + ')');
   await standInMicrophone(hud, lines);
   await hud.evaluate('window.wormdive.voiceMode("control")');
@@ -1676,7 +1684,7 @@ async function verifyCorrections({ panel, hud }) {
   await save({});
   await standInMicrophone(hud, lines);
   await hud.evaluate('window.wormdive.voiceMode("control")');
-  await click(hud, '#hud-listen');
+  await click(hud, '#hud-mic');
   await eventually('Hands-free is on', async () => (await readState()).handsFree);
   await delay(500);
   const say = (name) => hud.evaluate('window.user("' + name + '")');
@@ -1711,8 +1719,8 @@ async function verifyCorrections({ panel, hud }) {
 
   await save({ needName: false });
   await eventually('It just listens', async () => await label() === 'Listening');
-  await click(hud, '#hud-listen');
-  await click(hud, '#hud-listen');
+  await click(hud, '#hud-mic');
+  await click(hud, '#hud-mic');
   await delay(700);
   await say('free');
   await reaches(5, /capital of France/i);
@@ -1729,7 +1737,7 @@ async function verifyTalkOver({ panel, hud }) {
     includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'fast', shortcut: 'Control+Alt+Shift+F11', approvals: 'important',
   }) + ')');
   await standInMicrophone(hud, lines);
-  await click(hud, '#hud-listen');
+  await click(hud, '#hud-mic');
   await eventually('Hands-free is on', async () => (await readState()).handsFree);
   await delay(500);
   const speaking = () => hud.evaluate('window.wormdiveSpeech.active');
@@ -1965,6 +1973,7 @@ async function verify(folder, sockets) {
       includeInFallback: false, fallbackEnabled: false, key: '', removeKey: false, speed: 'balanced', shortcut: 'Control+Alt+Shift+F11',
       approvals: 'important', autoSend: false,
     }) + ')');
+    await pushToTalk(panel);
     await verifyVoice(hud, voice);
     await hud.evaluate('window.wormdive.call("state").then((state) => window.wormdive.call("voice-discard", state.voiceDraft?.id))');
     await addFan(hud);
@@ -1997,7 +2006,7 @@ async function verify(folder, sockets) {
   }
   const bubble = await hud.evaluate('({ y: screenY, height: innerHeight, width: innerWidth, text: document.body.innerText })');
   assert.ok(bubble.y < 90 && bubble.height <= 60 && bubble.width >= 300, 'Primary view is a compact top-of-screen bubble: ' + JSON.stringify({ bubble, error: (await readState()).error, showing: (await readState()).showingReply }));
-  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").getAttribute("aria-label")'), 'Talk');
+  assert.equal(await hud.evaluate('document.querySelector("#hud-mic").getAttribute("aria-label")'), 'Hands-free');
   assert.equal(await hud.evaluate('document.querySelector("#hud-prompt").getClientRects().length'), 1, 'The input box is part of the resting bubble');
   if (process.env.WORMDIVE_QA_CAPTURE) {
     const screenshot = await hud.send('Page.captureScreenshot', { format: 'png' });
@@ -2284,7 +2293,7 @@ async function verify(folder, sockets) {
   assert.ok((await readState()).messages.some(({ text }) => /Switched from .*Primary.* to .*Backup.* after a quota limit/.test(text)));
   console.log('Named accounts, manual switching, quota fallback, real Windows typing, and bubble reply passed.');
 
-  if (voice) await verifyVoice(hud, voice);
+  if (voice) { await pushToTalk(panel); await verifyVoice(hud, voice); }
 }
 
 (async () => {

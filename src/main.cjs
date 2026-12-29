@@ -1,6 +1,6 @@
 const early = require('./early.cjs');
 early.watch();
-const { app, dialog, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, shell, session: electronSession } = require('electron');
+const { app, dialog, BrowserWindow, Tray, Menu, desktopCapturer, powerMonitor, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, shell, session: electronSession } = require('electron');
 const { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -19,7 +19,7 @@ const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-in
 const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
-const { quiet, secret } = require('./pc-words.cjs');
+const { pastOf, quiet, secret } = require('./pc-words.cjs');
 const { compact } = require('./match.cjs');
 const { Activity } = require('./activity.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
@@ -69,6 +69,7 @@ const { History } = require('./history.cjs');
 const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech, AnyLanguage } = require('./local-speech.cjs');
 const { Recorder, SOURCES, saved } = require('./recorder.cjs');
+const { Moments, LENGTHS, RATES } = require('./moments.cjs');
 const { MoreLanguages, ADDED } = require('./more-languages.cjs');
 const { LANGUAGES, languageIn, languageName, translate } = require('./translate.cjs');
 const { VoiceWatch } = require('./voice-watch.cjs');
@@ -114,7 +115,8 @@ const settingInput = z.strictObject({
     .refine((text) => text.replace(/[^\p{L}\p{N}]/gu, '').length >= 3, 'Use an activation term with at least 3 letters.').optional(),
   needName: z.boolean().optional(),
   listenAtStart: z.boolean().optional(),
-  bindings: z.strictObject({ talk: z.string().max(60), handsFree: z.string().max(60), bubble: z.string().max(60) }).optional(),
+  pushToTalk: z.boolean().optional(),
+  bindings: z.strictObject({ talk: z.string().max(60), handsFree: z.string().max(60), bubble: z.string().max(60), clip: z.string().max(60) }).optional(),
   saveHistory: z.boolean().optional(),
   useMemory: z.boolean().optional(),
   useRecipes: z.boolean().optional(),
@@ -124,6 +126,11 @@ const settingInput = z.strictObject({
   recentSound: z.boolean().optional(),
   meetingLanguage: z.string().max(12).optional(),
   recordingFrom: z.enum(['both', 'pc', 'microphone']).optional(),
+  keepMoments: z.boolean().optional(),
+  momentsLength: z.union(LENGTHS.map((length) => z.literal(length))).optional(),
+  momentsRate: z.union(RATES.map((rate) => z.literal(rate))).optional(),
+  momentsVoice: z.boolean().optional(),
+  momentsScreen: z.string().max(40).optional(),
   listenFor: z.array(z.enum(ADDED)).max(ADDED.length).optional(),
   nods: z.boolean().optional(),
   screenGlow: z.boolean().optional(),
@@ -144,8 +151,8 @@ const updater = new Updater({
 });
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
-  approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -168,7 +175,7 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -193,7 +200,9 @@ let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies
 let chosen = null;
 let maker;
 let theirMouse;
-let meetings, meeting, meetingWindow, moreLanguages, recorder;
+let meetings, meeting, meetingWindow, moreLanguages, recorder, moments;
+// The PC is locked or asleep, and nobody's moments are kept.
+const away = new Set();
 let reply, replyHeight = 80, replySpot = 'top';
 let priorWindow;
 let taskFocus;
@@ -264,6 +273,9 @@ function loadSettings() {
     delete saved.custom;
     if (saved.reviewEach) saved.approvals ??= 'always';
     delete saved.reviewEach;
+    // A key that is new in this version must not take one that the user chose for something else.
+    const { bindings = {} } = saved, used = [saved.shortcut, ...Object.values(bindings)];
+    saved.bindings = { ...settings.bindings, ...(used.includes(settings.bindings.clip) && { clip: '' }), ...bindings };
     settings = { ...settings, ...saved };
     if (settings.mode === 'guide') voiceMode = 'guide';
   } catch (error) {
@@ -302,7 +314,7 @@ function onBinding({ name, down }) {
   else if (down && name === 'bubble') {
     if (hud.isVisible()) hideBubble();
     else showBubble();
-  }
+  } else if (down && name === 'clip') saveClip().catch((error) => controller.reportError(error.message));
 }
 
 function showBubble() {
@@ -340,7 +352,7 @@ function encrypt(text) {
 function saveSettings(raw) {
   const input = settingInput.parse(raw);
   const look = () => JSON.stringify(['screenGlow', 'cursorGlow', 'cursorTrail', 'glowColor', 'glowStrength'].map((name) => settings[name]));
-  const before = look(), microphone = settings.microphone.id;
+  const before = look(), microphone = settings.microphone.id, pushed = settings.pushToTalk;
   const group = savedAccount(input.provider, providerProfiles(input.provider, settings.profiles), input, encrypt);
   persistSettings({
     ...settings, provider: input.provider, backup: input.backup ?? settings.backup, speed: input.speed, tasksAtOnce: input.tasksAtOnce ?? settings.tasksAtOnce, shortcut: input.shortcut,
@@ -353,6 +365,8 @@ function saveSettings(raw) {
   });
   if (input.personality !== undefined) personality.write(input.personality);
   if (look() !== before) previewGlow();
+  // The button that turned it on does something else now.
+  if (settings.pushToTalk && !pushed) setHandsFree(false);
   if (settings.microphone.id !== microphone) send(hud, 'microphone', null);
   router.reset(input.provider, group.active);
   borrowed.clear();
@@ -368,9 +382,12 @@ function deleteAccount(raw) {
   return settingsView();
 }
 
+// The key for clips is free for other programs while no moments are kept.
+const watchedKeys = ({ bindings, shortcut, keepMoments }) => checkBindings(bindings, [shortcut]).filter(({ name }) => name !== 'clip' || keepMoments);
+
 function persistSettings(next) {
   const changed = next.shortcut !== settings.shortcut;
-  const watched = checkBindings(next.bindings, [next.shortcut]);
+  const watched = watchedKeys(next);
   if (changed) panelShortcut(next.shortcut);
   const temporary = preferencesFile + '.' + randomUUID() + '.tmp';
   try {
@@ -683,6 +700,8 @@ const Heard = z.strictObject({
 });
 
 const recordingId = z.number().int().positive();
+const bytes = (most) => z.instanceof(Uint8Array).refine((data) => data.length <= most);
+const whole = (most) => z.array(z.number().int()).max(most);
 const Recording = z.discriminatedUnion('what', [
   ...['view', 'folder', 'toggle'].map((what) => z.strictObject({ what: z.literal(what) })),
   z.strictObject({ what: z.literal('from'), from: z.enum(SOURCES) }),
@@ -694,7 +713,7 @@ const Recording = z.discriminatedUnion('what', [
 
 // The bar can be hidden, so the icon by the clock says it too.
 function tellTray() {
-  tray?.setToolTip(recorder?.since ? 'WormDive: recording' : handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
+  tray?.setToolTip(recorder?.since ? 'WormDive: recording' : settings.keepMoments ? 'WormDive: keeping the last moments of your screen' : handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
 }
 
 // One press opens the window and starts. While a meeting is written down, it only opens the window.
@@ -722,6 +741,40 @@ async function record(act, source) {
   const done = await recorder.stop();
   return done ? saved(done) : 'Nothing is being recorded.';
 }
+
+const Clip = z.union([z.strictObject({ error: z.string().max(1000) }), z.strictObject({
+  video: z.strictObject({ width: z.number().int().min(2).max(8192), height: z.number().int().min(2).max(8192), description: bytes(1000), keys: whole(100_000), times: whole(100_000), sizes: whole(100_000), data: bytes(1e9) }),
+  sound: z.strictObject({ description: bytes(100), times: whole(100_000), sizes: whole(100_000), data: bytes(1e8) }).nullable(), end: z.number(),
+})]);
+const MomentsRequest = z.discriminatedUnion('what', [
+  ...['view', 'folder', 'save', 'off'].map((what) => z.strictObject({ what: z.literal(what) })),
+  z.strictObject({ what: z.literal('set'), on: z.boolean().optional(), length: settingInput.shape.momentsLength, rate: settingInput.shape.momentsRate, voice: z.boolean().optional(), screen: settingInput.shape.momentsScreen }),
+  z.strictObject({ what: z.literal('clip'), id: recordingId, clip: Clip }),
+]);
+
+// The display whose moments are kept: the chosen one, or the main one.
+const momentsDisplay = () => screen.getAllDisplays().find(({ id }) => String(id) === settings.momentsScreen) ?? screen.getPrimaryDisplay();
+
+// What the page needs to know. Bigger screens are made smaller, up to 1080 lines, so that a clip stays small and easy to send.
+function momentsState() {
+  if (!settings.keepMoments) return null;
+  const { id, size, scaleFactor } = momentsDisplay(), less = Math.min(1, 1080 / (Math.min(size.width, size.height) * scaleFactor));
+  const fit = (side) => Math.round(side * scaleFactor * less / 2) * 2;
+  return { seconds: settings.momentsLength, fps: settings.momentsRate, microphone: settings.momentsVoice, screen: String(id), width: fit(size.width), height: fit(size.height), paused: away.size > 0 };
+}
+
+function keepMoments(on, seconds) {
+  const length = seconds ? LENGTHS.find((one) => one >= seconds) ?? LENGTHS.at(-1) : settings.momentsLength;
+  if (settings.keepMoments !== on || settings.momentsLength !== length) persistSettings({ ...settings, keepMoments: on, momentsLength: length });
+  tellTray();
+  send(panel, 'moments', momentsView());
+}
+
+const momentsView = () => ({ on: settings.keepMoments, length: settings.momentsLength, rate: settings.momentsRate, voice: settings.momentsVoice, screen: String(momentsDisplay().id),
+  screens: screen.getAllDisplays().map(({ id, label, size, scaleFactor }, i) => [String(id), (label || 'Screen ' + (i + 1)) + ' (' + Math.round(size.width * scaleFactor) + ' × ' + Math.round(size.height * scaleFactor) + ')']) });
+
+// From the button or the key.
+async function saveClip() { answerHere(await moments.do('save'), 'Clip that', false); }
 
 // The language of the user's Windows
 const languagesView = () => ({ ...moreLanguages.view, languages: ADDED.map((code) => [code, languageName(code)]).sort((a, b) => a[1].localeCompare(b[1])), chosen: settings.listenFor });
@@ -795,7 +848,7 @@ function friendly() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), tasksAtOnce: settings.tasksAtOnce, replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: settings.recentSound, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: settings.recentSound, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -1063,7 +1116,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   const recipe = given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
   const meant = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
-  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step)) : null;
+  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null;
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
@@ -1783,7 +1836,7 @@ async function finishVoice(id, message) {
   if (text === null) return;
   if (!text) {
     showReply();
-    controller.reportError('No clear speech was captured. Press Talk and say the command.');
+    controller.reportError('No clear speech was captured. Say the command again.');
     return;
   }
   const prefix = typeof message.prefix === 'string' ? message.prefix.slice(0, 6000).trim() : '';
@@ -2135,7 +2188,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'show-command', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'moments', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -2163,7 +2216,7 @@ function initializeIpc() {
         controller.reportError('');
         return;
       // The current keys must not act while new ones are being chosen.
-      case 'choosing-keys': return native.request('bind', { bindings: z.boolean().parse(value) ? [] : checkBindings(settings.bindings) });
+      case 'choosing-keys': return native.request('bind', { bindings: z.boolean().parse(value) ? [] : watchedKeys(settings) });
       case 'audio-devices': return { microphone: settings.microphone, speaker: settings.speaker };
       // Blocked, missing, or muted sound is told once, with the Windows settings one click away.
       case 'microphone-result': return void soundAccess.microphone({ ...z.strictObject({ error: z.string().max(60).optional(), opened: z.boolean().optional() }).parse(value) });
@@ -2192,6 +2245,24 @@ function initializeIpc() {
           case 'data': return recorder.data(input.id, input.data);
           case 'finished': return recorder.finished(input.id);
           case 'broke': return recorder.broke(input.id, input.error);
+        }
+        return;
+      }
+      case 'moments': {
+        const input = MomentsRequest.parse(value);
+        if ((input.what === 'clip') !== (id === hud.webContents.id && !['save', 'off'].includes(input.what))) throw new Error('Clip request denied.');
+        switch (input.what) {
+          case 'view': return momentsView();
+          case 'folder': await moments.do('folder'); return;
+          case 'save': return saveClip();
+          case 'off': return keepMoments(false);
+          case 'clip': return moments.got(input.id, input.clip);
+          case 'set': {
+            const { on = settings.keepMoments, length = settings.momentsLength, rate = settings.momentsRate, voice = settings.momentsVoice, screen: display = settings.momentsScreen } = input;
+            persistSettings({ ...settings, keepMoments: on, momentsLength: length, momentsRate: rate, momentsVoice: voice, momentsScreen: display });
+            tellTray();
+            return momentsView();
+          }
         }
         return;
       }
@@ -2411,6 +2482,14 @@ async function started() {
     changed: () => { tellTray(); renderState(controller.snapshot()); }, problem: (error) => controller.reportError(error.message),
   });
   recorder.recover().catch(() => {});
+  moments = new Moments({
+    folder: () => path.join(process.env.WORMDIVE_HOME ? home : app.getPath('videos'), 'WormDive clips'), on: () => settings.keepMoments, hearing: () => controller.hearing, length: () => settings.momentsLength, turn: keepMoments,
+    ask: (order) => send(hud, 'moments', order), open: async (place) => { const problem = await shell.openPath(place); if (problem) throw new Error(problem); },
+  });
+  for (const [why, begins, ends] of [['locked', 'lock-screen', 'unlock-screen'], ['asleep', 'suspend', 'resume']]) {
+    powerMonitor.on(begins, () => { away.add(why); renderState(controller.snapshot()); });
+    powerMonitor.on(ends, () => { away.delete(why); renderState(controller.snapshot()); });
+  }
   moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: () => send(panel, 'languages', languagesView()) });
   const more = { folder: moreLanguages.folder, installed: () => moreLanguages.installed, chosen: () => settings.listenFor };
   anyLanguage = new AnyLanguage(localSpeech, more);
@@ -2534,7 +2613,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
+    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, moments, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
     open: (page) => shell.openExternal(page), openFile: (file) => native.request('allowForeground', { any: true }).catch(() => {}).then(() => shell.openPath(file)),
     display: () => controller.display, copyPicture: clip.writePicture,
     folder,
@@ -2552,17 +2631,24 @@ async function started() {
   controller.clearPath = clearPath;
   controller.userBusy = (looking) => composing || (keysHeld && !looking);
   const permitsMicrophone = (contents) => contents && [panel.webContents, hud.webContents].includes(contents) &&
-    (voiceInput.canRecord(contents.id) || ((handsFree || meeting.on || recorder.now) && contents === hud.webContents) || (audioTest && contents === panel.webContents));
+    (voiceInput.canRecord(contents.id) || ((handsFree || meeting.on || recorder.now || settings.keepMoments && settings.momentsVoice) && contents === hud.webContents) || (audioTest && contents === panel.webContents));
   // Reading the names of microphones and choosing speakers is always allowed for these two windows. Listening is not.
   electronSession.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     [panel.webContents, hud.webContents].includes(contents) && details.isMainFrame &&
     (permission === 'speaker-selection' || (permission === 'media' && details.mediaType === 'audio')));
   electronSession.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) =>
-    respond(permission === 'display-capture' ? Boolean((meeting.on || recorder.now || settings.recentSound) && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
+    respond(permission === 'display-capture' ? Boolean((meeting.on || recorder.now || settings.recentSound || settings.keepMoments) && contents === hud.webContents && details.isMainFrame) : permission === 'media' && details.isMainFrame && details.mediaTypes?.length === 1 &&
       details.mediaTypes[0] === 'audio' && Boolean(permitsMicrophone(contents))));
-  // Only the sound of the PC, only for a meeting, a recording, or when the user turned it on, and never a picture.
-  electronSession.defaultSession.setDisplayMediaRequestHandler((request, respond) =>
-    respond((meeting.on || recorder.now || settings.recentSound) && !request.videoRequested && request.frame === hud.webContents.mainFrame ? { audio: 'loopbackWithoutChrome' } : {}));
+  // Only the sound of the PC, only for a meeting, a recording, or when the user turned it on. A picture only while the user wants the last moments kept.
+  electronSession.defaultSession.setDisplayMediaRequestHandler(async (request, respond) => {
+    const own = request.frame === hud.webContents.mainFrame;
+    if (!request.videoRequested) return respond(own && (meeting.on || recorder.now || settings.recentSound || settings.keepMoments) ? { audio: 'loopbackWithoutChrome' } : {});
+    if (!own || !settings.keepMoments || away.size) return respond({});
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }).catch(() => []), wanted = String(momentsDisplay().id);
+    // With a single screen there is nothing to mix up. Otherwise it must be the right one.
+    const video = sources.find((source) => source.display_id === wanted) ?? (sources.length === 1 ? sources[0] : null);
+    respond(video && settings.keepMoments ? { video } : {});
+  });
   for (const window of [panel, hud]) {
     const id = window.webContents.id;
     window.on('hide', () => {
@@ -2604,7 +2690,7 @@ async function started() {
     if (controller.preview || panel.isVisible()) send(panel, 'frame', data);
   });
   tray = new Tray(ICON);
-  tray.setToolTip('WormDive');
+  tellTray();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open WormDive', click: showPanel },
     { label: 'Show the bar', click: showBubble },
@@ -2628,14 +2714,14 @@ async function started() {
   tray.on('click', showBubble);
   native.on('mouse', mouseTaken);
   native.on('binding', onBinding);
-  try { await native.request('bind', { bindings: checkBindings(settings.bindings, [settings.shortcut]) }); } catch (error) { bootError = error.message; }
+  try { await native.request('bind', { bindings: watchedKeys(settings) }); } catch (error) { bootError = error.message; }
   watchForUpdates();
   hud.webContents.once('did-finish-load', () => reminders.start());
   if (settings.listenAtStart) hud.webContents.once('did-finish-load', () => setHandsFree(true));
   try { panelShortcut(settings.shortcut); } catch (error) { bootError = error.message; }
   if (!globalShortcut.register('Control+Alt+Escape', () => { side.stopAll(); controller.emergencyStop('Stopped with shortcut.'); }))
     bootError = 'The emergency shortcut is in use. Use Stop or press Escape twice.';
-  const refresh = () => controller.refreshDisplays().then(renderMarks).catch((error) => controller.reportError(error.message));
+  const refresh = () => controller.refreshDisplays().then(() => { renderMarks(); renderState(controller.snapshot()); }).catch((error) => controller.reportError(error.message));
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
   await refresh();
   abilities = new Abilities({

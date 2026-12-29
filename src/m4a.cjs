@@ -74,4 +74,4 @@ async function toM4a(from, to) {
   } finally { await source.close(); await target.close(); }
 }
 
-module.exports = { toM4a };
+module.exports = { toM4a, u16, u32, u64, box, full, part, MATRIX };

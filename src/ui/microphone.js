@@ -62,8 +62,12 @@
     const listening = next.handsFree && document.body.classList.contains('hud');
     const open = next.microphone || listening;
     monitor.hidden = !open;
-    talk.setAttribute('aria-pressed', next.microphone);
-    talk.disabled = next.voicePhase === 'transcribing' || (!!next.microphone && !clip);
+    // One button for the voice: hands-free, or push to talk if the user prefers that.
+    talk.setAttribute('aria-pressed', !!next.microphone || !next.pushToTalk && !!next.handsFree && !next.temporaryListening);
+    talk.disabled = !!next.pushToTalk && (next.voicePhase === 'transcribing' || (!!next.microphone && !clip));
+    talk.setAttribute('aria-label', next.pushToTalk ? 'Talk' : 'Hands-free');
+    talk.title = next.pushToTalk ? 'Click and talk. It ends when you stop talking. You can also hold it down while you talk.'
+      : next.handsFree && !next.temporaryListening ? 'Hands-free is on. Click to turn it off.' : 'Hands-free. Click, and WormDive listens until you click again. Speech is turned into text on this PC.';
     const selected = next.session?.mode ?? next.modeChoice ?? 'guide';
     for (const button of modes) {
       button.setAttribute('aria-pressed', button.dataset.voiceMode === selected);
@@ -147,7 +151,7 @@
       recorder.addEventListener('error', () => {
         if (clip === current && !current.releasing) {
           finish(false);
-          showError(new Error('The microphone stopped recording. Try holding Talk again.'));
+          showError(new Error('The microphone stopped recording. Try again.'));
         }
       }, { once: true });
       recorder.start();
@@ -193,7 +197,7 @@
   }
 
   talk.addEventListener('pointerdown', (event) => {
-    if (!event.isTrusted || event.button !== 0 || (clip && !clip.free)) return;
+    if (!state?.pushToTalk || !event.isTrusted || event.button !== 0 || (clip && !clip.free)) return;
     event.preventDefault();
     if (!clip) talk.setPointerCapture(event.pointerId);
     begin(event.pointerId);
@@ -207,7 +211,7 @@
     });
   }
   talk.addEventListener('keydown', (event) => {
-    if (!event.isTrusted || event.repeat || ![' ', 'Enter'].includes(event.key)) return;
+    if (!state?.pushToTalk || !event.isTrusted || event.repeat || ![' ', 'Enter'].includes(event.key)) return;
     event.preventDefault();
     begin(event.key);
   });
@@ -216,6 +220,12 @@
       event.preventDefault();
       release();
     }
+  });
+  talk.addEventListener('click', () => {
+    if (!state || state.pushToTalk) return;
+    // Talking that began with the key ends with the button too.
+    if (clip) { finish(true); return; }
+    api.call('hands-free', !state.handsFree || !!state.temporaryListening).catch(showError);
   });
   // The user's own key, held in any app.
   if (document.body.classList.contains('hud')) api.on('talk', (down) => {

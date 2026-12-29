@@ -8,6 +8,16 @@ const SOURCES = ['both', 'pc', 'microphone'];
 const FROM = { both: 'the sound of this PC and your microphone', pc: 'the sound of this PC', microphone: 'your microphone' };
 const NAME = /^Recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}(?: \(\d+\))?\.aac$/;
 const two = (number) => String(number).padStart(2, '0');
+const stamp = (date) => [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-') + ' ' + [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join('.');
+
+// A name in this folder that is free with each of these endings. Gives the file with the first one.
+async function freeName(folder, name, ...endings) {
+  for (let copy = 1; ; copy++) {
+    const file = path.join(folder, name + (copy > 1 ? ' (' + copy + ')' : ''));
+    const taken = await Promise.all(endings.map((ending) => fs.access(file + ending).then(() => true, () => false)));
+    if (!taken.includes(true)) return file + endings[0];
+  }
+}
 
 // Saves what is heard as a sound file. The page sends the sound every moment and it is written at once, so a crash loses next to nothing.
 // listen: tells the page to begin with { id, source }, or to stop with null. folder: where the files go.
@@ -40,14 +50,11 @@ class Recorder {
   }
 
   async create() {
-    const folder = this.folder(), date = new Date();
+    const folder = this.folder();
     await fs.mkdir(folder, { recursive: true });
-    const name = 'Recording ' + [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-') + ' ' + [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join('.');
-    for (let copy = 1; ; copy++) {
-      const file = path.join(folder, name + (copy > 1 ? ' (' + copy + ')' : '') + '.aac');
-      if (await fs.access(file.replace(/aac$/, 'm4a')).then(() => true, () => false)) continue;
-      try { await (await fs.open(file, 'wx')).close(); return file; } catch (error) { if (error.code !== 'EEXIST') throw error; }
-    }
+    const file = await freeName(folder, 'Recording ' + stamp(new Date()), '.aac', '.m4a');
+    await (await fs.open(file, 'wx')).close();
+    return file;
   }
 
   // From the page
@@ -111,4 +118,4 @@ class Recorder {
 
 const saved = ({ file, ms }) => 'Saved ' + (ms ? lasting(Math.max(1000, ms)) + ' ' : '') + 'as “' + path.basename(file) + '” in ' + path.basename(path.dirname(path.dirname(file))) + ' › ' + path.basename(path.dirname(file)) + '.';
 
-module.exports = { Recorder, SOURCES, saved };
+module.exports = { Recorder, SOURCES, saved, stamp, freeName };
