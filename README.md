@@ -129,6 +129,8 @@ WormDive keeps what you say that will help in later tasks, such as how you like 
 
 Say “remember that my notes are in Documents” and later tasks can use it. Ask “what do you remember?” to hear it. **Settings > Memory** lists everything, removes single items, clears all of it, or turns it off. WormDive refuses to remember passwords, codes, and card numbers.
 
+In a long chat, WormDive sends the newest messages word for word, the older parts that fit your request, and a short outline of the rest. It finds them on this PC, without an extra AI request. So “what was the address I gave you?” also works much later in the same chat. The chat itself is gone when you quit WormDive.
+
 ### Steps it can repeat
 
 When the AI finishes a task, WormDive keeps the steps, with blanks for the names and words that change. Ask for the same thing again, also with another name or message, and it does the steps at once, without the AI. If a step no longer works, the AI takes over from there and WormDive keeps the new steps.

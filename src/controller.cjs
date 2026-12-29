@@ -7,6 +7,7 @@ const { OwnTools, visible: visibleControls } = require('./own-tools.cjs');
 const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
 const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
+const { ChatMemory } = require('./chat-memory.cjs');
 
 function inputStep({ action, ...fields }, index) {
   const missing = { click: ['x', 'y'], scroll: ['x', 'y'], type: ['text'], press: ['keys'] }[action]
@@ -53,6 +54,7 @@ class Controller extends EventEmitter {
     this.stops = 0;
     this.markings = [];
     this.messages = [];
+    this.chat = new ChatMemory();
     this.displays = [];
     this.session = null;
     this.preview = false;
@@ -84,6 +86,7 @@ class Controller extends EventEmitter {
   message(role, text, secret) {
     if (!text) return;
     this.messages = [...this.messages.slice(-79), { role, text, ...(secret && { secret }) }];
+    this.chat.add({ role, text, at: Date.now(), secret });
     this.update();
   }
 

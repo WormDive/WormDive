@@ -934,8 +934,8 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
   }
   // Preserve the instructions from a running turn when the user steers it.
   const prior = existing ? run.prompts : [];
-  const context = controller.messages.filter((entry) => entry.role !== 'event' && !entry.secret).slice(-8)
-    .map(({ role, text }) => role + ': ' + text).join('\n').slice(-7000);
+  // The newest messages, and older ones when this request is about them.
+  const context = controller.chat.context(text);
   if (existing) {
     run.abort.abort();
     renewControl(session);
@@ -1038,6 +1038,7 @@ async function turn({ text, mode, spoken, early, unsure }, { onAccepted, onDone 
           session.dismissed = { until: listenedUntil };
           const said = controller.messages.findLast((entry) => entry.role === 'user' && entry.text === text);
           controller.messages = controller.messages.filter((entry) => entry !== said);
+          controller.chat.remove(text);
           reportUsage(attempt.progress);
           controller.end(session, 'Ready', true);
           return;
