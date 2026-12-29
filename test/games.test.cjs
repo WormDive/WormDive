@@ -29,7 +29,7 @@ function trained() {
   trainer.base = new Uint8Array(64).fill(20);
   return trainer.model();
 }
-const file = (more) => JSON.stringify({ format: 'wormdive-game', version: 1, name: 'Falling ball', app: 'Ball', score: 12.5, minutes: 9, restart: { keys: ['Space'] }, model: trained(), ...more });
+const file = (more) => JSON.stringify({ format: 'wormdive-game', version: 1, name: 'Falling ball', app: 'Ball', authors: [{ name: 'Sam', github: 'sam-1' }], made: '2026-12-01', score: 12.5, minutes: 9, restart: { keys: ['Space'] }, model: trained(), ...more });
 
 test('a recording is read back as it was written', () => {
   const [first] = moments(moment({ held: ['Left', 'Space'], click: { x: 1000, y: 7 }, start: true, grid: Buffer.alloc(64, 9) }, KEY), 64);
@@ -87,8 +87,12 @@ test('sharing leaves out recordings, window titles, and training data', async ()
   await games.save({ id: 'ball', name: 'Ball', app: 'Ball', title: 'Ball - my private notes', from: 'you', keys: KEY, model: trained(), score: 3, practiced: 600, restart: null, state: { secret: 1 }, stills: [{ picture: 'private' }] });
   const { text } = games.share('ball');
   assert.ok(!/private|secret|title|stills/.test(text));
-  assert.deepEqual(Object.keys(JSON.parse(text)), ['format', 'version', 'name', 'app', 'score', 'minutes', 'restart', 'model']);
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['format', 'version', 'name', 'app', 'authors', 'made', 'score', 'minutes', 'restart', 'model']);
   readShared(text);
+  assert.deepEqual(JSON.parse(text).authors, [], 'Nobody is named without being asked');
+  await games.save({ ...games.get('ball'), authors: [{ name: 'Kim' }] });
+  assert.deepEqual(games.share('ball').about.authors, [{ name: 'Kim' }]);
+  assert.deepEqual(JSON.parse(games.share('ball', []).text).authors, []);
   // A new start of the app finds it again.
   assert.equal(new Games({ folder, controller }).get('ball').score, 3);
   fs.rmSync(folder, { recursive: true });
@@ -98,7 +102,7 @@ test('shared games are checked, kept up to date, and never replace what the pers
   const folder = temporary(), files = new Map();
   const publish = (id, text, { score, wrong } = {}) => {
     files.set('/' + id + '.json', text);
-    files.set('/catalog.json', JSON.stringify({ games: [{ id, name: 'Falling ball', app: 'Ball', score, minutes: 9, size: Buffer.byteLength(text), sha256: wrong ? sha256('x') : sha256(text) }, { id: '../evil' }] }));
+    files.set('/catalog.json', JSON.stringify({ games: [{ id, name: 'Falling ball', app: 'Ball', authors: [{ name: 'Sam', github: 'sam-1' }], made: '2026-12-01', score, minutes: 9, size: Buffer.byteLength(text), sha256: wrong ? sha256('x') : sha256(text) }, { id: '../evil' }] }));
   };
   const fetcher = async (address) => { const text = files.get(new URL(address).pathname); return text === undefined ? new Response('', { status: 404 }) : new Response(text); };
   const store = new GameStore({ source: 'https://example.test/catalog.json', fetcher }), games = new Games({ folder, controller, store });
@@ -110,6 +114,7 @@ test('shared games are checked, kept up to date, and never replace what the pers
   await store.check(games, true);
   await store.get(games, 'ball');
   assert.equal(games.get('ball').score, 12.5);
+  assert.deepEqual([games.view().games[0].authors, games.view().games[0].made], [[{ name: 'Sam', github: 'sam-1' }], '2026-12-01']);
   publish('ball', file({ score: 30 }), { score: 30 });
   await store.check(games, true);
   assert.equal(games.get('ball').score, 30);

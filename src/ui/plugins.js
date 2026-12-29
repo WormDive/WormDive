@@ -26,11 +26,11 @@ const pluginPage = (() => {
     }
   }
 
-  // Icon, name, and one line under it.
-  function heading({ name, icon }, line) {
+  // Icon, name, one line under it, and who made it.
+  function heading({ name, icon, authors, official = true }, line) {
     const title = make('div', '', 'plugin-title'), words = make('div');
     if (icon) title.append(Object.assign(document.createElement('img'), { src: icon, alt: '' }));
-    words.append(make('strong', name), make('span', line, 'muted'));
+    words.append(make('strong', name), make('span', line, 'muted'), authorLine(authors, !official));
     title.append(words);
     return title;
   }
@@ -73,7 +73,7 @@ const pluginPage = (() => {
   function pluginCard(plugin) {
     const card = make('article', '', 'card');
     const head = make('div', '', 'tab-head');
-    const title = heading(plugin, plugin.version), offer = view.store.plugins.find(({ id, update }) => update && id === plugin.id);
+    const title = heading(plugin, plugin.version && 'Version ' + plugin.version), offer = view.store.plugins.find(({ id, update }) => update && id === plugin.id);
     const tools = make('div', '', 'account-actions');
     if (offer && offer.progress === null && !offer.needs) tools.append(button('Update to ' + offer.version, () => download(offer), 'primary'));
     if (plugin.enabled) tools.append(button('Turn off', () => act('enable', { id: plugin.id, enabled: false })));

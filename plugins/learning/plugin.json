@@ -1,8 +1,11 @@
 {
   "id": "learning",
   "name": "Learning",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "WormDive notes what worked in your apps and uses it the next time, so tasks you repeat get faster and need fewer tries. The notes are kept in a file on this PC, and you can read or delete each one.",
+  "authors": [
+    { "name": "WormDive", "github": "WormDive" }
+  ],
   "icon": "icon.svg",
   "features": [
     "learning"

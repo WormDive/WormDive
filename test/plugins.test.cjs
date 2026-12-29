@@ -9,6 +9,7 @@ const http = require('node:http');
 const { createHash } = require('node:crypto');
 const { Plugins } = require('../src/plugins.cjs');
 const { PluginStore } = require('../src/plugin-store.cjs');
+const { authorPage } = require('../src/authors.cjs');
 const { build, target } = require('../scripts/build-catalog.cjs');
 const { Macros } = require('../src/macros.cjs');
 
@@ -387,4 +388,20 @@ test('The examples in the guide work as written', async (t) => {
   assert.equal(tool.name, 'dice__roller__roll');
   assert.match((await plugins.call(tool.name, { sides: 6 })).text, /^You rolled [1-6]\.$/);
   assert.equal((await plugins.call(tool.name, { sides: 0 })).ok, false);
+});
+
+test('The people who made a plugin are named, and only a GitHub account can be opened', async (t) => {
+  const { plugins } = setup(t), { source, offer } = await shop(t, [{ extra: { authors: [{ name: 'Sam', github: 'sam-1' }, { name: 'Kim' }] } }]);
+  const store = new PluginStore({ source, version: '1.0.0', plugins });
+  await store.check();
+  const [entry] = store.view([]).plugins, people = [{ name: 'Sam', github: 'sam-1' }, { name: 'Kim' }];
+  assert.deepEqual(entry.authors, people);
+  assert.deepEqual((await store.download('sample', entry.mark)).authors, people);
+  for (const authors of [[{ name: '' }], [{ name: 'Sam', github: 'sam/../evil' }], [{ name: 'Sam', github: 'https://example.com' }], [{ name: 'Sam\u202e' }], [{ name: 'Sam', mail: 'x' }], 'Sam']) {
+    offer([{ extra: { authors } }]);
+    await store.check(true);
+    assert.equal(store.view([]).plugins.length, 0, JSON.stringify(authors));
+  }
+  assert.equal(authorPage('sam-1'), 'https://github.com/sam-1');
+  for (const name of ['-sam', 'sam-', 'a--b', 'a/b', 'a?b', '', 'x'.repeat(40)]) assert.throws(() => authorPage(name), name);
 });

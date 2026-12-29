@@ -1,8 +1,11 @@
 {
   "id": "macros",
   "name": "Macros",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Save tasks as macros, repeat them, and run them at set times. Comes with a few to start from. None of them runs by itself.",
+  "authors": [
+    { "name": "WormDive", "github": "WormDive" }
+  ],
   "icon": "icon.svg",
   "features": [
     "macros"

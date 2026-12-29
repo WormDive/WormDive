@@ -4,6 +4,7 @@ const zlib = require('node:zlib');
 const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { z } = require('zod');
+const { authors } = require('./authors.cjs');
 const { safeName } = require('./files.cjs');
 const { macroFields, scheduleText, plain } = require('./macros.cjs');
 
@@ -35,6 +36,7 @@ const manifest = z.strictObject({
   name: visible(60),
   version: visible(30),
   description: visible(500),
+  authors,
   icon: visible(200).optional(),
   needs: z.string().regex(/^\d+\.\d+\.\d+$/, 'Use a version of WormDive such as 1.2.0.').optional(),
   features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
@@ -424,9 +426,9 @@ class Plugins {
 
   load() { return this.serial(async () => { if (!this.loaded) await this.scan(); }); }
 
-  view({ id, name, version, description, enabled, changed, official, problem = '', picture = '', files, features, macros, words = [], skills, mcpServers }) {
+  view({ id, name, version, description, authors = [], enabled, changed, official, problem = '', picture = '', files, features, macros, words = [], skills, mcpServers }) {
     return {
-      id, name, version, description, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
+      id, name, version, description, authors, enabled, changed, official, problem, icon: picture, fingerprint: sha256(JSON.stringify(files)),
       access: access({ features, macros, words, skills, mcpServers }), features: [...features], macros: structuredClone(macros),
       skills: skills.map(({ name, description }) => ({ name, description })),
       servers: Object.entries(mcpServers).map(([server, spec]) => ({

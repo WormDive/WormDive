@@ -5,8 +5,8 @@ const gamePage = (() => {
   let view = null, shown = false, sharing = null, asking = false;
 
   const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
-  const button = (text, run, { name, plain, off } = {}) => {
-    const made = Object.assign(make('button', text, plain ? 'plain' : ''), { type: 'button', disabled: !!off });
+  const button = (text, run, { name, plain, remove, off } = {}) => {
+    const made = Object.assign(make('button', text, remove ? 'plain remove' : plain ? 'plain' : ''), { type: 'button', disabled: !!off });
     if (name) made.setAttribute('aria-label', text + ', ' + name);
     made.addEventListener('click', run);
     return made;
@@ -55,8 +55,15 @@ const gamePage = (() => {
     else if (!game.ready) parts.push('Has not learned anything yet');
     if (game.practiced) parts.push('Practiced ' + time(game.practiced));
     if (game.recorded) parts.push('Watched you for ' + time(game.recorded));
-    if (game.from === 'shared') parts.push('Shared by someone else');
     return parts.join('. ') + '.';
+  }
+
+  // A shared game has no version number, so the day it was shared tells how new it is.
+  const day = (made) => new Date(made + 'T00:00').toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+  function origin({ authors, made }) {
+    const line = make('p', '', 'muted');
+    line.append(authorLine(authors), made ? ', version of ' + day(made) : '');
+    return line;
   }
 
   function progress(running) {
@@ -86,7 +93,7 @@ const gamePage = (() => {
   function card(game) {
     const box = make('article', '', 'card'), title = make('div'), busy = !!view.running, name = game.name;
     title.append(make('strong', name), make('span', ' ' + game.app, 'muted'));
-    box.append(title, make('p', describe(game), 'muted'));
+    box.append(title, ...(game.from === 'shared' ? [origin(game)] : []), make('p', describe(game), 'muted'));
     if (view.running?.id === game.id) { box.append(progress(view.running)); if (game.history.length > 2) box.append(chart(game.history, name)); return box; }
     const row = make('div', '', 'account-actions game-actions');
     if (game.ready) row.append(button('Play', () => act({ what: 'play', id: game.id }), { name, off: busy }));
@@ -101,8 +108,8 @@ const gamePage = (() => {
       if (game.score) row.append(button('Share', () => share(game.id), { name, plain: true, off: busy }));
     }
     if (game.versions.length) row.append(button('Use earlier version', () => act({ what: 'back', id: game.id }), { name, plain: true, off: busy }));
-    if (game.recorded) row.append(button('Delete recording', () => window.confirm('Delete what WormDive recorded of “' + name + '”? What it learned stays.') && act({ what: 'forget', id: game.id }), { name, plain: true, off: busy }));
-    row.append(button('Delete', () => window.confirm('Delete “' + name + '” and everything WormDive learned about it?') && act({ what: 'remove', id: game.id }), { name, plain: true, off: busy }));
+    if (game.recorded) row.append(button('Delete recording', () => window.confirm('Delete what WormDive recorded of “' + name + '”? What it learned stays.') && act({ what: 'forget', id: game.id }), { name, remove: true, off: busy }));
+    row.append(button('Delete', () => window.confirm('Delete “' + name + '” and everything WormDive learned about it?') && act({ what: 'remove', id: game.id }), { name, remove: true, off: busy }));
     box.append(row);
     if (view.trains && game.stills.length && !busy) {
       if (!game.end) box.append(choices(game));
@@ -118,12 +125,16 @@ const gamePage = (() => {
     const about = await act({ what: 'preview', id }, true);
     if (!about) return;
     const box = make('div', '', 'group'), list = make('ul');
-    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
+    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Day: ' + day(about.made), 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
     box.append(make('p', 'The file contains this and nothing else. Nothing is sent. You decide where the file goes. The page about trained games on GitHub explains how to add it for everyone.'), list);
+    const [first] = about.authors, names = make('div', '', 'two-columns');
+    const field = (text, value, most) => { const label = make('label', text), input = Object.assign(document.createElement('input'), { value, maxLength: most, spellcheck: false }); label.append(input); names.append(label); return input; };
+    const name = field('Your name (optional)', first?.name ?? '', 60), github = field('Your GitHub name (optional)', first?.github ?? '', 39);
     const pictures = make('div', '', 'game-pictures'), row = make('div', '', 'account-actions');
     pictures.append(picture(about), ...(about.end ? [picture(about.end)] : []));
-    box.append(pictures);
-    row.append(button('Save file', async () => { if (await act({ what: 'share', id }, true)) { sharing = null; render(); } }), button('Cancel', () => { sharing = null; render(); }, { plain: true }));
+    box.append(pictures, names, make('p', 'These go into the file as its author, for everyone to see. The shared list only takes games with a name.', 'hint'));
+    row.append(button('Save file', async () => { const account = github.value.trim().replace(/^@/, ''), person = name.value.trim() || account;
+      if (await act({ what: 'share', id, by: person ? [{ name: person, ...(account && { github: account }) }] : [] }, true)) { sharing = null; render(); } }), button('Cancel', () => { sharing = null; render(); }, { plain: true }));
     box.append(row);
     sharing = { id, box };
     render();
@@ -137,7 +148,7 @@ const gamePage = (() => {
     byId('add-game').disabled = !!view.running;
     byId('shared-games').replaceChildren(...view.shared.games.map((game) => {
       const box = make('article', '', 'card tab-head'), about = make('div');
-      about.append(make('strong', game.name), make('span', ' ' + game.app, 'muted'), make('p', 'Rounds last about ' + game.score + ' s. ' + Math.round(game.size / 1000) + ' KB', 'muted'));
+      about.append(make('strong', game.name), make('span', ' ' + game.app, 'muted'), origin(game), make('p', 'Rounds last about ' + game.score + ' s. ' + Math.round(game.size / 1000) + ' KB', 'muted'));
       box.append(about, button('Download', () => act({ what: 'get', id: game.id }), { name: game.name }));
       return box;
     }));

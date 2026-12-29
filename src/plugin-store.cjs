@@ -50,9 +50,9 @@ class PluginStore {
   // installed: what plugins.list() gives.
   view(installed) {
     const list = this.entries.map((entry) => {
-      const { id, name, version, description, needs } = entry.plugin, have = installed.find((plugin) => plugin.id === id);
+      const { id, name, version, description, authors, needs } = entry.plugin, have = installed.find((plugin) => plugin.id === id);
       return {
-        id, name, version, description, icon: entry.icon ?? '', size: entry.files.reduce((sum, { size }) => sum + size, 0), access: access(entry.plugin), mark: mark(entry),
+        id, name, version, description, authors, icon: entry.icon ?? '', size: entry.files.reduce((sum, { size }) => sum + size, 0), access: access(entry.plugin), mark: mark(entry),
         installed: have?.version ?? null, update: !!have && newer(version, have.version), edited: !!have && !have.official,
         needs: needs && newer(needs, this.version) ? needs : '', progress: this.busy.get(id) ?? null,
       };

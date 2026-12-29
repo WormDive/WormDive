@@ -6,7 +6,7 @@ A file holds the name of the game and its app, how well it plays, how a new roun
 
 ## Share yours
 
-1. In WormDive, open **Games**, and press **Share** on a game that has practiced. You see everything the file contains. Save it.
+1. In WormDive, open **Games**, and press **Share** on a game that has practiced. You see everything the file contains. Enter your name, and your GitHub name if you like, so that people see who made it. Save it.
 2. Put the file in this folder.
 3. Run `npm run catalog`. It checks the file and adds it to the list.
 4. Open a pull request with both changes.

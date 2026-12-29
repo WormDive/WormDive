@@ -4,8 +4,14 @@
    "plugin": {
     "id": "ai-team",
     "name": "AI team",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Has the AI apps on your PC, such as Claude or ChatGPT, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
+    "authors": [
+     {
+      "name": "WormDive",
+      "github": "WormDive"
+     }
+    ],
     "icon": "icon.svg",
     "skills": [
      {
@@ -29,8 +35,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 580,
-     "sha256": "23c0e71eb68f41a14403a6717e845fe7a8fb7daa62f055e5b567d32347055c28"
+     "size": 649,
+     "sha256": "123f147e8f5e55b6f1d0005f4db9885c91fe8b2bd35f783050f7faf0c324184b"
     },
     {
      "name": "skills/leading.md",
@@ -43,8 +49,14 @@
    "plugin": {
     "id": "dictionary",
     "name": "Dictionary",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "Teaches WormDive slang and other everyday ways to say things, so more requests run at once without the AI. You can add your own words too.",
+    "authors": [
+     {
+      "name": "WormDive",
+      "github": "WormDive"
+     }
+    ],
     "icon": "icon.svg",
     "features": [
      "dictionary"
@@ -982,8 +994,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 14224,
-     "sha256": "51e678cf45603ebe4869a8e1f540ad9154fcab7cf41dc7e6054602536c743e7c"
+     "size": 14293,
+     "sha256": "a68f01562a19a176fb7e2e25a2ba5e68d73d067971bda3829e7d26f470ac4687"
     }
    ]
   },
@@ -991,8 +1003,14 @@
    "plugin": {
     "id": "game-training",
     "name": "Game training",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "WormDive watches you play a game, copies you, and then practices by itself to get better. Everything it learns stays on this PC unless you share it. For single-player games with the keyboard.",
+    "authors": [
+     {
+      "name": "WormDive",
+      "github": "WormDive"
+     }
+    ],
     "icon": "icon.svg",
     "features": [
      "games"
@@ -1012,8 +1030,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 344,
-     "sha256": "cbda668cb50d055d8e39bed1e883f8dda3a4f1ac475ce10167f0298620f149d7"
+     "size": 413,
+     "sha256": "755474b7d634a9199c7f2e9f9cb58c130aac0f047900e6551fed1c8f6243a13f"
     }
    ]
   },
@@ -1021,8 +1039,14 @@
    "plugin": {
     "id": "learning",
     "name": "Learning",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "WormDive notes what worked in your apps and uses it the next time, so tasks you repeat get faster and need fewer tries. The notes are kept in a file on this PC, and you can read or delete each one.",
+    "authors": [
+     {
+      "name": "WormDive",
+      "github": "WormDive"
+     }
+    ],
     "icon": "icon.svg",
     "features": [
      "learning"
@@ -1042,8 +1066,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 343,
-     "sha256": "0b48f40e02bfaca2511c60f7f18f03bd3cbc18bd0c7447044b24e1a4d4fe1b45"
+     "size": 412,
+     "sha256": "6a59c404e52271c4c95962618cfc7c4225ac924688559f6123f55f78f54b46e1"
     }
    ]
   },
@@ -1051,8 +1075,14 @@
    "plugin": {
     "id": "macros",
     "name": "Macros",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "Save tasks as macros, repeat them, and run them at set times. Comes with a few to start from. None of them runs by itself.",
+    "authors": [
+     {
+      "name": "WormDive",
+      "github": "WormDive"
+     }
+    ],
     "icon": "icon.svg",
     "features": [
      "macros"
@@ -1108,8 +1138,8 @@
    "files": [
     {
      "name": "README.md",
-     "size": 1320,
-     "sha256": "66b5e6a8137fc749d8fe42e81474914be3b03e9b3998fc8b540288c424ffe84b"
+     "size": 1410,
+     "sha256": "f411a06317ef97f3b5ee359557dfa8287a03bac171f2279400c401b6caf8e4da"
     },
     {
      "name": "icon.svg",
@@ -1118,8 +1148,8 @@
     },
     {
      "name": "plugin.json",
-     "size": 1735,
-     "sha256": "62588343a3a2a30dd06a85361fc4b47ef8dcd40ebd464613537622ff9f0fa464"
+     "size": 1804,
+     "sha256": "2e85f2f899530dfba58dce469bcbac6e607c250a1bd8f073288f3c0c57b0e084"
     },
     {
      "name": "skills/writing-steps.md",

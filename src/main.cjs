@@ -41,6 +41,7 @@ const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { Games, GameStore } = require('./games.cjs');
+const { authors, authorPage } = require('./authors.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Meetings } = require('./meeting.cjs');
 const { MeetingListener } = require('./meeting-listener.cjs');
@@ -1431,7 +1432,8 @@ async function manageRecipes(raw) {
 }
 
 async function manageGames(raw) {
-  const { what, id, name, handle, still, minutes } = z.strictObject({
+  const { what, id, name, handle, still, minutes, by } = z.strictObject({
+    by: authors.optional(),
     what: z.enum(['list', 'windows', 'add', 'record', 'learn', 'practice', 'play', 'stop', 'back', 'remove', 'forget', 'preview', 'share', 'get', 'check']),
     id: z.string().max(60).optional(), name: z.string().max(60).optional(), handle: z.string().max(30).optional(), still: z.number().int().min(0).max(9).nullable().optional(), minutes: z.number().int().min(1).max(240).optional(),
   }).parse(raw);
@@ -1453,9 +1455,10 @@ async function manageGames(raw) {
   if (what === 'preview') return games.share(id).about;
   if (what === 'share') {
     // What was shown is what is saved. Sending it on is up to the user.
-    const { name: file, text } = games.share(id), { canceled, filePath } = await dialog.showSaveDialog(panel, { title: 'Save the trained game', defaultPath: path.join(app.getPath('downloads'), file), filters: [{ name: 'Trained game', extensions: ['json'] }] });
+    const { name: file, text } = games.share(id, by), { canceled, filePath } = await dialog.showSaveDialog(panel, { title: 'Save the trained game', defaultPath: path.join(app.getPath('downloads'), file), filters: [{ name: 'Trained game', extensions: ['json'] }] });
     if (canceled) return null;
     await require('node:fs/promises').writeFile(filePath, text);
+    await games.save(Object.assign(games.get(id), { authors: by ?? [] }));
     shell.showItemInFolder(filePath);
     return 'saved';
   }
@@ -2136,6 +2139,7 @@ function initializeIpc() {
         return { ...found, models: guide.sort(found.models, info.family) };
       }
       case 'servers': return findServers();
+      case 'author': return shell.openExternal(authorPage(z.string().parse(value)));
       case 'update': return updateApp(z.enum(['view', 'check', 'install', 'page']).parse(value));
       case 'compare': return guide.load();
       case 'plugins': return managePlugins(value);

@@ -599,9 +599,9 @@ async function verifyAudioSettings(panel) {
   await picture('-developer');
   await panel.evaluate('window.wormdive.call("report", "It is listed at once.")');
   await eventually('A new error appears by itself', async () => /It is listed at once/.test((await entries())[0]), 5000);
-  await panel.evaluate('const area = document.querySelector("#problem-area"); area.value = "plugins"; area.dispatchEvent(new Event("change")); true');
+  await panel.evaluate('document.querySelector("#problem-area [data-area=plugins]").click(); true');
   await eventually('Plugins have a list of their own', async () => !(await entries()).length && await panel.evaluate('!document.querySelector("#problem-empty").hidden'));
-  await panel.evaluate('window.confirm = () => true; area.value = "app"; area.dispatchEvent(new Event("change")); true');
+  await panel.evaluate('window.confirm = () => true; document.querySelector("#problem-area [data-area=app]").click(); true');
   // It can hold more, such as a shortcut that another copy of WormDive already uses.
   await eventually('The list of the app is back', async () => (await entries()).some((row) => /out of worms/.test(row)));
   await panel.evaluate('document.querySelector("#clear-problems").click(); true');

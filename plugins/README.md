@@ -14,13 +14,14 @@ Make a folder called `my-first-plugin` and put this in it as `plugin.json`:
   "name": "My first plugin",
   "version": "1.0.0",
   "description": "Opens a blank page to write on.",
+  "authors": [{ "name": "Your name", "github": "your-github-name" }],
   "macros": [
     { "name": "Blank page", "steps": ["Open Notepad with a new, empty document."] }
   ]
 }
 ```
 
-In WormDive, open **Settings**, then **Plugins**, and choose **Add plugin**. Pick the `plugin.json` in your folder. Open **What it can do** to check it, then choose **Allow and turn on**.
+In WormDive, open **Plugins** and choose **Add from file**. Pick the `plugin.json` in your folder. Check what it can do, then choose **Allow and turn on**.
 
 ## Folder layout
 
@@ -44,6 +45,7 @@ Unknown fields are refused, so a spelling mistake shows up at once. The first fo
 | `name` | Name people see | 60 characters |
 | `version` | For example `1.2.0` | 30 characters |
 | `description` | What it is for | 500 characters |
+| `authors` | The people who made it, each with a `name` and, if you like, a `github` account name. They are shown next to the version | 10 people, 60 characters for each name |
 | `icon` | A picture in the plugin | A `.svg` or `.png` file up to 64 KB. A square one looks best |
 | `needs` | The oldest WormDive that can use it | For example `1.2.0` |
 | `features` | Parts of WormDive to turn on | `"macros"`, `"learning"`, `"games"`, and `"dictionary"` |
@@ -77,6 +79,7 @@ This one rolls a die. It needs [Node.js](https://nodejs.org) on the PC. Put both
   "name": "Dice",
   "version": "1.0.0",
   "description": "Rolls a die with any number of sides.",
+  "authors": [{ "name": "Your name" }],
   "mcpServers": {
     "roller": { "command": "node", "args": ["server.cjs"] }
   }
@@ -87,7 +90,7 @@ This one rolls a die. It needs [Node.js](https://nodejs.org) on the PC. Put both
 
 ```js
 // WormDive sends one JSON message per line and reads the answers the same way.
-// Use console.error for your own messages. They appear in Settings > Developer, under Plugins.
+// Use console.error for your own messages. They appear under About > Troubleshooting > Plugins.
 // Anything else on standard output breaks the conversation.
 const readline = require('node:readline');
 
@@ -122,15 +125,15 @@ The AI sees this tool as `dice__roller__roll`. For larger servers, the official 
 
 ## Import and approval
 
-1. Choose **Add plugin** and pick a `.zip`, or the `plugin.json` in a plugin folder. WormDive copies the plugin here. You can also put a folder here yourself. **Open plugins folder** brings you here.
-2. The plugin is listed but turned off. **What it can do** shows what it adds. None of its programs run yet.
+1. Choose **Add from file** and pick a `.zip`, or the `plugin.json` in a plugin folder. WormDive copies the plugin here. You can also put a folder here yourself. **Open folder** brings you here.
+2. The plugin is listed but turned off. The page shows what it can do. None of its programs run yet.
 3. Choose **Allow and turn on** if you trust it. A program in a plugin can do anything you can do on this PC.
 
 WormDive remembers exactly what you approved. If one of those files changes, the plugin turns off and is marked as changed until you approve it again. Files that a plugin adds later do not count until your next approval, which includes everything in the folder. A plugin that saves data or a log should therefore keep it somewhere else. If you add a file, mention it in `plugin.json` or in a file you already approved.
 
-Plugins under **More plugins** come from the WormDive project. The page shows what each one can do before you choose **Download**, so it is turned on right away. An update stays on only when it can do the same as before. To build on one, copy it under a new `id`, or the next update replaces your changes.
+Plugins under **Get more** come from the WormDive project. The page shows what each one can do before you choose **Download**, so it is turned on right away. An update stays on only when it can do the same as before. To build on one, copy it under a new `id`, or the next update replaces your changes.
 
-To offer a plugin there, add its folder to `plugins` in the WormDive source code, run `npm run catalog`, and open a pull request. Raise `version` with every change.
+To offer a plugin there, add its folder to `plugins` in the WormDive source code, run `npm run catalog`, and open a pull request. Raise `version` with every change. A plugin there must name its `authors`. When you improve someone else's, keep their name and add yours. The names of plugins that somebody adds from a file are marked “name not checked”, because anyone can write any name there.
 
 ## Test it
 

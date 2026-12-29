@@ -3,6 +3,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { z } = require('zod');
+const { authors } = require('./authors.cjs');
 const { TrainingThread, readModel, playFields, screenGame, checkMoves, KEYS } = require('./trainer.cjs');
 
 const RATE = 30, BAD_SECONDS = 1.2, KEPT = 3, MINUTES = 20, SHARED = 'wormdive-game', MOST = 2 * 1024 * 1024;
@@ -17,9 +18,11 @@ const restarts = z.union([
   z.strictObject({ keys: z.array(z.string().refine((key) => KEYS.has(key))).min(1).max(4) }),
   z.strictObject({ click: z.strictObject({ x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000) }) }),
 ]).nullable();
+// The day a game was shared stands for its version.
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((text) => !Number.isNaN(Date.parse(text)));
 // What people share. The net itself is checked by readModel: numbers, a list of allowed keys, and nothing else.
 const shared = z.strictObject({
-  format: z.literal(SHARED), version: z.literal(1), name: visible(60), app: visible(80), score: z.number().min(0).max(1e6), minutes: z.number().min(0).max(1e6), restart: restarts, model: z.unknown(),
+  format: z.literal(SHARED), version: z.literal(1), name: visible(60), app: visible(80), authors, made: day, score: z.number().min(0).max(1e6), minutes: z.number().min(0).max(1e6), restart: restarts, model: z.unknown(),
 });
 
 function readShared(text) {
@@ -219,8 +222,8 @@ class Games {
     const mine = [...this.items.values()];
     return {
       running: this.running && { id: this.running.id, what: this.running.what, note: this.running.note, progress: this.running.progress },
-      games: mine.map(({ id, name, app, from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, model, moves, versions = [], restart }) => ({
-        id, name, app, from, score, random, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map((keys) => keys.join('+') || 'nothing'),
+      games: mine.map(({ id, name, app, authors = [], made = '', from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, model, moves, versions = [], restart }) => ({
+        id, name, app, authors, made, from, score, random, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map((keys) => keys.join('+') || 'nothing'),
         end, canPractice: !!model && !!end && !!restart, stills: stills.map(({ picture, times, columns, rows }) => ({ picture, times, columns, rows })),
       })),
       shared: this.store?.view(mine) ?? { games: [], error: '' },
@@ -528,15 +531,16 @@ class Games {
     await this.save(Object.assign(game, { recorded: 0, stills: [] }));
   }
 
-  // Exactly what a shared file contains, and nothing else.
-  share(id) {
-    const game = this.get(id);
+  // Exactly what a shared file contains, and nothing else. by: who made it. Without it, the names used last.
+  share(id, by) {
+    const game = this.get(id), made = new Date(), two = (number) => String(number).padStart(2, '0');
     if (!game.model || !game.score) throw new Error('Let WormDive practice this game first, so that others know how well it plays.');
-    const file = { format: SHARED, version: 1, name: game.name, app: game.app, score: game.score, minutes: Math.round((game.practiced ?? 0) / 60), restart: game.restart ?? null, model: game.model };
+    const file = { format: SHARED, version: 1, name: game.name, app: game.app, authors: by ?? game.authors ?? [...this.items.values()].findLast(({ from, authors }) => from !== 'shared' && authors)?.authors ?? [],
+      made: made.getFullYear() + '-' + two(made.getMonth() + 1) + '-' + two(made.getDate()), score: game.score, minutes: Math.round((game.practiced ?? 0) / 60), restart: game.restart ?? null, model: game.model };
     const text = JSON.stringify(file, null, 1) + '\n';
     readShared(text);
     const { columns, rows, base, moves, over } = readModel(game.model);
-    return { name: game.id + '.json', text, about: { name: file.name, app: file.app, score: file.score, minutes: file.minutes, moves: moves.map((keys) => keys.join('+') || 'nothing'), size: text.length,
+    return { name: game.id + '.json', text, about: { name: file.name, app: file.app, authors: file.authors, made: file.made, score: file.score, minutes: file.minutes, moves: moves.map((keys) => keys.join('+') || 'nothing'), size: text.length,
       restart: file.restart && (file.restart.keys?.join('+') ?? 'a click'), end: over && { picture: Buffer.from(over.look).toString('base64'), columns: over.width, rows: over.height }, picture: Buffer.from(base).toString('base64'), columns, rows } };
   }
 
@@ -544,7 +548,7 @@ class Games {
     const file = readShared(text), old = this.items.get(id);
     if (old && old.from !== 'shared') throw new Error('You already have a game of your own with this name.');
     await this.save({
-      id, name: file.name, app: file.app, title: file.name, from: 'shared', keys: WATCHED, model: file.model, score: file.score, practiced: file.minutes * 60, restart: file.restart, end: !!file.model.over, mark: sha256(text),
+      id, name: file.name, app: file.app, authors: file.authors, made: file.made, title: file.name, from: 'shared', keys: WATCHED, model: file.model, score: file.score, practiced: file.minutes * 60, restart: file.restart, end: !!file.model.over, mark: sha256(text),
       added: new Date().toISOString(), versions: old ? [...(old.versions ?? []), { model: old.model, score: old.score }].slice(-KEPT) : [],
     });
   }
@@ -566,7 +570,7 @@ class Games {
 }
 
 const listed = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/), name: visible(60), app: visible(80), score: z.number().min(0).max(1e6), minutes: z.number().min(0).max(1e6),
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/), name: visible(60), app: visible(80), authors, made: day, score: z.number().min(0).max(1e6), minutes: z.number().min(0).max(1e6),
   size: z.number().int().min(1).max(MOST), sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
@@ -604,7 +608,7 @@ class GameStore {
   }
 
   view(mine) {
-    return { error: this.error, games: this.entries.filter(({ id }) => !mine.some((game) => game.id === id)).map(({ id, name, app, score, minutes, size }) => ({ id, name, app, score, minutes, size })) };
+    return { error: this.error, games: this.entries.filter(({ id }) => !mine.some((game) => game.id === id)).map(({ id, name, app, authors, made, score, minutes, size }) => ({ id, name, app, authors, made, score, minutes, size })) };
   }
 
   async get(games, id) {

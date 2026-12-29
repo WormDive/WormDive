@@ -33,6 +33,7 @@ Typo fixes, formatting, dependency updates, and documentation-only changes are a
 3. Run `npm test`. If you changed how WormDive uses the desktop, also run `npm run verify:desktop`.
 4. Open a pull request that says what the change solves and how you tested it. Name any code that came from elsewhere, and any substantial part made with an AI tool.
 5. Sign the CLA when the check on your pull request asks for it. Nothing is merged before that.
-6. After the merge, a maintainer adds a Qualifying Contribution to [APPROVED_CONTRIBUTORS.md](APPROVED_CONTRIBUTORS.md).
+6. For a plugin or a trained game, name yourself in its `authors`. WormDive shows it next to the version.
+7. After the merge, a maintainer adds a Qualifying Contribution to [APPROVED_CONTRIBUTORS.md](APPROVED_CONTRIBUTORS.md).
 
 Report security problems privately through **Security > Report a vulnerability** on GitHub, not in a public issue.
