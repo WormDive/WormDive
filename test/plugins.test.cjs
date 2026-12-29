@@ -350,6 +350,9 @@ test('A plugin is downloaded, checked, turned on, and updated', async (t) => {
   await store.check(true);
   await assert.rejects(store.download('sample', (await view()).plugins[0].mark), /not what the list says/);
   assert.equal((await plugins.list())[0].version, '1.3.0', 'Nothing broken was installed');
+  const strange = await shop(t, [{}, { id: 'later', extra: { features: ['not yet known'] } }]), other = new PluginStore({ source: strange.source, version: '1.0.0', plugins });
+  await other.check();
+  assert.deepEqual(other.view([]).plugins.map(({ id }) => id), ['sample'], 'One that needs a newer app does not hide the rest');
   const offline = new PluginStore({ source: 'http://127.0.0.1:9/catalog.json', version: '1.0.0', plugins });
   await offline.check();
   assert.match(offline.view([]).error, /Could not reach/);

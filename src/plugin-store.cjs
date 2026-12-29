@@ -3,11 +3,12 @@ const { z } = require('zod');
 const { Files, LIMITS, manifest, access, newer, readManifest, same } = require('./plugins.cjs');
 
 const MOST = 2 * 1024 * 1024;
-const catalog = z.object({ plugins: z.array(z.object({
+const listed = z.object({
   plugin: manifest,
   icon: z.string().regex(/^data:image\/(?:svg\+xml|png);base64,[A-Za-z0-9+/=]+$/).max(200_000).optional(),
   files: z.array(z.object({ name: z.string().max(200), size: z.number().int().nonnegative().max(LIMITS.total), sha256: z.string().regex(/^[0-9a-f]{64}$/) })).min(1).max(LIMITS.files),
-})).max(200) });
+});
+const catalog = z.object({ plugins: z.array(z.unknown()).max(200) });
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const mark = (entry) => sha256(JSON.stringify([entry.plugin, entry.files]));
 const lost = (error) => error.name === 'TimeoutError' || ['fetch failed', 'terminated'].includes(error.message);
@@ -39,7 +40,8 @@ class PluginStore {
       if (text.length > MOST) throw new Error('The list of plugins is too large.');
       let list;
       try { list = catalog.parse(JSON.parse(text)); } catch { throw new Error('The list of plugins could not be read. It may need a newer WormDive.'); }
-      this.entries = list.plugins;
+      // One plugin that needs something newer must not hide the others.
+      this.entries = list.plugins.map((entry) => listed.safeParse(entry)).filter(({ success }) => success).map(({ data }) => data);
       this.error = '';
       this.checked = Date.now();
     } catch (error) { this.error = lost(error) ? 'Could not reach the list of plugins. Check the internet connection.' : error.message; }

@@ -129,7 +129,7 @@ td small { display: block; color: var(--muted); }
 td:last-child { text-align: right; }
 td button { padding: 4px 11px; }
 tr.current td { background: #2b2224; }
-.tab, #plugin-list, #plugin-store, #store-list, #macros, #macro-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.tab, #plugin-list, #plugin-store, #store-list, #lessons, #lesson-list, #macros, #macro-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
 .tab-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tab-head p, .tab-head h3, .card p { margin: 0; }
 .tab-head .account-actions { flex: 0 0 auto; }

@@ -2,7 +2,7 @@
 const pluginPage = (() => {
   const byId = (id) => document.getElementById(id);
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  let view = { plugins: [], store: { plugins: [] }, macros: [], running: null };
+  let view = { plugins: [], store: { plugins: [] }, lessons: [], macros: [], running: null };
   let editing = null;
 
   const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -104,6 +104,13 @@ const pluginPage = (() => {
     return card;
   }
 
+  function lessonCard({ id, app, task, way }) {
+    const card = make('article', '', 'card tab-head'), about = make('div');
+    about.append(make('strong', task), make('span', app && ' ' + app, 'muted'), make('p', way));
+    card.append(about, button('Delete', () => act('remove-lesson', { id: String(id) }), 'plain'));
+    return card;
+  }
+
   function render() {
     byId('plugin-list').replaceChildren(...view.plugins.map(pluginCard));
     if (!view.plugins.length) byId('plugin-list').append(make('p', 'No plugins yet. Download one below, or add your own.', 'muted'));
@@ -111,6 +118,10 @@ const pluginPage = (() => {
     byId('store-list').replaceChildren(...more.map(storeCard));
     byId('store-note').textContent = view.store.error || (!view.store.checked ? 'Looking for plugins…' : more.length ? '' : 'You have every plugin there is.');
     showBadge();
+    byId('lessons').hidden = !view.features.includes('learning');
+    byId('clear-lessons').disabled = !view.lessons.length;
+    byId('lesson-list').replaceChildren(...[...view.lessons].reverse().map(lessonCard));
+    if (!view.lessons.length) byId('lesson-list').append(make('p', 'Nothing yet. Notes appear here when WormDive finds out what works in your apps.', 'muted'));
     const on = view.features.includes('macros');
     byId('macros').hidden = !on;
     byId('macro-list').replaceChildren(...view.macros.map(macroCard));
@@ -161,6 +172,7 @@ const pluginPage = (() => {
   const refresh = async () => { const next = await window.wormdive.call('plugins', { what: 'list' }).catch(() => null); if (next) { view = next; render(); } };
   window.wormdive.on('plugins-changed', refresh);
   byId('check-plugins').addEventListener('click', async () => { byId('store-note').textContent = 'Checking…'; if (await act('check') && !view.store.error) say(view.store.updates ? 'There are newer versions.' : 'Everything is up to date.'); });
+  byId('clear-lessons').addEventListener('click', () => { if (window.confirm('Delete everything WormDive learned about your apps?')) act('clear-lessons'); });
   byId('macro-when').addEventListener('change', showWhen);
   byId('new-macro').addEventListener('click', () => edit());
   byId('save-macro').addEventListener('click', saveMacro);

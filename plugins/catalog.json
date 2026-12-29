@@ -2,6 +2,75 @@
  "plugins": [
   {
    "plugin": {
+    "id": "ai-team",
+    "name": "AI team",
+    "version": "1.0.0",
+    "description": "Has the AI apps on your PC, such as Claude or ChatGPT, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
+    "icon": "icon.svg",
+    "skills": [
+     {
+      "name": "Leading other AI apps",
+      "description": "How to give work to other AI apps on this PC, follow it, and put the results together. Read this only when the user asks for work from another AI app or from several AIs.",
+      "file": "skills/leading.md"
+     }
+    ]
+   },
+   "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMzZjNhNjMiLz48cGF0aCBkPSJNMzIgMjVMMTcgNDNNMzIgMjVsMTUgMThNMzIgMjV2MjAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2NmYzhmZiIgc3Ryb2tlLXdpZHRoPSIzLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMjAiIHI9IjgiIGZpbGw9IiNmZjhmODYiLz48Y2lyY2xlIGN4PSIxNiIgY3k9IjQ1IiByPSI2IiBmaWxsPSIjZjNmMGZmIi8+PGNpcmNsZSBjeD0iMzIiIGN5PSI0NyIgcj0iNiIgZmlsbD0iI2YzZjBmZiIvPjxjaXJjbGUgY3g9IjQ4IiBjeT0iNDUiIHI9IjYiIGZpbGw9IiNmM2YwZmYiLz48L3N2Zz4K",
+   "files": [
+    {
+     "name": "README.md",
+     "size": 600,
+     "sha256": "edf87abde29d47e9138179e9475b1771afad419b04564e6d8c60519fb808436e"
+    },
+    {
+     "name": "icon.svg",
+     "size": 420,
+     "sha256": "5a91f0df5d61588f72cc93c9d568b6f35840608cd13d058040fc7a12215c66a4"
+    },
+    {
+     "name": "plugin.json",
+     "size": 580,
+     "sha256": "23c0e71eb68f41a14403a6717e845fe7a8fb7daa62f055e5b567d32347055c28"
+    },
+    {
+     "name": "skills/leading.md",
+     "size": 2630,
+     "sha256": "96cef4e5ba937a7c309eef3a68c0e0417453e8705e8cc0fafb21cd5e5ac9b0f5"
+    }
+   ]
+  },
+  {
+   "plugin": {
+    "id": "learning",
+    "name": "Learning",
+    "version": "1.0.0",
+    "description": "WormDive notes what worked in your apps and uses it the next time, so tasks you repeat get faster and need fewer tries. The notes stay on this PC, and you can read or delete each one.",
+    "icon": "icon.svg",
+    "features": [
+     "learning"
+    ]
+   },
+   "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMyYzRhNmUiLz48cGF0aCBkPSJNMzIgMTRhMTMgMTMgMCAwIDAtNy41IDIzLjZjMS42IDEuMiAyLjUgMi43IDIuNSA0LjRoMTBjMC0xLjcuOS0zLjIgMi41LTQuNEExMyAxMyAwIDAgMCAzMiAxNHoiIGZpbGw9IiNmZmQ5OGEiLz48cGF0aCBkPSJNMjcuNSA0N2g5TTI5LjUgNTJoNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZGNlYmZmIiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+Cg==",
+   "files": [
+    {
+     "name": "README.md",
+     "size": 678,
+     "sha256": "0ed45a31e5cb3d8a9023774a82191ff9913a9e09a2ea7328110de9f5069e15ef"
+    },
+    {
+     "name": "icon.svg",
+     "size": 343,
+     "sha256": "73df20eb4423bc875426a6ee4efd5f2927cf9551f985be5120e152ad58cbcc6b"
+    },
+    {
+     "name": "plugin.json",
+     "size": 329,
+     "sha256": "90fc2bff5dbb008e2aac889cf4e8c9c3ec0acaf3011bd976dccdb6837c2edf7c"
+    }
+   ]
+  },
+  {
+   "plugin": {
     "id": "macros",
     "name": "Macros",
     "version": "1.1.0",

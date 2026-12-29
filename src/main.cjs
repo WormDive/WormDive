@@ -175,7 +175,7 @@ async function chooseFirstProvider() {
 
 async function managePlugins(raw) {
   const { what, id, macro, enabled, fingerprint } = z.object({
-    what: z.enum(['list', 'check', 'download', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro']),
+    what: z.enum(['list', 'check', 'download', 'import', 'folder', 'enable', 'remove', 'save-macro', 'remove-macro', 'run-macro', 'stop-macro', 'remove-lesson', 'clear-lessons']),
     id: z.string().max(80).optional(), macro: z.unknown().optional(), enabled: z.boolean().optional(), fingerprint: z.string().max(100).optional(),
   }).parse(raw);
   const { plugins, macros, store } = abilities;
@@ -198,6 +198,8 @@ async function managePlugins(raw) {
   if (what === 'remove-macro') macros.remove(id);
   if (what === 'run-macro') abilities.start(id);
   if (what === 'stop-macro') macros.stop();
+  if (what === 'remove-lesson') await abilities.lessons.remove(Number(id));
+  if (what === 'clear-lessons') await abilities.lessons.clear();
   return abilities.view();
 }
 
@@ -2014,7 +2016,7 @@ async function started() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
   await refresh();
   abilities = new Abilities({
-    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'),
+    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'), lessonFile: path.join(home, 'lessons.json'),
     guide: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'), 'plugins', 'README.md'),
     // A test profile can use a list of its own.
     store: { source: process.env.WORMDIVE_HOME && process.env.WORMDIVE_PLUGIN_LIST || require('../package.json').plugins, version: app.getVersion() },

@@ -1,0 +1,14 @@
+{
+  "id": "ai-team",
+  "name": "AI team",
+  "version": "1.0.0",
+  "description": "Has the AI apps on your PC, such as Claude or ChatGPT, work on parts of one task or on tasks of their own, while WormDive hands out the work and brings the results together.",
+  "icon": "icon.svg",
+  "skills": [
+    {
+      "name": "Leading other AI apps",
+      "description": "How to give work to other AI apps on this PC, follow it, and put the results together. Read this only when the user asks for work from another AI app or from several AIs.",
+      "file": "skills/leading.md"
+    }
+  ]
+}
