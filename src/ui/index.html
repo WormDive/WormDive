@@ -347,7 +347,7 @@
           <div class="card group">
             <h3>What did they just say?</h3>
             <label class="check"><input id="recent-sound" type="checkbox"> Keep the last half minute of this PC’s sound, so that I can ask</label>
-            <div class="note"><p class="hint">It stays in memory on this PC and becomes words only when you ask.</p><details class="help"><summary aria-label="More about the last half minute of sound">?</summary><p>It is written over all the time. While it is on, the bar shows a speaker button that turns it off.</p></details></div>
+            <div class="note"><p class="hint">It stays in memory on this PC and becomes words only when you ask, or while you wait for a word in it.</p><details class="help"><summary aria-label="More about the last half minute of sound">?</summary><p>It is written over all the time. While it is on, the bar shows a speaker button that turns it off.</p></details></div>
           </div>
         </div>
         <div class="part" id="part-speaking" hidden>
@@ -408,7 +408,7 @@
             <p id="memory-note" class="hint" role="status"></p>
           </div>
           <div class="card group">
-            <h3>What did I miss?</h3>
+            <h3 id="watch-before" tabindex="-1">What did I miss?</h3>
             <label class="check"><input id="diary-on" type="checkbox"> Keep a diary of the words on my screen, so that I can ask</label>
             <div class="two-columns">
               <label>How much <select id="diary-minutes"><option value="10">The last 10 minutes</option><option value="30">The last 30 minutes</option><option value="60">The last hour</option></select></label>
@@ -417,9 +417,15 @@
             <div class="note"><p class="hint">It stays in memory on this PC. The AI you chose gets it only when you ask about it.</p><details class="help"><summary aria-label="More about the screen diary">?</summary><p>WormDive keeps the names of windows and pages and the words in them, but no pictures. Private browser windows, password managers, and password fields are always left out. Everything is gone when you turn it off or quit WormDive. While it is on, the bar shows an eye that turns it off.</p></details></div>
             <p id="diary-note" class="hint" role="status"></p>
           </div>
+          <div class="card group">
+            <h3>Tell me when</h3>
+            <label class="check"><input id="diary-covered" type="checkbox"> Also watch apps and pages that other windows cover</label>
+            <div class="note"><p class="hint">While WormDive watches one, all such apps go on working when they are covered. That uses more power, and chat apps may mark messages as read.</p><details class="help"><summary aria-label="More about covered windows">?</summary><p>Browsers and many apps, such as Discord, stop updating as soon as another window covers them fully. This keeps them going, but only while you wait for something in one of them. Minimized windows still stop. With the browser extension, web pages and most videos can be watched without this.</p></details></div>
+          </div>
           <div id="watch-card" class="card group" hidden>
-            <h3>Watching for</h3>
-            <ul id="watch-list" class="memory"></ul>
+            <div class="tab-head"><h3 id="watch-title">Watching for</h3><button type="button" id="watch-stop-all" class="plain remove" hidden>Stop all</button></div>
+            <ul id="watch-list" class="memory" aria-labelledby="watch-title"></ul>
+            <p id="watch-note" class="hint" role="status"></p>
           </div>
         </div>
         <div class="part" id="part-learned" hidden>
@@ -473,9 +479,18 @@
           <label>Steps, one on each line, in your own words <textarea id="macro-steps" rows="5"></textarea></label>
           <div class="two-columns">
             <label>Repeat <input id="macro-repeat" type="number" min="1" max="100" value="1"></label>
-            <label>Run it <select id="macro-when"><option value="">When I ask</option><option value="every">Every so often</option><option value="at">At a set time</option></select></label>
+            <label>Run it <select id="macro-when"><option value="">When I ask</option><option value="every">Every so often</option><option value="at">At a set time</option><option value="on">When something happens</option></select></label>
           </div>
           <label id="macro-every-field" hidden>Minutes between runs <input id="macro-every" type="number" min="1" max="43200" value="60"></label>
+          <div id="macro-on-field" hidden>
+            <div class="two-columns">
+              <label>Each time <select id="macro-on"><option value="downloaded">a download is done</option><option value="notified">a notification comes</option><option value="app_starts">an app starts</option><option value="app_ends">an app ends</option><option value="battery_under">the battery is down to</option><option value="battery_over">the battery is up to</option><option value="plugged_in">the PC is plugged in</option><option value="unplugged">the PC is unplugged</option></select></label>
+              <label id="macro-on-app-field">App <input id="macro-on-app" maxlength="120"></label>
+              <label id="macro-on-level-field">Percent <input id="macro-on-level" type="number" min="1" max="100" value="20"></label>
+            </div>
+            <label id="macro-on-text-field">Only with these words (optional) <input id="macro-on-text" maxlength="120"></label>
+            <p class="hint">It starts once you have not used the PC for 15 seconds. If that takes longer than 10 minutes, it is skipped.</p>
+          </div>
           <div id="macro-at-field" class="two-columns" hidden>
             <label>Time <input id="macro-at" type="time" value="09:00"></label>
             <div id="macro-days" class="days" role="group" aria-label="Days"></div>

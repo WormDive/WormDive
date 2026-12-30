@@ -2,74 +2,101 @@ const { Worker } = require('node:worker_threads');
 const { join } = require('node:path');
 const { ADDED, fits } = require('./more-languages.cjs');
 
+const IDLE = 5 * 60_000, GRACE = 5000;
+
 // languages: the folder of the optional model for more languages. It then does the work instead of the included one.
+// One copy serves commands and meetings. It takes most of a gigabyte, so it leaves after some idle minutes, unless keep says to stay.
 class LocalSpeech {
-  constructor(modelDir, languages) {
-    Object.assign(this, { modelDir, languages });
-    this.nextId = 0;
+  constructor(modelDir, languages, { keep = () => false, idle = IDLE } = {}) {
+    Object.assign(this, { modelDir, languages, keep, idle, job: null, waiting: [], nextId: 0 });
   }
 
   getWorker() {
     if (this.worker) return this.worker;
-    const worker = new Worker(join(__dirname, 'voice-worker.cjs'), { workerData: { modelDir: this.modelDir, languages: this.languages } });
+    const worker = this.start();
     this.worker = worker;
-    worker.on('error', () => {
-      if (this.worker === worker) this.worker = null;
+    const lost = () => {
+      if (this.worker !== worker) return;
+      this.worker = null;
+      this.settle(new Error('The local speech engine could not start. Check that the WormDive model files are installed.'));
+    };
+    worker.on('message', ({ id, error, text, parts }) => {
+      if (this.worker !== worker || id !== this.job?.id) return;
+      this.settle(error && new Error('Local transcription failed: ' + error), { text, parts });
     });
-    worker.once('exit', () => {
-      if (this.worker === worker) this.worker = null;
-    });
+    worker.on('error', lost);
+    worker.on('exit', lost);
+    this.used();
     return worker;
   }
 
-  // Loads the model while someone is still talking.
-  prepare() { this.getWorker().postMessage({}); }
+  start() { return new Worker(join(__dirname, 'voice-worker.cjs'), { workerData: { modelDir: this.modelDir, languages: this.languages } }); }
 
-  async transcribe(audio, signal) { return (await this.hear(audio, signal)).text; }
+  // Loads the model while someone is still talking.
+  prepare() {
+    if (this.worker) this.used();
+    else this.getWorker().postMessage({});
+  }
+
+  used() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.job || this.keep() ? this.used() : this.close(), this.idle);
+    this.timer.unref?.();
+  }
+
+  async transcribe(audio, signal, later) { return (await this.hear(audio, signal, false, later)).text; }
 
   // { text }, and with "apart" also { parts }. A part that is not sure was probably said in a language the model does not know.
-  hear(audio, signal, apart) {
+  // later: nobody waits for these words, so a command goes first.
+  hear(audio, signal, apart, later = false) {
     signal.throwIfAborted();
-    const worker = this.getWorker();
-    const id = ++this.nextId;
     return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        signal.removeEventListener('abort', abort);
-        worker.off('message', message);
-        worker.off('error', failure);
-        worker.off('exit', failure);
-      };
-      const abort = () => {
-        cleanup();
-        // Only the native decoder can be mid-clip, and it cannot be interrupted without its worker.
-        if (this.worker === worker) this.close();
+      const job = { audio, apart, later, resolve, reject, done: () => signal.removeEventListener('abort', leave) };
+      const leave = () => {
         reject(signal.reason);
+        if (this.job !== job) { this.waiting = this.waiting.filter((other) => other !== job); return; }
+        // The decoder cannot be interrupted, only ended. It is mostly done in a moment, while loading it again takes seconds.
+        setTimeout(() => { if (this.job === job) this.drop(); }, GRACE).unref?.();
       };
-      const failure = () => {
-        cleanup();
-        if (worker.closed) { reject(new Error('Transcription was interrupted.')); return; }
-        reject(new Error('The local speech engine could not start. Check that the WormDive model files are installed.'));
-      };
-      const message = (reply) => {
-        if (reply.id !== id) return;
-        cleanup();
-        if (reply.error) reject(new Error('Local transcription failed: ' + reply.error));
-        else resolve({ text: reply.text, parts: reply.parts });
-      };
-      worker.on('message', message);
-      worker.once('error', failure);
-      worker.once('exit', failure);
-      signal.addEventListener('abort', abort, { once: true });
-      try { worker.postMessage({ id, audio, apart }, [audio]); }
-      catch (error) { cleanup(); reject(error); }
+      signal.addEventListener('abort', leave, { once: true });
+      const at = later ? -1 : this.waiting.findIndex((other) => other.later);
+      this.waiting.splice(at < 0 ? this.waiting.length : at, 0, job);
+      this.next();
     });
   }
 
-  close() {
-    const worker = this.worker;
+  next() {
+    if (this.job || !this.waiting.length) return;
+    const job = this.job = this.waiting.shift();
+    job.id = ++this.nextId;
+    try { this.getWorker().postMessage({ id: job.id, audio: job.audio, apart: job.apart }, [job.audio]); }
+    catch (error) { this.settle(error); }
+  }
+
+  settle(error, result) {
+    const { job } = this;
+    if (!job) return;
+    this.job = null;
+    job.done();
+    if (error) job.reject(error); else job.resolve(result);
+    // Silence needs no model, so whoever only listens for a word does not keep it.
+    if (result?.text) this.used();
+    this.next();
+  }
+
+  drop() {
+    const { worker } = this;
     this.worker = null;
-    if (worker) worker.closed = true;
     worker?.terminate().catch(() => {});
+    this.settle(new Error('Transcription was interrupted.'));
+  }
+
+  close() {
+    clearTimeout(this.timer);
+    const left = this.waiting;
+    this.waiting = [];
+    this.drop();
+    for (const job of left) { job.done(); job.reject(new Error('Transcription was interrupted.')); }
   }
 }
 
@@ -81,21 +108,21 @@ class AnyLanguage {
   constructor(speech, { folder, installed, chosen = () => ADDED }) { Object.assign(this, { speech, folder, installed, chosen, busy: 0 }); }
 
   // { text, sure, known }: known is the part of the text that was surely understood.
-  async hear(audio, signal) {
-    const copy = this.installed() && this.chosen().length ? audio.slice(0) : null, { parts } = await this.speech.hear(audio, signal, true);
+  async hear(audio, signal, later) {
+    const copy = this.installed() && this.chosen().length ? audio.slice(0) : null, { parts } = await this.speech.hear(audio, signal, true, later);
     const open = parts.filter(({ sure }) => !sure);
-    if (open.length && copy) await this.again(open, new Float32Array(copy), signal);
+    if (open.length && copy) await this.again(open, new Float32Array(copy), signal, later);
     const join = (list) => list.map(({ text }) => text).filter(Boolean).join(' ');
     return { text: join(parts), sure: parts.every(({ sure }) => sure), known: join(parts.filter(({ sure }) => sure)) };
   }
 
-  async again(parts, samples, signal) {
+  async again(parts, samples, signal, later) {
     clearTimeout(this.timer);
     this.busy++;
     try {
       this.more ??= new LocalSpeech(this.speech.modelDir, this.folder);
       for (const part of parts) {
-        const { text } = await this.more.hear(samples.slice(Math.max(0, part.first - MARGIN), part.last + MARGIN).buffer, signal);
+        const { text } = await this.more.hear(samples.slice(Math.max(0, part.first - MARGIN), part.last + MARGIN).buffer, signal, false, later);
         // A language nobody chose is a wrong guess.
         if (!fits(text, this.chosen())) continue;
         part.text = text;
@@ -110,7 +137,11 @@ class AnyLanguage {
     }
   }
 
-  async transcribe(audio, signal) { return (await this.hear(audio, signal)).text; }
+  async transcribe(audio, signal, later) { return (await this.hear(audio, signal, later)).text; }
+
+  // For a meeting: the same models, after everything that somebody is waiting for.
+  aside() { return { transcribe: (audio, signal) => this.transcribe(audio, signal, true), close() {} }; }
+
   rest() { clearTimeout(this.timer); this.more?.close(); this.more = null; }
   close() { this.rest(); this.speech.close(); }
 }

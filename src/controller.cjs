@@ -1,5 +1,5 @@
 const { EventEmitter } = require('node:events');
-const { randomUUID } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools } = require('./protocol.cjs');
 const { hideKeys } = require('./commands.cjs');
@@ -10,6 +10,11 @@ const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
 const { ChatMemory } = require('./chat-memory.cjs');
 const { ByHand } = require('./by-hand.cjs');
+
+// Names for looks, windows, and marks. The AI writes them out with every input, so they are short. The number never comes twice,
+// and the two characters after it make a mistyped one fail instead of meaning another. The letter keeps them from passing for numbers.
+let named = randomInt(36 ** 3);
+const shortId = (letter) => letter + (++named).toString(36) + randomInt(36 ** 2).toString(36).padStart(2, '0');
 
 function inputStep({ action, ...fields }, index) {
   const missing = { click: ['x', 'y'], scroll: ['x', 'y'], type: ['text'], press: ['keys'] }[action]
@@ -192,7 +197,10 @@ class Controller extends EventEmitter {
     this.preview = value;
     if (!value && !this.session) this.latest = null;
     this.update();
-    if (value) this.pump();
+    if (value) {
+      this.capture();
+      this.pump();
+    }
   }
 
   setVoicePhase(phase) {
@@ -322,35 +330,39 @@ class Controller extends EventEmitter {
     this.update();
   }
 
+  // Takes one picture. When nothing on the screen has changed, Windows only says so, and the last one stays.
+  async capture() {
+    const { display, session } = this, had = this.latest?.display === display && this.latest.data ? this.latest : null;
+    try {
+      const started = Date.now();
+      const { data, ...result } = await this.native.request('capture', { display, maxWidth: 2400, pixels: 1600 * 900, ...(had?.stamp && { known: had.stamp }) });
+      if (display !== this.display || session !== this.session || !(this.preview || session)) return;
+      // Another look may have ended first.
+      if (this.latest?.display === display && this.latest.started > started) return;
+      this.latest = { ...result, data: data ?? had.data, display, started, session };
+      if (data) this.emit('frame', data);
+    } catch (error) {
+      // The display may have been unplugged or changed while it was read.
+      const before = this.displays;
+      const layout = (displays) => JSON.stringify(displays.map(({ id, bounds }) => [id, bounds]));
+      const changed = display !== this.display || await this.refreshDisplays().then(
+        (now) => !!now.length && (display !== this.display || layout(now) !== layout(before)), () => false);
+      if (!changed && !error.restarted && session === this.session && (session || this.preview)) {
+        this.preview = false;
+        this.stop('Screen capture ended');
+        this.reportError(error.message);
+      }
+    }
+  }
+
+  // Shows the person the screen, and only while they can see it. A task takes its own picture when it looks.
   async pump() {
-    if (this.pumping || !this.display) return;
+    if (this.pumping) return;
     this.pumping = true;
     try {
-      while (this.session || this.preview) {
-        const display = this.display;
-        const session = this.session;
-        try {
-          const started = Date.now();
-          const result = await this.native.request('capture', { display, maxWidth: 2400, pixels: 1600 * 900 });
-          if (display === this.display && (this.preview || (session && session === this.session))) {
-            this.latest = { ...result, display, started, session };
-            if (session) this.see(session);
-            this.emit('frame', result.data);
-          }
-        } catch (error) {
-          // The display may have been unplugged or changed while it was read.
-          const before = this.displays;
-          const layout = (displays) => JSON.stringify(displays.map(({ id, bounds }) => [id, bounds]));
-          const changed = display !== this.display || await this.refreshDisplays().then(
-            (now) => !!now.length && (display !== this.display || layout(now) !== layout(before)), () => false);
-          if (!changed && !error.restarted && (this.session || this.preview)) {
-            this.preview = false;
-            this.stop('Screen capture ended');
-            this.reportError(error.message);
-          }
-        }
-        // About ten looks a second, so the model never waits for a fresh picture.
-        await delay(40);
+      while (this.display && (this.session || this.preview) && (this.watched ? this.watched() : this.preview)) {
+        await this.capture();
+        await delay(100);
       }
     } finally {
       this.pumping = false;
@@ -374,18 +386,19 @@ class Controller extends EventEmitter {
       session.observeAfter = Date.now();
       this.pump();
     }
-    const observeAfter = session.observeAfter ?? 0;
-    const until = Date.now() + 5000;
-    while (!this.latest || this.latest.session !== session || this.latest.started < observeAfter ||
-      Date.now() - this.latest.started > 450) {
+    this.see(session);
+    // Only a picture from after this call counts, because an older one can show the time before an input.
+    const asked = Date.now(), until = asked + 5000;
+    for (;;) {
+      await this.capture();
       this.require(session, signal);
+      if (this.latest?.session === session && this.latest.started >= Math.max(asked, session.observeAfter ?? 0)) break;
       if (Date.now() >= until) throw new Error('A fresh desktop frame was unavailable.');
       await delay(10, undefined, { signal: session.abort.signal });
     }
-    this.require(session, signal);
     if (session.acting) throw new Error('Wait for the current input to finish, then observe again.');
     const { data, width, height, foreground, bounds, active } = this.latest;
-    const frameId = randomUUID();
+    const frameId = shortId('f');
     session.frame = { foreground, bounds, id: frameId, time: this.latest.started, data };
     return {
       text: {
@@ -596,6 +609,19 @@ class Controller extends EventEmitter {
     this.require(session, signal);
     return true;
   }
+
+  // Before the AI gets its next picture: the window in front has answered to the input and stands still, or the time is up.
+  // It has to rest longer than between two steps, because a dialog can come a moment after the button has moved.
+  async answered(session, signal) {
+    const { putIn } = session, limit = putIn ? 450 : 320, began = Date.now();
+    session.putIn = false;
+    await this.native.request('calm', { limit, quiet: 180, ...(!putIn && { again: true }) })
+      .catch(() => delay(Math.max(0, limit - (Date.now() - began)), undefined, { signal: session.abort.signal }));
+    this.require(session, signal);
+  }
+
+  // For a wait that was too short. Looking again and again costs a call each time, and the watcher costs none.
+  laterHint(session) { return this.watcher && session?.source !== 'MCP client' ? ' If it may take longer, do not wait or look again: call watch_for with until appears and these words, put what is still to be done into then, and end the task.' : ''; }
 
   // Asks once for each game whether the user plays it alone.
   async gameAlone(session, handle, signal) {
@@ -1242,7 +1268,7 @@ class Controller extends EventEmitter {
       this.require(session, signal);
       // The page may have scrolled, so positions from an earlier picture are wrong now.
       if (session.mode === 'control') session.frame = null;
-      if (place) marks.push({ id: randomUUID(), ...place, text: item.note, color: item.color, follow: item });
+      if (place) marks.push({ id: shortId('m'), ...place, text: item.note, color: item.color, follow: item });
       else missing.push(item.text);
     }
     if (!marks.length) return { performed: false, reason: 'None of this is in view in the active window: ' + missing.map((text) => '“' + text.slice(0, 60) + '”').join(', ') + '. Use exact words from read_controls with includeText, or annotate by position.' };
@@ -1423,7 +1449,7 @@ class Controller extends EventEmitter {
     if (name === 'find_windows') {
       const matches = await this.native.request('findWindows', { query: input.query });
       this.require(session, signal);
-      session.windowTargets = new Map(matches.slice(0, 40).map((window) => [randomUUID(), window]));
+      session.windowTargets = new Map(matches.slice(0, 40).map((window) => [shortId('w'), window]));
       return { text: { windows: [...session.windowTargets].map(([windowId, window]) => ({
         windowId, title: window.title, app: window.app, focused: window.focused, minimized: window.minimized,
         ...(this.displays.length > 1 && { display: this.displays.find(({ id }) => id === window.display)?.position }),
@@ -1474,9 +1500,15 @@ class Controller extends EventEmitter {
     if (name === 'watch_for') {
       if (!this.watcher || session.source === 'MCP client') throw new Error('Watching cannot be started from here.');
       session.byHand = true;
-      const started = await this.watcher.add(input);
+      if (input.until === 'list') return { text: this.watcher.list() };
+      if (input.until === 'stop') return { text: this.watcher.stop(input.text) };
+      if (!input.say) throw new Error('Give what to tell the user in say.');
+      if (input.then && session.mode !== 'control') throw new Error('Guide mode only shows the user how. Leave out then.');
+      // Looking costs something each time, and what is done later happens without the user watching. So the user decides, whatever the
+      // approvals are set to. The words of then come from the AI, which may have read them somewhere.
+      const started = await this.watcher.add(input, ({ title, every, most }) => this.askReview(session, [every && 'To watch for this, your AI has to look. I would send it a small picture of “' + title.slice(0, 80) + '” about every ' + every + ', up to ' + most + ' times.', input.then && (input.again ? 'Every time it happens' : 'When it happens') + ', I will do this:\n\n' + input.then].filter(Boolean).join('\n\n') + '\n\nIs that okay?', signal, { must: true, long: true }), session.request, async (name) => this.askReview(session, 'I only recognize objects in games without other people. Do you play “' + name + '” alone?', signal, { must: true }));
       this.require(session, signal);
-      session.log?.push(started.watching ? 'began to watch ' + started.in : 'looked whether it happened already');
+      session.log?.push(started.watching ? 'began to watch for something' : 'looked whether it happened already');
       return { text: started };
     }
     if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
@@ -1535,7 +1567,7 @@ class Controller extends EventEmitter {
     if (name === 'annotate') {
       if (input.shape === 'stroke' && !input.points) throw new Error('A stroke needs at least two points.');
       if (input.shape === 'note' && !input.text) throw new Error('A note needs text.');
-      const id = randomUUID();
+      const id = shortId('m');
       this.markings = [...this.markings.slice(-23), { ...input, id }];
       this.emit('marks');
       this.update();
@@ -1617,7 +1649,10 @@ class Controller extends EventEmitter {
           const hit = action.type === 'click' ? control?.name?.slice(0, 80) : '';
           if (action.type === 'click') clicked.push((hit ? '“' + hit + '”' : 'something without a name') + (moved ? ', where it really is and not at your position' : ''));
           const written = action.type === 'move' ? undefined : await this.byHand.before(frame, name, { ...action, control });
-          if (!await this.input(session, frame, { ...action, control }, signal))
+          // The AI looks right after the last one, and that look waits for the app. Other programs may go on at once.
+          const last = index === actions.length - 1 && session.source !== 'MCP client';
+          if (last) session.putIn = true;
+          if (!await this.input(session, frame, { ...action, control }, signal, last ? 0 : undefined))
             return { text: { performed: index > 0, declined: true, reason: 'User declined' + (steps ? ' step ' + (index + 1) : '') + '. Do not retry the same action.' } };
           if (written) session.done?.push({ step: written, kind: action.type === 'click' ? control?.kind : null });
           else if (written === null) session.byHand = true;

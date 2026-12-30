@@ -7,8 +7,10 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 
 const { acpDriver, answerTools } = require('./ai-acp.cjs');
+const { Ready } = require('./ai-ready.cjs');
 
 const env = (name) => process.env[name] ?? '';
+const home = (...parts) => path.join(env('USERPROFILE') || require('node:os').homedir(), ...parts);
 const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 const clients = {
@@ -19,6 +21,8 @@ const clients = {
       path.join(env('LOCALAPPDATA'), 'Packages', 'OpenAI.Codex_*', 'LocalCache', 'Local', 'OpenAI', 'Codex', 'bin', '*', 'codex.exe'),
       path.join(env('LOCALAPPDATA'), 'Programs', '*', 'codex.exe'),
     ],
+    // When one of these changes, a program that already runs may still use the old account or settings. Their content is never read.
+    files: () => ['auth.json', 'config.toml'].map((name) => env('CODEX_HOME') ? path.join(env('CODEX_HOME'), name) : home('.codex', name)),
     hidden: /^(?:OPENAI_API_KEY|CODEX_API_KEY)$/,
   },
   claude: {
@@ -29,6 +33,7 @@ const clients = {
       path.join(env('LOCALAPPDATA'), 'Packages', 'Claude_*', 'LocalCache', '*', '{Claude,Claude-Data}', '**', 'claude-code', '**', 'claude.exe'),
       path.join(env('APPDATA'), 'Claude', 'claude-code', '**', 'claude.exe'),
     ],
+    files: () => ['.credentials.json', 'settings.json'].map((name) => env('CLAUDE_CONFIG_DIR') ? path.join(env('CLAUDE_CONFIG_DIR'), name) : home('.claude', name)),
     // An API key in the environment would be billed instead of the user's plan.
     hidden: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|MODEL)|CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_.*)$/,
   },
@@ -41,6 +46,8 @@ const clients = {
       path.join(env('USERPROFILE'), '.opencode', 'bin', 'opencode.exe'),
       path.join(env('APPDATA'), 'npm', 'node_modules', '{@opencode/cli,opencode-ai}', 'bin', 'opencode.exe'),
     ],
+    files: () => [path.join(env('XDG_DATA_HOME') || home('.local', 'share'), 'opencode', 'auth.json'),
+      ...['opencode.json', 'opencode.jsonc', 'config.json'].map((name) => path.join(env('XDG_CONFIG_HOME') || home('.config'), 'opencode', name))],
     hidden: /^OPENCODE_(?:CONFIG_CONTENT|PERMISSION|SERVER_.*|PASSWORD)$/,
     takesSystem: true,
     // Only for this one start, on top of the user's own settings, which stay as they are. Everything it could do by itself is off.
@@ -87,35 +94,76 @@ function findClient(kind, chosen) {
   return start;
 }
 
-// One running client that exchanges a JSON message per line.
+const ready = new Ready();
+process.once('exit', () => ready.close(true));
+const closeClients = (all) => ready.close(all);
+
+// How a program is started, and what has to stay the same for one that already runs to do as well.
+function startOf(kind, chosen, args, { folder, extra = {} }) {
+  const start = findClient(kind, chosen), { hidden, files } = clients[kind];
+  const all = [...start.args, ...args], given = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !hidden.test(key))), ...(start.node && { ELECTRON_RUN_AS_NODE: '1' }), ...extra };
+  return { command: start.command, args: all, folder, env: given, key: JSON.stringify([start.command, all, folder, given]), files: [start.command, ...start.args.filter((arg) => path.isAbsolute(arg)), ...files?.() ?? []] };
+}
+
+// One running client that exchanges a JSON message per line. It works on one task at a time, see begin.
 class Link {
-  constructor(kind, chosen, args, { folder, extra = {}, onMessage, signal }) {
-    const start = findClient(kind, chosen);
-    const { hidden, name } = clients[kind];
-    fs.mkdirSync(folder, { recursive: true });
+  // keep: it may have waited already, and it can wait again for the next task.
+  static open(kind, chosen, args, { keep = false, ...options }) {
+    const start = startOf(kind, chosen, args, options), open = () => new Link(kind, chosen, args, { ...options, start });
+    return (keep ? ready.take({ ...start, open }) : open()).begin(options);
+  }
+
+  static warm(kind, chosen, args, options) {
+    const start = startOf(kind, chosen, args, options);
+    return ready.warm({ ...start, open: () => new Link(kind, chosen, args, { ...options, start }) });
+  }
+
+  constructor(kind, chosen, args, { onMessage, start, ...options }) {
+    start ??= startOf(kind, chosen, args, options);
+    const { name } = clients[kind];
+    fs.mkdirSync(start.folder, { recursive: true });
     this.name = name;
     this.next = 0;
     this.waiting = new Map();
-    this.child = spawn(start.command, [...start.args, ...args], {
-      cwd: folder, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !hidden.test(key))), ...(start.node && { ELECTRON_RUN_AS_NODE: '1' }), ...extra },
-    });
+    this.early = [];
+    this.child = spawn(start.command, start.args, { cwd: start.folder, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: start.env });
     let problem = '';
     this.child.stderr.setEncoding('utf8').on('data', (text) => { problem = (problem + text).slice(-600); });
     this.child.stdin.on('error', () => {});
     this.closed = new Promise((_, reject) => { this.fail = reject; });
     this.closed.catch(() => {});
-    this.child.once('error', (error) => this.end(new Error(name + ' could not start. ' + error.message)));
-    this.child.once('exit', () => this.end(new Error(name + ' stopped unexpectedly.' + (problem ? ' ' + problem.trim().split('\n').at(-1).slice(0, 300) : ''))));
+    const broke = (text) => { this.gone = true; this.end(new Error(name + text)); };
+    this.child.once('error', (error) => broke(' could not start. ' + error.message));
+    this.child.once('exit', () => broke(' stopped unexpectedly.' + (problem ? ' ' + problem.trim().split('\n').at(-1).slice(0, 300) : '')));
     this.abort = () => this.close();
-    signal?.addEventListener('abort', this.abort, { once: true });
-    this.signal = signal;
+    this.receive = (message) => onMessage(message, this);
     createInterface({ input: this.child.stdout }).on('line', (line) => {
       let message;
       try { message = JSON.parse(line); } catch { return; }
-      onMessage(message, this);
+      this.receive(message);
     });
   }
+
+  // work: what the messages of this one task go to.
+  begin({ signal, work = {} }) {
+    this.work = work;
+    this.signal = signal;
+    for (const part of [this.child, this.child.stdin, this.child.stdout, this.child.stderr]) part.ref?.();
+    if (signal?.aborted) this.close();
+    signal?.addEventListener('abort', this.abort, { once: true });
+    for (const message of this.early.splice(0)) this.receive(message);
+    return this;
+  }
+
+  // It waits for a task and does not keep WormDive from ending.
+  rest() {
+    this.signal?.removeEventListener('abort', this.abort);
+    this.work = this.signal = this.last = null;
+    for (const part of [this.child, this.child.stdin, this.child.stdout, this.child.stderr]) part.unref?.();
+  }
+
+  // well: its conversation came to its end, so it can take the next task.
+  done(well) { return well && !this.gone && !this.signal?.aborted ? ready.give(this) : this.close(); }
 
   send(message) { if (!this.child.stdin.destroyed) this.child.stdin.write(JSON.stringify(message) + '\n'); }
 
@@ -138,33 +186,44 @@ class Link {
   end(error) { this.fail(this.signal?.aborted ? new DOMException('Aborted', 'AbortError') : error); }
 
   close() {
+    this.gone = true;
     this.signal?.removeEventListener('abort', this.abort);
     this.end(new Error(this.name + ' was closed.'));
     this.child.kill();
   }
 }
 
+// How a program was started for the last task, to start the next one ahead in the same way
+const recent = new Map(), sameChoice = ({ program, model, effort, webSearch, folder }) => JSON.stringify([program, model, effort, webSearch, folder]);
+
 const problem = (message, limit) => Object.assign(new Error(message), { limit });
 
 // Codex speaks JSON-RPC and can call tools that this app provides.
 const codex = {
-  open(options, onNotice = () => {}, onTool) {
-    return new Link('codex', options.program, ['app-server'], {
-      ...options,
-      onMessage(message, link) {
-        if (message.id !== undefined && !message.method) return link.answer(message.id, message.error?.message, message.result);
-        if (message.id === undefined) return onNotice(message.method, message.params, link);
-        const reply = (body) => link.send({ id: message.id, ...body });
-        if (message.method === 'item/tool/call' && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => result.last ? link.last?.(message.params) : reply({ result: {
-          success: !result.error,
-          contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : [])],
-        } }), (error) => reply({ error: { code: -32000, message: error.message } }));
-        // Only WormDive's own tools may act, so its approvals always apply.
-        reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });
-      },
-    });
+  // What belongs to no conversation of the task at hand goes nowhere: one from before can still say something.
+  onMessage(message, link) {
+    if (message.id !== undefined && !message.method) return link.answer(message.id, message.error?.message, message.result);
+    const { onNotice, onTool, thread } = link.work ?? {}, { threadId } = message.params ?? {}, ours = !!link.work && (threadId === undefined || threadId === thread);
+    if (message.id === undefined) return ours ? onNotice?.(message.method, message.params) : undefined;
+    const reply = (body) => link.send({ id: message.id, ...body });
+    if (message.method === 'item/tool/call' && ours && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => result.last ? link.last?.(message.params) : reply({ result: {
+      success: !result.error,
+      contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : [])],
+    } }), (error) => reply({ error: { code: -32000, message: error.message } }));
+    // Only WormDive's own tools may act, so its approvals always apply.
+    reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });
   },
-  async start(link) {
+  open(options, onNotice, onTool, keep = false) {
+    return Link.open('codex', options.program, ['app-server'], { ...options, keep, work: { onNotice, onTool }, onMessage: this.onMessage });
+  },
+  warm(options) {
+    const link = Link.warm('codex', options.program, ['app-server'], { ...options, onMessage: this.onMessage });
+    // One that did not come up is not kept. The task starts its own and tells what is wrong.
+    if (link) this.start(link).then(({ signedIn }) => signedIn, () => false).then((fine) => { if (!fine && !link.work) link.close(); });
+  },
+  // Only once for each program, however many tasks it takes.
+  start(link) { return link.started ??= this.greet(link); },
+  async greet(link) {
     const call = (method, params = {}) => link.ask((id) => ({ id, method, params }));
     await call('initialize', { clientInfo: { name: 'wormdive', title: 'WormDive', version }, capabilities: { experimentalApi: true } });
     link.send({ method: 'initialized' });
@@ -227,6 +286,7 @@ const codex = {
         baseInstructions: 'Make exactly one picture for the user with your image generation tool, at once and without questions. ' + (pictures.length ? 'Change the attached picture as the user says and keep everything else as it is. ' : '') +
           'Never write code or a file instead. If you may not make it, say why in one short sentence.',
       });
+      link.work.thread = thread.id;
       await call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }, ...pictures.map(({ image, mime }) => ({ type: 'image', url: 'data:' + mime + ';base64,' + image }))] });
       await Promise.race([done, link.closed]);
       return { data, text: said };
@@ -236,11 +296,17 @@ const codex = {
       throw error;
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onWords, onUsage, webSearch }) {
     const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
     done.catch(() => {});
-    let last = '', ending = false;
+    let last = '', ending = false, writing = {}, well = false;
     const link = this.open(options, (method, params) => {
+      if (method === 'item/started' && params.item?.type === 'agentMessage') writing = { id: params.item.id, phase: params.item.phase, text: '' };
+      if (method === 'item/agentMessage/delta') {
+        if (writing.id !== params.itemId) writing = { id: params.itemId, text: '' };
+        writing.text += params.delta;
+        if (writing.phase !== 'commentary') onWords?.(writing.text, writing.phase === 'final_answer');
+      }
       if (method === 'item/completed' && params.item.type === 'agentMessage') { last = params.item.text; onText(last); }
       if (method === 'thread/tokenUsage/updated') {
         const total = params.tokenUsage?.total;
@@ -248,13 +314,13 @@ const codex = {
       }
       if (method === 'turn/completed') {
         const { status, error } = params.turn;
-        if (ending) return finish(last);
-        if (status === 'completed') return finish(last);
+        well = ending || status === 'completed';
+        if (well) return finish(last);
         const kind = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
         failTurn(problem(error?.message ?? 'Codex stopped before it finished.',
           /(?:usage|spend)Limit|SpendLimit|sessionBudget/i.test(kind) ? 'quota' : /rateLimit|serverOverloaded/i.test(kind) ? 'rate' : kind === 'unauthorized' ? 'unavailable' : undefined));
       }
-    }, onTool);
+    }, onTool, true);
     try {
       const { call, signedIn } = await this.start(link);
       if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
@@ -278,38 +344,43 @@ const codex = {
         if (link.signal?.aborted || !/namespace|code_mode|config|invalid|unknown|variant|deserialize|missing field/i.test(error.message)) throw error;
         return begin(offered);
       });
+      link.work.thread = thread.id;
       await call('turn/start', {
         threadId: thread.id, ...(options.effort && { effort: options.effort }),
         input: [{ type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', url: 'data:' + picture.mime + ';base64,' + picture.image })), ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
       });
       return await Promise.race([done, link.closed]);
-    } finally { link.close(); }
+    } finally { link.done(well); }
   },
 };
 
 // Claude Code's stream format. Its tools are an MCP server answered over the same pipe.
 const claude = {
-  open(options, args, onMessage = () => {}, tools = [], onTool) {
-    const mcp = (message) => answerTools(message, { tools, onTool, onLast: () => link.last?.() });
-    const link = new Link('claude', options.program, [
-      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
-      '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
-    ], {
-      ...options, extra: { ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1' },
-      onMessage(message, link) {
-        if (message.type === 'control_response') {
-          const { request_id: id, subtype, error, response } = message.response;
-          return link.answer(id, subtype === 'error' ? error || 'Claude Code refused the request.' : null, response);
-        }
-        if (message.type !== 'control_request') return onMessage(message, link);
-        const reply = (body) => link.send({ type: 'control_response', response: { request_id: message.request_id, ...body } });
-        const { subtype, message: inner } = message.request;
-        if (subtype !== 'mcp_message') return reply({ subtype: 'error', error: 'WormDive does not allow this.' });
-        mcp(inner).then((result) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, result } } }),
-          (error) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, error: { code: -32000, message: error.message } } } }));
-      },
+  start: (args) => [[
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+    '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', ...args,
+  ], { ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1' }],
+  open(options, given, onMessage = () => {}, tools = [], onTool, keep = false) {
+    const [args, extra] = this.start(given);
+    const link = Link.open('claude', options.program, args, {
+      ...options, extra, keep, work: { onMessage, mcp: (message) => answerTools(message, { tools, onTool, onLast: () => link.last?.() }) }, onMessage: this.onMessage,
     });
     return link;
+  },
+  onMessage(message, link) {
+    // It may ask for the tools before there is a task. They are not known yet.
+    if (!link.work) return void link.early.push(message);
+    const { onMessage, mcp } = link.work;
+    if (message.type === 'control_response') {
+      const { request_id: id, subtype, error, response } = message.response;
+      return link.answer(id, subtype === 'error' ? error || 'Claude Code refused the request.' : null, response);
+    }
+    if (message.type !== 'control_request') return onMessage(message, link);
+    const reply = (body) => link.send({ type: 'control_response', response: { request_id: message.request_id, ...body } });
+    const { subtype, message: inner } = message.request;
+    if (subtype !== 'mcp_message') return reply({ subtype: 'error', error: 'WormDive does not allow this.' });
+    mcp(inner).then((result) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, result } } }),
+      (error) => reply({ subtype: 'success', response: { mcp_response: { jsonrpc: '2.0', id: inner.id ?? 0, error: { code: -32000, message: error.message } } } }));
   },
   hello: (link, more = {}) => link.ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'initialize', ...more } }), 40_000),
   // Asks the program itself, so the saved sign-in is never opened here.
@@ -345,11 +416,12 @@ const claude = {
     done.catch(() => {});
     const none = { input: 0, output: 0, cached: 0 };
     let spent = none, latest = none, now = none;
-    const link = this.open(options, [
+    const args = [
       ...(onEvent ? ['--include-partial-messages'] : []), '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
       '--tools', webSearch ? 'WebSearch' : '', '--allowedTools', 'mcp__wormdive' + (webSearch ? ',WebSearch' : ''), '--system-prompt', system,
       ...(options.model && options.model !== 'default' ? ['--model', options.model] : []), ...(options.effort ? ['--effort', options.effort] : []),
-    ], (message) => {
+    ];
+    const link = this.open(options, args, (message) => {
       if (message.type === 'stream_event') {
         if (message.parent_tool_use_id) return;
         // The total comes only when Claude ends by itself, so what each answer reports is added up until then.
@@ -379,7 +451,8 @@ const claude = {
         failTurn(problem(detail, /(?:usage|session|weekly|spend\w*) limit|hit your limit|out of (?:extra )?(?:usage|credit)/i.test(detail) ? 'quota'
           : /rate limit|overloaded|\b(?:429|529)\b/i.test(detail) ? 'rate' : /log ?in|sign ?in|authenticat|\b401\b/i.test(detail) ? 'unavailable' : undefined));
       }
-    }, tools, onTool);
+    }, tools, onTool, true);
+    if (tools.length) recent.set('claude', { fits: sameChoice(options), args });
     // What the last answer used is reported right after its call.
     link.last = () => { setTimeout(() => finish(''), 60); };
     try {
@@ -388,7 +461,17 @@ const claude = {
         { type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', source: { type: 'base64', media_type: picture.mime, data: picture.image } })), ...(image ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: image } }] : []),
       ] } });
       return await Promise.race([done, link.closed]);
-    } finally { link.close(); }
+    } finally {
+      link.close();
+      // It can hold only one conversation. While one short request follows the other, as in a meeting that is translated, the next one is started right away.
+      if (link.often && !options.signal?.aborted) this.warm(options, args);
+    }
+  },
+  // The instructions are part of how it is started. They are the same as the last time, or else this one is not used.
+  warm(options, args = recent.get('claude')?.fits === sameChoice(options) ? recent.get('claude').args : null) {
+    if (!args) return;
+    const [all, extra] = this.start(args);
+    Link.warm('claude', options.program, all, { ...options, extra, onMessage: this.onMessage });
   },
 };
 
@@ -399,11 +482,14 @@ function openClient(kind, chosen) {
 }
 
 const drivers = { codex, claude };
-for (const [kind, { args }] of Object.entries(clients)) if (args) drivers[kind] = acpDriver(kind, { Link, clients, problem, LEVELS });
+for (const [kind, { args }] of Object.entries(clients)) if (args) drivers[kind] = acpDriver(kind, { Link, clients, problem, LEVELS, recent, sameChoice });
 const inspectClient = (kind, options) => drivers[kind].inspect(options);
 const runClient = (kind, options, task) => drivers[kind].run(options, task);
+
+// Starts one while the user still talks or types. Nothing is sent to the AI, and a failure only means that it starts later.
+function warmClient(kind, options) { try { drivers[kind].warm?.(options); } catch { /* The task says what is wrong. */ } }
 
 const drawWithClient = (options, task) => codex.draw(options, task);
 function hasClient(kind, chosen) { try { return !!findClient(kind, chosen); } catch { return false; } }
 
-module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, drawWithClient, hasClient, acpDriver, Link };
+module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, warmClient, closeClients, drawWithClient, hasClient, acpDriver, Link };

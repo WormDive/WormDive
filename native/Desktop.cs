@@ -108,7 +108,7 @@ internal static partial class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
+                            method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -117,7 +117,7 @@ internal static partial class Desktop
                 });
             }
         }
-        finally { Environment.Exit(0); }
+        finally { KeepAwake(false); Environment.Exit(0); }
     }
 
     private static object Run(string method, Dictionary<string, object> request)
@@ -141,6 +141,7 @@ internal static partial class Desktop
                 return true;
             case "activate":
                 CheckControl(Int(request, "generation"), true);
+                Remember();
                 return Activate(new IntPtr(Int64.Parse((string)request["window"])), Int(request, "generation"));
             case "allowForeground":
                 ReleaseForegroundLock();
@@ -149,6 +150,10 @@ internal static partial class Desktop
             case "state": return ForegroundState((string)request["display"]);
             case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
             case "peek": return Timed(delegate { return Peek(request); }, 5000, false);
+            case "view": return Timed(delegate { return View(request); }, 12000, false);
+            case "viewEnd": return EndView(request);
+            case "keepAwake": return KeepAwake((bool)request["on"]);
+            case "notices": return Timed(delegate { return Notices(); }, 5000, false);
             case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
             case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
             case "cursor": return Cursor();
@@ -195,6 +200,7 @@ internal static partial class Desktop
             case "window":
                 CheckControl(Int(request, "generation"), true);
                 IntPtr changed = new IntPtr(Int64.Parse((string)request["window"]));
+                Remember();
                 if ((string)request["change"] == "move") return MoveToDisplay(changed, Display((string)request["display"]));
                 return ChangeWindow(changed, (string)request["change"]);
             case "setValue":
@@ -942,8 +948,11 @@ internal static partial class Desktop
                     Shot.Data = Convert.ToBase64String(memory.ToArray());
                 }
                 Shot.Width = width; Shot.Height = height;
+                Shot.Stamp = DateTime.UtcNow.Ticks.ToString();
             }
-            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), data = Shot.Data };
+            // Whoever has this picture already is only told that it is still right.
+            bool known = request.ContainsKey("known") && (string)request["known"] == Shot.Stamp;
+            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), stamp = Shot.Stamp, data = known ? null : Shot.Data };
         }
     }
 

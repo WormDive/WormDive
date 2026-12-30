@@ -3,19 +3,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { throughShim } = require('../src/ai-clients.cjs');
+const { throughShim, runClient, warmClient, closeClients, clients } = require('../src/ai-clients.cjs');
+const { Ready } = require('../src/ai-ready.cjs');
 const { configFor, listModels, runProvider } = require('../src/providers.cjs');
 const { ProviderRouter } = require('../src/provider-router.cjs');
 
 const program = path.join(__dirname, 'fixtures', 'fake-client.cjs');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-clients-'));
-test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+// Windows holds the folder of a program that has just ended for a moment.
+test.after(() => { closeClients(true); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 const config = (kind) => ({ ...configFor(kind, { model: 'm1', effort: 'low', base: program }, ''), folder, webSearch: false });
 function task(mode = '') {
   process.env.FAKE_MODE = mode;
   const ran = [];
+  let looks = 0;
   const controller = {
-    message() {}, observe: async () => ({ text: { frameId: 'next' }, image: 'NEW' }),
+    message() {}, observe: async () => ({ text: { frameId: 'next' }, image: 'NEW' + ++looks }),
     runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; },
   };
   return { ran, options: { controller, session: { mode: 'control' }, prompt: 'Click it', context: '', progress: { remaining: 48, effects: [] }, signal: new AbortController().signal } };
@@ -86,4 +89,85 @@ test('a client that is missing or signed out says so, and an npm install is foun
   fs.writeFileSync(path.join(folder, 'node_modules', 'cli.js'), '');
   fs.writeFileSync(path.join(folder, 'claude.cmd'), '@"%_prog%"  "%dp0%\\node_modules\\cli.js" %*');
   assert.deepEqual(throughShim(path.join(folder, 'claude.cmd')).args, [path.join(folder, 'node_modules', 'cli.js')]);
+});
+
+const tools = [{ name: 'click', description: 'Clicks', schema: { type: 'object', properties: {} } }];
+const plain = (kind, text, more = {}, log = []) => runClient(kind, { ...config(kind), ...more }, {
+  system: 'Be brief.', tools, text, webSearch: false, onText() {}, onUsage() {}, onEvent() {}, onTool: async (name) => { log.push(name); return { text: 'ok' }; },
+}).then(JSON.parse);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const ended = async (pid) => { for (let i = 0; i < 40 && alive(pid); i++) await new Promise((done) => setTimeout(done, 50)); return !alive(pid); };
+
+test('Codex takes one task after the other, each in a conversation of its own, and hears nothing of the one before', async () => {
+  process.env.FAKE_MODE = 'chatty';
+  const called = [], one = await plain('codex', 'First', {}, called), two = await plain('codex', 'Second', { model: 'm2' }, called);
+  assert.equal(two.pid, one.pid, 'The program is still there');
+  assert.notEqual(two.input.turn.threadId, one.input.turn.threadId);
+  assert.deepEqual([two.input.turn.input[0].text, two.input.thread.model], ['Second', 'm2']);
+  assert.deepEqual(called, ['click', 'click'], 'What the old conversation still wants to do is refused');
+  // Two at once need two programs.
+  const both = await Promise.all([plain('codex', 'A'), plain('codex', 'B')]);
+  assert.notEqual(both[0].pid, both[1].pid);
+  // A task that was stopped takes its program with it.
+  process.env.FAKE_MODE = 'hang';
+  const abort = new AbortController(), running = plain('codex', 'Hang', { signal: abort.signal });
+  setTimeout(() => abort.abort(), 400);
+  await assert.rejects(running, { name: 'AbortError' });
+  closeClients();
+  assert.ok(await ended(one.pid) && await ended(both[0].pid) && await ended(both[1].pid), 'None of them is left behind');
+});
+
+test('another account or other settings end a program that waits', async (t) => {
+  process.env.FAKE_MODE = '';
+  const signIn = path.join(folder, 'auth.json'), { files } = clients.codex;
+  t.after(() => { clients.codex.files = files; });
+  clients.codex.files = () => [signIn];
+  fs.writeFileSync(signIn, 'one');
+  const before = await plain('codex', 'First');
+  assert.equal((await plain('codex', 'Second')).pid, before.pid);
+  fs.writeFileSync(signIn, 'another');
+  const after = await plain('codex', 'Third');
+  assert.notEqual(after.pid, before.pid);
+  assert.ok(await ended(before.pid));
+});
+
+test('a program is started while the user still talks, and then the task does not wait for it', async (t) => {
+  t.after(() => { delete process.env.FAKE_BOOT; });
+  process.env.FAKE_MODE = '';
+  process.env.FAKE_BOOT = '600';
+  const took = async (work) => { const began = Date.now(); const result = await work(); return [Date.now() - began, result]; };
+  for (const kind of ['codex', 'claude']) {
+    closeClients();
+    const [cold, { pid }] = await took(() => plain(kind, 'First'));
+    if (kind === 'codex') closeClients();
+    warmClient(kind, config(kind));
+    warmClient(kind, config(kind));
+    await new Promise((done) => setTimeout(done, 1100));
+    const [ready, next] = await took(() => plain(kind, 'Second'));
+    assert.ok(cold > 600 && ready < 400, kind + ': ' + cold + ' and ' + ready + ' ms');
+    assert.notEqual(next.pid, pid);
+  }
+});
+
+test('programs that wait are few, leave after a while, and go when memory is short', async () => {
+  const opened = [], link = (name) => { const { promise, reject } = Promise.withResolvers(); return { name, closed: promise, rest() {}, close() { if (this.gone) return; this.gone = true; opened.push('-' + name); reject(new Error('closed')); } }; };
+  const how = (name) => ({ key: name, files: [], open: () => { opened.push('+' + name); return link(name); } });
+  let room = true;
+  const ready = new Ready({ stay: 80, room: () => room });
+  for (const name of ['a', 'b', 'c']) ready.warm(how(name));
+  assert.deepEqual(opened, ['+a', '+b', '+c', '-a'], 'At most two');
+  const b = ready.take(how('b'));
+  assert.equal(b.name, 'b');
+  await new Promise((done) => setTimeout(done, 150));
+  assert.deepEqual(opened.slice(4), ['-c'], 'One at work stays');
+  room = false;
+  ready.give(b);
+  assert.equal(ready.warm(how('d')), null);
+  assert.deepEqual(opened.slice(5), ['-b']);
+});
+
+test('codex passes on the words of its final answer while it writes them, and that a tool comes first', async () => {
+  const { options } = task('words'), words = [];
+  assert.equal(await runProvider({ ...options, config: config('codex'), onWords: (text, sure) => words.push([text, sure]) }), 'It is b. Yes.');
+  assert.deepEqual(words, [[null, undefined], ['It is ', true], ['It is b. ', true], ['It is b. Yes.', true]]);
 });

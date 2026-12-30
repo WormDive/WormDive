@@ -17,6 +17,16 @@ const LIKE = 0.55, APART = 0.2;
 const REPEATS = 90_000;
 // A second request, a condition, a number, somebody's exact words, or the end of all work need more than one known action.
 const MORE = /\b(?:and then|then|unless|until|whenever|as soon as|except|instead of|but (?:not|don.?t|leave|keep)|(?:power|shut|turn)(?:ing)? (?:it |this |everything )?(?:off|down) (?:in|at|later|after|when|tonight)|power(?:ing)? (?:off|down)|restart|reboot|shutdown|log ?(?:off|out))\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
+// Something that is to happen only later is not to be done now: "lock the PC when nobody uses it".
+const LATER = new RegExp([
+  '(?<=\\S\\s)(?:wh?en(?:ever)?|once(?! more)|(?:as )?soon as|if|after|until|till|by the time|at the end of|at the point|on completion)\\b(?! this one)',
+  '^(?:if|once|after|wh?enever|in case|in the event|at the end of|by the time|following|on completion)\\b(?! more)',
+  '\\b(?:every ?time|each time|next time|the (?:moment|second|minute) (?!half))\\b',
+  '^wh?en\\b(?!.s\\b| (?:is|are|was|were|did|do|does|will|can)\\b)',
+  '\\b(?:let|finish|wait) .*\\b(?:and|then)\\b',
+].join('|'), 'i');
+// The same for a request to be told later, where “as soon as” is no second request.
+const SECOND = /\b(?:and|then|or|unless|until|till|except|but|every|each|after that)\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
 const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
 const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
 
@@ -103,15 +113,20 @@ class Meaning {
   // { say, deed }: a plain request that means the same, or null when it is not certain.
   understand(raw, apps = []) {
     const text = plain(raw);
-    if (!text || MORE.test(text) || words(text).length > 18) return null;
+    // Only some deeds wait for something by themselves. Nothing else that is to happen later is done at once.
+    const later = LATER.test(text);
+    if (!text || (later ? SECOND : MORE).test(text) || words(text).length > 18) return null;
     let best = null;
-    for (const reading of this.readings(text, apps)) {
+    const readings = this.readings(text, apps);
+    for (const reading of readings) {
       const found = features(this.sense, reading.text), learned = this.nearest(found.of, !!reading.app);
       if (learned && learned.deed === null) return null;
       const chances = learned ? null : likely(found, this.numbers, this.starts, this.sizes);
       let top = NONE;
       if (chances) for (let i = 1; i < chances.length; i++) if (!!this.deeds[i - 1].app === !!reading.app && chances[i] > chances[top]) top = i;
       const deed = learned ? this.deeds.find((item) => item.do === learned.deed) : this.deeds[top - 1], chance = learned ? 1 : chances[top];
+      // A download in an app of its own is none of the browser.
+      if (deed && (!!deed.later !== later || later && !deed.app && readings.length > 1)) continue;
       if (deed && chance >= (deed.care ? CAREFUL : SURE) && !(best?.chance >= chance)) best = { deed, chance, app: reading.app };
     }
     if (!best) return null;
@@ -153,7 +168,7 @@ class Meaning {
 
   deedOf(steps, parse) {
     if (!steps?.length || steps.length > 2) return null;
-    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate, step.act, step.source]));
+    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate, step.act, step.source, step.until]));
     this.kinds ??= this.deeds.filter((deed) => !['again', 'less'].includes(deed.do)).map((deed) => ({ deed, kind: kind(parse(deed.do.replace('{app}', 'Blender'))) }));
     const own = kind(steps);
     return this.kinds.find((entry) => entry.kind === own)?.deed ?? null;
@@ -165,7 +180,7 @@ class Meaning {
   // The AI has done something that WormDive can do by itself. The next time these words are enough.
   learn(raw, steps, parse) {
     const text = plain(raw), deed = this.deedOf(steps, parse);
-    if (!deed || !text || MORE.test(text) || words(text).length < 2 || words(text).length > 18) return null;
+    if (!deed || !text || MORE.test(text) || LATER.test(text) || words(text).length < 2 || words(text).length > 18) return null;
     if (!deed.app) return this.speaksOf(text, deed) && this.keep(text, deed.do) ? deed.do : null;
     const reading = this.readings(text, [steps[0].target]).find(({ app }) => app);
     return reading && this.speaksOf(reading.text, deed) && this.keep(reading.text, deed.do) ? deed.do : null;
@@ -175,4 +190,4 @@ class Meaning {
   wrong(text) { this.keep(text, null); }
 }
 
-module.exports = { Meaning, features, likely, plain, SIZE, HASHED };
+module.exports = { Meaning, LATER, features, likely, plain, SIZE, HASHED };

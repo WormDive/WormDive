@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { runClient, inspectClient, clients } = require('../src/ai-clients.cjs');
+const { runClient, inspectClient, closeClients, clients } = require('../src/ai-clients.cjs');
 const { isOwn } = require('../src/ai-acp.cjs');
 const { configFor, testProvider } = require('../src/providers.cjs');
 
 const program = path.join(__dirname, 'fixtures', 'acp-agent.cjs');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-acp-'));
 // Windows holds the files of a program that has just ended for a moment.
-test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+test.after(() => { closeClients(true); fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 const tools = [{ name: 'look', description: 'Looks', schema: { type: 'object', properties: {} } }];
 let logs = 0;
 
@@ -63,6 +63,24 @@ test('Models are listed and chosen, and one that is gone is named', async () => 
   assert.match((await run('models', { model: 'gone' })).answer.message, /does not offer the model “gone”/);
 });
 
+test('One program takes several tasks, each in a conversation of its own', async () => {
+  closeClients();
+  const log = path.join(folder, 'several');
+  Object.assign(process.env, { ACP_FIXTURE: 'mcp', ACP_FIXTURE_LOG: log });
+  const called = [], one = (name) => runClient('opencode', { program, folder }, { system: 'S', tools, text: name, onText() {}, onUsage() {}, onTool: async () => { called.push(name); return { text: 'a tree' }; } });
+  await one('First');
+  await one('Second');
+  const got = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)), sent = (method) => got.filter((message) => message.method === method);
+  assert.equal(sent('initialize').length, 1);
+  assert.equal(sent('session/new').length, 2);
+  assert.equal(new Set(sent('session/prompt').map(({ params }) => params.sessionId)).size, 2);
+  assert.notDeepEqual(...sent('session/new').map(({ params }) => params.mcpServers), 'The key to the tools is a new one each time');
+  assert.deepEqual(called, ['First', 'Second']);
+  // The instructions are part of how it was started, so others need another one.
+  await runClient('opencode', { program, folder }, { system: 'Other', tools, text: 'Third', onText() {}, onUsage() {}, onTool: async () => ({ text: '' }) });
+  assert.equal(fs.readFileSync(log, 'utf8').match(/"initialize"/g).length, 2);
+});
+
 test('Problems are told in plain words, and a task ends at once when it is stopped', async () => {
   const out = (await run('signin')).answer;
   assert.match(out.message, /not signed in.*opencode auth login/);
@@ -103,4 +121,11 @@ test('A model that cannot see is kept as such, and is checked without a picture'
   process.env.ACP_FIXTURE_LOG = path.join(folder, 'blind');
   await assert.rejects(testProvider({ ...config, model: '', folder }, 'AAAA'), /did not use the image check/);
   assert.doesNotMatch(fs.readFileSync(path.join(folder, 'blind'), 'utf8'), /AAAA/);
+});
+
+test('An ACP program passes on its words while it writes them', async () => {
+  const words = [], { answer } = await run('mcp', {}, { onWords: (text) => words.push(text) });
+  assert.ok(words.length > 2);
+  assert.equal(words[0], 'Hello ');
+  assert.equal(words.at(-1).trim(), answer);
 });

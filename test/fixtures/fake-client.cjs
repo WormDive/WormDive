@@ -16,10 +16,15 @@ async function codexTurn(input) {
     return;
   }
   if (mode === 'last') { ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { reply: 'All done.' }, callId: 'c', threadId: 't', turnId: 'u' } })).then(() => send({ method: 'error-answered' })); return; }
-  const result = await ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: 't', turnId: 'u' } }));
+  const result = await ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: input.turn.threadId, turnId: 'u' } }));
   const refused = await ask((id) => ({ id, method: 'item/commandExecution/requestApproval', params: {} }));
   send({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { inputTokens: 90, outputTokens: 9, cachedInputTokens: 30 } } } });
-  send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: JSON.stringify({ tool: result.result, refused: !!refused.error, input }) } } });
+  send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: JSON.stringify({ tool: result.result, refused: !!refused.error, input, pid: process.pid }) } } });
+  if (mode === 'words') for (const [id, phase] of [['a', 'commentary'], ['b', 'final_answer']]) {
+    send({ method: 'item/started', params: { item: { type: 'agentMessage', id, phase, text: '' } } });
+    for (const delta of ['It is ', id + '. ', 'Yes.']) send({ method: 'item/agentMessage/delta', params: { itemId: id, delta } });
+    send({ method: 'item/completed', params: { item: { type: 'agentMessage', id, phase, text: 'It is ' + id + '. Yes.' } } });
+  }
   if (mode === 'hang') return;
   send({ method: 'turn/completed', params: { turn: mode === 'limit' ? { status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } } : { status: 'completed' } } });
 }
@@ -49,11 +54,14 @@ async function claudeTurn(content) {
     return;
   }
   const result = await mcp('tools/call', { name: 'click', arguments: { x: 5, y: 6 } });
-  const text = JSON.stringify({ tools: listed.mcp_response.result.tools.map(({ name }) => name), tool: result.mcp_response.result, input: content, args });
+  const text = JSON.stringify({ tools: listed.mcp_response.result.tools.map(({ name }) => name), tool: result.mcp_response.result, input: content, args, pid: process.pid });
   if (mode === 'hang') return;
   send({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
   send(mode === 'limit' ? { type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit · resets 5pm" } : { type: 'result', subtype: 'success', is_error: false, result: text, usage: { input_tokens: 60, cache_read_input_tokens: 30, output_tokens: 9 } });
 }
+// The real programs take a moment before they listen.
+const until = Date.now() + Number(process.env.FAKE_BOOT ?? 0);
+while (Date.now() < until);
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (args[0] === 'app-server') {
@@ -61,7 +69,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const results = {
       initialize: {}, 'account/read': { account: mode === 'out' ? null : { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true },
       'model/list': { data: [{ model: 'm1', displayName: 'M One', hidden: false, inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }] }, { model: 'h', hidden: true }] },
-      'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: 't' } }, 'turn/start': {},
+      'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: mode === 'chatty' ? 't' + ++next : 't' } }, 'turn/start': {},
     };
     if (message.id !== undefined) send({ id: message.id, result: results[message.method] });
     // The real program tells what it used once the turn is broken off.
@@ -71,6 +79,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (message.method === 'thread/start') process.stderr.write(JSON.stringify(message.params));
     if (message.method === 'thread/start') globalThis.thread = message.params;
+    // One that still says something about the conversation before this one, and wants to act in it.
+    if (message.method === 'turn/start' && globalThis.before) {
+      send({ method: 'item/completed', params: { threadId: globalThis.before, item: { type: 'agentMessage', text: 'Late words.' } } });
+      send({ method: 'turn/completed', params: { threadId: globalThis.before, turn: { status: 'completed' } } });
+      ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'late', arguments: {}, callId: 'z', threadId: globalThis.before, turnId: 'u' } }));
+    }
+    if (message.method === 'turn/start' && mode === 'chatty') globalThis.before = message.params.threadId;
     if (message.method === 'turn/start') codexTurn({ turn: message.params, thread: globalThis.thread });
     return;
   }

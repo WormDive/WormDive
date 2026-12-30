@@ -65,6 +65,7 @@ async function setup(t, { app = 'Yard Walk', title = 'Yard', program = null, ins
   const objects = new Objects({ folder: path.join(home, 'objects'), model: home, native, page: async () => ({
     send: (id, what, value) => { sent.push([what, value]); setImmediate(() => objects.answer({ id, value: {
       example: { example: { own: new Int8Array([1, -2]), others: new Int8Array([3]), wrong: new Int8Array(), colors: Array(13).fill(0.1) }, picture: 'data:image/png;base64,AA==' },
+      spot: { things: [{ name: 'Coin', sure: 0.8, x: 0.5, y: 0.5 }], took: 10 },
       find: { things: [{ name: 'Coin', sure: 1, x: 0.5, y: 0.25, left: 0.4, top: 0.2, right: 0.6, bottom: 0.3 }], took: 10 },
     }[what] ?? true })); },
     close: () => sent.push(['closed']),
@@ -123,4 +124,20 @@ test('rules can name an object, and boxes have to be complete', () => {
   const rule = { when: 'object_appears', object: 'Coin', do: 'click', x: 0, y: 0, toX: 1000, toY: 1000 };
   assert.ok(desktopTools.react.schema.safeParse({ frameId: '4d31ccd6-61d6-4fa5-a1be-f66e2a736c0a', seconds: 3, rules: [rule] }).success);
   assert.ok(!desktopTools.learn_object.schema.safeParse({ frameId: '4d31ccd6-61d6-4fa5-a1be-f66e2a736c0a', name: 'Coin', boxes: [{ x: 1, y: 1, toX: 5 }] }).success);
+});
+
+test('the watcher sees one object in a picture of the window, after the same question as everywhere', async (t) => {
+  const { objects, sent } = await setup(t), ask = async () => true;
+  const { game } = await objects.allow('7', ask);
+  await objects.learn(game, { name: 'Coin', image: 'AAAA', area: { left: 0, top: 0, right: 1, bottom: 1 }, boxes: [{ left: 0.1, top: 0.1, right: 0.3, bottom: 0.3 }] });
+  await assert.rejects(objects.watch('7', 'Dragon', ask), /Known: Coin/);
+  const coin = await objects.watch('7', 'coin', ask);
+  assert.equal(coin.name, 'Coin');
+  assert.deepEqual(await coin.look('AAAA'), [{ name: 'Coin', sure: 0.8 }]);
+  await coin.look('AAAA');
+  // What is known of the game is handed over only once.
+  assert.equal(sent.filter(([what]) => what === 'use').length, 1);
+  await objects.forget(objects.view().games[0].id, 'Coin');
+  await assert.rejects(coin.look('AAAA'), /not known any more/);
+  await assert.rejects((await setup(t, { app: 'RobloxPlayerBeta' })).objects.watch('7', 'Coin', ask), /played alone/);
 });

@@ -244,7 +244,7 @@ class Commands {
     if (how === 'late' && background) {
       const id = this.next++;
       this.jobs.set(id, job);
-      return { performed: true, job: id, running: true, output: hideKeys(String(job.output)), use: 'It goes on running until WormDive closes. Give job to read more, and stop to end it.' };
+      return { performed: true, job: id, running: true, output: hideKeys(String(job.output)), use: 'It goes on running until WormDive closes. Give job to read more, and stop to end it. To go on when it ends, call watch_for with until command_done, this job, and then, instead of asking again.' };
     }
     if (how === 'late') await this.kill(job);
     // Something may have been installed.
@@ -259,7 +259,8 @@ class Commands {
   async job(id, stop) {
     const job = this.jobs.get(id);
     if (!job) throw new Error('There is no background command ' + id + '.');
-    if (stop) await this.kill(job);
+    // Whoever waits for its end hears that it was stopped, not that it failed.
+    if (stop && job.code === undefined) { job.stopped = true; await this.kill(job); }
     if (job.code === undefined) return { performed: true, job: id, running: true, output: hideKeys(String(job.output)) };
     this.jobs.delete(id);
     return stop ? { performed: true, stopped: true, output: hideKeys(String(job.output)) } : this.result(job, {});

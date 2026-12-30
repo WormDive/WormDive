@@ -98,12 +98,13 @@ const pluginPage = (() => {
     const card = make('article', '', 'card tab-head');
     const about = make('div');
     const running = view.running?.id === macro.id;
-    const when = macro.schedule && (macro.enabled ? ' · ' + macro.when + (macro.nextRun ? ', next ' + new Date(macro.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') : ' · schedule off');
+    const when = macro.schedule && (macro.enabled ? ' · ' + macro.when + (macro.nextRun ? ', next ' + new Date(macro.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') : ' · paused');
     about.append(make('strong', macro.name), make('span', ' ' + macro.steps.length + (macro.steps.length === 1 ? ' step' : ' steps') + (macro.repeat > 1 ? ', ' + macro.repeat + ' times' : '') + (when || ''), 'muted'));
     if (running) about.append(make('p', 'Running step ' + view.running.step + ' of ' + view.running.steps + '…'));
     else if (macro.lastResult) about.append(make('p', macro.lastResult.message, macro.lastResult.ok ? 'muted' : 'error'));
     const tools = make('div', '', 'account-actions');
     tools.append(running ? button('Stop', () => act('stop-macro')) : button('Run', () => act('run-macro', { id: macro.id })),
+      ...(macro.schedule ? [button(macro.enabled ? 'Pause' : 'Resume', () => act('save-macro', { macro: { id: macro.id, enabled: !macro.enabled } }), 'plain')] : []),
       button('Edit', () => edit(macro), 'plain'),
       button('Delete', () => { if (window.confirm('Delete the macro “' + macro.name + '”?')) act('remove-macro', { id: macro.id }); }, 'plain remove'));
     card.append(about, tools);
@@ -153,6 +154,11 @@ const pluginPage = (() => {
     const when = byId('macro-when').value;
     byId('macro-every-field').hidden = when !== 'every';
     byId('macro-at-field').hidden = when !== 'at';
+    byId('macro-on-field').hidden = when !== 'on';
+    const on = byId('macro-on').value;
+    byId('macro-on-app-field').hidden = !/^app|^notified/.test(on);
+    byId('macro-on-level-field').hidden = !/^battery/.test(on);
+    byId('macro-on-text-field').hidden = on !== 'notified';
   }
 
   function edit(macro = {}) {
@@ -160,7 +166,12 @@ const pluginPage = (() => {
     byId('macro-name').value = macro.name ?? '';
     byId('macro-steps').value = (macro.steps ?? []).join('\n');
     byId('macro-repeat').value = macro.repeat ?? 1;
-    byId('macro-when').value = macro.schedule?.every ? 'every' : macro.schedule?.at ? 'at' : '';
+    byId('macro-when').value = macro.schedule?.every ? 'every' : macro.schedule?.at ? 'at' : macro.schedule?.on ? 'on' : '';
+    const on = macro.schedule?.on ?? {};
+    byId('macro-on').value = on.until ?? 'downloaded';
+    byId('macro-on-app').value = on.window ?? '';
+    byId('macro-on-level').value = on.level ?? 20;
+    byId('macro-on-text').value = on.text ?? '';
     byId('macro-every').value = macro.schedule?.every ?? 60;
     byId('macro-at').value = macro.schedule?.at ?? '09:00';
     const days = macro.schedule?.days ?? [1, 2, 3, 4, 5];
@@ -175,10 +186,17 @@ const pluginPage = (() => {
     byId('macro-name').focus();
   }
 
+  function trigger() {
+    const until = byId('macro-on').value, app = byId('macro-on-app').value.trim(), text = byId('macro-on-text').value.trim();
+    return { until, ...(/^app|^notified/.test(until) && app && { window: app }), ...(/^battery/.test(until) && { level: byId('macro-on-level').valueAsNumber }), ...(until === 'notified' && text && { text }) };
+  }
+
   async function saveMacro() {
     const when = byId('macro-when').value;
     const schedule = when === 'every' ? { every: byId('macro-every').valueAsNumber } :
-      when === 'at' ? { at: byId('macro-at').value, days: [...byId('macro-days').querySelectorAll('input:checked')].map(({ value }) => Number(value)) } : null;
+      when === 'at' ? { at: byId('macro-at').value, days: [...byId('macro-days').querySelectorAll('input:checked')].map(({ value }) => Number(value)) } : when === 'on' ? { on: trigger() } : null;
+    // It will run by itself, so the user agrees to that once.
+    if (when === 'on' && !window.confirm('Let this macro start by itself each time that happens, until you pause it? It can use the mouse and the keyboard then.')) return;
     const saved = await act('save-macro', { macro: {
       ...(editing && { id: editing }), name: byId('macro-name').value, repeat: byId('macro-repeat').valueAsNumber, schedule, enabled: true,
       steps: byId('macro-steps').value.split('\n').map((line) => line.trim()).filter(Boolean),
@@ -201,6 +219,7 @@ const pluginPage = (() => {
   // The page around it is one form, which Enter would send.
   for (const id of ['word-say', 'word-means']) byId(id).addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addWord(); } });
   byId('macro-when').addEventListener('change', showWhen);
+  byId('macro-on').addEventListener('change', showWhen);
   byId('new-macro').addEventListener('click', () => edit());
   byId('save-macro').addEventListener('click', saveMacro);
   byId('cancel-macro').addEventListener('click', () => { byId('macro-editor').hidden = true; });

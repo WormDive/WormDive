@@ -671,16 +671,25 @@ class Plugins {
     return (error?.message || name + ' did not work.').slice(0, 1000);
   }
 
+  // The servers that are not connected yet, with what their plugin is for.
+  async starting() {
+    return (await this.enabled()).flatMap((plugin) => Object.keys(plugin.mcpServers).filter((server) => {
+      const key = plugin.id + '/' + server;
+      return !this.connections.get(key)?.client && Date.now() - (this.failures.get(key)?.time ?? -Infinity) >= this.timeouts.retry;
+    }).map((server) => ({ name: plugin.name, server, about: plugin.description })));
+  }
+
   // Tools from every enabled plugin. A server that fails is reported in list(). A slow one keeps starting and joins a later call.
-  async tools({ signal } = {}) {
+  // wait: how long to give a server that is not connected yet.
+  async tools({ signal, wait = this.timeouts.tools } = {}) {
     const jobs = (await this.enabled()).flatMap((plugin) => Object.keys(plugin.mcpServers).map(async (server) => {
       const key = plugin.id + '/' + server;
       if (Date.now() - (this.failures.get(key)?.time ?? -Infinity) < this.timeouts.retry) return [];
-      const entry = await Promise.race([this.open(plugin, server).catch(() => null), delay(this.timeouts.tools, null, { ref: false })]);
+      const entry = await Promise.race([this.open(plugin, server).catch(() => null), delay(wait, null, { ref: false })]);
       if (!entry || !plugin.enabled) return [];
       return entry.tools.map(({ name, title, description, inputSchema, annotations }) => ({
         name: toolName(plugin.id, server, name), description: (description || title || name).slice(0, 2000),
-        schema: inputSchema, readOnly: annotations?.readOnlyHint === true,
+        schema: inputSchema, readOnly: annotations?.readOnlyHint === true, from: key,
       }));
     }));
     return (await abortable(Promise.all(jobs), signal)).flat();

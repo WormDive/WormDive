@@ -60,26 +60,29 @@ function isOwn(call, tools) {
 const flat = (options = []) => options.flatMap((option) => option.options ?? option);
 const choice = (session, category) => (session.configOptions ?? []).find((option) => option.type === 'select' && (option.category ? option.category === category : option.id === category));
 
-function acpDriver(kind, { Link, clients, problem, LEVELS }) {
+function acpDriver(kind, { Link, clients, problem, LEVELS, recent, sameChoice }) {
   const info = clients[kind];
   const signIn = () => problem(info.name + ' is not signed in. ' + info.signIn, 'unavailable');
   const failed = (error) => error.code === -32000 || /auth_required|authentication required|not (?:logged|signed) in|\b401\b/i.test(error.message) ? signIn()
     : /(?:usage|spend\w*|monthly|weekly) limit|quota|out of credit|insufficient (?:credit|balance|funds)/i.test(error.message) ? problem(error.message, 'quota')
       : /rate.?limit|overloaded|\b(?:429|529)\b/i.test(error.message) ? problem(error.message, 'rate') : error;
-  const open = (options, { onUpdate = () => {}, onAsk, ...task } = {}) => new Link(kind, options.program, info.args, {
-    ...options, extra: info.settings?.(task) ?? {},
-    onMessage(message, link) {
-      if (message.id !== undefined && !message.method) return link.answer(message.id, message.error && Object.assign(new Error(message.error.data?.message ?? message.error.message ?? 'It failed.'), { code: message.error.code }), message.result);
-      if (message.method === 'session/update') return onUpdate(message.params?.update ?? {}, link);
-      if (message.id === undefined) return;
-      const reply = (body) => link.send({ jsonrpc: '2.0', id: message.id, ...body });
-      if (message.method === 'session/request_permission') return reply({ result: { outcome: onAsk?.(message.params) ?? { outcome: 'cancelled' } } });
-      reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });
-    },
-  });
+  function onMessage(message, link) {
+    if (message.id !== undefined && !message.method) return link.answer(message.id, message.error && Object.assign(new Error(message.error.data?.message ?? message.error.message ?? 'It failed.'), { code: message.error.code }), message.result);
+    // A conversation from before can still say something. It has nothing to do with the task at hand, and may do nothing.
+    const ours = !!link.work && !link.past?.has(message.params?.sessionId);
+    if (message.method === 'session/update') return ours ? link.work.onUpdate?.(message.params?.update ?? {}) : undefined;
+    if (message.id === undefined) return;
+    const reply = (body) => link.send({ jsonrpc: '2.0', id: message.id, ...body });
+    if (message.method === 'session/request_permission') return reply({ result: { outcome: (ours && link.work.onAsk?.(message.params)) || { outcome: 'cancelled' } } });
+    reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });
+  }
+  const settings = ({ system, webSearch }) => info.settings?.({ system, webSearch }) ?? {};
+  const open = (options, { onUpdate, onAsk, keep = false, ...task } = {}) => Link.open(kind, options.program, info.args, { ...options, keep, extra: settings(task), work: { onUpdate, onAsk }, onMessage });
+  const ask = (link) => (method, params, timeout) => link.ask((id) => ({ jsonrpc: '2.0', id, method, params }), timeout).catch((error) => { throw error.name === 'AbortError' ? error : failed(error); });
+  // Only once for each program, however many tasks it takes
+  const greet = (link) => link.started ??= ask(link)('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wormdive', title: 'WormDive', version } }, 40_000);
   const start = async (link, folder, mcpServers, system) => {
-    const call = (method, params, timeout) => link.ask((id) => ({ jsonrpc: '2.0', id, method, params }), timeout).catch((error) => { throw error.name === 'AbortError' ? error : failed(error); });
-    const hello = await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wormdive', title: 'WormDive', version } }, 40_000);
+    const call = ask(link), hello = await greet(link);
     if (hello.protocolVersion !== 1) throw problem('This version of ' + info.name + ' speaks a newer protocol than WormDive knows. Update WormDive.', 'unavailable');
     const can = hello.agentCapabilities ?? {}, append = !!system && !info.takesSystem && !!can.sessionCapabilities?.systemPrompt;
     const session = await call('session/new', { cwd: folder, mcpServers, ...(append && { systemPrompt: { mode: 'append', content: [{ type: 'text', text: system }] } }) }, 60_000);
@@ -98,25 +101,27 @@ function acpDriver(kind, { Link, clients, problem, LEVELS }) {
         };
       } finally { link.close(); }
     },
-    async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, webSearch }) {
+    async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onWords, onUsage, webSearch }) {
       const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
       done.catch(() => {});
-      let said = '', part, sessionId, link, over = false;
+      let said = '', part, sessionId, link, over = false, well = false;
       const calls = new Map();
       const tell = () => { if (said.trim()) onText(said.trim()); };
       const cancel = () => { if (sessionId) link.send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }); };
       const known = (call = {}) => { const all = { ...calls.get(call.toolCallId), ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }; calls.set(call.toolCallId, all); return all; };
       const server = await openTools({ tools, onTool, onLast() { over = true; cancel(); setTimeout(() => finish(said.trim()), 800).unref(); } });
+      if (tools.length) recent?.set(kind, { fits: sameChoice(options), system, webSearch });
       link = open(options, {
-        system, webSearch,
+        system, webSearch, keep: true,
         onUpdate(update) {
           if (over) return;
           if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
             if (update.messageId && part && update.messageId !== part) { tell(); said = ''; }
             part = update.messageId ?? part;
             said += update.content.text;
+            onWords?.(said);
           }
-          if (update.sessionUpdate === 'tool_call') { tell(); said = ''; }
+          if (update.sessionUpdate === 'tool_call') { onWords?.(null); tell(); said = ''; }
           if (!/^tool_call/.test(update.sessionUpdate ?? '')) return;
           const call = known(update);
           // It should not have such tools at all. If a version has one anyway, it must not go on without the user's approval.
@@ -146,6 +151,7 @@ function acpDriver(kind, { Link, clients, problem, LEVELS }) {
         }
         const turn = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: apart ? text : system + '\n\n---\n\n' + text }, ...pictured.map((picture) => ({ type: 'image', ...picture }))] }, 2 ** 31 - 1);
         turn.then(({ stopReason, usage }) => {
+          well = over || stopReason === 'end_turn';
           if (usage?.inputTokens != null) onUsage({ input: usage.inputTokens + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0), output: usage.outputTokens ?? 0, cached: usage.cachedReadTokens ?? 0 });
           if (over) return finish(said.trim());
           tell();
@@ -153,7 +159,18 @@ function acpDriver(kind, { Link, clients, problem, LEVELS }) {
           failTurn(problem({ refusal: info.name + ' declined this request.', max_tokens: 'The answer became too long.', max_turn_requests: info.name + ' stopped because it took too many steps.' }[stopReason] ?? info.name + ' stopped before it finished.'));
         }, failTurn);
         return await Promise.race([done, link.closed]);
-      } finally { link.close(); server.close(); }
+      } finally {
+        if (sessionId) (link.past ??= new Set()).add(sessionId);
+        link.done(well);
+        server.close();
+      }
+    },
+    // Its instructions can be part of how it is started. They are the same as the last time, or else this one is not used.
+    warm(options) {
+      const last = recent?.get(kind);
+      if (!last || last.fits !== sameChoice(options)) return;
+      const link = Link.warm(kind, options.program, info.args, { ...options, extra: settings(last), onMessage });
+      if (link) greet(link).catch(() => { if (!link.work) link.close(); });
     },
   };
 }

@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const { rank } = require('./match.cjs');
+const { STARTS, describe, lacks } = require('./events.cjs');
 
 const MINUTE = 60_000;
 const TICK = 15_000;
@@ -11,22 +12,29 @@ const GRACE = MINUTE;
 const WAIT_LIMIT = 10 * MINUTE;
 const IDLE_LIMIT = 10_000;
 const ORIGINS = 5000;
+// A macro can bring about what starts it. After this many runs in an hour it is paused.
+const MOST_RUNS = 20, HOUR = 60 * MINUTE;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-const schedule = z.union([
+// What can start a macro. Only the user sets this, so a plugin cannot bring it along.
+const trigger = z.strictObject({
+  until: z.enum(STARTS), text: z.string().trim().min(2).max(120).optional(), window: z.string().trim().min(1).max(120).optional(), level: z.number().int().min(1).max(100).optional(),
+}).superRefine((on, context) => { const message = lacks(on); if (message) context.addIssue({ code: 'custom', message }); });
+const times = [
   z.strictObject({ every: z.number().int().min(1).max(43_200) }),
   z.strictObject({
     at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time such as 09:30.'),
     days: z.array(z.number().int().min(0).max(6)).min(1).max(7).transform((days) => [...new Set(days)].sort()),
   }),
-], 'Choose a number of minutes, or a time and at least one day.').nullable();
+], WRONG = 'Choose a number of minutes, or a time and at least one day.';
+const schedule = z.union(times, WRONG).nullable();
 const macroFields = {
   name: z.string().trim().min(1).max(60),
   steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
   repeat: z.number().int().min(1).max(100).default(1),
   schedule: schedule.default(null),
 };
-const macroInput = z.object({ ...macroFields, enabled: z.boolean().default(true) });
+const macroInput = z.object({ ...macroFields, schedule: z.union([...times, z.strictObject({ on: trigger })], WRONG).nullable().default(null), enabled: z.boolean().default(true) });
 const savedMacro = macroInput.extend({
   id: z.uuid(),
   since: z.number(),
@@ -44,6 +52,7 @@ function timeOn(day, at) {
 
 // The nearest scheduled moment up to now (direction -1) or after it (direction 1).
 function occurrence({ schedule, since }, now, direction) {
+  if (schedule.on) return null;
   if (schedule.every) {
     const length = schedule.every * MINUTE;
     const count = Math.floor((now - since) / length) + (direction > 0 ? 1 : 0);
@@ -59,6 +68,7 @@ function occurrence({ schedule, since }, now, direction) {
 
 function scheduleText(value) {
   if (!value) return 'only when you start it';
+  if (value.on) return 'each time ' + describe(value.on);
   if (value.every) return value.every === 1 ? 'every minute' : 'every ' + value.every + ' minutes';
   return (value.days.length === 7 ? 'every day' : value.days.map((day) => DAYS[day]).join(', ')) + ' at ' + value.at;
 }
@@ -68,8 +78,11 @@ const plain = (error) => error instanceof z.ZodError
   : error;
 
 class Macros {
-  constructor({ file, now = Date.now, isIdle = async () => true, run, onChange = () => {} }) {
-    Object.assign(this, { file, now, isIdle, run, onChange });
+  // follow({ id, name, on }, fire): waits for what starts a macro and calls fire each time. leave(id): ends that.
+  constructor({ file, now = Date.now, isIdle = async () => true, run, onChange = () => {}, follow = null, leave = () => {} }) {
+    Object.assign(this, { file, now, isIdle, run, onChange, follow, leave });
+    this.followed = new Map();
+    this.runs = new Map();
     this.items = [];
     this.origins = [];
     this.problem = '';
@@ -164,6 +177,7 @@ class Macros {
     };
     this.persist(old ? this.items.map((entry) => entry === old ? item : entry) : [...this.items, item]);
     if (!same) this.forget(item.id);
+    this.sync();
     this.onChange();
     return this.list().find(({ id }) => id === item.id);
   }
@@ -177,9 +191,44 @@ class Macros {
     if (!this.get(id)) return false;
     this.persist(this.items.filter((item) => item.id !== id));
     this.forget(id);
+    this.sync();
     if (this.active?.id === id) this.active.abort.abort();
     this.onChange();
     return true;
+  }
+
+  // on: whether macros may start by themselves at all.
+  listen(on) { this.listening = on; return this.sync(); }
+
+  // Waits for exactly what the macros that are not paused start by.
+  sync() {
+    const wanted = new Map(this.listening && !this.disposed && this.follow ? this.items.filter(({ enabled, schedule }) => enabled && schedule?.on).map((item) => [item.id, item]) : []);
+    const mark = ({ name, schedule }) => JSON.stringify([name, schedule.on]);
+    for (const [id, was] of this.followed) if (!wanted.has(id) || mark(wanted.get(id)) !== was) { this.followed.delete(id); this.leave(id); }
+    return Promise.all([...wanted].filter(([id]) => !this.followed.has(id)).map(async ([id, item]) => {
+      const was = mark(item);
+      this.followed.set(id, was);
+      try { await this.follow({ id, name: item.name, on: item.schedule.on }, () => { if (this.followed.get(id) === was) this.happened(id); }); }
+      catch (error) { if (this.followed.get(id) === was) { this.followed.delete(id); this.note(id, { lastResult: { ok: false, message: 'It cannot start by itself now: ' + error.message } }); } return; }
+      // It was changed or paused while that began.
+      if (this.followed.get(id) !== was) { this.leave(id); this.followed.delete(id); await this.sync(); }
+    }));
+  }
+
+  // It waits for its turn like one that starts at a time: until nobody uses the PC, and not for too long.
+  happened(id) {
+    const item = this.get(id), now = this.now();
+    if (!item?.enabled || this.active?.id === id || this.waiting.some((entry) => entry.id === id)) return;
+    const runs = [...(this.runs.get(id) ?? []).filter((at) => now - at < HOUR), now];
+    this.runs.set(id, runs);
+    if (runs.length > MOST_RUNS) {
+      this.runs.delete(id);
+      this.save({ id, enabled: false });
+      this.note(id, { lastResult: { ok: false, message: 'Paused, because it started ' + MOST_RUNS + ' times within an hour. It may bring about what starts it.' } });
+      return;
+    }
+    this.waiting.push({ id, until: now + WAIT_LIMIT });
+    this.tick().catch((error) => { this.problem = error.message; });
   }
 
   // Null when nothing is close, or when two names fit equally well.
@@ -259,7 +308,7 @@ class Macros {
     this.ticking = true;
     try {
       this.collect(this.now());
-      if (this.active || !this.waiting.length || !await this.idle()) return;
+      if (this.active || !this.waiting.length || !await this.idle(this.get(this.waiting[0].id))) return;
       // The user may have started, changed, or removed something while we asked.
       if (this.active || this.disposed) return;
       const item = this.get(this.waiting.shift()?.id);
@@ -286,19 +335,20 @@ class Macros {
     for (const { id } of late) this.note(id, { lastResult: { ok: false, message: 'Skipped because the PC stayed busy for ' + WAIT_LIMIT / MINUTE + ' minutes.' } });
   }
 
-  async idle() {
+  async idle(item) {
     let timer;
     const limit = new Promise((resolve) => { timer = setTimeout(resolve, IDLE_LIMIT, false); });
-    try { return await Promise.race([this.isIdle(), limit]) === true; }
+    try { return await Promise.race([this.isIdle(item), limit]) === true; }
     catch { return false; }
     finally { clearTimeout(timer); }
   }
 
   dispose() {
     this.disposed = true;
+    this.sync();
     clearInterval(this.timer);
     this.stop();
   }
 }
 
-module.exports = { Macros, macroFields, scheduleText, plain };
+module.exports = { Macros, macroFields, trigger, scheduleText, plain };

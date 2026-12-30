@@ -3,6 +3,8 @@ registerProcessor('sound-tap', class extends AudioWorkletProcessor {
   constructor({ processorOptions: { block, channels } }) {
     super();
     Object.assign(this, { block, channels, filled: 0, data: new Float32Array(block * channels) });
+    // Whoever is about to stop asks for what a block has so far. Only for one channel.
+    this.port.onmessage = () => { this.port.postMessage(this.data.slice(0, this.filled)); this.filled = 0; };
   }
 
   // Without any source it gets nothing, and that is silence.

@@ -120,9 +120,16 @@ test('a picture is taken only when it is needed', async () => {
   assert.deepEqual(task.requests.map(pictures), [0, 0, 1]);
   assert.match(JSON.stringify(task.requests[0]), /The window in front is “Notes”/);
   assert.match(task.requests[1].input.at(-1).output, /button “Save”/, 'Names stand in for the picture');
-  const visible = run([done], { prompt: 'What does this error mean?', plan });
-  await visible.result;
-  assert.equal(pictures(visible.requests[0]), 1);
+  const error = run([done], { prompt: 'What does this error mean?', plan });
+  await error.result;
+  assert.equal(pictures(error.requests[0]), 0);
+  assert.match(JSON.stringify(error.requests[0]), /button “Save”/, 'The names answer it');
+  const nameless = run([done], { prompt: 'What does this error mean?', plan: { ...plan, read: async () => ({ controls: [] }) } });
+  await nameless.result;
+  assert.equal(pictures(nameless.requests[0]), 1, 'What has no names can only be seen');
+  const chat = run([done], { prompt: 'What is the capital of France?', plan });
+  await chat.result;
+  assert.doesNotMatch(JSON.stringify(chat.requests[0]), /button “Save”|input_image/, 'A chat needs nothing from the screen');
   const calls = [];
   const drawing = run([done], { prompt: 'Skydive, open paint, draw me a house.', plan, session: { mode: 'control', head: Promise.resolve('WormDive opened Paint.'), opening: null },
     runTool: async (_session, name, args) => { calls.push([name, args.steps]); return { text: { completed: ['maximized'] } }; } });
@@ -184,7 +191,7 @@ test('tools for drawing and games come only with such a request, and can still b
     { prompt: 'Open Notepad', runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; } }), ran = [];
   assert.equal(await plain.result, 'Done');
   assert.ok(names(plain.requests[0]).includes('more_tools') && !names(plain.requests[0]).some((name) => ['draw_picture', 'react'].includes(name)));
-  assert.doesNotMatch(plain.requests[0].instructions, /multiplayer|draw_picture/);
+  assert.doesNotMatch(JSON.stringify(plain.requests[0].input), /multiplayer|draw_picture/);
   const told = JSON.parse(plain.requests[1].input.at(-1).output);
   assert.match(told.about, /90 times a second/);
   assert.match(told.note, /multiplayer/);
@@ -197,8 +204,39 @@ test('tools for drawing and games come only with such a request, and can still b
   const draws = run([done], { prompt: 'Draw a house' });
   await draws.result;
   assert.ok(names(draws.requests[0]).includes('draw_picture') && !names(draws.requests[0]).includes('react'));
-  assert.match(draws.requests[0].instructions, /use draw_picture in a paint program/);
+  assert.match(draws.requests[0].input.find(({ role }) => role === 'user').content[0].text, /use draw_picture in a paint program/);
+  const same = plain.requests[0].tools.length;
+  assert.equal(JSON.stringify(draws.requests[0].tools.slice(0, same)), JSON.stringify(plain.requests[0].tools), 'Two different requests begin the same');
+  const rules = (request) => request.input.filter(({ role }) => role === 'developer');
+  assert.deepEqual(rules(draws.requests[0]), rules(plain.requests[0]));
   const later = run([done], { prompt: 'Make it better', context: 'user: Draw a house' });
   await later.result;
   assert.ok(names(later.requests[0]).includes('draw_picture'), 'A remark about a picture still has the tools');
+});
+
+test('Older tools for single steps wait behind more_tools, and programs over MCP keep them', async () => {
+  const { desktopTools, instructions, ownInstructions, older } = require('../src/protocol.cjs'), ran = [];
+  const late = ['find_windows', 'focus_window', 'move', 'drag', 'perform_steps', 'annotate', 'clear_annotations'];
+  const task = run([() => call('more_tools', { tool: 'drag', input: '{"x":1}' }), done], { prompt: 'Open Notepad', runTool: async (_session, name) => { ran.push(name); return { text: { performed: true } }; } });
+  await task.result;
+  const { tools } = task.requests[0], more = tools.find(({ name }) => name === 'more_tools');
+  assert.ok(!tools.some(({ name }) => late.includes(name)));
+  assert.ok(late.every((name) => more.description.includes(name) && desktopTools[name]));
+  assert.match(more.description, /focus_window\(windowId\)/, 'Its input stands there, so one call is enough');
+  assert.deepEqual(ran, ['drag']);
+  assert.match(instructions, /perform_steps/);
+  assert.match(instructions, /annotate/);
+  assert.doesNotMatch(ownInstructions, /perform_steps|annotate/);
+  assert.ok(!Object.keys(older).some((kind) => kind in require('../src/protocol.cjs').special), 'Their notes stay out of what MCP programs read');
+  const guide = run([done], { prompt: 'Show me where to click', session: { mode: 'guide' } });
+  await guide.result;
+  assert.ok(guide.requests[0].tools.some(({ name }) => name === 'annotate') && !JSON.stringify(guide.requests[0].tools).includes('perform_steps'));
+});
+
+test('A model that cannot see still reaches special tools that need no picture', async () => {
+  const task = run([done], { config: { ...config, blind: true }, prompt: 'Open Notepad', controller: { message() {}, runTool: async () => ({ text: {} }), connections: { about: () => '', named: () => false } } });
+  await task.result;
+  const more = task.requests[0].tools.find(({ name }) => name === 'more_tools');
+  assert.ok(more.parameters.properties.tool.enum.includes('use_connection'));
+  assert.ok(!more.parameters.properties.tool.enum.some((name) => ['draw', 'react', 'drag', 'learn_object'].includes(name)));
 });

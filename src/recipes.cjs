@@ -3,6 +3,7 @@ const { wordsOf } = require('./lessons.cjs');
 const { desktopTools } = require('./protocol.cjs');
 const { ByHand } = require('./by-hand.cjs');
 const { distance } = require('./match.cjs');
+const { nearest } = require('./nearest.cjs');
 
 const STEP = desktopTools.run_plan.schema.shape.steps.element;
 const FIELDS = Object.keys(STEP.shape);
@@ -217,14 +218,21 @@ class Recipes {
     await this.skills.save();
   }
 
-  // For the AI, when a request is only similar: the steps that worked, so that it needs one call instead of many.
-  hint(request) {
+  sharing(request, all, textOf) {
     const wanted = wordsOf(request);
-    const found = this.skills.list('recipe').filter(({ score }) => score.fails < 2).map((recipe) => {
-      const own = wordsOf(recipe.say.filter((part) => typeof part === 'string').join(' ') + ' ' + recipe.steps.filter((step) => step.do === 'open_app').map(({ target }) => target).join(' '));
-      const shared = [...own].filter((word) => wanted.has(word)).length;
+    return all.map((recipe) => {
+      const own = wordsOf(textOf(recipe)), shared = [...own].filter((word) => wanted.has(word)).length;
       return { recipe, share: own.size ? shared / own.size : 0 };
     }).filter(({ share }) => share >= 0.6).sort((a, b) => b.share - a.share || b.recipe.score.wins - a.recipe.score.wins).slice(0, 2);
+  }
+
+  // For the AI, when a request is only similar: the steps that worked, so that it needs one call instead of many.
+  // Meaning only offers steps here. What runs without the AI is decided by match alone.
+  hint(request, apps) {
+    const all = this.skills.list('recipe').filter(({ score }) => score.fails < 2);
+    const fixed = ({ say }) => say.filter((part) => typeof part === 'string').join(' '), appsOf = ({ steps }) => steps.filter((step) => step.do === 'open_app').map(({ target }) => target).join(' ');
+    const near = nearest(request, all.map((recipe) => ({ recipe, text: fixed(recipe), app: appsOf(recipe) })), { apps });
+    const found = near ? near.slice(0, 2).map(({ entry }) => entry) : this.sharing(request, all, (recipe) => fixed(recipe) + ' ' + appsOf(recipe));
     if (!found.length) return '';
     return 'Steps for run_plan that worked before for similar requests on this PC. Use what fits, fill in the blanks, and trust what the app shows now:\n' + found.map(({ recipe }) => {
       const steps = recipe.steps.map((step) => ({ ...step }));

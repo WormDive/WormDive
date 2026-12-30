@@ -3,6 +3,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { rank, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
 const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
+const pictureWords = require('./picture-words.cjs');
+const { sees } = require('./watcher.cjs');
+const { controlRisk } = require('./risk.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
@@ -85,6 +88,11 @@ const share = (area, bounds) => {
   const part = (value, side, size) => Math.round((value - bounds[side]) * 100_000 / bounds[size]) / 100;
   return { x: part(area.x, 'x', 'width'), y: part(area.y, 'y', 'height'), toX: part(area.x + area.width, 'x', 'width'), toY: part(area.y + area.height, 'y', 'height') };
 };
+// A place on the screen as a part of the inside of a window, from 0 to 1. Null when it lies outside.
+function part(area, inside) {
+  const { x, y, width, height } = clip(area, inside);
+  return width > 0 && height > 0 ? { x: (x - inside.x) / inside.width, y: (y - inside.y) / inside.height, width: width / inside.width, height: height / inside.height } : null;
+}
 const sameBounds = (a, b) => ['x', 'y', 'width', 'height'].every((side) => a?.[side] === b?.[side]);
 
 // Name each display by where it is from the main one: main, left, right, above, below.
@@ -154,6 +162,11 @@ function needsSpace(before, text) {
   if (!last || !first || UNSPACED.test(last) || UNSPACED.test(first) || /^['’](?:s|t|re|ve|ll|d|m)\b/i.test(text)) return false;
   return /[\p{L}\p{M}\p{N}.,!?;:)\]}”’»…%]/u.test(last) && /[\p{L}\p{N}"'“‘«([{]/u.test(first);
 }
+
+const within = (item, area) => item.x + item.width / 2 >= area.x && item.x + item.width / 2 < area.x + area.width && item.y + item.height / 2 >= area.y && item.y + item.height / 2 < area.y + area.height;
+const lettered = (text) => /[\p{L}\p{N}]/u.test(text ?? '');
+// What a new window shows first can be empty. Only one that stays so is read from its picture.
+const SETTLED = 700;
 
 // Everything in this class runs on the PC. It works from the names Windows reports for any app or web page.
 // Whether this is something else than the control, and not a part of it or around it. Without places nobody knows.
@@ -271,7 +284,7 @@ class DesktopPlan {
   // "Go to my DMs" can mean a place in the app in front: a tab, a link, or a button with that name.
   async goInside(session, step, signal) {
     let spot;
-    try { spot = await this.find(session, step.target, { sure: 82, seconds: step.inside ? 2 : 0 }, signal); }
+    try { spot = await this.find(session, step.target, { sure: 82, seconds: step.inside ? 2 : 0, picture: null }, signal); }
     catch { this.controller.require(session, signal); return null; }
     return this.clickOn(session, step, spot, signal);
   }
@@ -582,7 +595,62 @@ class DesktopPlan {
     if (this.controller.displays.length > 1) await this.follow(session, await this.state());
   }
 
-  async find(session, target, { kind, fields, sure, near, which, seconds = 5 }, signal) {
+  // The words in the picture of the window in front, when the app itself says nothing about what it shows. Null when it does.
+  // It takes much longer than asking the app, so everything that rules it out comes first. read: seen was asked for its text.
+  async picture(seen, read = false) {
+    if (seen.own || !seen.foreground || seen.foreground === '0') return null;
+    const shown = visible(seen.controls), named = shown.filter(({ name, kind }) => name && !['document', 'image'].includes(kind));
+    // A game in a browser, a scan, or a remote desktop can lie in the middle of a window that describes the rest.
+    const size = ({ width, height }) => width * height;
+    const canvas = shown.filter((item) => ['document', 'image'].includes(item.kind) && !item.value && !named.some((other) => within(other, item))).sort((a, b) => size(b) - size(a))[0];
+    if (!canvas && named.length > 6) return null;
+    if (!read) seen = { ...seen, text: (await this.controls(true, false)).text };
+    if (canvas?.kind === 'image' ? seen.text?.length > 200 : lettered(seen.text)) return null;
+    const { watcher } = this.controller, window = seen.foreground;
+    if (watcher) {
+      const front = await this.native.request('peek', { window, text: false });
+      if (front.gone || front.own || watcher.hidden(front)) return null;
+    }
+    const view = (more) => this.native.request('view', { window, read: null, keep: null, send: null, places: true, ...more });
+    let area;
+    if (named.length || canvas) {
+      const { inside } = await view() ?? {};
+      if (!inside) return null;
+      // The buttons of the title bar say nothing about the app.
+      if (!canvas && named.some((item) => within(item, inside))) return null;
+      if (canvas && size(canvas) < size(inside) * 0.4) return null;
+      if (canvas) area = part(canvas, inside);
+    }
+    const got = await view({ read: 'all', area });
+    if (!Array.isArray(got?.words)) return null;
+    const words = got.words.filter((line) => within(line, seen.bounds));
+    if (words.length) this.pictured = window;
+    return { words, view, inside: got.inside };
+  }
+
+  // Whether it is time to look at the picture of a window that began to be looked at then.
+  isStill(seen, began) { return this.pictured === seen.foreground || Date.now() - began > SETTLED; }
+
+  // The one place that reads like the target, as a control. It is read once more right before it is used, because pictures move.
+  async spot(target, picture, seen, { near, which } = {}) {
+    let found = pictureWords.matches(target, picture.words).map((item) => ({ item, score: item.score }));
+    if (found.length > 1 && (near || which)) found = oneOf(found, pictureWords.listed(picture.words), near, which);
+    if (found.length > 1) throw new Error(found.length + ' places in the picture read like ' + quote(target) + ': ' + found.slice(0, 6).map(({ item }) => {
+      const { x, y } = at(item, seen.bounds);
+      return quote(item.name) + ' at ' + x + ',' + y;
+    }).join('; ') + '. Say which one: near with words that are close to it, or which with its number from top to bottom.');
+    if (!found.length) return null;
+    const [{ item }] = found, edge = Math.max(12, item.height);
+    const again = await picture.view({ read: 'all', area: part({ x: item.x - edge, y: item.y - edge, width: item.width + edge * 2, height: item.height + edge * 2 }, picture.inside) });
+    const [now] = pictureWords.matches(target, again?.words ?? []).filter((other) => pictureWords.together(item, other));
+    if (!now) return null;
+    // A risky name that only the first look saw still counts.
+    const name = [item.name, now.name].find((text) => controlRisk({ kind: 'button', name: text })) ?? now.name;
+    return { name, kind: 'button', x: now.x, y: now.y, width: now.width, height: now.height, hidden: false };
+  }
+
+  // picture: words in the picture of the window count too, when the app describes nothing. Null: not even to say what is there.
+  async find(session, target, { kind, fields, sure, near, which, picture = false, seconds = 5 }, signal) {
     const least = !sure ? 60 : sure === true ? 84 : sure;
     let revealed = false, across = false, behind = false, seen;
     for (const began = Date.now(), until = began + seconds * 1000; ;) {
@@ -630,13 +698,23 @@ class DesktopPlan {
         const now = await this.state(), main = (await this.allWindows()).find((window) => window.process === now.process && window.title && !window.minimized && window.handle !== now.foreground);
         if (main && !now.own) { await this.controller.focusWindow(session, main, signal); continue; }
       }
-      if (Date.now() >= until) {
+      const last = Date.now() >= until, looked = Date.now();
+      let read = null;
+      if (picture !== null && last || picture && this.isStill(seen, began)) {
+        read = await this.picture(seen).catch(() => null);
+        this.controller.require(session, signal);
+        const control = read && picture && !FIELDS.has(kind) ? await this.spot(target, read, seen, { near, which }) : null;
+        if (control) { this.hit = control.kind; return { control, seen }; }
+      }
+      if (last) {
         const near = rank(target, shown).map(({ item }) => item);
         const names = near.length ? near : shown.filter((control) => control.name && (!fields || FIELDS.has(control.kind)));
         throw new Error('No ' + (fields ? 'field' : 'control') + ' named ' + quote(target) + ' is on screen in ' + quote(seen.title.slice(0, 60)) + '.' +
-          (names.length ? ' Visible: ' + listNames(names, 12) + '.' : ' This app does not describe its controls. Use the screen image.'));
+          (read?.words.length ? ' This app does not describe its controls. ' + (fields ? 'Click where the text belongs, then type without a target. ' : '') + 'Words read in its picture: ' + listNames(pictureWords.listed(read.words), 20) + '.' :
+            names.length ? ' Visible: ' + listNames(names, 12) + '.' : ' This app does not describe its controls, and no words could be read in its picture. Only the screen image shows more.'));
       }
-      await this.pause(session, signal, 350);
+      if (read) await this.pause(session, signal, Math.max(350, (Date.now() - looked) * 2));
+      else await this.news(session, signal, 350);
     }
   }
 
@@ -658,6 +736,7 @@ class DesktopPlan {
       return found?.areas?.length && (!known || found.foreground === known.window) ? place(found.areas, 'marker', 'words', found.foreground, found.index) : null;
     };
     if (known?.found === 'words') return words();
+    if (known?.found === 'picture') return this.followPicture(text, known, place);
     seen ??= await this.controls(false, display);
     if (known) {
       const control = seen.foreground !== known.window ? null : known.found === 'near' ? named().find(({ name }) => name === known.name) : exact(named());
@@ -675,7 +754,24 @@ class DesktopPlan {
     }
     if (control) return place([control], 'box', 'control', seen.foreground);
     const [near] = rank(text, named());
-    return near?.score >= 72 ? { ...place([near.item], 'box', 'near', seen.foreground), name: near.item.name } : null;
+    if (near?.score >= 72) return { ...place([near.item], 'box', 'near', seen.foreground), name: near.item.name };
+    const picture = await this.picture(seen).catch(() => null), [read] = picture ? pictureWords.matches(text, picture.words) : [];
+    return read ? place([read], 'box', 'picture', seen.foreground) : null;
+  }
+
+  // A mark on read words. Most stay where they are, so a look at that place is enough, and only then the whole window is read.
+  async followPicture(text, known, place) {
+    const view = (more) => this.native.request('view', { window: known.window, read: 'all', keep: null, send: null, places: true, ...more });
+    const { bounds } = this.controller.displays.find(({ id }) => id === this.controller.display) ?? await this.state();
+    const x = bounds.x + known.x * bounds.width / 1000, y = bounds.y + known.y * bounds.height / 1000, width = (known.toX - known.x) * bounds.width / 1000, height = (known.toY - known.y) * bounds.height / 1000;
+    const { inside } = await view({ read: null }) ?? {};
+    if (!inside) return null;
+    for (const area of [part({ x: x - height, y: y - height, width: width + height * 2, height: height * 3 }, inside), undefined]) {
+      if (area === null) continue;
+      const [found] = pictureWords.matches(text, (await view({ area }))?.words ?? []);
+      if (found) return place([found], 'box', 'picture', known.window);
+    }
+    return null;
   }
 
   // The area of a control in pixels of the screen, for a question about it.
@@ -695,6 +791,13 @@ class DesktopPlan {
     await this.native.request('calm', { limit: time, quiet }).catch(() => this.pause(session, signal, Math.max(0, time - (Date.now() - began))));
     signal?.throwIfAborted();
     this.controller.require(session, signal);
+  }
+
+  // Waits until the window in front shows something new, at most for the time given. Until then it would read the same again.
+  async news(session, signal, time) {
+    const began = Date.now(), seen = await this.native.request('calm', { limit: time, quiet: 60, change: true }).catch(() => null);
+    // On a screen that never rests, reading it all the time would slow the app down.
+    await this.pause(session, signal, Math.max(0, Math.min(time, seen ? 150 : time) - (Date.now() - began)));
   }
 
   async press(session, frame, action, signal, settle) {
@@ -731,7 +834,7 @@ class DesktopPlan {
       case 'click': {
         need('target');
         await this.fits(step, await this.state());
-        return this.clickOn(session, step, await this.find(session, target, step, signal), signal);
+        return this.clickOn(session, step, await this.find(session, target, { ...step, picture: true }, signal), signal);
       }
       case 'type': {
         need('text');
@@ -769,7 +872,7 @@ class DesktopPlan {
       case 'scroll': {
         if (step.to) step = { ...step, amount: step.to === 'top' ? 20 : -20 };
         need('amount');
-        const seen = target ? await this.find(session, target, step, signal) : null;
+        const seen = target ? await this.find(session, target, { ...step, picture: true }, signal) : null;
         const frame = seen?.seen ?? await this.follow(session, await this.state());
         const place = seen ? at(seen.control, frame.bounds) : await this.middle(frame);
         for (let i = 0; i < (step.to ? 8 : 1); i++)
@@ -897,11 +1000,16 @@ class DesktopPlan {
         if (await this.unsavedBox()) return this.step(session, { ...step, do: 'unsaved', text: 'save' }, signal);
         await this.press(session, before, { type: 'press', keys: ['ControlKey', 'S'] }, signal);
         // A new document asks for a name in a dialog. An existing one is saved at once.
+        const asks = (now) => now.foreground !== before.foreground && now.process === before.process;
         let dialog;
-        for (let i = 0; i < 6 && !dialog; i++) {
-          await this.pause(session, signal, 250);
-          const now = await this.state();
-          if (now.foreground !== before.foreground && now.process === before.process) dialog = now;
+        for (const until = Date.now() + 1500; !dialog && Date.now() < until;) {
+          await this.pause(session, signal, 60);
+          let now = await this.state();
+          // Many apps mark unsaved changes in the title. Once only that mark is gone, the file is saved and no dialog is on its way.
+          const saved = now.foreground === before.foreground && now.title.length < before.title.length && compact(now.title) === compact(before.title);
+          if (saved) { await this.calm(session, signal, 300); now = await this.state(); }
+          if (asks(now)) dialog = now;
+          else if (saved) break;
         }
         if (!dialog) return 'saved ' + quote(before.title.slice(0, 60));
         await this.settled(session, signal);
@@ -924,6 +1032,7 @@ class DesktopPlan {
           await this.press(session, await this.ready(session), { type: 'press', keys: ['ControlKey', 'V'] }, signal);
           return 'pasted what you copied before';
         }
+        if (target === 'heard' && session.source === 'MCP client') throw new Error('What was said on this PC is not given to other apps.');
         const ask = (question, must) => this.controller.askReview(session, question, signal, { must });
         // An AI names these with the few fields it has.
         const wanted = step.sure || step.change ? step : { ...step, ...(/^(?:on|off|up|down)$/i.test(step.text ?? '') && { change: step.text.toLowerCase(), amount: step.amount ?? 20 }) };
@@ -936,7 +1045,7 @@ class DesktopPlan {
       }
       case 'wait':
         if (!target) { await this.pause(session, signal, (step.seconds ?? 2) * 1000); return 'waited'; }
-        await this.waitFor(session, target, step.seconds ?? 10, signal);
+        await this.waitFor(session, target, step.seconds ?? 10, signal).catch((error) => { throw error.absent ? Object.assign(new Error(error.message + this.controller.laterHint(session)), { absent: true }) : error; });
         return quote(target) + ' appeared';
       default: throw new Error('Unknown plan step.');
     }
@@ -971,7 +1080,7 @@ class DesktopPlan {
       if (change === 'close') await this.close(session, window, await this.allWindows(), undefined, signal);
       else await this.native.request('window', { window: window.handle, change, generation: session.generation });
     }
-    await this.pause(session, signal, 300);
+    await this.calm(session, signal, 300);
     return (change === 'close' ? 'closed ' : 'minimized ') + (windows.length === 1 ? quote(windows[0].title.slice(0, 60)) : windows.length + ' windows');
   }
 
@@ -981,7 +1090,7 @@ class DesktopPlan {
     for (const [index, change] of [[1, 'right'], [0, 'left']]) {
       await this.controller.focusWindow(session, windows[index], signal);
       await this.native.request('window', { window: windows[index].handle, change, generation: session.generation });
-      await this.pause(session, signal, 200);
+      await this.calm(session, signal, 200);
     }
     return 'put ' + windows.map(({ title }) => quote(title.slice(0, 40))).join(' and ') + ' side by side';
   }
@@ -1015,7 +1124,7 @@ class DesktopPlan {
   async pointer(session, step, signal) {
     const frame = await this.ready(session);
     if (step.target) {
-      const { control, seen } = await this.find(session, step.target, step, signal);
+      const { control, seen } = await this.find(session, step.target, { ...step, picture: true }, signal);
       await this.press(session, seen, { type: 'move', ...at(control, seen.bounds) }, signal);
       return 'pointed at ' + quote(control.name);
     }
@@ -1127,12 +1236,18 @@ class DesktopPlan {
 
   async waitFor(session, target, seconds, signal) {
     const wanted = compact(target);
-    for (const until = Date.now() + seconds * 1000; ;) {
+    for (const began = Date.now(), until = began + seconds * 1000; ;) {
       this.controller.require(session, signal);
       const seen = await this.controls(true);
       if (compact(seen.title + ' ' + seen.text).includes(wanted) || visible(seen.controls).some(({ name }) => compact(name).includes(wanted))) return;
-      if (Date.now() >= until) throw Object.assign(new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.'), { absent: true });
-      await this.pause(session, signal, 400);
+      const last = Date.now() >= until, looked = Date.now();
+      const picture = last || this.isStill(seen, began) ? await this.picture(seen, true).catch(() => null) : null;
+      this.controller.require(session, signal);
+      if (picture && pictureWords.shows(picture.words, target)) return;
+      if (last) throw Object.assign(new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.' + (picture?.words.length ? ' Words read in the picture of the window: ' + listNames(pictureWords.listed(picture.words), 20) + '.' : '')), { absent: true });
+      // Reading a picture is work for the PC, so it rests longer than that took.
+      if (picture) await this.pause(session, signal, Math.max(400, (Date.now() - looked) * 2));
+      else await this.news(session, signal, Math.min(800, Math.max(50, until - Date.now())));
     }
   }
 
@@ -1309,16 +1424,30 @@ class DesktopPlan {
       const chosen = query ? rank(query, all).map(({ item }) => item) : all;
       return { ...window, links: chosen.slice(offset, offset + 100).map(({ name, link }) => name.slice(0, 120) + ' ' + link.slice(0, 500)), ...(chosen.length > offset + 100 && { nextOffset: offset + 100 }) };
     }
-    if (find) return { ...window, ...findText(seen.text, find) };
-    if (offset) return { ...window, ...textPart(seen.text, offset) };
     let shown = visible(seen.controls).filter((control) => control.kind !== 'image' && (control.name || control.value));
     if (query) shown = rank(query, shown).map(({ item }) => item);
+    const listControls = () => shown.map((control) => {
+      const { x, y } = at(control, seen.bounds);
+      return control.kind + ' ' + quote(control.name.slice(0, 80)) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '');
+    });
+    const picture = await this.picture(seen, wantText).catch(() => null), read = picture ? pictureWords.listed(picture.words) : [];
+    if (read.length) {
+      const note = 'This app gives no text, so these words were read from its picture and can have wrong letters. run_plan can click them and wait for them by name.';
+      if (find) {
+        const lines = read.map(({ name }) => name), found = findText(lines.join('\n'), find);
+        const close = found.matches ? [] : lines.filter((line) => sees(line, pictureWords.plain(find)));
+        return { ...window, ...found, ...(close.length && { matches: close.length, found: close.slice(0, 20) }), note };
+      }
+      const chosen = query ? rank(query, read).map(({ item }) => item) : read, own = listControls(), text = read.map(({ name }) => name).join('\n');
+      // A scanned page has too many words to give the place of each one.
+      if (includeText && read.length > 60 || offset) return { ...window, ...(!offset && { controls: own.slice(0, 120) }), ...textPart(text, offset), note };
+      return { ...window, controls: [...own.slice(0, 60), ...chosen.slice(0, 120).map((item) => { const { x, y } = at(item, seen.bounds); return 'words ' + quote(item.name.slice(0, 80)) + ' ' + x + ',' + y; })], ...(chosen.length > 120 && { more: chosen.length - 120 }), note };
+    }
+    if (find) return { ...window, ...findText(seen.text, find) };
+    if (offset) return { ...window, ...textPart(seen.text, offset) };
     return {
       ...window,
-      controls: shown.slice(0, 120).map((control) => {
-        const { x, y } = at(control, seen.bounds);
-        return control.kind + ' ' + quote(control.name.slice(0, 80)) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '');
-      }),
+      controls: listControls().slice(0, 120),
       ...(shown.length > 120 && { more: shown.length - 120 }),
       ...(includeText && textPart(seen.text, 0)),
     };

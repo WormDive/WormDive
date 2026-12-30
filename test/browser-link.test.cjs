@@ -25,7 +25,7 @@ async function setup(t) {
 async function browser(link, name, answers = {}, { token, version } = {}) {
   const known = JSON.parse(await fs.readFile(link.address, 'utf8')), socket = net.connect(known.pipe), heard = [], send = (body) => socket.write(JSON.stringify(body) + '\n');
   socket.on('error', () => {});
-  createInterface({ input: socket }).on('line', (line) => {
+  createInterface({ input: socket }).on('error', () => {}).on('line', (line) => {
     const message = JSON.parse(line);
     heard.push(message);
     if (!message.what) return;

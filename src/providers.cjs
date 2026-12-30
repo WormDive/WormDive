@@ -1,26 +1,31 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { desktopTools, jsonSchema, instructions, special } = require('./protocol.cjs');
+const { desktopTools, jsonSchema, ownInstructions, special, older } = require('./protocol.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
 const { kindOf } = require('./small-talk.cjs');
+const { mustLook } = require('./sight.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
 const { about: aboutPictures } = require('./attached.cjs');
 const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
 const { followMessages, readAnswer, EarlyPlan } = require('./answer-stream.cjs');
 
+// cacheKey: requests with the same one go to the server that still knows how they begin. It says nothing about the person.
+// leads: the instructions stand before the conversation as a message of their own. Newer models read the field for them only
+// after the conversation, so they would never come from the cache.
 // Those with client use a program the user already has and the plan signed in there. The rest use an API key.
 const providers = {
   codex: { label: 'ChatGPT', family: 'OpenAI', method: 'ChatGPT plan (Codex)', model: '', base: '', client: 'codex' },
   claude: { label: 'Claude', family: 'Claude', method: 'Claude plan (Claude Code)', model: '', base: '', client: 'claude' },
   opencode: { label: 'OpenCode', family: 'OpenCode', method: 'Installed program', model: '', base: '', client: 'opencode', mayCost: true },
-  openai: { label: 'OpenAI', family: 'OpenAI', method: 'API key', model: 'gpt-5.4', base: 'https://api.openai.com/v1', key: 'OPENAI_API_KEY', format: 'responses', search: { search_context_size: 'low' } },
+  openai: { label: 'OpenAI', family: 'OpenAI', method: 'API key', model: 'gpt-5.4', base: 'https://api.openai.com/v1', key: 'OPENAI_API_KEY', format: 'responses', search: { search_context_size: 'low' }, cacheKey: 'wormdive', leads: true },
   anthropic: { label: 'Claude API', family: 'Claude', method: 'API key', model: 'claude-sonnet-5-6', base: 'https://api.anthropic.com/v1', key: 'ANTHROPIC_API_KEY', format: 'messages', search: {} },
   google: {
     label: 'Gemini', family: 'Google', method: 'API key', model: '', base: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'GEMINI_API_KEY', format: 'chat', plainSchema: true, room: 16_000,
     note: 'Google lets you use some models free, within limits. On its free tier, Google may use what you send, including screens, to improve its products.',
   },
-  grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models' },
+  grok: { label: 'Grok', family: 'Grok', method: 'API key', model: '', base: 'https://api.x.ai/v1', key: 'XAI_API_KEY', format: 'responses', search: {}, list: '/language-models', cacheKey: 'wormdive',
+    fields: { include: ['reasoning.encrypted_content'] } },
   // Its models always think. The thoughts come back encrypted, and the next call has to bring them along. A certain tool cannot be demanded.
   // also: other names of its AI and its app.
   meta: {
@@ -44,25 +49,35 @@ const definitions = Object.entries(desktopTools).map(([name, { description, sche
 }));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
-const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'react', 'turn_view', 'watch_motion', 'perform_steps', 'annotate', 'more_tools']);
-const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use run_plan with the names of apps, windows, and controls, and read_controls to learn what is on screen and to check results. If a task can only be done by looking, such as a game, a drawing, or a picture, say that a model that can see the screen is needed.';
+const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'react', 'learn_object', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
+const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use run_plan with the names of apps, windows, and controls, and read_controls to learn what is on screen and to check results. Where an app describes nothing, such as a game or a remote desktop, both work with the words that WormDive reads in its picture. If a task can only be done by looking, such as a game, a drawing, or a picture, say that a model that can see the screen is needed.';
 
 // What is sent with every call costs the most, so tools for special work are left out unless the request is about such work.
-// If that guess is wrong, the AI still reaches them through one small tool, without a change to the list.
-// alike: tells whether the request is about the same as some examples, in whatever words.
-function chooseTools(tools, words, alike = () => false) {
+// If that guess is wrong, the AI still reaches them through one small tool.
+// Providers read the beginning of a request from their cache as long as it is the same as before. So what every request has
+// stands first and in a fixed order, and what only this one needs comes last, marked with now.
+// A tool with a short description always goes along: leaving it out would save less than the cache that a change costs.
+// alike: tells whether the request is about the same as some examples, in whatever words. passing: tools that are only there for this request.
+const ABOUT = { hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', web: 'To read and use web pages and tabs of the browser', drawing: 'To draw or paint', games: 'For games, fast movement, and recognizing things in a game',
+  watching: 'To tell the user or do something when something happens later', diary: 'To look up what was on the screen before', pictures: 'To make a finished picture, photo, or logo' };
+const SHORT = 800;
+const inputOf = ({ name, schema }) => name + '(' + Object.keys(schema.properties ?? {}).map((field) => field + (schema.required?.includes(field) ? '' : '?')).join(', ') + ')';
+function chooseTools(tools, words, alike = () => false, { guides = false, passing = [] } = {}) {
+  const has = (group, list = tools) => group.tools.some((name) => list.some((tool) => tool.name === name));
   // A group whose tools the user has not set up is not mentioned at all.
-  const known = Object.values(special).filter((group) => group.tools.some((name) => tools.some((tool) => tool.name === name)));
-  const away = known.filter(({ fits, like }) => !fits.test(words) && !alike(like));
-  const spare = tools.filter(({ name }) => away.some((group) => group.tools.includes(name)));
-  if (!spare.length) return { tools, spare, note: known.map(({ note }) => ' ' + note).join('') };
+  const known = Object.entries({ ...special, ...older }).map(([kind, group]) => ({ kind, ...group })).filter((group) => has(group));
+  const fitting = known.filter(({ fits, like, guides: forGuides }) => fits?.test(words) || like && alike(like) || guides && forGuides);
+  const inGroup = (list, name) => list.some((group) => group.tools.includes(name));
+  const brief = known.filter((group) => !group.about && JSON.stringify(tools.filter(({ name }) => group.tools.includes(name))).length < SHORT);
+  const always = ({ name }) => !passing.includes(name) && (!inGroup(known, name) || inGroup(brief, name));
+  const spare = tools.filter((tool) => inGroup(known, tool.name) && !passing.includes(tool.name) && !always(tool)), groups = known.filter((group) => has(group, spare));
+  const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : tool.name).join(', ')).join('. ');
   return {
-    spare, note: known.filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
-    tools: [...tools.filter((tool) => !spare.includes(tool)), {
-      name: 'more_tools', description: 'More tools, for special work. ' + Object.entries(special).filter(([, group]) => away.includes(group) && group.tools.some((name) => spare.some((tool) => tool.name === name)))
-        .map(([kind, group]) => ({ hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', web: 'To read and use web pages and tabs of the browser', drawing: 'To draw or paint', games: 'For games, fast movement, and recognizing things in a game' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
+    spare, note: fitting.map(({ note }) => note).join(' '),
+    tools: [...tools.filter(always), ...(spare.length ? [{
+      name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
-    }],
+    }] : []), ...tools.filter((tool) => inGroup(fitting, tool.name) && !always(tool)).map((tool) => ({ ...tool, now: true }))],
   };
 }
 
@@ -99,7 +114,10 @@ function plainSchema(schema) {
   }));
 }
 
+// system: one text, or several with those first that change least.
 function prepare(config, history, system, tools, test = false) {
+  const texts = [system].flat().filter(Boolean), whole = texts.join('');
+  const always = tools.filter(({ now }) => !now), extra = tools.filter(({ now }) => now);
   const { format, model, effort } = config;
   let current;
   for (const entry of history) {
@@ -111,6 +129,7 @@ function prepare(config, history, system, tools, test = false) {
   const given = (entry) => config.blind ? [] : entry.pictures ?? [];
   const search = config.webSearch && !test;
   if (format === 'responses') {
+    const asFunction = ({ name, description, schema }) => ({ type: 'function', name, description, parameters: schema, strict: false });
     const input = history.flatMap((entry) => {
       if (entry.raw) return entry.raw;
       if (entry.results) return entry.results.map((result) => ({
@@ -127,11 +146,13 @@ function prepare(config, history, system, tools, test = false) {
       ] };
     });
     return {
-      ...config.fields, model, instructions: system, store: false, input, max_output_tokens: thorough(effort) ? 32_000 : 16_000, parallel_tool_calls: false,
+      ...config.fields, model, ...(!config.leads && { instructions: whole }), ...(config.cacheKey && { prompt_cache_key: config.cacheKey }), store: false,
+      input: config.leads ? [...texts.map((text) => ({ role: 'developer', content: text })), ...input] : input, max_output_tokens: thorough(effort) ? 32_000 : 16_000, parallel_tool_calls: false,
       ...(effort && { reasoning: { effort } }),
       tools: [
-        ...tools.map(({ name, description, schema }) => ({ type: 'function', name, description, parameters: schema, strict: false })),
+        ...always.map(asFunction),
         ...(search ? [{ type: 'web_search', ...config.search }] : []),
+        ...extra.map(asFunction),
       ],
       ...(test && !config.freeChoice ? { tool_choice: { type: 'function', name: 'check_image' } } : {}),
     };
@@ -140,7 +161,8 @@ function prepare(config, history, system, tools, test = false) {
   if (format === 'messages') {
     // Everything up to the newest text stays the same in the next request, so it is read from the cache then. Pictures come
     // after their text and are taken out later, so the mark is on the text.
-    const kept = (entry, last = true) => last && !test && entry === history.at(-1) && history.length > 1 ? { cache_control: { type: 'ephemeral' } } : {};
+    const mark = { cache_control: { type: 'ephemeral' } }, asTool = ({ name, description, schema }) => ({ name, description, input_schema: schema });
+    const kept = (entry, last = true) => last && !test && entry === history.at(-1) && history.length > 1 ? mark : {};
     const messages = history.map((entry) => {
       if (entry.raw) return { role: 'assistant', content: entry.raw };
       if (entry.results) return { role: 'user', content: entry.results.map((result, index) => ({
@@ -159,16 +181,18 @@ function prepare(config, history, system, tools, test = false) {
     return {
       model, max_tokens: thorough(effort) ? 24_000 : 8192, messages,
       ...(effort && { output_config: { effort } }),
-      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+      // At most four marks: the tools that every request has, up to two texts, and the newest text above.
+      system: texts.map((text, index) => ({ type: 'text', text, ...((!index || index === texts.length - 1) && mark) })),
       tools: [
-        ...tools.map(({ name, description, schema }) => ({ name, description, input_schema: schema })),
-        ...(search ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }] : []),
+        ...always.map((tool, index) => ({ ...asTool(tool), ...(extra.length && !search && index === always.length - 1 && mark) })),
+        ...(search ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5, ...(extra.length && mark) }] : []),
+        ...extra.map(asTool),
       ],
       tool_choice: test ? { type: 'tool', name: 'check_image' } : { type: 'auto', disable_parallel_tool_use: true },
     };
   }
 
-  const messages = [{ role: 'system', content: system }];
+  const messages = [{ role: 'system', content: whole }];
   for (const entry of history) {
     if (entry.raw) {
       const { content, tool_calls, reasoning_content, reasoning_details } = entry.raw;
@@ -190,7 +214,7 @@ function prepare(config, history, system, tools, test = false) {
   return {
     ...config.fields, model, messages, max_tokens: config.room ?? (thorough(effort) ? 16_000 : 4096),
     ...(effort && { reasoning_effort: effort }),
-    tools: tools.map(({ name, description, schema }) => ({
+    tools: [...always, ...extra].map(({ name, description, schema }) => ({
       type: 'function', function: { name, description, parameters: config.plainSchema ? plainSchema(schema) : schema },
     })),
     ...(test && !config.freeChoice ? { tool_choice: { type: 'function', function: { name: 'check_image' } } } : {}),
@@ -238,7 +262,7 @@ function decode(config, payload) {
     calls: (raw.tool_calls ?? []).map((entry) => ({
       id: entry.id, name: entry.function?.name, args: entry.function?.arguments,
     })),
-    usage: usageOf(payload.usage?.prompt_tokens, payload.usage?.completion_tokens, payload.usage?.prompt_tokens_details?.cached_tokens),
+    usage: usageOf(payload.usage?.prompt_tokens, payload.usage?.completion_tokens, payload.usage?.prompt_tokens_details?.cached_tokens ?? payload.usage?.prompt_cache_hit_tokens),
     incomplete: choice.finish_reason === 'length',
   };
 }
@@ -279,7 +303,7 @@ function streamed(config, body) {
 }
 
 // onCall: told about every tool call while it arrives. Without it, the answer comes in one piece.
-async function call(config, path, body, signal, fetcher = fetch, onCall) {
+async function call(config, path, body, signal, fetcher = fetch, onCall, onWords) {
   if (onCall && !config.whole) body = streamed(config, body);
   const headers = body ? { 'content-type': 'application/json' } : {};
   if (config.format === 'messages') {
@@ -293,7 +317,7 @@ async function call(config, path, body, signal, fetcher = fetch, onCall) {
   let payload, { status } = response;
   if (response.ok && response.body && /event-stream/i.test(response.headers.get('content-type') ?? '')) {
     let answer;
-    try { answer = await readAnswer(config.format, response.body, onCall ?? (() => {})); }
+    try { answer = await readAnswer(config.format, response.body, onCall ?? (() => {}), onWords); }
     catch (error) {
       signal.throwIfAborted();
       if (error.name === 'TimeoutError') throw error;
@@ -325,7 +349,7 @@ async function call(config, path, body, signal, fetcher = fetch, onCall) {
 }
 
 const endpoints = { responses: '/responses', messages: '/messages', chat: '/chat/completions' };
-const request = async (config, body, signal, fetcher, onCall) => decode(config, await call(config, endpoints[config.format], body, signal, fetcher, onCall));
+const request = async (config, body, signal, fetcher, onCall, onWords) => decode(config, await call(config, endpoints[config.format], body, signal, fetcher, onCall, onWords));
 
 // What a provider's list says about one model. Returns null for a model that cannot run a task.
 function describeModel(entry) {
@@ -373,6 +397,9 @@ function adapted(config, error) {
   if (!config.blind && /(?:image|vision|multi-?modal)[^.]*(?:support|accept|allow|invalid|unknown|not )|(?:support|accept|allow|invalid|unknown|not )[^.]*(?:image|vision|multi-?modal)/i.test(error.message)) return { ...config, blind: true };
   if (!config.plainStream && /stream_options|include_usage|eager_input/i.test(error.message)) return { ...config, plainStream: true };
   if (!config.whole && /\bstream(?:ing|ed)?\b/i.test(error.message)) return { ...config, whole: true };
+  // Settings that only save time or tokens
+  if (config.cacheKey && /prompt_cache_key/i.test(error.message)) return { ...config, cacheKey: '' };
+  if (config.fields?.include && /encrypted.content|\binclude\b/i.test(error.message)) { const { include: _none, ...fields } = config.fields; return { ...config, fields }; }
   if (!config.freeChoice && /tool.?choice/i.test(error.message)) return { ...config, freeChoice: true };
   if (config.webSearch && /web.?search/i.test(error.message)) return { ...config, webSearch: false };
   if (config.effort && (/effort|reasoning/i.test(error.message) || error.message.includes("'" + config.effort + "'"))) {
@@ -388,7 +415,7 @@ function adapted(config, error) {
 async function requestWithRetry(config, body, signal, fetcher, waitForRate, early) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await request(config, body, signal, fetcher, (call) => early.take(call));
+      return await request(config, body, signal, fetcher, (call) => early.take(call), early.onWords);
     } catch (error) {
       signal.throwIfAborted();
       if (early.started) throw error;
@@ -436,19 +463,20 @@ async function testProvider(config, image, signal, fetcher) {
   return config;
 }
 
-// One plain question without the desktop: no tools, no picture, and only little thinking. onUsage gets what it cost.
-async function askOnce(config, { system, text }, signal, { fetcher, onUsage = () => {} } = {}) {
+// One plain question without the desktop: no tools and only little thinking, with a picture if there is one. onUsage gets what it cost.
+async function askOnce(config, { system, text, image, mime }, signal, { fetcher, onUsage = () => {} } = {}) {
+  if (image && config.blind) throw new ProviderError('The model you chose cannot see pictures. Choose another one under AI.');
   config = { ...config, webSearch: false, ...(config.effort && { effort: 'low' }) };
   if (config.client) {
     let used = null;
     try {
       return await runClient(config.client, { ...config, signal }, {
-        system, tools: [], text, webSearch: false, onTool: async () => ({ text: 'There are no tools.', error: true }), onText() {}, onUsage: (usage) => { used = usage; },
+        system, tools: [], text, ...(image && { image, mime }), webSearch: false, onTool: async () => ({ text: 'There are no tools.', error: true }), onText() {}, onUsage: (usage) => { used = usage; },
       });
     } finally { onUsage(used ?? usageOf()); }
   }
   for (;;) {
-    const body = prepare(config, [{ text }], system, []);
+    const body = prepare(config, [{ text, ...(image && { image, mime }) }], system, []);
     for (const name of ['tools', 'tool_choice', 'parallel_tool_calls']) delete body[name];
     try {
       const answer = await requestWithRetry(config, body, signal, fetcher, false, {});
@@ -466,15 +494,18 @@ class RepeatedClick extends Error {}
 // Tools that do one small thing for each call of the AI.
 const SINGLE = new Set(['click', 'type_text', 'press_keys', 'scroll', 'focus_window']);
 
-// Requests about something visible need a picture from the start. Others get one only when the model asks or works by position.
+// Words that point at the screen. What is there comes along as names and text, and as a picture when it has none of these.
 const VISIBLE = /\b(?:this|that|these|those|here|there|it|see|seen|looks?|looking|watch|screen|picture|image|photo|colou?r|game|play|chart|graph|better|worse|wrong|what.s|error|dialog|popup)\b/i;
 // In a question or a chat, "it" and "that" are mostly just words. It has to point at the screen.
 const POINTED = /\b(?:this(?! (?:morning|afternoon|evening|week|weekend|month|year|summer|winter|spring|fall|time)\b)|these(?! days\b)|those|here|screen|you see|looking at|looks?(?! (?:like|up|for|forward)\b)|picture|image|photo|chart|graph|wrong|error|dialog|popup)\b|\b(?:what|who|where)(?:.s| is| are| does| do| did) (?:that|it)\b/i;
+// looks: only eyes can tell. points: it is about what is on the screen. chat: words are the answer.
 // What begins with opening something is not about what is on the screen now.
-const needsSight = (prompt) => {
-  const text = prompt.split('\n').at(-1);
-  return !openingStep(text) && (['question', 'talk'].includes(kindOf(text, true)) ? POINTED : VISIBLE).test(text);
-};
+function sightOf(prompt, sense) {
+  const text = prompt.split('\n').at(-1), chat = ['question', 'talk'].includes(kindOf(text, true));
+  if (openingStep(text)) return { looks: false, points: false, chat, opens: true };
+  const looks = mustLook(text, sense);
+  return { looks, points: looks || (chat ? POINTED : VISIBLE).test(text), chat, opens: false };
+}
 
 // A picture is wanted, not only the program called Paint.
 const DRAWS = /\b(?:draw(?:ing)?|sketch|doodle)\b(?! (?:the |a )?(?:line|conclusion|attention)\b)|\bpaint(?=\s+(?:me|us|a|an|the|some|my)\b)/i;
@@ -514,11 +545,14 @@ function countRepeats(budget, name, args) {
 }
 
 // Runs one tool for the model and describes what happened, with the new screen when the tool changed it.
-function toolRunner({ controller, session, signal, budget, tools, spare = [], extra }) {
+// shown: the picture that the model already has.
+function toolRunner({ controller, session, signal, budget, tools, spare = [], extra, shown }) {
   // Send the new screen with an input's result. A separate observe would cost another model call.
   const look = async () => {
-    await delay(320, undefined, { signal });
-    try { return await controller.observe(session, signal); }
+    try {
+      if (controller.answered) await controller.answered(session, signal);
+      return await controller.observe(session, signal);
+    }
     catch { signal.throwIfAborted(); return null; }
   };
   const names = () => namesInView(controller, signal, true);
@@ -536,17 +570,20 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
         if (error instanceof RepeatedClick) throw error;
         return { text: JSON.stringify({ error: error.message }), error: true };
       }
-      const { note } = Object.values(special).find(({ tools: names }) => names.includes(wanted.name));
+      const { note } = Object.values({ ...special, ...older }).find(({ tools: names }) => names.includes(wanted.name));
       return { text: JSON.stringify({ tool: wanted.name, about: wanted.description, input: wanted.schema, note, next: 'Call more_tools with tool and input.' }) };
     }
     const acts = !!desktopTools[name]?.type;
     try {
-      if (![...tools, ...spare].some((tool) => tool.name === name)) throw new Error('This tool is unavailable in the selected mode.');
+      if (![...tools, ...spare].some((tool) => tool.name === name) && !extra?.reaches?.(name)) throw new Error('This tool is unavailable in the selected mode.');
       let args = read();
-      if (extra?.tools.some((tool) => tool.name === name)) return await extra.run(name, args ?? {});
+      if (extra?.tools.some((tool) => tool.name === name) || extra?.reaches?.(name)) return await extra.run(name, args ?? {});
       const repeats = countRepeats(budget, name, args);
       if (repeats > 12) throw new RepeatedClick('The same spot was clicked 12 times in a row, so WormDive stopped. Check the current desktop.');
       const front = session.frame?.foreground;
+      // Its reply is known before its last steps are done, so the sound of it can be ready by then.
+      const expect = (all) => { if (all?.reply) controller.expectReply?.(session, all.reply); return all; };
+      const whole = feed ? feed.whole.then(expect) : expect(args);
       const value = await controller.runTool(session, name, args, signal, false, feed);
       if (acts) {
         budget.effects.push(value.text?.completed ? 'Plan: ' + (value.text.completed.join(', ') || 'nothing completed') + '.' + (value.text.stopped ? ' Then stopped. ' + value.text.stopped.slice(0, 200) : '')
@@ -561,7 +598,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
           'The user denied a confirmation. Respect the denial.');
       }
       // The end of the call says whether a picture is wanted and what to say at the end.
-      if (feed) args = await feed.whole ?? args;
+      if (feed) args = await whole ?? args;
       const worked = value.text?.performed !== false && !value.text?.stopped && !value.text?.declined && !value.text?.warning && !value.text?.note;
       // The model already said how the task ends, so it is not asked again.
       if (args?.reply && worked) return { text: JSON.stringify(value.text), reply: args.reply };
@@ -597,6 +634,12 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
     let failed = '';
     try {
       const result = await run(...call);
+      // The model keeps its last picture, so the same one again would only cost tokens.
+      if (result.image && result.image === shown) {
+        delete result.image;
+        result.text = JSON.stringify({ ...JSON.parse(result.text), picture: 'Nothing on the screen has changed. The last picture you got is still right.' });
+      }
+      shown = result.image ?? shown;
       if (result.image) budget.pictures = (budget.pictures ?? 0) + 1;
       if (result.error) failed = ' failed: ' + (JSON.parse(result.text).error ?? '').slice(0, 160);
       return result;
@@ -618,12 +661,12 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
 }
 
 // The user's own AI client keeps the conversation and calls the tools until it is done.
-async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, onResponse }) {
-  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });
+async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, onResponse, onWords = () => {} }) {
+  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra, shown: first.image });
   const stop = new AbortController();
   let said = '', failure, ended, early = null, trouble = '';
   // Claude Code passes on what Claude is writing. Codex sends a tool call only when it is complete.
-  const follow = followMessages((call) => !early?.lost && early?.take({ ...call, name: call.name.replace(/^mcp__wormdive__/, '') }));
+  const follow = followMessages((call) => !early?.lost && early?.take({ ...call, name: call.name.replace(/^mcp__wormdive__/, '') }), onWords);
   const before = { input: budget.input ?? 0, output: budget.output ?? 0, cached: budget.cached ?? 0 };
   // Words and the tool call after them are one answer. What comes after the result of a tool is the next one.
   let asked = Date.now(), waiting = true;
@@ -645,7 +688,9 @@ async function runWithClient({ config, controller, session, signal, budget, tool
         }
         follow(event ?? {});
       },
+      onWords,
       async onTool(name, args) {
+        onWords(null);
         answered();
         if (said) controller.message('model', said);
         said = '';
@@ -685,56 +730,106 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   } finally { await early?.finish(null)?.catch(() => {}); }
 }
 
+// Words that may be about ending what WormDive watches for. They only count while it does.
+const ENOUGH = /\b(?:stop|cancel|never ?mind|forget|don.?t|no longer|no need|drop|end|quit|off|stand down|any ?more|enough|waiting|watch\w*|monitor\w*|look(?:ing)? ?out|alerts?|triggers?|already)\b/i;
 // What only the screen diary could answer. While it is off, the AI learns from the tool how the user can turn it on.
 const MISSED = /\b(?:did i miss|i(?:'ve| have)? missed|(?:was|were) (?:i|that|it|there) .*\b(?:ago|earlier|before|just now)|what was i|i (?:just )?closed)\b/i;
 
-async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(prompt.split('\n').at(-1))) && session.source !== 'MCP client') && (name !== 'watch_for' || controller.watcher && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
+async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, onWords, waitForRate = false }) {
+  const wanted = prompt.split('\n').at(-1), foreign = session.source === 'MCP client', meaning = controller.plan?.meaning;
+  const usable = [...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && !foreign) && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(wanted)) && !foreign) && (name !== 'watch_for' || controller.watcher && !foreign) && (name !== 'use_connection' || controller.connections));
+  const choose = (blind) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
-    [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(prompt.split('\n').at(-1)) ? 'game' : '', controller.web?.link.recent ? 'web page' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
-  // A task that goes on from earlier steps starts from what the screen shows now.
-  const sight = !config.blind && !controller.side && (needsSight(prompt) || !!progress?.effects.length);
-  const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
-  const initial = ready || session.beforeObserve || session.opening || (!sight && session.mode === 'control') ? null : await controller.observe(session, signal);
-  const front = !controller.side && !ready && !initial && !session.beforeObserve && !session.head ? await controller.plan?.state().catch(() => null) : null;
+    [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
+    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'] });
+  const { spare, note: about, ...chosen } = choose(config.blind);
+  let { tools } = chosen;
+  const seen = sightOf(prompt, meaning?.sense), canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
+  const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(wanted) ? await readyToDraw(controller, session, signal) : null;
+  // Looking and reading do not wait for each other. A task that goes on from earlier steps starts from what the screen shows now.
+  const look = !ready && canLook && (seen.looks || !!progress?.effects.length || session.mode !== 'control');
+  const looking = look ? controller.observe(session, signal) : null;
+  looking?.catch(() => {});
+  const front = !controller.side && !ready && !session.beforeObserve && !session.opening && !session.head ? await controller.plan?.state().catch(() => null) : null;
   // The names in the window in front let the first plan be right. Without them the AI has to guess or spend a call on looking.
-  const wanted = prompt.split('\n').at(-1);
-  // What begins with opening something else is not about this window.
-  const names = front && !front.own && front.title && !openingStep(wanted) && !['question', 'talk'].includes(kindOf(wanted, true)) ? await namesInView(controller, signal) : null;
-  const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web' + (controller.web?.link.connected ? ', also in the browser of the user with use_web. Open tabs of your own there, and close them when you are done' : '') + '. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
-    (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on what is on the screen.' +
+  // What begins with opening something else is not about this window, and neither is a chat that does not point at it.
+  const names = front && !front.own && front.title && !seen.opens && (!seen.chat || seen.points) ? await namesInView(controller, signal, seen.chat) : null;
+  // What has no names, such as a game or a picture, can only be seen.
+  const initial = await looking ?? (!ready && canLook && !session.head && seen.points && !names ? await controller.observe(session, signal) : null);
+  const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web' + (controller.web?.link.connected ? ', also in the browser of the user with use_web. Open tabs of your own there, and close them when you are done' : '') + '. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : (initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
+    (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on how something on the screen looks.') +
     (names ? '\nWhat is in that window now, if the task is about it: ' + JSON.stringify(names) : '');
+  const notes = [about, extra?.now].filter(Boolean).join('\n');
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.
   const today = 'It is ' + new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' on this PC.';
   const programs = tools.some(({ name }) => name === 'run_command') ? await controller.commands.about().catch(() => '') : '';
   const connected = tools.some(({ name }) => name === 'use_connection') ? controller.connections.about() : '';
-  const history = [{ text: [context, prompt, today, programs, connected, session.pictures && (config.blind ? 'The user put a picture into this request, but you cannot see it. Say so.' : aboutPictures(session.pictures)), observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image, pictures: session.pictures }];
-  const system = instructions + about + (session.mode === 'control'
-    ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : '') + (extra?.note ?? '') + (controller.settings?.approvals === 'never' && session.source !== 'MCP client'
-    ? ' The user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '');
+  const history = [{ text: [notes && 'Notes from WormDive for this request:\n' + notes, context, prompt, session.remarks?.said.length && 'The user added this later, oldest to newest:\n' + session.remarks.said.join('\n'), today, programs, connected, session.pictures && (config.blind ? 'The user put a picture into this request, but you cannot see it. Say so.' : aboutPictures(session.pictures)), observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image, pictures: session.pictures }];
+  // What every request has, then what changes now and then. What only this request needs stands in its own text above.
+  const steady = [ownInstructions + (session.mode === 'control'
+    ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : ''),
+  (extra?.steady ?? extra?.note ?? '') + (controller.settings?.approvals === 'never' && !foreign
+    ? '\nThe user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '')];
+  const systemFor = (blind) => blind ? [steady[0] + BLIND_NOTE, steady[1]] : steady;
   const budget = progress ?? { remaining: 48, effects: [] };
   budget.since = Date.now();
   // What goes along with every call, and what this request brought, to show where the tokens went.
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
-  budget.each = { tools: tokensOf(tools), instructions: tokensOf(system), request: tokensOf(history[0].text) };
-  if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse,
-    system: system + (config.blind ? BLIND_NOTE : ''), tools: config.blind ? tools.filter(({ name }) => !NEEDS_SIGHT.has(name)) : tools });
-  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra });
+  budget.each = { tools: tokensOf(tools), instructions: tokensOf(steady.join('')), request: tokensOf(history[0].text) };
+  if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
+    system: systemFor(config.blind).join(''), tools });
+  const task = { config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
+  return session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer)) : converse(task, task);
+}
+
+const lastPicture = (history) => history.flatMap((entry) => [entry, ...entry.results ?? []]).findLast(({ image }) => image)?.image;
+const dropPictures = (history) => { for (const entry of history) { delete entry.image; for (const previous of entry.results ?? []) delete previous.image; } };
+
+// The user said something while the AI worked. It goes into the same conversation, after what became of the step that was under way.
+async function hearRemarks({ config, controller, session, signal, budget, history, onWords }, remarks, answer) {
+  onWords?.(null);
+  while (session.acting) await delay(20, undefined, { signal });
+  // A yes that was given for the step before does not count for what comes now.
+  Object.assign(session, { approval: null, granted: false, once: false });
+  const last = history.at(-1), done = session.log?.slice(session.logged ?? 0) ?? [];
+  if (last.open) {
+    const results = last.open.calls.map(({ id }) => last.open.results.find((result) => result.id === id) ??
+      (answer ? { id, text: '{"performed":true}' } : { id, text: JSON.stringify({ error: 'Stopped, because the user said something. It may have been done in part.', ...(done.length && { done }) }), error: true }));
+    history.push({ results });
+  }
+  // A plan can begin before its call is complete, and then nothing else tells about its steps.
+  const begun = !last.open && !answer && done.length ? 'You were stopped in the middle of an answer. WormDive had already done this of it, so do not repeat it: ' + done.join(', ') + '.' : '';
+  const saw = !config.blind && !!lastPicture(history), look = saw ? await controller.observe(session, signal).catch(() => { signal.throwIfAborted(); return null; }) : null;
+  const image = look && look.image !== lastPicture(history) ? look.image : undefined;
+  if (image) dropPictures(history);
+  history.push({
+    text: [answer && 'You had just answered: “' + answer + '”', begun, 'The user says this now. It adds to what they said before unless it changes or replaces it. An approval from before does not cover anything new.\n' + remarks.map(({ text }) => text).join('\n'),
+      look ? 'The screen now: ' + JSON.stringify(look.text) + (image ? '' : ' It looks like the last picture you got.') : 'Every frameId from before is out of date.'].filter(Boolean).join('\n\n'),
+    image, pictures: remarks.flatMap(({ pictures }) => pictures ?? []),
+  });
+  budget.remaining = 48;
+  budget.since = Date.now();
+}
+
+// The conversation with an AI whose history WormDive keeps. kept: gets what was learned about the model, for when it goes on after a remark.
+async function converse({ config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords }, kept) {
+  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra, shown: lastPicture(history) });
   let broken = 0;
   while (budget.remaining > 0) {
     budget.remaining--;
     signal.throwIfAborted();
-    const ask = () => requestWithRetry(config, prepare(config, history, system + (config.blind ? BLIND_NOTE : ''),
-      config.blind ? tools.filter(({ name }) => !NEEDS_SIGHT.has(name)) : tools), signal, fetcher, waitForRate, early);
+    const ask = () => requestWithRetry(config, prepare(config, history, systemFor(config.blind), tools), signal, fetcher, waitForRate, early);
     let told = false;
     const early = new EarlyPlan(perform, (said) => {
       onResponse?.();
       if (said) controller.message('model', said);
       told = true;
     });
+    early.onWords = onWords;
     let result, rest;
     const asked = Date.now();
+    session.logged = session.log?.length;
     while (!result && !rest) {
       try { result = await ask(); }
       catch (error) {
@@ -748,11 +843,13 @@ async function runProvider({ extra, config, controller, session, prompt, context
         // Some models and organizations do not allow the hosted search or a reasoning level. Everything else still works.
         const next = adapted(config, error);
         if (!next) throw error;
+        if (next.blind && !config.blind) ({ tools } = choose(true));
         config = next;
+        Object.assign(kept, { config, tools });
       }
     }
     if (rest) {
-      for (const entry of history) { delete entry.image; for (const previous of entry.results ?? []) delete previous.image; }
+      if (rest.image) dropPictures(history);
       history.push({ text: 'Your last answer broke off on its way. WormDive had already carried out the steps that arrived: ' + rest.text + '\nDo not repeat them. Continue with what is left of the task.', image: rest.image });
       continue;
     }
@@ -767,8 +864,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
     if (result.paused) { history.push({ raw: result.raw }); continue; }
     if (!result.calls.length) return result.text || 'The model returned no final message.';
     if (result.text && !told) controller.message('model', result.text);
-    history.push({ raw: result.raw });
     const results = [];
+    history.push({ raw: result.raw, open: { calls: result.calls, results } });
     const keep = (image) => {
       if (!image) return;
       for (const entry of history) {
@@ -790,6 +887,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
       keep(image);
       results.push({ id: call.id, ...outcome, image });
     }
+    delete history.at(-1).open;
     history.push({ results });
   }
   throw new Error('The session reached its 48-step limit. Check the current desktop before continuing.');

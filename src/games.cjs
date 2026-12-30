@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { z } = require('zod');
 const { authors } = require('./authors.cjs');
+const { online } = require('./objects.cjs');
 const { TrainingThread, readModel, playFields, screenGame, checkMoves, KEYS } = require('./trainer.cjs');
 
 const RATE = 30, BAD_SECONDS = 1.2, KEPT = 3, MINUTES = 20, SHARED = 'wormdive-game', MOST = 2 * 1024 * 1024;
@@ -291,6 +292,11 @@ class Games {
   async place(game, session) {
     const window = await this.window(game);
     if (!window || window.minimized) throw new Error('The game “' + game.name + '” is not open.');
+    // Once for each time the game is opened
+    if (this.alone !== window.handle) {
+      if (await online(this.native, window)) throw new Error('“' + game.name + '” is an online game or has a program against cheating. WormDive learns and plays only games that are played alone.');
+      this.alone = window.handle;
+    }
     const { area } = window, middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
     const inside = ({ bounds }) => middle.x >= bounds.x && middle.x < bounds.x + bounds.width && middle.y >= bounds.y && middle.y < bounds.y + bounds.height;
     const display = this.controller.displays.find(inside) ?? this.controller.displays.find(({ id }) => id === this.controller.display), { bounds } = display;

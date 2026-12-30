@@ -5,6 +5,8 @@ const { join } = require('node:path');
 const VOICES = ['bella', 'sarah', 'nicole', 'sky', 'adam', 'michael', 'emma', 'isabella', 'george', 'lewis'];
 const NUMBERS = { bella: 1, nicole: 2, sarah: 3, sky: 4, adam: 5, michael: 6, emma: 7, isabella: 8, george: 9, lewis: 10 };
 const IDLE = 5 * 60_000;
+// "Done." and "Okay, on it." come again and again, so their sound is kept. It fills at most this many bytes. Nothing with a number in it is kept.
+const FIXED = /^[^\p{N}\n]{1,40}$/u, ROOM = 3_000_000;
 
 // The natural voice for replies. It runs apart from speech recognition, and is unloaded when unused to free memory.
 class ReplyVoice {
@@ -12,6 +14,7 @@ class ReplyVoice {
     this.modelDir = modelDir;
     this.pending = new Map();
     this.nextId = 0;
+    this.kept = new Map();
   }
 
   get installed() { return existsSync(join(this.modelDir, 'model.onnx')); }
@@ -45,6 +48,31 @@ class ReplyVoice {
   }
 
   say(text, voice) {
+    // Another voice was chosen, so the old one is not needed any more.
+    if (voice !== this.keptVoice) { this.kept.clear(); this.keptVoice = voice; }
+    const known = this.kept.get(text);
+    if (known) {
+      this.kept.delete(text);
+      this.kept.set(text, known);
+      return Promise.resolve(known);
+    }
+    const made = this.make(text, voice);
+    if (FIXED.test(text)) made.then((sound) => this.keep(text, voice, sound), () => {});
+    return made;
+  }
+
+  keep(text, voice, sound) {
+    if (voice !== this.keptVoice || !sound.samples.length) return;
+    this.kept.set(text, sound);
+    let bytes = [...this.kept.values()].reduce((sum, { samples }) => sum + samples.byteLength, 0);
+    for (const [oldest, { samples }] of this.kept) {
+      if (bytes <= ROOM) return;
+      this.kept.delete(oldest);
+      bytes -= samples.byteLength;
+    }
+  }
+
+  make(text, voice) {
     const worker = this.prepare();
     if (!worker) return Promise.reject(new Error('The reply voice is not installed.'));
     this.rest();

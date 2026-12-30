@@ -90,3 +90,14 @@ test('A paused task goes on with any wording for it, and not with the wish to en
   for (const text of ['ok finish it up', 'lets keep it moving', 'go back to what you were doing', 'you can finish the picture now', 'alright carry on', 'back to work']) assert.equal(resumes(text), true, text);
   for (const text of ['stop drawing', 'stop it', 'dont continue', 'leave it', 'thats enough', 'you are done', 'i am going out', 'make the sky darker', 'draw a cat', 'start again', 'what time is it']) assert.equal(resumes(text), false, text);
 });
+
+test('A picture goes along only when a request is about how something looks', { skip }, (t) => {
+  const { mustLook } = require('../src/sight.cjs'), { meaning } = fresh(t), all = require('./fixtures/sight.json');
+  // The held ones were not looked at while the examples and limits were chosen.
+  for (const [part, least] of [['tuning', 0.9], ['held', 0.65]]) {
+    const { picture, text } = all[part], missed = picture.filter((say) => !mustLook(say, meaning.sense)), needless = text.filter((say) => mustLook(say, meaning.sense));
+    assert.ok(missed.length <= picture.length * (1 - least), part + ' missed: ' + JSON.stringify(missed));
+    assert.ok(needless.length <= text.length * 0.05, part + ' needless: ' + JSON.stringify(needless));
+  }
+  assert.equal(mustLook('What color is this?', undefined), false, 'Without the word list nothing is guessed');
+});

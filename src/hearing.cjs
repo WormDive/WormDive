@@ -17,11 +17,23 @@ function newest(audio, seconds) {
   return audio.subarray(Math.round(best));
 }
 
+// No twentieth of a second is louder than -70 dB. Speech that is quieter than that is not understood anyway.
+function silent(audio) {
+  const step = RATE / 20;
+  for (let at = 0; at < audio.length; at += step) {
+    let sum = 0;
+    const end = Math.min(audio.length, at + step);
+    for (let i = at; i < end; i++) sum += audio[i] ** 2;
+    if (sum / (end - at) > 1e-7) return false;
+  }
+  return true;
+}
+
 // Answers what was just said on this PC. The page keeps the sound, and it is turned into words only when somebody asks.
 // ask: tells the page to hand over the sound for this number.
 class Hearing {
   // transcribe: gives { text, sure, known }. translate: gives a line in another language, or null when it already was. own: the user's language.
-  constructor({ on, turn, ask, transcribe, translate, own = () => 'en' }) { Object.assign(this, { isOn: on, turn, ask, transcribe, translate, own, unclear: false, next: 0, waiting: new Map() }); }
+  constructor({ on, kept = on, turn, ask, transcribe, translate, own = () => 'en' }) { Object.assign(this, { isOn: on, kept, turn, ask, transcribe, translate, own, unclear: false, next: 0, waiting: new Map() }); }
 
   get on() { return this.isOn(); }
 
@@ -33,7 +45,7 @@ class Hearing {
 
   // The kept sound as it is, 16,000 samples a second.
   async sound() {
-    if (!this.on) throw new Error('WormDive is not listening to the sound of this PC. The user can say “listen to this PC” to change that.');
+    if (!this.kept()) throw new Error('WormDive is not listening to the sound of this PC. The user can say “listen to this PC” to change that.');
     const id = ++this.next;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('The sound of this PC could not be read.')); }, WAIT);
@@ -42,18 +54,19 @@ class Hearing {
     });
   }
 
-  async words(seconds = USUAL) {
+  // only: nothing that is longer ago
+  async words(seconds = USUAL, only = false) {
     const audio = await this.sound();
     this.unclear = false;
     const listen = async (part) => {
-      if (part.length < RATE / 4) return '';
+      if (part.length < RATE / 4 || only && silent(part)) return '';
       const { text, sure, known } = await this.transcribe(part.slice().buffer);
       this.unclear = !sure && !known;
       return spoken(sure ? text : known || text, part.length / RATE);
     };
     const part = newest(audio, Math.min(seconds, LONGEST));
     // The last words can be a little longer ago than usual.
-    return await listen(part) || (part.length < audio.length ? listen(audio) : '');
+    return await listen(part) || (!only && part.length < audio.length ? listen(audio) : '');
   }
 
   // sure: the user surely means the sound. Otherwise it can also be about a message or a person, which the AI has to find out.
@@ -64,6 +77,7 @@ class Hearing {
       return turn ? 'Okay, from now on I keep the last half minute of this PC’s sound. Ask me “what did they just say?” any time.' : 'Okay, I stopped listening to this PC.';
     }
     if (!this.on) {
+      if (sure && this.kept()) return 'I only listen for the word you are waiting for now. Say “listen to this PC”, and you can ask me what was said from then on.';
       if (sure) return 'I was not listening to this PC. Say “listen to this PC”, and I keep the last half minute from then on.';
       throw new Error('The user may mean something on the screen or in this conversation. If it was said out loud, WormDive did not hear it, and “listen to this PC” turns that on.');
     }

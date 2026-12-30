@@ -15,7 +15,8 @@ function riskOf(step, item) {
 
 class WebPages {
   // review(session, { risk, reason, detail, must }, signal): asks the user where the settings want that, and gives whether to go on.
-  constructor({ link, review, always }) { Object.assign(this, { link, review, always }); }
+  // hint(session): what to do when something takes longer than a step waits.
+  constructor({ link, review, always, hint = () => '' }) { Object.assign(this, { link, review, always, hint }); }
 
   async read({ what = 'page', tab, browser: name, ...input }, signal) {
     const browser = this.link.choose(name);
@@ -46,6 +47,14 @@ class WebPages {
       const page = await this.link.ask(this.link.choose(browser), 'read', { tab, most: 60_000 }, null, 5000);
       return { title: page.tab.title, text: page.text.replace(/<(?:\d+\.)?[a-z]{2}\d+ (?:\w+ ?)?([^>]*)>/g, '$1') };
     } catch (error) { return /tab is closed/.test(error.message) ? { gone: true } : null; }
+  }
+
+  // The picture of the video in that tab, also behind other tabs and windows. Null: there is none that can be seen this way.
+  async film({ browser, tab }) {
+    try {
+      const { tab: { title }, video } = await this.link.ask(this.link.choose(browser), 'film', { tab }, null, 5000);
+      return video ? { title, image: video.image ?? null, paused: video.paused } : null;
+    } catch { return null; }
   }
 
   async use(session, { tab, browser: name, steps }, signal, check = () => {}) {
@@ -92,7 +101,7 @@ class WebPages {
         await ask('close', { tabs });
         return { what: 'closed ' + tabs.length + (tabs.length === 1 ? ' tab' : ' tabs') };
       }
-      case 'wait': { const { found } = await ask('wait', { tab, text: step.text, seconds: step.seconds ?? 10 }, 75_000); if (!found) throw new Error('“' + short(step.text) + '” did not appear.'); return { what: 'saw “' + short(step.text) + '”' }; }
+      case 'wait': { const { found } = await ask('wait', { tab, text: step.text, seconds: step.seconds ?? 10 }, 75_000); if (!found) throw new Error('“' + short(step.text) + '” did not appear.' + this.hint(session)); return { what: 'saw “' + short(step.text) + '”' }; }
       case 'scroll': { const { atEnd, tab: now } = await ask('act', { tab, what: 'scroll', ref: step.ref, text: step.to ?? 'down' }); return { what: 'scrolled' + (atEnd ? ' to the end' : ''), tab: now }; }
     }
     if (!step.ref) throw new Error('It needs ref, the short name in front of the thing, from read_web.');

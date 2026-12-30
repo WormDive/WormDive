@@ -8,7 +8,9 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 
 | Work | Messages | Mac | Linux |
 | --- | --- | --- | --- |
-| See the screen | capture, shot (saves the screen, a window, or all screens as a PNG file), calm (waits until the window in front has answered and stands still), burst, look, seek, glance, colors, swatches, displays, unpainted | ScreenCaptureKit | X11: XShm. Wayland: the ScreenCast portal with PipeWire |
+| See the screen | capture (also tells that nothing has changed since the last picture), shot (saves the screen, a window, or all screens as a PNG file), calm (waits until the window in front has answered and stands still, or until it shows something new), burst, look, seek, glance, colors, swatches, displays, unpainted | ScreenCaptureKit | X11: XShm. Wayland: the ScreenCast portal with PipeWire |
+| Watch one window | peek (its title and its text), view (its picture and the words in it, also behind other windows), viewEnd, keepAwake (covered apps go on drawing) | The accessibility API, ScreenCaptureKit for a single window, and the Vision framework for words | AT-SPI, and a text reader such as Tesseract. X11: XComposite. Wayland: the user has to pick the window in the ScreenCast portal |
+| Notifications | notices (what is in the list of the system) | No public way to read those of other apps | The D-Bus interface org.freedesktop.Notifications, which only shows new ones |
 | Mouse and keyboard | action, react, play | CGEvent | X11: XTEST. Wayland: the RemoteDesktop portal, or uinput |
 | Notice the user's own input, and shortcuts | idle, bind, foreground | An event tap | X11: XInput2. Wayland: the GlobalShortcuts portal. Input in other apps is not visible there |
 | Read controls | controls, caret, elementAt, focused, written, selected, locate, setValue | The accessibility API (AXUIElement) | AT-SPI |
@@ -16,8 +18,26 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 | Apps and files | apps, launch, handlers, browsers, reveal, findFiles | Launch Services and Spotlight | .desktop files, xdg-mime, and the search of the desktop |
 | Sound | talking, soundState, volume, outputs, output | Core Audio | PipeWire or PulseAudio |
 | The PC itself | machine: lock, sleep, signout, empty, battery, theme, brightness | IOKit and system events | logind, UPower, and the settings of the desktop |
-| Games | glance (the game as a small gray grid, and which of the named keys are held), play (a tiny net plays by itself), playCheck (what the net answers, to compare with `src/tiny-net.cjs`) | As above. `Play.cs` is plain arithmetic apart from looking and pressing | As above. Held keys cannot be read in other apps on Wayland |
+| Games | glance (the game as a small gray grid, and which of the named keys are held), play (a tiny net plays by itself), playCheck (what the net answers, to compare with `src/tiny-net.cjs`), see (a small picture for recognizing objects), seen (where they are, for the rules of react), program (the file that a process runs from, or null) | As above. `Play.cs` is plain arithmetic apart from looking and pressing | As above. Held keys cannot be read in other apps on Wayland |
 | The rest | letters (outlines of a font), copied, cursor | Core Text, NSPasteboard | FreeType with fontconfig, the clipboard of X11 or Wayland |
+
+### Messages that look and watch
+
+Windows are named by their number, as text. Places are in pixels of the screen, and pictures are in base64. `Screen.cs`, `Watch.cs`, `Eyes.cs`, `Objects.cs`, and `Awake.cs` have the code.
+
+| Message | Takes | Gives | On another system |
+| --- | --- | --- | --- |
+| capture | display, maxWidth, pixels (the most the picture may have), known (the stamp of the picture that the app already has, optional) | width, height, foreground (the window in front), active (its display), bounds, stamp, and data as a JPEG. data is null when the picture with the stamp known is still right | The stamp can be any text that changes with the picture. A helper that never leaves out data works too, only slower |
+| calm | limit and quiet in milliseconds. again: the wait for this input was already done once, so only the rest of the quiet time is left. change: wait for anything new since the last call with change, not for the answer to an input. For both it only counts whether they are there | calm (it stood still for the quiet time before the limit), changed (something moved), waited | Needs quick pictures of the window in front, one from right before each input, and a way to ask an app whether it is still busy |
+| peek | window (without it the one in front, or the last one before WormDive), text (whether to read what is in it) | window, process, title, app, full (the name a browser gives its window, which tells whether it is private), stuck (the app does not answer), page (the text is that of a page), web (made from Chromium), text. Or only gone, or own for a window of WormDive | Without full, the app takes every window of a Chromium browser for a private one and does not watch it |
+| view | window, or picture with a name for what it shows. read: "all" (every way of reading), any other text (cheaper, with a part of them in turn), or null. area: a part of the window as shares from 0 to 1. places: true for the places of the words. keep: a name under which a small copy is kept, the last nine for each. send: "one" for the picture, "kept" for the kept ones side by side with numbers | process, covered (nothing of it can be seen), black (only one color), stuck, sign, text, ocr (false when no words can be read here), image as a JPEG. With places: inside (the inside of the window) and words (each line with text, times, its place, and its single words). Or only gone, own, or minimized | sign is a gray picture of 32 by 18 points, one byte each, that tells whether something moved. Nothing of other windows may get into the picture |
+| viewEnd | keep | true. The kept pictures are gone | Kept pictures also have to go when nobody asked for them for three minutes |
+| notices | nothing | allowed, and items with id, app, and text | An id has to stay the same as long as the notification is there. Without access, allowed is false, and the app tells the user |
+| keepAwake | on | whether it is on | On Windows, Chromium goes on drawing covered windows while the taskbar shows previews, and the helper has a tiny hidden window that passes for one. Another system needs its own way, or the setting for it has to be hidden. It has to end by itself when it was not asked for again within 30 seconds, and when the helper ends |
+| see | display, foreground, generation, area, width, height | data (blue, green, and red of each point, one byte each), at (when it was taken), area (the part that lies on the display) | Has to be fast. It fails when the task was stopped or another window is in front |
+| seen | at from see, and things with name, x, y, left, top, right, bottom | true | react uses them for a second and a half, and only if the picture is newer than its last input |
+
+capture, calm, peek, view, viewEnd, notices, see, and seen run beside other messages, so that a slow look does not hold up an input.
 
 When a helper stops by itself, WormDive starts it again with `again` as its second argument. It then lets go of keys and buttons that are still down.
 
@@ -29,6 +49,7 @@ The two rules that keep the user safe belong in every helper: it stops at once w
 - `ai-clients.cjs` looks for Codex, Claude Code, and OpenCode in Windows folders, and opens their sign-in with `cmd.exe`.
 - `browsers.cjs` and `desktop-plan.cjs` expect programs that end in `.exe`, and Explorer as the app for files.
 - `pc.cjs` and `sound-access.cjs` open pages of Windows Settings and read the registry.
+- `watcher.cjs` names pages of Windows Settings in what it tells the user, and knows browsers by the names of their Windows programs.
 - `file-work.cjs` and `updater.cjs` use PowerShell and the `tar.exe` of Windows.
 - Keys carry their Windows names, such as `ControlKey`. On a Mac most shortcuts use Command, so the helper or one table has to translate them.
 - What the AI is told about the PC says Windows, for example in `protocol.cjs`.

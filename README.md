@@ -16,6 +16,8 @@ A small dark bar opens at the top of the screen. Its buttons are icons. Point at
 - **Round**: record the sound of the PC and your microphone
 - **Gear**: open the WormDive window, with your desktop, the activity, and all settings
 
+More buttons appear while something is on, such as an eye while WormDive [watches for something](#tell-me-when-something-happens).
+
 To set it up:
 
 1. Open the WormDive window with the gear. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
@@ -38,16 +40,16 @@ To set it up:
 
 - **Backup** picks what to switch to if this AI runs out, its server is down, or its key is refused, such as an API key after your plan. With **Nothing, stop and tell me**, WormDive asks when it happens whether another AI that you have set up may go on, and says when that one may charge for requests.
 - **AI > Compare models** shows the price and rating of every model, grouped into free, best value, smartest, and models that cannot see the screen. **Use** picks one. Prices and ratings are looked up once a day from public lists. The request says nothing about you. Ratings are the Artificial Analysis intelligence index as OpenRouter publishes it.
-- A model that cannot see the screen still works in apps and web pages by the names of their controls. It cannot play games, draw, or judge pictures.
+- A model that cannot see the screen still works in apps and web pages by the names of their controls, and by words that WormDive reads in the picture of a window. It cannot play games, draw, judge pictures, or watch for something without words, except an object that you taught WormDive in a game.
 - With an API key you can save several accounts and let WormDive switch between them at a limit.
-- With a plan or OpenCode, WormDive starts your own unmodified Codex, Claude Code, or OpenCode and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies.
+- With a plan or OpenCode, WormDive starts your own unmodified Codex, Claude Code, or OpenCode and gives it WormDive's tools. It never sees, stores, or asks for that sign-in. The client's own file, shell, and connected tools are turned off for these tasks, so your choice under [what it may do on its own](#what-it-may-do-on-its-own) always applies. The program may already start while you type or talk, so that you wait less. Until you send your request, WormDive gives it nothing of what you type or say. Claude Code and OpenCode can get the instructions of your last task again, which include what WormDive remembers about you. It can stay open for up to 4 minutes without work, to be ready for the next task.
 - OpenCode passes your requests and screens on to the company whose model you choose there. That is why WormDive never chooses it by itself.
 - Claude's terms allow people to use their own Claude Code with their own account. They do not allow an app to offer Claude plan sign-in to its users. Check with Anthropic before you publish a version of WormDive that includes this connection.
 - Other AI programs can also control WormDive. Choose **Copy MCP settings** under **Connections** and paste it into that program. WormDive asks you before each such session, and they never get full access.
 
 ## What you can say
 
-Nothing is set up per app. WormDive uses what Windows reports about windows and controls, and the screen image for everything else, such as games.
+Nothing is set up per app. WormDive uses what Windows reports about windows and controls. Where an app reports nothing, such as a remote desktop or a scanned page, it reads the words in the picture of the window, and can click them and wait for them by name. For everything else, such as games, it uses the screen image.
 
 - “Open Notepad and type a shopping list for tacos, then save it to my desktop.”
 - “Find the budget spreadsheet I changed last week and open it.”
@@ -67,10 +69,9 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Making pictures:** “Make me a logo for my bakery.” WormDive makes it with your ChatGPT plan or an API key, and saves, copies, and opens it. “Draw” draws it by hand in your paint app. If it is unclear which you want, WormDive asks once, out loud if you talk to it, and remembers the answer.
 - **Quick answers:** the time, sums, battery, free space, the song that is playing, and what is on your clipboard.
 - **Timers, alarms, and reminders:** “Set a timer for 10 minutes.” “Remind me at 5 to call Mom.” They ring while WormDive runs. One that came due while it was closed is told when it starts.
-- **Tell me when:** “Tell me when the upload is finished.” “Let me know when Sam answers.” “Tell me when this window closes.” The AI finds out once what to look for. Then your PC watches by itself, for an hour unless you say how long, without using your AI. The bar shows an eye meanwhile. Press it, or say “stop watching”, to end it. Browsers and apps made like them stop updating while they are minimized or fully covered, so leave a part in view, or set up the [browser extension](#browser-extension), which also watches tabs behind others.
 - **Searches and music:** “Search for tacos.” “Play Thriller by Michael Jackson” uses Spotify if it is installed, and YouTube otherwise.
 - **Many files at once:** “Move all PDFs from downloads to documents.” “Sort my downloads by type.” “Zip the pictures on my desktop.” It never replaces a file, and “put the files back” undoes a move.
-- **Waiting for you:** “Tell me when my download is done.”
+- **Waiting for you:** “Tell me when my download is done.” “Tell me when the battery is at 20%.” “Tell me when the charger is unplugged.” “Tell me when the app Blender closes.” [More](#tell-me-when-something-happens) needs an AI.
 - **Older copies:** “What did I copy earlier?” “Paste what I copied before that.”
 - **Calendar and mail:** “What’s on my calendar today?” and “Do I have new emails?” read the classic Outlook app if it is set up, and mail also from a mailbox you added under **Connections**. Otherwise the AI looks at the page you use.
 
@@ -95,10 +96,10 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 - **Send messages.** Say “tell Dan I am on my way”, and take your time: a dictated message gets longer pauses. If you say “send Dan a message” and stop there, WormDive asks what it should say. It writes the message, shows you the exact words with **Send** and **Don’t send**, and after sending it looks for the message in the chat. If it cannot find it there, it says so. It does not write in a chat that shows another person’s name, or over something you had already typed there. With full access it shows the words for a moment and sends them without asking.
 - **Use the PC any time.** WormDive pauses its own clicks and typing when you move the mouse, type, or switch windows. When you have been still for a moment it goes back to its window and continues where it stopped. Its voice keeps talking.
 - **“Hold on”, “wait”, “pause”** stops its hands at once, even in the middle of a word. **“Continue”** or **“go ahead”** resumes. While it is paused, other talk in the room is ignored.
-- **“Also …”** adds to the task. It finishes what it was doing first. “Actually, make it blue” changes it. Say or type it at any time while the task runs. After a spoken task, the time for a change starts only when it ends. Later, press the push-to-talk keys and say the change: WormDive knows what the last task was until you quit it.
+- **“Also …”** adds to the task, and “Actually, make it blue” changes it. Say or type it at any time while the task runs. A simple command that runs without the AI is finished first. The AI stops what it is doing and hears you at once: with an API key in the same conversation, so it still knows everything it has seen. A program such as Codex or Claude Code starts the task again with your words and what is already done. After a spoken task, the time for a change starts only when it ends. Later, press the push-to-talk keys and say the change: WormDive knows what the last task was until you quit it.
 - **Several tasks at once:** “Meanwhile, find the biggest files in my downloads.” Work that needs no screen, such as files, mail, and lookups, runs side by side, three tasks at a time unless you change it. There is only one mouse, so work on the screen waits its turn. Ask “what are you doing?” or say “stop the download one”.
 - **“Slow down”, “faster”, “say that again”, “be quiet”** work during a task. You can also talk while WormDive is speaking. It stops when you say its name, “stop”, “hold on”, or “be quiet”.
-- **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task.
+- **“Stop”**, the Stop button, **Ctrl+Alt+Esc**, or **Esc** twice ends the task. What WormDive watches for goes on until you say “stop watching”.
 
 ### Connections
 
@@ -127,7 +128,7 @@ Open **Connections** and choose **Set up** under **Browser**. Then open the page
 
 Choose this under **Controls**:
 
-- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request, before it closes several windows at once, and before it restarts, shuts down, or signs out.
+- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request, before it closes several windows at once, and before it restarts, shuts down, or signs out. It also asks before your AI looks at a window again and again to tell you when something happens, and before it plans to do something later, when that happens.
 - **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
 - **Always ask**: asks before every app it opens and everything it clicks, types, or presses.
 
@@ -146,7 +147,7 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 ### Keys, voice, and the bar
 
 - **Controls** sets the keys for the text box, talking, hands-free, clips, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
-- **Voice** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free.
+- **Voice** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. An answer is read aloud while the AI is still writing it, if the AI service sends it piece by piece. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free. Speech recognition frees its memory after 5 minutes without use, unless hands-free is on, and loads again when you talk.
 - If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
@@ -154,13 +155,38 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 
 Say “listen to this PC”, or turn it on under **Voice**. From then on WormDive keeps the last half minute of what the PC plays. Missed something in a call, video, or stream? Ask “what did that person say?” or “what was said in the last 20 seconds?”. It answers on this PC, without the AI. For more, such as “explain what he just meant”, the AI gets the words.
 
-It is off until you turn it on. While it is on, the bar shows a speaker button. Press it, or say “stop listening to this PC”, to turn it off. It hears the PC and not the room, does not tell who spoke, and leaves out WormDive's own voice.
+It is off until you turn it on. While it is on, the bar shows a speaker button. Press it, or say “stop listening to this PC”, to turn it off. It hears the PC and not the room, does not tell who spoke, and leaves out WormDive's own voice. The button also appears while WormDive listens for a word you asked for, such as your name. Pressing it ends that too.
+
+### Tell me when something happens
+
+WormDive can watch for something while you do something else. For downloads, the battery, the charger, and apps, a plain sentence is enough. Everything else needs a connected AI, which works out once what to look for. After that your PC watches by itself.
+
+| Say something like | How it watches |
+| --- | --- |
+| “Tell me when the upload is finished.” | It reads the text of the window or page |
+| “Tell me when it says Victory.” | It reads the words in the picture of the game or video |
+| “Let me know when Sam writes.” | It waits for a new Windows notification |
+| “Tell me when they say my name.” | It listens to what this PC plays |
+| “Tell me when the boss is dead.” | Your AI looks at small pictures now and then |
+| “Tell me when this window closes.” | It checks whether the window is still open |
+| “Tell me when my downloads are done.” | It looks at your Downloads folder |
+| “Tell me when that command is done.” | It waits for the end of a command that runs in the background |
+| “Tell me when the battery is at 80%.” “… when the PC is plugged in.” | It checks the power of the PC |
+| “Tell me when the app Blender closes.” | It checks which apps are open |
+| “Tell me when an enemy appears.” | It recognizes an [object](#games) that you taught it, in a game that you play alone |
+
+- **When your AI has to look**, because there are no words to read, WormDive asks you first. It looks about every 10 seconds for 20 minutes, or for an hour about every 30 seconds, and never more than 120 times, and each look counts toward your plan or bill.
+- **It can do something then:** “When the render is done, close the app.” It can also run one of your macros or play a game it was trained for. WormDive asks first whether it may. When it happens, this starts as soon as no other task runs, and important steps are asked about as usual. Without an answer in 55 seconds it does not go ahead.
+- **To end it**, say “stop watching” or press the eye in the bar. Both also pause the [macros](#plugins-and-macros) that wait for something to happen, until you go on with them under **Plugins > Macros**. The eye also turns off the screen diary. Under **Personal > Memory** you can stop a single one.
+- It watches for an hour unless you say how long, for 12 hours at most. For downloads, commands, the power, and apps it is 12 hours from the start, and when your AI has to look, 20 minutes. While the PC is locked, it goes on only for downloads, commands, and the power. Nothing is watched while the PC is asleep. All of it ends when you quit WormDive, except for macros.
+- A minimized window cannot be seen. Browsers and apps made like them, such as Discord, also stop updating while they are fully covered. The [browser extension](#browser-extension) solves both for the text of pages and for most videos.
+- For covered apps, turn on **Also watch apps and pages that other windows cover** under **Personal > Memory**. It is off by default. While WormDive waits for something in one of them, all such apps then go on working when they are covered. That uses more power, and chat apps may mark messages as read. Minimized windows still stop.
 
 ### What did I miss?
 
 Say “turn on the screen diary”, or turn it on under **Personal > Memory**. From then on WormDive keeps the words that were on your screen in the last 30 minutes, or 10 or 60. Then ask “what was that error I just closed?” or “which site had the cheap flights?”.
 
-It is off until you turn it on, and the bar shows an eye while it is on. It keeps no pictures. Private browser windows, password managers, password fields, and the apps and pages you list are left out.
+It is off until you turn it on, and the bar shows an eye while it is on. Press it, or say “turn off the screen diary”, to stop. The eye also ends everything WormDive watches for. The diary keeps no pictures. Private browser windows, password managers, password fields, and the apps and pages you list are left out.
 
 ### Translation
 
@@ -187,7 +213,7 @@ Say “keep my last moments”, or turn it on under **Voice > Recording**. It is
 
 ### Meetings
 
-Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done.
+Press the **people** button, right of the microphone, during a call in any app. A window opens and writes down what is said, from the sound of the PC and from your microphone. Press **Stop** in that window when you are done. If the window of the call has closed, or nobody has talked for 10 minutes, WormDive asks whether the meeting is over, once for each of the two. It never ends one by itself.
 
 - **Names** come from the app: WormDive learns what it shows around or next to the person who is talking, such as the ring in Discord. This takes a few changes of speaker, and earlier lines get the name too.
 - Without a name on the screen, voices are told apart by their sound and called Speaker 1, Speaker 2, and so on. Choose a speaker to type a name or to join two that are the same person.
@@ -227,7 +253,7 @@ WormDive can learn to play a game on this PC, without an AI account. The plugin 
 
 Say “play” and the name of the game, and it plays until you take over. That works without the plugin. **Games shared by others** lists trained games from the [games](games) folder of this repository to download. **Share** shows everything that your file would contain and saves it. WormDive never sends it anywhere.
 
-Game training is for single-player games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
+Game training is for single-player games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Online games and games that bring a program against cheating are refused, also for playing. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
 
 **Objects**, also under **Games**, lets WormDive recognize things in a game that you play alone, such as coins, doors, or enemies, at other angles, sizes, and distances. **Download** fetches the vision model for it once (89 MB). Then open the game, take a picture, draw a box around one of them, and give it a name. Or leave that to your AI: “This is a barrel. Find the others.” After that, ask for what you want, such as “collect the coins” or “turn toward the nearest enemy”. Your AI sets the rules, and WormDive looks many times a second and reacts by itself. Two or three examples from different sides make it much surer. If it mixes something up, say so, such as “that is a rock, not a coin”.
 
@@ -239,11 +265,11 @@ WormDive asks once for each game whether you play it alone, and refuses online g
 
 **Skills** takes instructions made for other AI programs as they are: a folder or zip with a `SKILL.md`. Each one can be turned on, off, and removed.
 
-**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, or schedule it. Scheduled macros wait until you are not using the PC. **History** can turn a finished task into a macro.
+**Macros** is a plugin to download and the example to copy. **Learning** notes what worked in your apps and uses it the next time. **Dictionary** teaches WormDive slang such as "fire up Chrome", and your own words: say "When I say lab, I mean Visual Studio Code". **AI team** has the AI apps on your PC, such as Claude or ChatGPT, work together or side by side. **Game training** teaches WormDive to play games. A macro is a list of steps in your own words. Run it by name (“run quick note”), repeat it, schedule it, or let it start each time something happens: a download is done, a notification comes, an app starts or ends, the battery reaches a level, or the PC is plugged in or unplugged. Macros that start by themselves wait until you are not using the PC. **History** can turn a finished task into a macro.
 
 ### On your screen
 
-While a task can see the screen, its edge glows softly. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Controls**.
+The edge of the screen glows softly from the moment a task first looks at the screen or works on it, until the task ends. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Controls**.
 
 Talking to WormDive never pauses it, and moving the mouse only pauses a task that is using the mouse or keyboard itself.
 
@@ -268,10 +294,11 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 
 - Speech is turned into text on this PC. Hands-free ignores speech that is not addressed to WormDive. If you call it by the name of another assistant, it asks whether you mean it. During a spoken task and shortly after it (20 seconds, or a minute with hands-free on), you can correct it without the name, such as “no, I meant the other Sam”. What could be about the task then goes to the AI, which decides whether it was meant.
 - You can turn the activation term off under **Voice**. Then you just talk while hands-free is on, and the AI receives what is said near the microphone.
-- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection, WormDive loads the list of models, or you have a meeting translated.
+- The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, words in the picture of a window, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when it looks for something in a window because you [agreed to that](#tell-me-when-something-happens), you test a connection, WormDive loads the list of models, or you have a meeting translated.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day. It loads the lists of plugins and trained games from GitHub, and the speech model for more languages and the model that recognizes objects from Hugging Face when you ask for them. It looks up MCP servers by the name you type in the public MCP registry. A picture you ask for is made by OpenAI or Google, which get your description and the picture to change. The [privacy guide](https://wormdive.github.io/docs/privacy.html) lists every connection and every file.
-- With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
-- With the screen diary on, the words on your screen are kept in memory only, for up to an hour, and are gone when you turn it off or quit. The AI gets them only when your request is about what was on the screen before, and the history leaves them out. While WormDive watches for something you asked for, it reads that one window or page on this PC, sends nothing of that to the AI, and keeps nothing when it ends.
+- With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards. While WormDive listens for a word you asked for, it keeps this sound too. This PC then turns it into words every few seconds, and they are not kept.
+- With the screen diary on, the words on your screen are kept in memory only, for up to an hour, and are gone when you turn it off or quit. The AI gets them only when your request is about what was on the screen before, and the history leaves them out.
+- While WormDive watches for something you asked for, it reads only what that needs: the text or the picture of that one window or page, your notifications, the sound of this PC, the names in your Downloads folder, the names of open windows, or the state of the battery. This happens on this PC, and what it read is never saved. While it watches, pictures of the window go to your AI only if you agreed to that when WormDive asked.
 - A recording is an ordinary sound file on this PC. It is not encrypted and is not sent anywhere. WormDive records only after you press the button or ask for it. No AI and no other program can start it through WormDive.
 - With “keep my last moments” on, the last moments of your screen and its sound are kept in memory only, and the oldest part is dropped all the time. Only what you save becomes a file, in **WormDive clips** in your Videos folder. It shows everything that was on that screen. Neither goes to an AI. An AI can save a clip when you ask in unusual words, but it cannot turn this on. Locking the PC empties the memory.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
@@ -287,6 +314,8 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 
 - Windows blocks control of programs that run as administrator, and of sign-in and permission screens.
 - Reaction to what appears on screen is fast (about 10 milliseconds) when WormDive knows what to watch for. It can also turn the camera toward something, which is meant for games you play alone. Decisions by the AI take seconds, so it is not suited to fast competitive games. Some games forbid automation.
+- While the PC is locked, WormDive watches only for downloads, commands, and the power, and while it is asleep for nothing. It can miss what shows for only a few seconds.
+- Words in pictures are read with the text reader of Windows. It needs a language that has one, such as English. You can add one in Windows Settings under **Time & language > Language**. Read words can have wrong letters.
 - Web searches through an API key cost about 1 cent each. You can turn them off.
 
 ## Develop
@@ -313,8 +342,8 @@ To publish a new version:
 
 | Folder | Contents |
 | --- | --- |
-| src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI |
-| native | The Windows helper for input, capture, and reading controls. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
+| src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI, and `ai-ready.cjs` keeps AI programs ready for the next task. `remarks.cjs` brings what you say during a task into its conversation. `watcher.cjs` waits for what happens in windows, and `events.cjs` for downloads, commands, the power, and apps. `picture-words.cjs` finds words read in a picture. `sight.cjs` tells whether a request needs a look at the screen, and `nearest.cjs` picks notes, messages, and tools that fit it. `ui-feed.cjs` tells the windows of WormDive what is new |
+| native | The Windows helper for input, capture, and reading controls. `Eyes.cs` looks at single windows and reads the words in their picture, and `Awake.cs` keeps covered apps up to date. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | training | Example requests that teach WormDive what people mean. After a change, run `node scripts/setup-meaning.cjs` |
 | extension | The browser extension |

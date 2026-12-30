@@ -17,7 +17,7 @@ const TRAILING = /(?:[\s,]+(?:please|for me|(?:right )?now|thanks|thank you|(?:r
 const WISH = /^(?:i (?:want|need|would like) to|i.?d like to|i wanna|let.?s|(?:can|could) we)\s+(?:just\s+)?(?=(?:open|launch|pull up|bring up|close|minimi[sz]e|maximi[sz]e|scroll|search|undo)\b|go to (?:\S+(?:\.| dot )[a-z]{2,}\S*)$)/i;
 // Speech recognition writes names with capitals, so these small words mean that a sentence goes on, not that an app is called so.
 const SENTENCE = /(?:^|\s)(?:is|are|was|were|am|isn.t|aren.t|wasn.t|has|have|had|does|did|doesn.t|will|would|should|could|can|can.t|won.t)\b|\s(?:sounds?|looks?|feels?|seems?|takes?|makes?|keeps?|gets?|needs?|means?|sucks?|crash(?:es|ed)?|freezes|works|said|says|went|got)\b|[.?!;]\s/;
-const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|around|but|no|not|enough|more|me|us|him|her|your|his|their|our|bed|sleep|work|school|college|church|hell|heaven|jail)\b|\s(?:in|on|at|with|without|from|about|than|if|when|while|because|before|after|until|i|you|he|she|we|they|me|her|him|us|today|tonight|tomorrow|yesterday|someday|later|sometimes?|next (?:week|month|year)|every (?:day|time)|maybe|instead|anymore|automatically|by default|by itself)\b|(?:^|\s)(?:i|you|he|she|it|we|they|that|there)['’](?:s|m|re|ve|d|ll)\b/;
+const ASIDE = /^(?:to|with|from|for|on|in|at|by|through|over|up|off|out|about|around|but|no|not|enough|more|me|us|him|her|your|his|their|our|bed|sleep|work|school|college|church|hell|heaven|jail)\b|\s(?:in|on|at|with|without|from|about|than|if|when|whenever|once|as soon as|following|every ?time|each time|the (?:moment|second|minute)|while|because|before|after|until|i|you|he|she|we|they|me|her|him|us|today|tonight|tomorrow|yesterday|someday|later|sometimes?|next (?:week|month|year)|every (?:day|time)|maybe|instead|anymore|automatically|by default|by itself)\b|(?:^|\s)(?:i|you|he|she|it|we|they|that|there)['’](?:s|m|re|ve|d|ll)\b/;
 const unnamed = (target) => SENTENCE.test(target) || ASIDE.test(target);
 // All the ways to say where to go.
 const GO = 'go (?:back |over |in)?to|navigate to|head (?:back |over )?to|jump (?:back |over )?to|hop (?:over to|onto|on|into)|take me (?:back )?to|bring me (?:back )?to|switch (?:back |over )?to|bring up|pull up';
@@ -226,7 +226,7 @@ function clause(raw) {
     // Where it is only helps a person. The name has to fit exactly one thing anyway.
     match[1] = match[1].replace(/(?:\s+(?:up|down|over))?(?:\s+(?:at|in|on) the (?:very )?(?:(?:top|bottom|left|right|upper|lower|side|corner|hand)[\s-]*)+)?(?:\s+(?:up |over |down )?there)?$/i, '') || match[1];
     const named = /^(?:the\s+)?(.+?)(?:\s+(button|link|tab|checkbox|menu item))?$/i.exec(match[1]);
-    if (VAGUE.test(match[1]) || !/^["“]/.test(named[1]) && (SENTENCE.test(named[1]) || /^me\b/.test(named[1])) || /\b(?:and|or|then|ones?)\b/i.test(named[1]) || words(named[1]).length > 7) return null;
+    if (VAGUE.test(match[1]) || !/^["“]/.test(named[1]) && (SENTENCE.test(named[1]) || /^me\b/.test(named[1])) || /\b(?:and|or|then|ones?)\b/i.test(named[1]) || !/^["“]/.test(named[1]) && /\s(?:when(?:ever)?|once|if|after|until|as soon as|every ?time|each time|the (?:moment|second|minute))\s/i.test(named[1]) || words(named[1]).length > 7) return null;
     return { do: 'click', target: named[1].replace(/^["“]|["”]$/g, ''), ...(named[2] && { kind: named[2].toLowerCase() }) };
   }
   if ((match = /^scroll\s+(up|down)(?:\s+(a bit|a little|a lot))?$/i.exec(text)))

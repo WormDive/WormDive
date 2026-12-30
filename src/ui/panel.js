@@ -4,7 +4,7 @@ const errorBox = byId('error');
 const form = byId('preferences-form');
 const displaySelect = byId('display');
 const messages = byId('messages');
-let state, preferences, displaySignature, messageSignature;
+let state, preferences, displaySignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble', 'bind-clip': 'clip' };
 const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart', 'push-to-talk': 'pushToTalk',
@@ -66,10 +66,13 @@ function render(next) {
   document.querySelector('.workspace').classList.toggle('watching', watching);
   if (next.error) report(new Error(next.error));
   else report();
-  const newMessages = JSON.stringify(next.messages);
-  if (messageSignature !== newMessages) {
-    messageSignature = newMessages;
-    if (next.messages.length) messages.replaceChildren(...next.messages.map(({ role, text }) => {
+  // The first time these are all messages, and later only what is new: how many leave at the beginning, and which are added.
+  if (next.messages) {
+    const { drop, add } = Array.isArray(next.messages) ? { drop: null, add: next.messages } : next.messages;
+    if (drop === null) messages.querySelectorAll('.entry').forEach((row) => row.remove());
+    else for (const row of [...messages.querySelectorAll('.entry')].slice(0, drop)) row.remove();
+    if (add.length) messages.querySelectorAll(':scope > :not(.entry)').forEach((row) => row.remove());
+    messages.append(...add.map(({ role, text }) => {
       const row = document.createElement('div');
       row.className = 'entry ' + role;
       if (role !== 'event') {

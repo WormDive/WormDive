@@ -41,6 +41,9 @@ async function guarded(file) {
   return false;
 }
 
+// Whether this is a game against other people, where help from a program is cheating.
+async function online(native, window) { return ONLINE.test(window.app) || guarded(await native.request('program', { process: window.process }).catch(() => null)); }
+
 // Objects that WormDive learned to recognize, for each game. The numbers that describe them stay on this PC. page: opens the hidden page that does the recognizing.
 class Objects {
   constructor({ folder, model, native, page, onChange = () => {}, ...options }) {
@@ -89,8 +92,7 @@ class Objects {
   // Only for games without other people. ask: gets the name of the game and gives whether the user plays it alone.
   async allow(handle, ask) {
     const { window, name, game } = await this.gameOf(handle);
-    const file = await this.native.request('program', { process: window.process }).catch(() => null);
-    if (ONLINE.test(window.app) || await guarded(file)) throw new Error('“' + name + '” is an online game or has a program against cheating. WormDive recognizes objects only in games that are played alone. Tell the user, and do not try it another way.');
+    if (await online(this.native, window)) throw new Error('“' + name + '” is an online game or has a program against cheating. WormDive recognizes objects only in games that are played alone. Tell the user, and do not try it another way.');
     if (!this.model.installed) throw new Error('Object recognition is not on this PC yet. The user can download it in the WormDive window under Games, Objects. It is ' + Math.round(this.model.total / 1e6) + ' MB.');
     if (!game.alone) {
       if (!await ask(name)) throw new Error('The user did not confirm that this game is played alone. Do not recognize objects in it, and do not try it another way.');
@@ -189,21 +191,43 @@ class Objects {
     });
   }
 
+  // Hands the page what is known of a game, unless it has that already.
+  async use(game) {
+    const id = this.keyOf(game);
+    if (this.used === id && this.opened) return;
+    await this.request('use', { objects: game.objects.map(({ name, examples }) => ({ name, examples: examples.map((entry) => ({ own: numbers(entry.own), others: numbers(entry.others), wrong: numbers(entry.wrong), colors: entry.colors })) })) });
+    this.used = id;
+  }
+
+  // The first picture of a size takes longer on every PC.
+  took(time) {
+    this.slow = time > SLOW ? (this.slow ?? 0) + 1 : 0;
+    if (this.slow > 3) this.squares = COARSE;
+  }
+
+  // For the watcher: one object of the game in a window. look(image): what of the game is in a picture of that window, as { name, sure }.
+  async watch(handle, wanted, ask) {
+    const { game } = await this.allow(handle, ask), [name] = this.named(game, [wanted]);
+    return { name, look: async (image) => {
+      // It may have been taught again or forgotten meanwhile.
+      const now = this.games.get(this.keyOf(game));
+      if (!now?.objects.some((object) => object.name === name)) throw new Error('“' + name + '” is not known any more.');
+      await this.use(now);
+      const { things, took } = await this.request('spot', { image: Buffer.from(image, 'base64'), squares: this.squares });
+      this.took(took);
+      return things.map((thing) => ({ name: thing.name, sure: thing.sure }));
+    } };
+  }
+
   // Where they are now. look: { display, foreground, generation }. area: the part of the screen to search, in points.
   async find(game, names, look, area) {
-    const id = this.keyOf(game);
-    if (this.used !== id || !this.opened) {
-      await this.request('use', { objects: game.objects.map(({ name, examples }) => ({ name, examples: examples.map((entry) => ({ own: numbers(entry.own), others: numbers(entry.others), wrong: numbers(entry.wrong), colors: entry.colors })) })) });
-      this.used = id;
-    }
+    await this.use(game);
     // A small part of the window is looked at from nearer, which finds smaller things.
     const whole = Math.max(1, look.window.width * look.window.height), share = area.width * area.height / whole;
     const { width, height } = sizeFor(area.width, area.height, Math.max(64, Math.min(1, share * CLOSE) * this.squares));
     const seen = await this.native.request('see', { display: look.display, foreground: look.foreground, generation: look.generation, area, width, height });
     const { things, took } = await this.request('find', { data: Buffer.from(seen.data, 'base64'), width, height, names });
-    // The first picture of a size takes longer on every PC.
-    this.slow = took > SLOW ? (this.slow ?? 0) + 1 : 0;
-    if (this.slow > 3) this.squares = COARSE;
+    this.took(took);
     const x = (value) => Math.round(seen.area.x + value * seen.area.width), y = (value) => Math.round(seen.area.y + value * seen.area.height);
     return { at: seen.at, things: things.map((thing) => ({ name: thing.name, sure: thing.sure, x: x(thing.x), y: y(thing.y), left: x(thing.left), top: y(thing.top), right: x(thing.right), bottom: y(thing.bottom) })) };
   }
@@ -211,4 +235,4 @@ class Objects {
   dispose() { this.model.cancel(); this.close(); }
 }
 
-module.exports = { Objects, guarded };
+module.exports = { Objects, guarded, online };

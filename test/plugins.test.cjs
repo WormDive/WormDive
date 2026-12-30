@@ -12,6 +12,7 @@ const { PluginStore } = require('../src/plugin-store.cjs');
 const { authorPage } = require('../src/authors.cjs');
 const { build, target } = require('../scripts/build-catalog.cjs');
 const { Macros } = require('../src/macros.cjs');
+const { Abilities } = require('../src/abilities.cjs');
 
 const SERVER = path.join(__dirname, 'fixtures', 'plugin-server.cjs');
 const base = { id: 'sample', name: 'Sample', version: '1.0.0', description: 'For tests.' };
@@ -448,4 +449,60 @@ test('A plugin from a file that needs a newer WormDive is not added', async (t) 
   const { plugins, source } = setup(t);
   await assert.rejects(plugins.importFrom(source({ 'plugin.json': { ...base, needs: '99.0.0' } })), /needs WormDive 99\.0\.0 or newer/);
   assert.equal((await plugins.importFrom(source({ 'plugin.json': { ...base, needs: '0.0.1' } }, 'older'))).id, 'sample');
+});
+
+function large({ count = 40, wait } = {}) {
+  const called = [];
+  return { called, connect: async () => {
+    await wait;
+    return { close: async () => {}, callTool: async ({ name, arguments: args }) => { called.push([name, args]); return { content: [{ type: 'text', text: 'made' }] }; },
+      listTools: async () => ({ tools: Array.from({ length: count }, (_, index) => ({ name: index ? 'thing_' + index : 'create_issue', description: index ? 'Does something else.' : 'Create one issue in the tracker.', annotations: { readOnlyHint: index > 1 },
+        inputSchema: { type: 'object', properties: { title: { type: 'string', description: 'A title that says what it is about '.repeat(3) } }, required: ['title'] } })) }) };
+  } };
+}
+
+async function withServer(t, server, controller = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-abilities-'));
+  const abilities = new Abilities({ controller: { message() {}, ...controller }, memory: () => null, folder: path.join(root, 'plugins'), macroFile: path.join(root, 'macros.json'), lessonFile: path.join(root, 'lessons.json'), wordFile: path.join(root, 'words.json'), store: {}, isIdle: async () => false, runTask() {}, onChange() {} });
+  t.after(async () => { await abilities.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  abilities.plugins.connect = server.connect;
+  const file = path.join(root, 'given.json');
+  fs.writeFileSync(file, JSON.stringify({ ...base, mcpServers: { main: { url: 'https://example.com' } } }));
+  await abilities.plugins.importFrom(file);
+  await abilities.plugins.setEnabled('sample', true);
+  return abilities;
+}
+
+test('Of a large plugin server only names go along, and each tool still asks before it runs', async (t) => {
+  const asked = [], server = large(), abilities = await withServer(t, server, { askReview: async (_session, text) => { asked.push(text); return asked.length > 1; } });
+  const { signal } = new AbortController(), task = await abilities.forTask({ mode: 'control', request: 'Create an issue about the login' }, signal);
+  assert.deepEqual(task.tools.map(({ name }) => name).filter((name) => /plugin|sample/.test(name)), ['plugin_tool']);
+  assert.ok(JSON.stringify(task.tools).length < JSON.stringify(await abilities.plugins.tools()).length / 2);
+  assert.match(task.now, /sample__main__create_issue.*"required":\["title"\]/, 'What fits the request comes with its input');
+  assert.doesNotMatch(task.steady, /create_issue/, 'It stays out of the part that providers keep');
+  assert.ok((await task.run('plugin_tool', { tool: 'sample__main__thing_7' })).text.input.properties.title);
+  assert.deepEqual([asked.length, server.called.length], [0, 0], 'Reading about a tool runs nothing');
+  const go = () => task.run('plugin_tool', { tool: 'sample__main__create_issue', input: '{"title":"Login"}' });
+  await assert.rejects(go(), /declined/);
+  assert.equal(server.called.length, 0);
+  assert.match((await go()).text, /made/);
+  await go();
+  assert.deepEqual([asked.length, server.called.length], [2, 2], 'It asks once for each tool and task');
+  await task.run('plugin_tool', { tool: 'sample__main__thing_1', input: '{}' });
+  assert.equal(asked.length, 3, 'Another tool asks again');
+  await assert.rejects(task.run('plugin_tool', { tool: 'nothing' }), /No plugin has/);
+  const guide = await abilities.forTask({ mode: 'guide' }, signal);
+  assert.doesNotMatch(JSON.stringify(guide.tools), /create_issue/);
+  await assert.rejects(guide.run('plugin_tool', { tool: 'sample__main__create_issue', input: '{}' }), /unavailable/);
+});
+
+test('A small server is described whole, and a slow one does not hold a task back', async (t) => {
+  let ready;
+  const wait = new Promise((resolve) => { ready = resolve; }), abilities = await withServer(t, large({ count: 2, wait }));
+  const began = Date.now(), { signal } = new AbortController(), early = await abilities.forTask({ mode: 'control' }, signal);
+  assert.ok(Date.now() - began < 2000);
+  assert.match(early.tools.at(-1).description, /Still starting: Sample \(For tests/);
+  ready();
+  assert.match(JSON.stringify((await early.run('plugin_tool', {})).text), /create_issue/, 'The same task can use it once it is there');
+  assert.deepEqual((await abilities.forTask({ mode: 'control' }, signal)).tools.map(({ name }) => name), ['sample__main__create_issue', 'sample__main__thing_1']);
 });

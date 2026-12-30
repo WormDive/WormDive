@@ -109,6 +109,24 @@ async function textOf(tab, what, input) {
   return { text: lines.join('\n'), found };
 }
 
+// The picture of the largest video that plays in the page, also while nobody sees it. Runs in the page. Browsers stop decoding a hidden
+// video unless somebody takes a picture of it every few seconds.
+function videoFrame() {
+  const size = (video) => { const box = video.getBoundingClientRect(); return box.width * box.height; };
+  const [video] = [...document.querySelectorAll('video')].filter((one) => one.readyState >= 2 && one.videoWidth && size(one) > 9000).sort((a, b) => (!b.paused - !a.paused) || size(b) - size(a));
+  if (!video) return null;
+  const by = Math.min(1, 1280 / video.videoWidth), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(video.videoWidth * by), height: Math.round(video.videoHeight * by) });
+  const brush = canvas.getContext('2d', { willReadFrequently: true }), state = { size: size(video), paused: video.paused };
+  brush.drawImage(video, 0, 0, canvas.width, canvas.height);
+  // A video from another site or with copy protection gives nothing.
+  try {
+    const points = brush.getImageData(0, 0, canvas.width, canvas.height).data;
+    if (!points.some((value, i) => i % 404 < 3 && value > 12)) return { ...state, dark: true };
+    const url = canvas.toDataURL('image/jpeg', 0.85);
+    return { ...state, image: url.slice(url.indexOf(',') + 1) };
+  } catch { return { ...state, blocked: true }; }
+}
+
 const work = {
   async tabs() { return (await chrome.tabs.query({})).map(about); },
   async read({ tab: id, find, links, offset = 0, most = 12_000 }) {
@@ -119,6 +137,12 @@ const work = {
     let end = Math.min(text.length, offset + most);
     if (end < text.length) end = Math.max(text.lastIndexOf('\n', end), offset + 1);
     return { tab: about(tab), text: text.slice(offset, end), ...(found !== undefined && { found }), ...(end < text.length && { nextOffset: end, length: text.length }) };
+  },
+  async film({ tab: id }) {
+    const tab = await tabOf(id);
+    if (tab.discarded || tab.status !== 'complete') return { tab: about(tab) };
+    const seen = (await late(chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: videoFrame }))).map(({ result }) => result).filter(Boolean);
+    return { tab: about(tab), video: seen.sort((a, b) => (!b.paused - !a.paused) || b.size - a.size)[0] };
   },
   async look({ tab: id, ref }) { const place = placed(ref), tab = await tabOf(id); return { tab: tab.id, url: tab.url, ...await one(tab, 'look', { ref: place.ref }, place.frame) }; },
   // quick: more comes right after it on the same page.

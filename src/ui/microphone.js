@@ -24,13 +24,18 @@
     return seconds > 0 && seconds < 100 ? ' (' + seconds + ' s)' : '';
   }
 
+  // Everything that was said so far.
+  function soundOf({ sound: chunks }) {
+    const audio = new Float32Array(Math.min(rate * recordingLimit / 1000, chunks.reduce((sum, chunk) => sum + chunk.length, 0)));
+    let at = 0;
+    for (const chunk of chunks) { audio.set(chunk.subarray(0, audio.length - at), at); at += Math.min(chunk.length, audio.length - at); }
+    return audio;
+  }
+
   // At a short pause the words so far are already recognized, so nothing is left to do when it was the end.
   function offer(current) {
-    const part = current.part = {};
-    const length = current.sound.reduce((sum, chunk) => sum + chunk.length, 0), audio = new Float32Array(length);
-    let at = 0;
-    for (const chunk of current.sound) { audio.set(chunk, at); at += chunk.length; }
-    if (length < rate * 0.4) return;
+    const part = current.part = {}, audio = soundOf(current);
+    if (audio.length < rate * 0.4) return;
     api.call('voice-part', { id: current.id, audio: audio.buffer, nodded: current.nods?.made, early: !!current.free && !document.querySelector('#hud-prompt').value.trim() }).then((wait) => {
       if (wait > 0) part.wait = wait * 1000;
       if (wait >= 3 && current.part === part && clip === current && !current.releasing) current.nods?.encourage();
@@ -91,7 +96,6 @@
 
   function stopMedia(current) {
     clearTimeout(current.timeout);
-    if (current.recorder?.state === 'recording') current.recorder.stop();
     current.node?.disconnect();
     closeTracks(current.stream);
     current.context?.close().catch(() => {});
@@ -111,7 +115,7 @@
   async function begin(pointer) {
     if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, pressed: performance.now(), releasing: false, chunks: [], sound: [], watch: sound.voiceWatch(), nods: window.wormdiveNods?.listener() };
+    const current = { pointer, pressed: performance.now(), releasing: false, sound: [], watch: sound.voiceWatch(), nods: window.wormdiveNods?.listener() };
     clip = current;
     try {
       current.id = await api.call('voice-start');
@@ -129,6 +133,7 @@
       const source = current.context.createMediaStreamSource(stream);
       source.connect(current.analyser);
       const node = await sound.tap(current.context, 1024, (heard) => {
+        if (current.ending) { current.sound.push(heard); current.ending(); }
         if (current.releasing) return;
         current.watch.hear(heard);
         // While keys are held, the end is not a pause, but a small sound still fits in one.
@@ -138,22 +143,12 @@
       if (clip !== current || current.releasing) return;
       current.node = node;
       source.connect(node);
-      const recorder = new MediaRecorder(stream);
-      current.recorder = recorder;
-      current.encoded = new Promise((resolve) => {
-        recorder.addEventListener('dataavailable', (event) => {
-          if (event.data.size > 0) current.chunks.push(event.data);
-        });
-        recorder.addEventListener('stop', () => resolve(new Blob(current.chunks, { type: recorder.mimeType })), { once: true });
-        recorder.addEventListener('error', () => resolve(null), { once: true });
-      });
-      recorder.addEventListener('error', () => {
+      stream.getTracks()[0].addEventListener('ended', () => {
         if (clip === current && !current.releasing) {
           finish(false);
           showError(new Error('The microphone stopped recording. Try again.'));
         }
       }, { once: true });
-      recorder.start();
       current.timeout = setTimeout(() => {
         // What was said so far still counts.
         finish(true);
@@ -172,19 +167,18 @@
     const current = clip;
     if (!current || current.releasing) return;
     current.releasing = true;
-    const recorded = current.recorder?.state === 'recording';
+    // The end of the last word is still in a block that is not full. After a pause there is none.
+    if (keep && current.node && !current.part) await new Promise((resolve) => { current.ending = resolve; setTimeout(resolve, 150); current.node.port.postMessage('rest'); });
+    current.ending = null;
     stopMedia(current);
     try {
       if (!current.id) return;
-      if (!keep || !recorded) {
+      if (!keep || !current.node) {
         await api.call('voice-cancel', current.id);
         return;
       }
-      const blob = await current.encoded;
-      if (!blob?.size) throw new Error('The microphone did not return an audio clip.');
-      const decode = new OfflineAudioContext(1, 1, rate);
-      const decoded = await decode.decodeAudioData(await blob.arrayBuffer());
-      const samples = decoded.getChannelData(0).slice(0, rate * (recordingLimit / 1000));
+      const samples = soundOf(current);
+      if (!samples.length) throw new Error('The microphone did not return any sound.');
       const prefix = document.querySelector('#hud-prompt').value;
       await api.call('voice-finish', { id: current.id, audio: samples.buffer, nodded: current.nods?.take(), prefix, same: !!current.part });
     } catch (error) {

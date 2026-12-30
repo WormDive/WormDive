@@ -59,12 +59,13 @@ function calculate(text) {
 }
 
 class Pc {
-  // files, loads, and copies: many files, running downloads, and older copies. reminders, clipboard: () => text, open: opens an address of Windows, downloads: the folder, folder: name => path, openFile
+  // files and copies: many files and older copies. watcher: waits for what happens later. reminders, clipboard: () => text, open: opens an address of Windows, downloads: the folder, folder: name => path, openFile
   constructor(options) { Object.assign(this, { run: call, now: Date.now }, options); }
 
   async do(step, ask) {
     const { target, text = '', amount, change } = step;
-    if (ASK[target] && !await ask(ASK[target], target !== 'empty')) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+    // agreed: the user said yes to exactly this when it was planned for later.
+    if (ASK[target] && !step.agreed && !await ask(ASK[target], target !== 'empty')) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
     const now = new Date(this.now());
     switch (target) {
       case 'time': return 'It’s ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
@@ -133,7 +134,7 @@ class Pc {
         if (!work) throw new Error('That is not one of the ways to say it for files. Name the kind of files, the folder they are in, and what to do.');
         return this.files.do(work, (question) => ask(question, false));
       }
-      case 'watch': return this.loads.watch();
+      case 'watch': return this.watcher.quick(step.until ? step : {});
       case 'copies': return this.copies.list();
       case 'calendar': return calendar((script) => this.shell(script), /^(?:today|tomorrow|week)$/.test(text) ? text : 'today');
       case 'heard': return this.hearing.answer(step);

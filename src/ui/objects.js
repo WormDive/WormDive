@@ -29,13 +29,18 @@ async function look(pixels, width, height) {
 
 const canvasOf = (width, height) => { const canvas = new OffscreenCanvas(width, height), context = canvas.getContext('2d', { willReadFrequently: true }); context.imageSmoothingQuality = 'high'; return [canvas, context]; };
 
-async function learnFrom({ image, area, boxes, wrong, squares }) {
-  const picture = await createImageBitmap(new Blob([image])), left = area.left * picture.width, top = area.top * picture.height, wide = (area.right - area.left) * picture.width, high = (area.bottom - area.top) * picture.height;
+// A part of a picture, looked at with about as many squares as asked.
+async function lookAt(picture, left, top, wide, high, squares) {
   const { width, height } = sizeFor(wide, high, squares), [, context] = canvasOf(width, height);
   context.drawImage(picture, left, top, wide, high, 0, 0, width, height);
   const { data } = context.getImageData(0, 0, width, height), pixels = new Uint8Array(width * height * 3);
   for (let i = 0; i < width * height; i++) for (let color = 0; color < 3; color++) pixels[i * 3 + color] = data[i * 4 + color];
-  const made = example(await look(pixels, width, height), boxes, wrong);
+  return look(pixels, width, height);
+}
+
+async function learnFrom({ image, area, boxes, wrong, squares }) {
+  const picture = await createImageBitmap(new Blob([image])), left = area.left * picture.width, top = area.top * picture.height, wide = (area.right - area.left) * picture.width, high = (area.bottom - area.top) * picture.height;
+  const made = example(await lookAt(picture, left, top, wide, high, squares), boxes, wrong);
   let small = null;
   if (boxes.length) {
     const [box] = boxes, boxWide = (box.right - box.left) * wide, boxHigh = (box.bottom - box.top) * high, less = 72 / Math.max(boxWide, boxHigh);
@@ -51,6 +56,13 @@ const work = {
   start,
   example: learnFrom,
   use({ objects }) { known = objects.map(({ name, examples }) => learn(name, examples)); },
+  // The whole picture of a window, for the watcher. It needs only what is there, not where.
+  async spot({ image, squares }) {
+    const picture = await createImageBitmap(new Blob([image])), began = performance.now();
+    const things = find(await lookAt(picture, 0, 0, picture.width, picture.height, squares), known);
+    picture.close();
+    return { things, took: performance.now() - began };
+  },
   // The screen comes as blue, green, and red.
   async find({ data, width, height, names }) {
     const began = performance.now(), pixels = new Uint8Array(data.length);

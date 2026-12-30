@@ -15,6 +15,9 @@ const TENS = { ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
 const LEVEL = `(\\d{1,3}|${Object.keys(TENS).join('|')}) ?(?:%|percent)?`;
 const level = (target, said) => { const amount = TENS[said] ?? Number(said); return amount <= 100 && pc(target, { amount }); };
 const press = (...keys) => ({ do: 'press', keys });
+// What is to be told later. How it is asked for is the same for all of them.
+const TELL = '(?:(?:can|could|would) you )?(?:(?:tell|notify|warn|alert|ping|inform) me|let me know|say something|give me a (?:shout|sign|heads ?up)) (?:when(?:ever)?|once|as soon as|if|the moment)';
+const later = (until, more) => pc('watch', { until, ...more });
 const SETTING = { sound: 'sound', audio: 'sound', display: 'display', 'screen resolution': 'display', resolution: 'display', wallpaper: 'personalization-background', background: 'personalization-background', 'desktop background': 'personalization-background' };
 
 // "What did that person say?" sure: only the sound can be meant. "What did he say?" can also be about a message.
@@ -71,7 +74,7 @@ const PAST = "(?:(?:the |my )?(?:last|past|previous|final) (?:(?:few|couple of|c
 const SCREEN = '(?: (?:of|on|from) (?:(?:my|the|this) )?(?:screen|display|monitor|game|desktop|gameplay|pc|computer))?';
 const ASKED = '(?:please |hey |quick |quickly |now |yo |oh |wow |okay |ok |can you |could you |would you |just |only )*';
 const KEEP = '(?:keep(?:ing)?|remember(?:ing)?|buffer(?:ing)?)';
-const DIARY = '(?:(?:the |my |a )?(?:screen|desktop) (?:diary|memory|log|journal)|(?:the )?diary of (?:my|the) screen)';
+const DIARY = '(?:(?:the |my |a |your )?(?:screen|desktop) (?:diary|memory|log|journal)|(?:the |a )?(?:diary|log|journal) of (?:my|the) screen)', DIARY_ALONE = '(?:' + DIARY + '|(?:the )?diary)';
 const saveMoments = () => pc('moments', { act: 'save' });
 const CLIPS = [
   [new RegExp(`^${ASKED}(?:clip (?:that|it)|record that)(?: (?:please|now|for me|one|moment|play|last (?:bit|part|moment|play)))?(?:,? ?(?:for |but |and )?(?:only |just )?the last moments)?$|^(?:please )?clip (?:this|this moment|this please)$|^${ASKED}(?:save|make|create|take|get|grab) (?:me )?(?:a|that|this|the) (?:video |screen |game )?clip(?: of (?:that|this|it|what just happened|my screen|the screen|the last moments))?$`), saveMoments],
@@ -109,7 +112,7 @@ const FACTS = [
   [new RegExp(`^(?:what|which) (?:cpu|processor) (?:do i have|does ${MY}${PC} have|is in ${MY}${PC})$`), () => pc('processor')],
   [new RegExp(`^what(?:.?s| is) ${MY}${PC}(?:.?s)? name$|^what(?:.?s| is) the name of ${MY}${PC}$`), () => pc('name')],
   [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
-  [/^what are you (?:watching|waiting|looking out)(?: for)?(?: right now)?$|^are you (?:still )?watching(?: for)? (?:something|anything)$/, () => pc('diary', { act: 'list' })],
+  [/^what are you (?:still )?(?:watching|waiting|looking out|keeping an eye on|monitoring)(?: for)?(?: (?:right now|now|at the moment))?$|^are you (?:still )?(?:watching|monitoring|looking out)(?: for)? (?:something|anything)(?: (?:right now|now|at the moment))?$/, () => pc('diary', { act: 'list' })],
 ];
 
 const TAKE = '(?:take|grab|get|make|snap|do)(?: me)? (?:a |another )?(?:quick |new |full )?', SHOT = '(?:screen ?shot|screen ?cap(?:ture)?|screen ?grab|print ?screen)';
@@ -125,10 +128,19 @@ const RULES = [
     const up = /raise|increase/.test(verb);
     return /bright/.test(what) ? pc('brightness', { change: up ? 'up' : 'down', amount: little ? 10 : lot ? 40 : 20 }) : { ...press(up ? 'VolumeUp' : 'VolumeDown'), count: little ? 2 : lot ? 15 : 5 };
   }],
-  [new RegExp(`^(?:please )?(?:(?:turn|switch) on|enable|start|begin|keep) ${DIARY}$|^(?:please )?(?:turn|switch) ${DIARY} on$`), () => pc('diary', { act: 'on' })],
-  [new RegExp(`^(?:please )?(?:(?:turn|switch) off|disable|stop|end|delete|clear|forget) ${DIARY}$|^(?:please )?(?:turn|switch) ${DIARY} off$`), () => pc('diary', { act: 'off' })],
-  [/^(?:please )?(?:stop|quit) watching(?: (?:for )?(?:it|that|this|everything|anything|the screen|my screen))?$/, () => pc('diary', { act: 'stop' })],
-  [/^(?:tell me|let me know|notify me|say something) (?:when|once|as soon as) (?:the |my |this )?downloads? (?:is|are|has|have|finish(?:es)?|completes?)(?: (?:done|finished|complete|ready|completed))?$/, () => pc('watch')],
+  [new RegExp(`^(?:please )?(?:(?:turn|switch) on|enable|activate|start|begin|keep|resume) ${DIARY}$|^${DIARY_ALONE} on$|^(?:please )?(?:turn|switch) (?:on ${DIARY_ALONE}|${DIARY_ALONE} (?:back )?on)$`), () => pc('diary', { act: 'on' })],
+  [new RegExp(`^(?:please )?(?:(?:turn|switch) off|disable|deactivate|stop|end|delete|clear|forget|wipe|erase) ${DIARY}$|^${DIARY_ALONE} off$|^(?:please )?(?:(?:turn|switch) off ${DIARY_ALONE}|(?:turn|switch) ${DIARY_ALONE} off)$`), () => pc('diary', { act: 'off' })],
+  [/^(?:please )?(?:you can )?(?:stop|quit) (?:watching|looking out|monitoring)(?: (?:for )?(?:it|that|this|everything|anything|the screen|my screen))?(?: (?:now|any ?more))?$/, () => pc('diary', { act: 'stop' })],
+  [new RegExp(`^${TELL} (?:all )?${MY}downloads? (?:(?:is|are|has|have)(?: all)? (?:done|finished|complete|ready|completed|over|through)|finish(?:es)?|completes?)$`), () => pc('watch')],
+  [new RegExp(`^${TELL} ${MY}battery (is|gets|goes|drops|falls|reaches|hits|has|charges|sinks)(?: charged| down| up)?(?: (to|at|under|below|less than|over|above|more than))?(?: about)? ${LEVEL}(?: (?:charged|full|left|or (less|lower|more|higher)))?$`), (_, verb, where, amount, or) => {
+    const wanted = TENS[amount] ?? Number(amount), down = /under|below|less|lower/.test((where ?? '') + (or ?? '')) || /drops|falls|sinks/.test(verb), up = /over|above|more|higher/.test((where ?? '') + (or ?? '')) || verb === 'charges';
+    // Many batteries stop a little below 100.
+    return wanted > 0 && wanted <= 100 && later(wanted > 98 ? 'battery_over' : down ? 'battery_under' : up ? 'battery_over' : 'battery', { amount: Math.min(98, wanted) });
+  }],
+  [new RegExp(`^${TELL} ${MY}battery (?:is|gets|runs)(?: too| very| really)? (?:low|empty|almost empty)$`), () => later('battery_under', { amount: 20 })],
+  [new RegExp(`^${TELL} ${MY}(?:${PC}|charger) is (plugged in|unplugged)$`), (_, how) => later(how === 'unplugged' ? 'unplugged' : 'plugged_in')],
+  // Without the word app, “the shop opens” would be one. Installed apps are found by their name, see meaning.cjs.
+  [new RegExp(`^${TELL} the (?:app|program) (\\S.{1,39}?) (starts|opens|closes|ends)$`), (_, text, how) => later(/^[so]/.test(how) ? 'app_starts' : 'app_ends', { text })],
   [/^paste (?:what|the (?:thing|text|one)) (?:i )?(?:had )?(?:copied )?before(?: (?:that|this|the last one|this one))?$|^paste (?:the |my )?previous (?:copy|clipboard(?: item)?|text)$|^paste (?:the )?(second|third|fourth|fifth)(?: to)? last (?:thing|text|copy)(?: (?:that )?i copied)?$/, (_, which) => pc('earlier', { amount: which ? ['second', 'third', 'fourth', 'fifth'].indexOf(which) + 1 : 1 })],
   // Folders and drives that every PC has
   [/^(?:open|show(?: me)?|go to|take me to|pull up|bring up) (?:the |my )?(downloads|documents|pictures|videos|screenshots)(?: folder)?$|^(?:open|show(?: me)?|go to) (?:the |my )?(music|desktop) folder$|^where are my (downloads|documents|pictures|videos|screenshots)$/, (_, a, b, c) => pc('folder', { text: a ?? b ?? c })],

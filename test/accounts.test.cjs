@@ -86,9 +86,10 @@ test('a mid-task limit switches accounts from a fresh frame without replaying a 
         return Response.json({ error: { code: 'insufficient_quota' } }, { status: 429 });
       }
       if (path.length === 3) {
-        assert.equal(request.input.length, 1);
-        assert.match(request.input[0].content[0].text, /click was performed/);
-        assert.match(request.input[0].content[1].image_url, /image-3$/);
+        const said = request.input.filter(({ role }) => role !== 'developer');
+        assert.equal(said.length, 1);
+        assert.match(said[0].content[0].text, /click was performed/);
+        assert.match(said[0].content[1].image_url, /image-3$/);
         return openAIAction('type_text', 'type1', { frameId: 'frame-3', text: 'test' });
       }
       return completed();

@@ -1,6 +1,7 @@
 const http = require('node:http');
 const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
+const { search: closest } = require('./nearest.cjs');
 
 // Any MCP server: one on the internet, with a key or the service's own sign-in page, or a program on this PC.
 const SHOWN = 20_000, PORT = 47813;
@@ -222,6 +223,18 @@ function argsOf(text) {
   return args;
 }
 
+// The tools that a search is about, the best first. A server with a hundred tools calls few of them what the user calls them.
+function fitting(tools, search) {
+  const wanted = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!wanted.length) return tools;
+  const near = closest(search, tools.map((tool) => ({ tool, name: tool.name, text: tool.name + ' ' + short(tool.description) })));
+  const has = (tool, word) => (tool.name + ' ' + (tool.description ?? '')).toLowerCase().includes(word);
+  if (!near) return tools.filter((tool) => wanted.some((word) => has(tool, word)));
+  // Who writes the exact name or part of it gets it, whatever it means.
+  const exact = tools.filter((tool) => wanted.every((word) => word.length > 2 && has(tool, word)));
+  return [...new Set([...exact, ...near.map(({ entry }) => entry.tool)])];
+}
+
 const acts = {
   tools: {
     plan: () => ({ risk: 'read' }),
@@ -232,12 +245,10 @@ const acts = {
         if (!found) throw new Error('There is no tool “' + tool + '”. Use the act tools to see them.');
         return { tool, about: found.description, args: found.inputSchema };
       }
-      const wanted = (search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-      const fits = wanted.length ? tools.filter(({ name, description = '' }) => wanted.some((word) => (name + ' ' + description).toLowerCase().includes(word))) : tools;
-      const shown = fits.length ? fits : tools, whole = shown.map(({ name, description, inputSchema }) => ({ tool: name, about: description, args: inputSchema }));
+      const fits = fitting(tools, search ?? ''), shown = fits.length ? fits : tools, left = shown.length < tools.length && { more: tools.length - shown.length + ' other tools. Leave out search to see all of them.' }, whole = shown.map(({ name, description, inputSchema }) => ({ tool: name, about: description, args: inputSchema }));
       // A small server is described at once. Of a large one only the names come, so that it costs little.
-      if (JSON.stringify(whole).length < 6000) return { tools: whole };
-      return { tools: shown.slice(0, 150).map((one) => one.name + ': ' + short(one.description)), note: 'Use the act tools with the name of one tool to see its args before you call it.' };
+      if (JSON.stringify(whole).length < 6000) return { tools: whole, ...left };
+      return { tools: shown.slice(0, 150).map((one) => one.name + ': ' + short(one.description)), ...left, note: 'Use the act tools with the name of one tool to see its args before you call it.' };
     },
   },
   call: {
@@ -276,7 +287,7 @@ async function findServers(name, signal, list = REGISTRY) {
 }
 
 module.exports = {
-  fields, check, acts, secrets: ['key', 'clientSecret', 'headers', 'env'], signsIn: true, forget, findServers, commandOf, riskOf,
+  fields, check, acts, secrets: ['key', 'clientSecret', 'headers', 'env'], signsIn: true, forget, findServers, commandOf, riskOf, fitting,
   place: ({ server, clientId }) => (remote(server) ? new URL(server).origin + new URL(server).pathname : server) + '\n' + clientId,
   describe: ({ server }) => 'MCP server ' + (remote(server) ? new URL(server).hostname : 'on this PC') + ', use tools and call',
   // Connects with what was entered, and with the page of the service where it wants one.

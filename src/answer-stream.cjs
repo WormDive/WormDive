@@ -26,9 +26,10 @@ const STATUS = { overloaded_error: 529, api_error: 500, server_error: 500, timeo
 const failed = (error) => ({ status: Number(error?.status) || (typeof error?.code === 'number' && error.code) || STATUS[error?.type] || STATUS[error?.code] || 500, payload: { error: typeof error === 'object' && error ? error : { message: String(error ?? '') } } });
 
 // Each reader rebuilds the answer as it would have come in one piece. onCall gets the arguments of a tool so far.
+// onWords gets the words so far, and null when a tool call follows them. sure: the model says that they are the final answer.
 const readers = {
-  responses(onCall) {
-    const items = [], texts = [];
+  responses(onCall, onWords) {
+    const items = [], texts = [], words = [];
     let whole;
     const tell = (index) => onCall({ index: items.slice(0, index).filter((item) => item?.type === 'function_call').length, name: items[index].name, text: texts[index], said: items.slice(0, index).flatMap((item) => item?.type === 'message' ? item.content ?? [] : []).map((part) => part.text ?? '').join('\n').trim() });
     return {
@@ -38,14 +39,18 @@ const readers = {
         if (type === 'response.failed') return failed(event.response?.error);
         if (type === 'response.output_item.added' || type === 'response.output_item.done') {
           items[at] = item;
-          if (item?.type === 'function_call') { if (item.arguments) texts[at] = item.arguments; texts[at] ??= ''; tell(at); }
+          if (item?.type === 'function_call') { onWords(null); if (item.arguments) texts[at] = item.arguments; texts[at] ??= ''; tell(at); }
         } else if (type === 'response.function_call_arguments.delta' && items[at]) { texts[at] += event.delta; tell(at); }
-        else if (type === 'response.completed' || type === 'response.incomplete') whole = event.response;
+        else if (type === 'response.output_text.delta') {
+          const parts = words[at] ??= [], part = event.content_index ?? 0, { phase } = items[at] ?? {};
+          parts[part] = (parts[part] ?? '') + event.delta;
+          if (phase !== 'commentary') onWords(words.filter(Boolean).flatMap((list) => list.filter(Boolean)).join('\n'), phase === 'final_answer');
+        } else if (type === 'response.completed' || type === 'response.incomplete') whole = event.response;
       },
       result: () => whole && { ...whole, output: whole.output?.length ? whole.output : items.filter(Boolean) },
     };
   },
-  messages(onCall) {
+  messages(onCall, onWords) {
     let message, ended = false;
     const texts = [];
     return {
@@ -54,10 +59,13 @@ const readers = {
         if (type === 'error') return failed(event.error);
         if (type === 'message_start') message = { ...event.message, content: [] };
         else if (!message) return;
-        else if (type === 'content_block_start') { message.content[index] = { ...event.content_block }; texts[index] = ''; }
+        else if (type === 'content_block_start') { message.content[index] = { ...event.content_block }; texts[index] = ''; if (event.content_block.type === 'tool_use') onWords(null); }
         else if (type === 'content_block_delta') {
           const block = message.content[index], { delta } = event;
-          if (delta.type === 'text_delta') block.text = (block.text ?? '') + delta.text;
+          if (delta.type === 'text_delta') {
+            block.text = (block.text ?? '') + delta.text;
+            onWords(message.content.filter((entry) => entry?.type === 'text').map(({ text }) => text).join('\n'));
+          }
           else if (delta.type === 'thinking_delta') block.thinking = (block.thinking ?? '') + delta.thinking;
           else if (delta.type === 'signature_delta') block.signature = (block.signature ?? '') + delta.signature;
           else if (delta.type === 'citations_delta') (block.citations ??= []).push(delta.citation);
@@ -75,7 +83,7 @@ const readers = {
       result: () => ended && message,
     };
   },
-  chat(onCall) {
+  chat(onCall, onWords) {
     const message = { role: 'assistant', content: null }, calls = [];
     let usage, finish, ended = false;
     return {
@@ -87,12 +95,14 @@ const readers = {
         finish = choice.finish_reason ?? finish;
         const { content, reasoning_content: thought, reasoning_details: details, tool_calls: parts } = choice.delta ?? choice.message ?? {};
         if (typeof content === 'string') message.content = (message.content ?? '') + content;
+        if (content && !parts?.length && !calls.length) onWords(message.content);
         if (typeof thought === 'string') message.reasoning_content = (message.reasoning_content ?? '') + thought;
         for (const detail of details ?? []) {
           const last = message.reasoning_details?.at(-1), field = ['text', 'summary'].find((name) => typeof detail[name] === 'string');
           if (field && last && last.type === detail.type && last.index === detail.index && typeof last[field] === 'string') Object.assign(last, { ...detail, [field]: last[field] + detail[field], signature: detail.signature ?? last.signature });
           else (message.reasoning_details ??= []).push({ ...detail });
         }
+        if (parts?.length && !calls.length) onWords(null);
         for (const { index, function: made, ...more } of parts ?? []) {
           // Some servers leave the number out, or use the same one for every call.
           let place = index ?? (more.id ? calls.findIndex(({ id }) => id === more.id) : calls.length - 1);
@@ -111,8 +121,8 @@ const readers = {
 };
 
 // The answer as one piece, or the error that came in the middle of it. Null when it broke off.
-async function readAnswer(format, body, onCall) {
-  const reader = readers[format](onCall);
+async function readAnswer(format, body, onCall, onWords = () => {}) {
+  const reader = readers[format](onCall, onWords);
   for await (const { value, done } of events(body)) {
     if (done) { reader.end?.(); break; }
     const error = reader.take(value);
@@ -236,6 +246,63 @@ class EarlyPlan {
 }
 
 // For a program that passes on the events of its own requests to Claude.
-const followMessages = (onCall) => readers.messages(onCall).take;
+const followMessages = (onCall, onWords = () => {}) => readers.messages(onCall, onWords).take;
 
-module.exports = { followMessages, readAnswer, PlanFeed, EarlyPlan };
+// Where a sentence ends: a mark with a space after it, or a line. "1." at the start of a line only counts the lines.
+const ENDS = /[.!?…]+["”’)\]*_]*(?=\s)|[。！？]+[」』”]*|\n/g;
+// Words before a tool call are short. What is longer than this is an answer.
+const HOLD = 120;
+
+// Where the words that can go out end.
+function ready(text, sure) {
+  if (!sure && text.trim().length < HOLD) return 0;
+  let end = 0;
+  for (const { 0: mark, index } of text.matchAll(ENDS)) {
+    const at = index + mark.length, before = text.slice(0, at);
+    // The last sentence waits for the end of the answer, and code is never cut.
+    if (/\S/.test(text.slice(at)) && !/(?:^|\n)\s*\d+\.$/.test(before) && before.split('```').length % 2) end = at;
+  }
+  return end;
+}
+
+// What of a text comes after its beginning, whatever the spaces are, or null when it begins differently.
+function after(text, beginning) {
+  let at = 0;
+  for (const char of beginning.replace(/\s+/g, '')) {
+    while (/\s/.test(text[at] ?? '')) at++;
+    if (!text.startsWith(char, at)) return null;
+    at += char.length;
+  }
+  return text.slice(at);
+}
+
+// Gives the sentences of an answer while the AI still writes it. What may come before a tool call is held back.
+// give(text, sofar): returns false when now is not the time. cut(wrong): what was given was not the answer. wrong: nothing should have been said.
+// never: words that say there is no answer.
+class SpokenAnswer {
+  constructor({ give, cut = () => {}, never }) { Object.assign(this, { give, cut, never, given: '' }); }
+
+  write(text, sure = false) {
+    if (text === null) return this.drop();
+    if (this.never && text.includes(this.never)) return this.drop(true);
+    // After a broken connection the answer comes again from the start, and can be a different one. Then its end decides.
+    if (!text.startsWith(this.given)) return;
+    const end = ready(text, sure);
+    if (end <= this.given.length) return;
+    const more = text.slice(this.given.length, end), sofar = text.slice(0, end);
+    if (this.give(more.trim(), sofar.trim()) !== false) this.given = sofar;
+  }
+
+  drop(wrong = false) {
+    if (this.given) this.cut(wrong);
+    this.given = '';
+  }
+
+  // What is left to say of the whole answer. begun: some of it was said.
+  rest(answer) {
+    const more = this.given ? after(answer, this.given) : null;
+    return more === null ? { begun: false, text: answer } : { begun: true, text: more.trim() };
+  }
+}
+
+module.exports = { followMessages, readAnswer, PlanFeed, EarlyPlan, SpokenAnswer };

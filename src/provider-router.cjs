@@ -35,7 +35,7 @@ class ProviderRouter {
   }
 
   // offer: asked when nothing else is left. It returns more accounts when the user agrees to one.
-  async run({ pool, preferred, offer, onAccount, onResponse, controller, session, prompt, context, signal, progress, fetcher, extra }) {
+  async run({ pool, preferred, offer, onAccount, onResponse, onWords, controller, session, prompt, context, signal, progress, fetcher, extra }) {
     const ordered = preferred && pool.accounts.some(({ id }) => id === preferred)
       ? [...pool.accounts.filter(({ id }) => id === preferred), ...pool.accounts.filter(({ id }) => id !== preferred)]
       : [...pool.accounts];
@@ -82,7 +82,7 @@ class ProviderRouter {
       try {
         return await runProvider({
           config, controller, session, prompt, context: [context, resume].filter(Boolean).join('\n\n'),
-          extra, signal, fetcher, progress, onResponse,
+          extra, signal, fetcher, progress, onResponse, onWords,
           // With another account ready, switching beats waiting.
           waitForRate: !pool.fallbackEnabled || ordered.length === 1,
         });

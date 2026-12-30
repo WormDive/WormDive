@@ -4,6 +4,8 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
+const { EventEmitter } = require('node:events');
+const { Controller } = require('../src/controller.cjs');
 const { Meetings } = require('../src/meeting.cjs');
 const { MeetingListener } = require('../src/meeting-listener.cjs');
 
@@ -70,4 +72,62 @@ test('one clip that fails does not end the meeting, and two presses of Stop end 
   assert.equal(view, same);
   assert.equal(view.turns.length, 1);
   assert.deepEqual(problems, ['broken']);
+});
+
+test('a meeting that seems to be over is asked about once for each reason, and only ends when the user says so', async (t) => {
+  const { meeting } = await listener(t), asked = [];
+  let gone = false, present = true, answer = false;
+  meeting.watchEnd({ gone: async (window) => gone && window === 'call', present: async () => present, ask: async (why) => { asked.push(why); return answer; } });
+  await meeting.start();
+  const { now } = meeting, minutes = (count) => Date.now() + count * 60_000;
+  now.talking.window = 'music';
+  await meeting.hear(said(1, Date.now()));
+  now.talking.window = 'call';
+  for (let i = 1; i < 4; i++) await meeting.hear(said(1, Date.now() - i * 5000));
+  await meeting.over(now, minutes(2));
+  assert.equal(asked.length, 0, 'The window is still there');
+  gone = true;
+  await meeting.over(now, Date.now());
+  assert.equal(asked.length, 0, 'Somebody has just talked');
+  present = false;
+  await meeting.over(now, minutes(2));
+  assert.equal(asked.length, 0, 'Nobody is there to answer');
+  present = true;
+  await meeting.over(now, minutes(2));
+  await meeting.over(now, minutes(3));
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /window of your meeting has closed/);
+  assert.equal(meeting.on, true);
+  answer = true;
+  await meeting.over(now, minutes(12));
+  assert.match(asked[1], /Nobody has talked for 1[12] minutes/);
+  assert.equal(asked.length, 2);
+  assert.equal(meeting.on, false);
+});
+
+test('whoever waits for a word gets the finished lines of the others, and only those since then', async (t) => {
+  let text = 'The first one.';
+  const { meeting } = await listener(t, { transcribe: async () => text });
+  await meeting.start();
+  const now = Date.now();
+  await meeting.hear(said(1, now - 9000));
+  text = 'Dinner is ready.';
+  await meeting.hear(said(1, now - 4000));
+  text = 'I said that.';
+  await meeting.hear(said(1, now - 4000, 'microphone'));
+  assert.equal(meeting.words(12), 'The first one. Dinner is ready.');
+  assert.equal(meeting.words(12, now - 5000), 'Dinner is ready.');
+  await meeting.stop();
+  assert.equal(meeting.words(12), '');
+});
+
+test('the question about the end of a meeting needs no task, and no answer means no', async () => {
+  const controller = new Controller(Object.assign(new EventEmitter(), { arm() {}, request: async () => true }), {});
+  const ask = () => controller.question({ meeting: true, abort: new AbortController() }, 'Is it over?', undefined, { choices: ['End the meeting', 'Keep going'] });
+  let answer = ask();
+  controller.answerReview(controller.review.id, true, 'End the meeting');
+  assert.equal(await answer, 'End the meeting');
+  answer = ask();
+  controller.answerReview(controller.review.id, false);
+  assert.equal(await answer, null);
 });

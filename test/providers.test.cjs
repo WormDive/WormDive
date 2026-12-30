@@ -6,7 +6,7 @@ const cases = {
   openai: {
     path: '/responses', headers: { authorization: 'Bearer test-key' },
     result: { output: [{ type: 'function_call', name: 'check_image', call_id: 'r1', arguments: '{"color":"blue"}' }] },
-    image: (body) => body.input[0].content[1].image_url,
+    image: (body) => body.input[1].content[1].image_url,
   },
   anthropic: {
     path: '/messages', headers: { 'x-api-key': 'test-key', 'anthropic-version': '2023-06-01' },
@@ -67,9 +67,10 @@ test('OpenAI Responses only includes the latest image and sends a tool result wi
     { results: [{ id: 'call-one', text: 'new frame', image: 'latest' }] },
   ], 'system', []);
   assert.equal(body.store, false);
-  assert.equal(body.input[0].content.length, 1);
-  assert.equal(body.input[1].call_id, 'call-one');
-  assert.match(body.input[1].output[1].image_url, /latest$/);
+  const [, first, second] = body.input;
+  assert.equal(first.content.length, 1);
+  assert.equal(second.call_id, 'call-one');
+  assert.match(second.output[1].image_url, /latest$/);
 });
 
 test('Claude reads what it already saw from the cache, and the mark never sits on a picture', () => {
@@ -235,4 +236,29 @@ test('Meta gets its encrypted thoughts back, and only its models for tasks are l
   assert.equal(prepare(configFor('openai', { model: 'm' }, 'k'), [{ text: 'x' }], 's', []).include, undefined);
   const { models } = await listModels(config, new AbortController().signal, async () => Response.json({ data: ['muse-spark-1.3', 'muse-image-2.0', 'muse-video-2.0', 'muse-voice-transcribe', 'muse-realtime-voice', 'sam-3', 'muse-ember-1.1'].map((id) => ({ id })) }));
   assert.deepEqual(models.map(({ id }) => id).sort(), ['muse-ember-1.1', 'muse-spark-1.3']);
+});
+
+test('What every request has stands first, and each provider can keep it', async () => {
+  const history = [{ text: 'task' }, { raw: [] }, { results: [{ id: 'c', text: 'seen' }] }], schema = { type: 'object', properties: {} };
+  const tools = [{ name: 'observe', description: '', schema }, { name: 'draw', description: '', schema, now: true }], system = ['rules', 'memory'];
+  const claude = prepare({ ...configFor('anthropic', {}, 'k'), webSearch: true }, history, system, tools);
+  assert.deepEqual(claude.tools.map(({ name, cache_control: mark }) => [name, !!mark]), [['observe', false], ['web_search', true], ['draw', false]], 'The mark is on the last tool that every request has');
+  assert.deepEqual(claude.system.map(({ text, cache_control: mark }) => [text, !!mark]), [['rules', true], ['memory', true]]);
+  assert.equal(JSON.stringify(claude).match(/cache_control/g).length, 4, 'Claude takes at most four marks');
+  const open = prepare(configFor('openai', {}, 'k'), history, system, tools);
+  assert.deepEqual(open.input.slice(0, 2), [{ role: 'developer', content: 'rules' }, { role: 'developer', content: 'memory' }]);
+  assert.ok(!('instructions' in open) && open.prompt_cache_key);
+  assert.ok(!open.include, 'OpenAI sends the encrypted thoughts by itself, and models without them refuse the wish');
+  const grok = prepare(configFor('grok', { model: 'g' }, 'k'), history, system, tools);
+  assert.deepEqual([grok.instructions, grok.include, !!grok.prompt_cache_key], ['rulesmemory', ['reasoning.encrypted_content'], true]);
+  assert.equal(prepare(configFor('google', { model: 'g' }, 'k'), history, system, tools).messages[0].content, 'rulesmemory');
+});
+
+test('A setting that only saves tokens is given up when a model refuses it', async () => {
+  const bodies = [], refuse = (message) => Response.json({ error: { message } }, { status: 400 });
+  await testProvider(configFor('grok', { model: 'g' }, 'test-key'), 'image', new AbortController().signal, async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    return bodies.length === 1 ? refuse('Encrypted content is not supported with this model.') : bodies.length === 2 ? refuse('Unknown parameter: prompt_cache_key') : Response.json(cases.grok.result);
+  });
+  assert.deepEqual(bodies.map((body) => [!!body.include, !!body.prompt_cache_key]), [[true, true], [false, true], [false, false]]);
 });

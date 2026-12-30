@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { Watcher } = require('../src/watcher.cjs');
+const { Watcher, sees, moved } = require('../src/watcher.cjs');
 const { WebPages } = require('../src/web-pages.cjs');
 const { desktopTools, special, SIDE_TOOLS } = require('../src/protocol.cjs');
 const { parseCommand } = require('../src/local-commands.cjs');
@@ -36,7 +36,7 @@ test('Words that are there already, missing words, and pictures without words ar
   const { watcher } = setup({ 1: { title: 'Page', text: 'In stock' }, 2: { title: 'Game', text: '' } });
   assert.equal((await watcher.add({ until: 'appears', text: 'in stock', say: 'x' })).already, true);
   assert.equal((await watcher.add({ until: 'disappears', text: 'Sold out', say: 'x' })).already, true);
-  await assert.rejects(watcher.add({ until: 'changes', window: 'game', say: 'x' }), /without readable words/);
+  await assert.rejects(watcher.add({ until: 'changes', window: 'game', say: 'x' }), /can be read or seen/);
   await assert.rejects(watcher.add({ until: 'appears', say: 'x' }), /Give the words/);
   await assert.rejects(watcher.add({ until: 'closes', window: 'nothing', say: 'x' }), /No open window/);
   assert.equal(watcher.watches.length, 0);
@@ -98,6 +98,162 @@ test('With the extension a tab is watched in the background, and without it the 
   assert.match((await watcher.add({ until: 'appears', text: 'x1', say: 'x' })).note, /must stay in view/);
 });
 
+// Tiny pictures: a still one, and those of something that moves.
+const still = Buffer.alloc(576, 90).toString('base64'), frame = (n) => Buffer.from(Array.from({ length: 576 }, (_, i) => (i * 7 + n * 41) % 256)).toString('base64');
+function scene(screen, shown, more) {
+  const looks = [];
+  let n = 0;
+  const made = setup(screen, { view: async (what) => { looks.push(what); if (what.end) return true; const now = shown(); return { process: 1, sign: now.moves ? frame(n++) : now.sign ?? still, text: what.read ? now.text ?? '' : undefined, ...(what.send && { image: 'x' }), ...now.more }; }, ...more });
+  return { ...made, looks };
+}
+
+test('A game is watched by its picture alone, and a window with text by its text alone', async () => {
+  let now = { moves: true, text: 'Health 45' };
+  const { watcher, told, asked, looks, pass } = scene({ 1: { title: 'Game', text: '' } }, () => now);
+  assert.equal((await watcher.add({ until: 'appears', text: 'Victory', say: 'You won.' })).how, 'reading its picture');
+  asked.length = 0;
+  await pass();
+  assert.equal(asked.length, 0);
+  now = { moves: true, text: 'V I C T 0 R Y' };
+  await pass(); await pass();
+  assert.deepEqual(told, ['You won.']);
+  const other = scene({ 1: { title: 'Editor', text: 'A long text that anybody can read here, line after line.' } }, () => ({}));
+  assert.equal((await other.watcher.add({ until: 'appears', text: 'Saved', say: 'Saved.' })).how, 'reading its text');
+  other.looks.length = 0;
+  await other.pass(); await other.pass();
+  assert.equal(other.looks.length, 0);
+  assert.equal(looks.some(({ read }) => read === 'all'), true);
+});
+
+test('A video that begins later is noticed, and its words count then', async () => {
+  let now = {};
+  const { watcher, told, pass } = scene({ 1: { title: 'Page', text: 'A page with a lot of text around the video, as they have.' } }, () => now);
+  await watcher.add({ until: 'appears', text: 'Episode 5', say: 'It begins.' });
+  now = { moves: true, text: 'Episode 4' };
+  for (let i = 0; i < 25; i++) await pass(700);
+  assert.deepEqual(told, []);
+  now = { moves: true, text: 'EPISODE 5' };
+  await pass(700);
+  assert.deepEqual(told, ['It begins.']);
+});
+
+test('The AI looks only after the user agreed, only when something moved, and not more often than said', async () => {
+  let now = { moves: true }, on = false, judged = 0, offer;
+  const { watcher, told, pass } = scene({ 1: { title: 'Game', text: '' } }, () => now, { judge: async ({ image, what }) => { judged++; assert.equal(image + what, 'xthe boss is down'); return on; } });
+  assert.equal((await watcher.add({ until: 'seen', what: 'the boss is down', say: 'x' }, async (about) => { offer = about; return false; })).declined, true);
+  assert.deepEqual([offer.every, offer.most, watcher.watches.length], ['10 seconds', 120, 0]);
+  await watcher.add({ until: 'seen', what: 'the boss is down', minutes: 60, say: 'He is down.' });
+  for (let i = 0; i < 60; i++) await pass(1000);
+  assert.ok(judged >= 2 && judged <= 3, String(judged));
+  now = {};
+  await pass(31_000); await pass(31_000);
+  const before = judged;
+  for (let i = 0; i < 5; i++) await pass(31_000);
+  assert.equal(judged, before);
+  now = { moves: true }; on = true;
+  await pass(31_000); await pass(31_000);
+  assert.deepEqual(told, ['He is down.']);
+});
+
+test('A window that is minimized is told about once, and watching goes on', async () => {
+  let now = { moves: true, text: '' };
+  const { watcher, told, pass } = scene({ 1: { title: 'Game', text: '' } }, () => now);
+  await watcher.add({ until: 'appears', text: 'Victory', say: 'You won.' });
+  now = { more: { minimized: true } };
+  for (let i = 0; i < 5; i++) await pass();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /while it is minimized/);
+  assert.equal(watcher.state().watches[0].lost, true);
+  now = { moves: true, text: 'VICTORY' };
+  await pass();
+  assert.equal(told[1], 'You won.');
+});
+
+test('Notifications, spoken words, every time, and what to do then', async () => {
+  let items = [{ id: 1, app: 'Chat', text: 'Sam: old' }], words = 'nothing yet';
+  const acted = [], { watcher, told, pass, choice } = scene({ 1: { title: 'Page', text: 'x' } }, () => ({}), { notices: async () => ({ allowed: true, items }), hear: async () => words, act: async ({ text, asked }, finished) => { acted.push(text + '/' + asked); finished(); return true; } });
+  await watcher.add({ until: 'notified', window: 'chat', text: 'Sam', say: 'Sam wrote.', then: 'open Chat' }, async () => true, 'my words');
+  await watcher.add({ until: 'said', text: 'new recipe', say: 'The recipe comes.', again: true });
+  assert.equal(watcher.hears, true);
+  await pass();
+  items = [...items, { id: 2, app: 'Chat', text: 'Anna: hi' }, { id: 3, app: 'Mail', text: 'Sam sent a file' }];
+  await pass();
+  assert.deepEqual(told, []);
+  items = [...items, { id: 4, app: 'Chat', text: 'Sam\nhello' }];
+  await pass();
+  await pass();
+  assert.deepEqual([told, acted], [['Sam wrote.'], ['open Chat/my words']]);
+  for (const now of ['and here is the new recipe', 'the new recipe says', 'salt', 'one more new recipe']) { words = now; await pass(); }
+  assert.deepEqual(told.slice(1), ['The recipe comes.', 'The recipe comes.']);
+  choice.skip = '';
+  watcher.deafen();
+  assert.equal(watcher.active, false);
+});
+
+test('What is to be done then needs a yes, waits for its turn, and ends with “stop watching”', async () => {
+  let items = [], stops = 0, busy = true;
+  const acted = [], { watcher, pass } = scene({ 1: { title: 'Page', text: 'x' } }, () => ({}), { notices: async () => ({ allowed: true, items }), stops: () => stops, act: async ({ text }) => { if (busy) return false; acted.push(text); return true; } });
+  assert.equal((await watcher.add({ until: 'notified', say: 'x', then: 'send it' }, async () => false)).declined, true);
+  await watcher.add({ until: 'notified', say: 'x', then: 'send it' });
+  items = [{ id: 1, app: 'A', text: 'b' }];
+  await pass(); await pass();
+  assert.deepEqual([acted.length, watcher.watches.length, watcher.queue.length, watcher.active], [0, 0, 1, true]);
+  watcher.stop();
+  busy = false;
+  await pass();
+  assert.deepEqual([acted.length, watcher.active], [0, false]);
+  // What it does can bring about the same again. That must not go on without an end.
+  await watcher.add({ until: 'notified', say: 'x', then: 'again', again: true });
+  for (let i = 2; i < 60; i++) { items = [{ id: i, app: 'A', text: 'b' }]; await pass(); watcher.doing = null; }
+  assert.equal(acted.length, 20);
+});
+
+test('No picture of a private, left out, or other page goes to the AI, and the time also ends while the PC is locked', async () => {
+  const kept = [], sent = [];
+  const { watcher, told, pass, choice, screen } = scene({ 1: { title: 'Stream - Chrome', app: 'chrome', text: '' } }, () => ({ moves: true }), { judge: async () => { sent.push([...kept]); return false; } });
+  const view = watcher.view;
+  watcher.view = async (what) => { if (what.end) kept.length = 0; else if (what.keep && !what.send) kept.push(screen[1].title); return view(what); };
+  await watcher.add({ until: 'seen', what: 'a goal', say: 'x' });
+  choice.skip = 'my bank';
+  for (let i = 0; i < 100; i++) {
+    screen[1] = { title: i % 40 < 20 ? 'Stream - Chrome' : i % 80 < 40 ? 'My Bank - Chrome' : 'Inbox - Chrome', app: 'chrome', text: '' };
+    await pass(1000);
+  }
+  assert.ok(sent.length > 0 && sent.flat().every((title) => title === 'Stream - Chrome'), JSON.stringify(sent));
+  assert.equal(told.filter((text) => /Another page/.test(text)).length, 1);
+  choice.away = true;
+  await pass(2 * 3600_000);
+  assert.equal(watcher.watches.length, 0);
+});
+
+test('Covered windows go on only if the user wants it, only while one of them is watched, and not while the PC is locked', async () => {
+  const said = [], { watcher, pass, choice, told } = scene({ 1: { title: 'Chat', text: 'Hello', web: true, page: true }, 2: { title: 'Notes', text: 'x' } }, () => ({ more: { covered: true } }), { awake: async (on) => { said.push(on); }, covered: () => choice.covered });
+  await watcher.add({ until: 'appears', text: 'Sam', window: 'chat', say: 'x' });
+  for (let i = 0; i < 12; i++) await pass();
+  assert.deepEqual([said, told.length], [[], 1]);
+  watcher.stop(); told.length = 0;
+  choice.covered = true;
+  await watcher.add({ until: 'appears', text: 'Sam', window: 'notes', say: 'x' });
+  await pass();
+  assert.deepEqual(said, []);
+  await watcher.add({ until: 'appears', text: 'Sam', window: 'chat', say: 'x' });
+  for (let i = 0; i < 12; i++) await pass();
+  assert.ok(said.length >= 12 && said.every(Boolean) && !told.length);
+  choice.away = true; await pass();
+  assert.equal(said.at(-1), false);
+  choice.away = false; await pass();
+  assert.equal(said.at(-1), true);
+  watcher.stop();
+  await new Promise(setImmediate);
+  assert.equal(said.at(-1), false);
+});
+
+test('Words from a picture may have a wrong letter, but no wrong number and no other word', () => {
+  for (const [text, wanted] of [['VåCTCRY\nV I C T 0 R Y', 'victory'], ['MlSSlON C0MPLETE', 'mission complete'], ['Misslon Conplete', 'mission complete'], ['Round 12 beglns', 'round 12'], ['loading 100 %', '100 %']]) assert.ok(sees(text, wanted), text);
+  for (const [text, wanted] of [['Round 13 begins', 'round 12'], ['the window', 'win'], ['history', 'victory'], ['1000', '100'], ['', 'victory']]) assert.ok(!sees(text, wanted), text + ' / ' + wanted);
+  assert.ok(moved(frame(1), frame(2)) && !moved(still, still));
+});
+
 test('A closed window, and a time that is over, are told', async () => {
   const { watcher, told, pass, screen } = setup({ 1: { title: 'Setup', text: 'Installing' }, 2: { title: 'Build', text: 'Running' } });
   await watcher.add({ until: 'closes', window: 'setup', say: 'The setup is finished.' });
@@ -105,7 +261,9 @@ test('A closed window, and a time that is over, are told', async () => {
   assert.match(watcher.list(), /2 things/);
   delete screen[1];
   await pass();
+  // Some last looks, for what happened while the PC was locked
   await pass(5 * 60_000);
+  for (let i = 0; i < 6; i++) await pass();
   assert.equal(told[0], 'The setup is finished.');
   assert.match(told[1], /did not happen in time: The build failed/);
   assert.match(watcher.stop(), /wasn’t watching/);
@@ -177,5 +335,11 @@ test('The user turns it on and off in words, and the AI gets the tools when a re
   assert.doesNotMatch('make the text bigger', special.watching.fits);
   assert.ok(SIDE_TOOLS.has('watch_for') && SIDE_TOOLS.has('recent_screen'));
   const fits = (input) => desktopTools.watch_for.schema.safeParse(input).success;
-  assert.ok(fits({ until: 'closes', say: 'Done.' }) && !fits({ until: 'someday', say: 'Done.' }) && !fits({ until: 'changes' }));
+  assert.ok(fits({ until: 'closes', say: 'Done.' }) && !fits({ until: 'someday', say: 'Done.' }));
+});
+
+test('A name is heard in other spellings, and a similar word is not', () => {
+  const { hears } = require('../src/watcher.cjs');
+  for (const [text, ...ways] of [['Hey John, look.', 'Jon'], ['I think Shivon is next.', 'Siobhan', 'Shivon'], ['Now level 42 starts', 'level forty-two'], ['now level forty two', 'level 42'], ["That is Kaitlin's.", 'Caitlyn'], ['Gate 5 is open', 'gate five'], ['Philip said', 'Filip'], ['a pull request.', 'Pull Request']]) assert.ok(hears(text, ways), text);
+  for (const [text, ...ways] of [['level 42', 'level 40'], ['level 402', 'level 40'], ['Joan told a joke', 'Jon'], ['the sky and the key', 'Kai'], ['the same sum', 'Sam'], ['he was staring', 'starting'], ['the party may start', 'Mai'], ['free', 'fry'], ['Joey', 'Joe'], ['', 'Sam']]) assert.ok(!hears(text, ways), text + ' / ' + ways);
 });

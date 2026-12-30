@@ -69,7 +69,7 @@ internal static partial class Desktop
         private Bitmap before;
         private Rectangle place;
         private bool filled;
-        public string Data;
+        public string Data, Stamp;
         public int Width, Height;
         public long Used;
 
@@ -95,6 +95,8 @@ internal static partial class Desktop
 
     private static readonly Pair Shot = new Pair(), Answer = new Pair();
     private static long remembered = -10000;
+    // When the window had last answered and stood still, and since when. Nothing was put in after that.
+    private static long rested = -10000, still, watched = -10000;
 
     private static Rectangle AreaInFront(IntPtr window)
     {
@@ -112,6 +114,7 @@ internal static partial class Desktop
             {
                 Rectangle area = AreaInFront(GetForegroundWindow());
                 if (area.Width <= 0 || area.Height <= 0) return;
+                rested = -10000;
                 Answer.Take(area);
                 Answer.Used = remembered = Clock.ElapsedMilliseconds;
             }
@@ -197,11 +200,13 @@ internal static partial class Desktop
     }
 
     // Waits until the window in front has answered to an input and has stopped moving, but never longer than the limit.
+    // again: somebody has waited for the same input before. Unless something moves since, only the rest of the quiet time is left.
+    // change: waits for anything new since the last such call instead, so that nobody has to read a window again that looks the same.
     private static object Calm(Dictionary<string, object> request)
     {
         int limit = Int(request, "limit"), quiet = Int(request, "quiet");
         long began = Clock.ElapsedMilliseconds, moved = began;
-        bool answered = false;
+        bool change = request.ContainsKey("change"), again = request.ContainsKey("again"), answered = false;
         IntPtr front = IntPtr.Zero;
         timeBeginPeriod(1);
         lock (Answer) try
@@ -209,7 +214,9 @@ internal static partial class Desktop
             Pair pair = Answer;
             // Only right after an input is the picture from before it a fair comparison.
             bool first = pair.Now == null || began - remembered > 1500;
-            remembered = -10000;
+            if (first && again && pair.Now != null && began - rested < 1500) { first = false; answered = true; moved = still; }
+            if (change) first = pair.Now == null || began - watched > 3000;
+            remembered = rested = -10000;
             while (true)
             {
                 pair.Used = Clock.ElapsedMilliseconds;
@@ -231,12 +238,18 @@ internal static partial class Desktop
                 {
                     left = (int)(began + limit - now);
                     if (left <= 0 || SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, (uint)left, out nothing) == IntPtr.Zero) break;
-                    if (Clock.ElapsedMilliseconds - now < 15 && GetForegroundWindow() == window) return new { calm = true, waited = Clock.ElapsedMilliseconds - began };
+                    if (Clock.ElapsedMilliseconds - now < 15 && GetForegroundWindow() == window)
+                    {
+                        if (change) watched = Clock.ElapsedMilliseconds;
+                        else { rested = Clock.ElapsedMilliseconds; still = moved; }
+                        return new { calm = true, changed = true, waited = Clock.ElapsedMilliseconds - began };
+                    }
                     moved = Clock.ElapsedMilliseconds;
                 }
                 Thread.Sleep(12);
             }
-            return new { calm = false, waited = Clock.ElapsedMilliseconds - began };
+            if (change) watched = Clock.ElapsedMilliseconds;
+            return new { calm = false, changed = answered, waited = Clock.ElapsedMilliseconds - began };
         }
         finally { timeEndPeriod(1); }
     }

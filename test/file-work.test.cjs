@@ -57,16 +57,21 @@ test('Files are renamed in order, zipped, and unzipped', () => room(async ({ fol
 }));
 
 test('A download is reported once it is whole', () => room(async ({ folder, put }) => {
-  const rung = [], loads = new Downloads({ folder: folder('downloads'), every: 20, ring: ({ text }) => rung.push(text) });
-  assert.match(await loads.watch(), /No download is running/);
+  const loads = new Downloads({ folder: folder('downloads') }), into = (from, to) => fs.rename(path.join(folder('downloads'), from), path.join(folder('downloads'), to));
+  await put('downloads', 'old.txt');
   await put('downloads', 'Unconfirmed 1.crdownload');
-  assert.match(await loads.watch(), /tell you when the download is done/);
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.equal(rung.length, 0);
-  await fs.rename(path.join(folder('downloads'), 'Unconfirmed 1.crdownload'), path.join(folder('downloads'), 'game.zip'));
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.deepEqual(rung, ['Your download is done: game.zip.']);
-  loads.dispose();
+  const state = await loads.begin();
+  assert.equal(state.running.length, 1);
+  assert.equal(await loads.check(state), null);
+  await into('Unconfirmed 1.crdownload', 'game.zip');
+  assert.deepEqual(await loads.check(state), ['game.zip']);
+  // Cancelled: the unfinished file is gone, and nothing took its place.
+  await put('downloads', 'Unconfirmed 2.crdownload');
+  const second = await loads.begin();
+  await fs.rm(path.join(folder('downloads'), 'Unconfirmed 2.crdownload'));
+  let ended = null;
+  for (let i = 0; i < 3 && !ended; i++) ended = await loads.check(second);
+  assert.deepEqual(ended, []);
 }));
 
 test('Older copies are kept, but not private ones', async () => {

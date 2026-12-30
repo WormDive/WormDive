@@ -279,7 +279,7 @@ async function verifyVoiceTask({ folder, panel, hud, voice, appPid }) {
           assert.equal(typeof intent, 'string', 'A named-window task starts with the text while the bubble still owns focus');
           assert.match(intent, /voice verification.*type voice test complete/i);
           assert.match(intent, /transcribed from speech/);
-          assert.ok(body.tools.some((tool) => tool.function.name === 'focus_window'));
+          assert.match(body.tools.find((tool) => tool.function.name === 'more_tools').function.description, /focus_window/);
           assert.equal(testWindows.foregroundProcess(), appPid, 'WormDive kept foreground until the named-window handoff');
           name = 'find_windows';
           parameters = { query: title };
@@ -1789,7 +1789,6 @@ async function verifyMeeting({ hud, source }) {
     parts.push(encode({ samples, rate }));
   }
   voices.close();
-  const page = await inspect(source, 'meeting.html');
   assert.equal(await hud.evaluate('document.querySelector("#hud-mic").nextElementSibling.id'), 'hud-meeting', 'The meeting button is right of the microphone');
   await hud.evaluate('window.played = ' + JSON.stringify(parts) + `;
     const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
@@ -1824,6 +1823,8 @@ async function verifyMeeting({ hud, source }) {
   const pressed = () => hud.evaluate('document.querySelector("#hud-meeting").getAttribute("aria-pressed") === "true"');
   await eventually('The meeting started', pressed, 15_000);
   assert.deepEqual(await hud.evaluate('window.realSound'), { label: 'loopbackWithoutChrome', pictures: 0 }, 'The sound of the PC can be heard, without WormDive and without pictures');
+  // Its window is made when the first meeting starts.
+  const page = await inspect(source, 'meeting.html');
   await hud.evaluate('window.playAll(); true');
   const view = () => page.evaluate('window.wormdive.call("meeting", { what: "state" })');
   const spokenBy = (meeting, words) => meeting.turns.find(({ text }) => words.test(text))?.speaker;

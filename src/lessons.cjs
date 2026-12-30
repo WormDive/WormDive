@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { SECRET } = require('./memory.cjs');
+const { nearest, prepare } = require('./nearest.cjs');
 
 const MOST = 300, SHOWN = 4;
 const COMMON = new Set('a an and are as at be by can could do for from get go have how i in into is it its let make me my new of on one open or please put set so that the then there this to up use want was what when with you your'.split(' '));
@@ -8,6 +9,17 @@ const clean = (text) => String(text ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/
 const plain = (text) => clean(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 // "Exporting" and "exported" count as the same word.
 const wordsOf = (text) => new Set(plain(text).split(' ').filter((word) => word.length > 1 && !COMMON.has(word)).map((word) => word.length > 4 ? word.replace(/(?:ing|ed|es|s|e)$/, '') : word));
+
+// Those that share the most words with a request. A rare word says more than one that many of them have.
+function sharing(items, wanted) {
+  const known = items.map((item) => ({ item, task: wordsOf(item.task), app: wordsOf(item.app) }));
+  const weight = (word) => Math.log(1 + items.length / known.filter(({ task, app }) => task.has(word) || app.has(word)).length);
+  return known.map(({ item, task, app }) => {
+    const shared = [...task].filter((word) => wanted.has(word)), named = [...app].some((word) => wanted.has(word));
+    const enough = shared.length >= 2 || shared.length && (named || shared.length === task.size);
+    return { item, score: enough ? [...shared, ...(named ? app : [])].reduce((sum, word) => sum + weight(word), 0) : 0 };
+  }).filter(({ score }) => score).sort((a, b) => b.score - a.score || b.item.id - a.item.id).map(({ item }) => item);
+}
 
 // What WormDive found out about getting things done in the apps on this PC, in one file. Only the few that fit a request go to the AI.
 class Lessons {
@@ -40,6 +52,9 @@ class Lessons {
 
   list() { return this.serial(() => this.read()); }
 
+  // Works out what each note means before anybody asks, so that no request waits for it.
+  async ready() { prepare((await this.list()).flatMap(({ task, app }) => [task, app])); }
+
   add({ task, app, way, instead }) {
     return this.serial(async () => {
       const item = { task: clean(task), app: clean(app), way: clean(way) };
@@ -57,23 +72,19 @@ class Lessons {
     });
   }
 
-  // The few that share the most words with a request. A rare word says more than one that many of them have.
-  fitting(request) {
-    return this.serial(async () => {
-      const items = await this.read(), wanted = wordsOf(request);
-      if (!items.length || !wanted.size) return [];
-      const known = items.map((item) => ({ item, task: wordsOf(item.task), app: wordsOf(item.app) }));
-      const weight = (word) => Math.log(1 + items.length / known.filter(({ task, app }) => task.has(word) || app.has(word)).length);
-      const found = known.map(({ item, task, app }) => {
-        const shared = [...task].filter((word) => wanted.has(word)), named = [...app].some((word) => wanted.has(word));
-        const enough = shared.length >= 2 || shared.length && (named || shared.length === task.size);
-        return { item, score: enough ? [...shared, ...(named ? app : [])].reduce((sum, word) => sum + weight(word), 0) : 0 };
-      }).filter(({ score }) => score).sort((a, b) => b.score - a.score || b.item.id - a.item.id).slice(0, SHOWN).map(({ item }) => item);
-      if (found.length) {
+  // The few that fit a request, by what it means, or by its words alone when no word list is loaded. apps: names of the apps on this PC.
+  // Nothing waits until it is noted down that they helped.
+  fitting(request, apps) {
+    return new Promise((done, fail) => {
+      this.serial(async () => {
+        const items = await this.read(), wanted = wordsOf(request);
+        const near = items.length && wanted.size ? nearest(request, items.map((item) => ({ item, text: item.task, app: item.app })), { apps }) : [];
+        const found = (near?.map(({ entry }) => entry.item) ?? sharing(items, wanted)).slice(0, SHOWN);
+        done(found);
+        if (!found.length) return;
         for (const item of found) item.helped = new Date().toISOString();
         await this.write(items);
-      }
-      return found;
+      }).catch(fail);
     });
   }
 

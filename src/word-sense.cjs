@@ -34,10 +34,19 @@ class WordSense {
 
   // Null when none of the words is known.
   of(text) {
-    const parts = this.parts(text), sum = new Float32Array(SIZE);
-    for (const id of parts) for (let i = 0, at = id * SIZE, size = this.sizes[id]; i < SIZE; i++) sum[i] += this.rows[at + i] * size;
-    const length = Math.hypot(...sum);
-    return length ? sum.map((value) => value / length) : null;
+    const { of, size } = this.measure(text);
+    return size ? of : null;
+  }
+
+  // The direction, and how much it weighs: a rare word weighs more than one that is in every sentence.
+  measure(text) {
+    const parts = this.parts(text), of = new Float32Array(SIZE);
+    for (const id of parts) for (let i = 0, at = id * SIZE, size = this.sizes[id]; i < SIZE; i++) of[i] += this.rows[at + i] * size;
+    let size = 0;
+    for (let i = 0; i < SIZE; i++) size += of[i] * of[i];
+    size = Math.sqrt(size);
+    if (size) for (let i = 0; i < SIZE; i++) of[i] /= size;
+    return { of, size };
   }
 }
 

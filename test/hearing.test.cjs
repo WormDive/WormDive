@@ -63,3 +63,13 @@ test('The answer is what was heard, and what cannot be known is said or left to 
   await off.made.answer({ turn: true });
   assert.deepEqual(off.turned, [true]);
 });
+
+test('A watch hears only the newest sound, and does nothing in silence', async () => {
+  const audio = new Float32Array(16000 * 30), { made, lengths } = hearing({ audio });
+  audio.fill(0.1, 0, 16000 * 10);
+  assert.equal(await made.words(6, true), '');
+  assert.deepEqual(lengths, []);
+  audio.fill(0.1);
+  assert.equal(await made.words(6, true), 'The meeting moves to Friday.');
+  assert.ok(lengths.length === 1 && lengths[0] <= 10);
+});

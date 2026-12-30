@@ -1,5 +1,7 @@
 const { SECRET } = require('./memory.cjs');
 const { distance } = require('./match.cjs');
+const { likeness } = require('./word-sense.cjs');
+const { theSense, direction, showsNames, meant, closenessOf } = require('./nearest.cjs');
 
 // How much of a conversation is kept: messages, characters in all, and characters of one message.
 const MOST = 2000, ROOM = 1_000_000, LONGEST = 60_000;
@@ -9,6 +11,13 @@ const STRETCH = 24, SUMMARY = 400;
 const PIECE = 240, GAP = ' … ';
 const MATCHED = 'Earlier in this conversation (parts that fit this request; where they disagree, the later one counts):';
 const OUTLINE = 'Other earlier requests, oldest first: ', NEWEST = 'Newest messages:';
+
+// How close in meaning an older question or its answer has to be to a request, also when the request asks about earlier or names somebody else.
+// Something to do needs an earlier message less often than a question does.
+const CLOSE = 0.53, CLOSE_ASKED = 0.46, CLOSE_BACK = 0.42, CLOSE_OTHER = 0.8;
+const ASKS = /\?|^\W*(?:(?:and|so|but|und|y)\s+)?(?:wh(?:at|en|ere|ich|o|ose|y)|how|is|are|was|were|do|does|did|has|have|can|wer|wie|wann|wo|warum|welche\w*|wieviel|qu[eé]|qui[eé]n|cu[aá]\w+|d[oó]nde|c[oó]mo)\b/i;
+// How alike they have to be at first sight to be compared word by word, and below what one shared word is a coincidence.
+const GLANCE = 0.22, CHANCE = 0.15, COMPARED = 8, SENSED = 4;
 
 // Words that say nothing about what a request is about.
 const COMMON = new Set(('a about after again ago all also am an and any are as at be been before but by can could did do does doing don done earlier else for from gave get give go got had has have he her here him his how i if in into is it its just last let like ll ' +
@@ -86,8 +95,13 @@ function excerpt(item, wanted, length, { start = 0.3, end = 0.2 } = {}) {
   const { text } = item;
   if (text.length <= length) return text;
   const pieces = item.pieces ??= split(text);
-  const fits = pieces.map((piece) => ({ piece, score: [...wanted].reduce((sum, [term, weight]) => sum + (piece.terms.has(term) ? weight : 0), 0) }))
+  let fits = pieces.map((piece) => ({ piece, score: [...wanted].reduce((sum, [term, weight]) => sum + (piece.terms.has(term) ? weight : 0), 0) }))
     .filter(({ score }) => score).sort((a, b) => b.score - a.score || b.piece.start - a.piece.start);
+  // Chosen for its meaning, so the sentence that is closest to the request is the one to show.
+  if (!fits.length && wanted.of && length >= 80) {
+    const near = pieces.slice(0, 60).map((piece) => { const of = direction(text.slice(piece.start, piece.end)); return { piece, score: of ? likeness(of, wanted.of) : 0 }; }).reduce((a, b) => b.score > a.score ? b : a);
+    if (near.score >= GLANCE) fits = [near];
+  }
   if (!fits.length || length < 80) return middle(text, length);
   let left = length;
   const ranges = [];
@@ -113,6 +127,8 @@ function excerpt(item, wanted, length, { start = 0.3, end = 0.2 } = {}) {
 }
 
 const timeOf = (at) => { const time = at instanceof Date ? at.getTime() : typeof at === 'string' ? Date.parse(at) : at; return Number.isFinite(time) ? time : undefined; };
+// What a message is about, worked out when it comes in so that no request waits for it. A long one has several parts.
+const sensed = (item) => item.pieces ? item.pieces.slice(0, SENSED).map(({ start, end }) => direction(item.text.slice(start, end))) : [direction(item.text)];
 // Only worth its characters when it was a while ago.
 function ago(at, now) {
   const hours = (now - at) / 3_600_000;
@@ -166,6 +182,7 @@ class ChatMemory {
     if (item.text.length > PIECE) item.pieces = split(item.text);
     const words = wordsOf(item.text);
     item.terms = new Set(words.map(({ term }) => term));
+    if (theSense()) item.of = sensed(item);
     for (const { term, shown, name } of words) {
       const word = this.known.get(term);
       if (!word) this.known.set(term, { shown, name });
@@ -252,31 +269,57 @@ class ChatMemory {
         hits.set(term, Math.max(worth, hits.get(term) ?? 0));
       }
     }
+    const senses = this.close(request, wanted, older, before, back);
     const rare = Math.max(2, older.length * 0.04), counts = COUNTS.test(request), scored = [];
     older.forEach((turn, index) => {
-      const hits = found.get(turn);
-      if (!hits) return;
+      const hits = found.get(turn) ?? new Map(), close = senses?.close.get(turn) ?? 0;
+      if (!hits.size && !close) return;
       const sum = [...hits.values()].reduce((total, worth) => total + worth, 0);
       const telling = hits.size > 1 || [...hits.keys()].some((term) => this.known.get(term).name || this.places.get(term).length <= rare * 2);
       // One shared word is often a coincidence, so it has to be a good part of what was asked.
-      if (!back && (!telling || sum < whole * (hits.size > 1 ? 0.3 : 0.45))) return;
+      if (!close && !back && (!telling || sum < whole * (hits.size > 1 ? 0.3 : 0.45))) return;
+      // "This page" in a request has nothing to do with the page that a train was on.
+      if (!close && !back && hits.size === 1 && senses?.glance.get(turn) < CHANCE && ![...hits.keys()].some((term) => this.known.get(term).name)) return;
       const digits = counts && turn.items.some(({ id, text }) => id < before && /\d/.test(text));
-      scored.push({ turn, index, hits, score: sum * (1 + 0.3 * (index + 1) / older.length) * (digits ? 1.2 : 1) });
+      scored.push({ turn, index, hits, close, score: (sum + close * Math.max(whole, 1)) * (1 + 0.3 * (index + 1) / older.length) * (digits ? 1.2 : 1) });
     });
     return scored.sort((a, b) => b.score - a.score || b.index - a.index);
+  }
+
+  // Which older questions mean something close to a request, in whatever words, and how alike all of them are at first sight.
+  close(request, wanted, older, before, back) {
+    const of = wanted.of = theSense() ? direction(head(request, 1000)) : null;
+    if (!of) return null;
+    const glance = new Map(), close = new Map();
+    for (const turn of older) {
+      let most = -1;
+      for (const item of turn.items) if (item.id < before) for (const one of item.of ??= sensed(item)) if (one) most = Math.max(most, likeness(of, one));
+      // Without a direction, as in other alphabets, nothing is known about it.
+      if (most > -1) glance.set(turn, most);
+    }
+    const names = showsNames(request) ? wordsOf(request).filter(({ term, name }) => name || this.known.get(term)?.name).map(({ term }) => term) : [], asked = meant(head(request, 1000)), asks = ASKS.test(request);
+    for (const [turn] of [...glance].filter(([, near]) => near >= GLANCE).sort((a, b) => b[1] - a[1]).slice(0, COMPARED)) {
+      const items = turn.items.filter(({ id }) => id < before), texts = items.slice(0, 2).map(({ text }) => head(text, PIECE));
+      const most = Math.max(...new Set([texts[0], texts.join(' ')].map((text) => closenessOf(asked, meant(text)))));
+      // A call to Anna is not a call to Priya, and the 14th is not the 21st.
+      const other = names.length && !names.some((term) => items.some(({ terms }) => terms.has(term)));
+      if (most >= (other ? CLOSE_OTHER : back ? CLOSE_BACK : asks ? CLOSE_ASKED : CLOSE)) close.set(turn, Math.min(1, most));
+    }
+    return { glance, close };
   }
 
   // Which older turns to show, the most useful first.
   choose(request, scored, older, back) {
     const chosen = new Set(), add = (turn) => { if (turn && chosen.size < 12) chosen.add(turn); };
     if (back && FIRST.test(request)) add(older[0]);
-    const best = scored.filter(({ score }) => score >= scored[0].score * 0.5).slice(0, 5);
+    const closest = Math.max(...scored.map(({ close }) => close));
+    const best = scored.filter(({ score, close }) => score >= scored[0].score * 0.5 || close && close >= closest * 0.8).slice(0, 5);
     const follows = [];
     for (const { turn, index, hits } of best) {
       add(turn);
       // What was said last about the same thing may have changed it.
-      const [strongest] = [...hits].sort((a, b) => b[1] - a[1])[0];
-      add(scored.filter((other) => other.hits.has(strongest)).reduce((last, other) => other.index > last.index ? other : last).turn);
+      const [strongest] = [...hits].sort((a, b) => b[1] - a[1])[0] ?? [];
+      if (strongest) add(scored.filter((other) => other.hits.has(strongest)).reduce((last, other) => other.index > last.index ? other : last).turn);
       // "Fix that" needs what came before it, and "no, make it blue" changes what came before.
       if (this.leans(turn)) follows.push(older[index - 1]);
       for (let next = index + 1; next <= index + 2 && this.leans(older[next]); next++) follows.push(older[next]);
