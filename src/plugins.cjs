@@ -33,6 +33,8 @@ const address = visible(500).refine((text) => {
 }, 'Use an https address without a password in it, or http on this PC.');
 const unique = (items) => new Set(items.map(({ name }) => name.toLowerCase())).size === items.length;
 
+// Macros from someone else cannot go on without an end. Those of WormDive and of the user can.
+const MOST_REPEATS = 100;
 const manifest = z.strictObject({
   id: z.string().regex(ID, 'Use lowercase letters, numbers, and hyphens.'),
   name: visible(60),
@@ -42,8 +44,7 @@ const manifest = z.strictObject({
   icon: visible(200).optional(),
   needs: z.string().regex(/^\d+\.\d+\.\d+$/, 'Use a version of WormDive such as 1.2.0.').optional(),
   features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
-  // They come from someone else, so they cannot go on without an end. The user can change that afterwards.
-  macros: z.array(z.strictObject({ ...macroFields, repeat: z.number().int().min(1).max(100).default(1), name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
+  macros: z.array(z.strictObject({ ...macroFields, name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
   words: z.array(z.strictObject({ say: visible(60).refine((text) => /[\p{L}\p{N}]{2}/u.test(text) && text.split('*').length < 3, 'Use a word, and at most one star.'), means: visible(120) })).max(2000).default([]),
   skills: z.array(z.strictObject({ name: visible(60), description: visible(500), file: visible(200) })).max(50).refine(unique, 'Two skills have the same name.').default([]),
   mcpServers: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,30}$/), z.union([
@@ -218,8 +219,8 @@ async function readSource(source) {
 }
 
 // A skill as other AI programs use it has no plugin.json. Everything comes from its SKILL.md then.
-// id: the folder it is installed in.
-function readManifest(files, id) {
+// id: the folder it is installed in. official: exactly these files are in the list of WormDive. What a plugin says about its authors proves nothing.
+function readManifest(files, id, official = false) {
   const source = files.get(MANIFEST);
   if (!source) {
     const file = [...files.keys()].find((name) => isSkill(name) && !name.includes('/'));
@@ -233,6 +234,7 @@ function readManifest(files, id) {
   let info;
   try { info = manifest.parse(parseJson(source)); }
   catch (error) { throw new Error('This plugin.json is not valid. ' + plain(error).message); }
+  if (!official && info.macros.some(({ repeat }) => repeat < 1 || repeat > MOST_REPEATS)) throw new Error('A macro in a plugin that is not from the list of WormDive can repeat 1 to ' + MOST_REPEATS + ' times. Your own macros have no such limit.');
   if (info.needs && newer(info.needs, version)) throw new Error('This plugin needs WormDive ' + info.needs + ' or newer.');
   for (const { name, file } of info.skills) {
     const data = files.get(file.replaceAll('\\', '/'));
@@ -274,7 +276,7 @@ function access({ features, macros, words = [], skills, mcpServers, kind, progra
     lines.push('Runs a program on this PC (' + name + '): ' + commandLine(server) + '. It can do anything you can do, including reading and changing your files and using the internet.' +
       (names.length ? ' It is given these settings: ' + names.join(', ') + '.' : ''));
   }
-  if (macros.length) lines.push('Adds macros that can control this PC: ' + macros.map(({ name, schedule }) => name + ' (' + scheduleText(schedule) + ')').join(', ') + '.');
+  if (macros.length) lines.push('Adds macros that can control this PC: ' + macros.map(({ name, schedule, repeat }) => name + ' (' + scheduleText(schedule) + (repeat === 0 ? ', repeats until you stop it' : repeat > MOST_REPEATS ? ', repeats ' + repeat + ' times' : '') + ')').join(', ') + '.');
   if (words.length) lines.push('Gives ' + words.length + ' words and phrases a meaning in your requests, such as “' + words[0].say.replace('*', '…') + '” for “' + words[0].means.replace('*', '…') + '”.');
   if (kind === 'skill') return ['Gives the AI instructions to follow when a request fits them. They can lead it to use apps, files, and commands on this PC, within your permissions.' +
     (programs.length ? ' It comes with programs the AI may run: ' + programs.slice(0, 8).join(', ') + (programs.length > 8 ? ', and ' + (programs.length - 8) + ' more' : '') + '.' : '')];
@@ -470,11 +472,10 @@ class Plugins {
         const expected = state.approved.get(id);
         const known = expected && await this.approvedFiles(id, expected);
         const files = known || await readFolder(path.join(this.folder, id));
-        const info = readManifest(files, id);
+        // An edited copy is the user's own, so it no longer counts as official.
+        const official = same(known ? expected : hashes(files), state.official.get(id)?.files), info = readManifest(files, id, official);
         if (info.id !== id) throw new Error('This plugin is in a folder with another name: ' + id);
-        next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files), picture: iconOf(info, files),
-          // An edited copy is the user's own, so it no longer counts as official.
-          official: same(known ? expected : hashes(files), state.official.get(id)?.files) });
+        next.set(id, { ...info, enabled: !!known, changed: !!expected && !known, files: known ? expected : hashes(files), picture: iconOf(info, files), official });
       } catch (error) {
         next.set(id, { id, name: id, version: '', description: '', features: [], macros: [], skills: [], mcpServers: {}, enabled: false, changed: false, official: false, files: [], problem: error.message });
       }
@@ -519,7 +520,7 @@ class Plugins {
   // official: it comes from the list of WormDive, where the user saw what it can do before the download. So it starts turned on.
   // An update stays as it was, and is off until the user allows it when it can do something new.
   async put(files, { official = false } = {}) {
-    const info = readManifest(files), { id, version } = info;
+    const info = readManifest(files, undefined, official), { id, version } = info;
     const view = await this.serial(async () => {
       await this.scan();
       const wanted = hashes(files), existing = this.plugins.get(id);

@@ -54,7 +54,7 @@ Unknown fields are refused, so a spelling mistake shows up at once. The first fo
 | `skills` | Advice the AI can read | 50 |
 | `mcpServers` | Programs or services with tools | 10 |
 
-**Each macro** has a `name` (60 characters) and `steps` (1 to 50 plain requests of up to 2000 characters). It can have `repeat` (1 to 100) and a `schedule`: `{ "every": 30 }` in minutes, or `{ "at": "09:00", "days": [1, 5] }` with a 24-hour time and days from 0 for Sunday to 6 for Saturday.
+**Each macro** has a `name` (60 characters) and `steps` (1 to 50 plain requests of up to 2000 characters). It can have `repeat` (1 to 100, or in plugins from the list of WormDive any number, with 0 for until the user stops it) and a `schedule`: `{ "every": 30 }` in minutes, or `{ "at": "09:00", "days": [1, 5] }` with a 24-hour time and days from 0 for Sunday to 6 for Saturday.
 
 **Each skill** has a `name` (60 characters), a `description` (500 characters) that says when to use it, and a `file`: a `.md` or `.txt` file inside the plugin of up to 200 KB.
 

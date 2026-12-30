@@ -12,7 +12,7 @@ const played = path.join(__dirname, '..', 'games'), playedTarget = path.join(pla
 async function build() {
   const plugins = [];
   for (const { name: id } of fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name < b.name ? -1 : 1)) {
-    const files = await readFolder(path.join(root, id)), plugin = readManifest(files);
+    const files = await readFolder(path.join(root, id)), plugin = readManifest(files, id, true);
     if (plugin.id !== id) throw new Error('The folder ' + id + ' has the plugin ' + plugin.id + '.');
     if (!plugin.authors.length) throw new Error('plugins/' + id + '/plugin.json needs authors, so that the people who made it are named.');
     const list = [...files].map(([name, data]) => {

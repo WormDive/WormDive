@@ -92,7 +92,7 @@ class PluginStore {
         if (length !== size || sha256(data) !== hash) throw new Error('The download does not match the list of plugins. Try again in a few minutes.');
         files.add(name, data);
       }
-      const info = readManifest(files);
+      const info = readManifest(files, undefined, true);
       if (info.id !== id || !same(access(info), access(entry.plugin))) throw new Error('This plugin is not what the list says, so it was not installed.');
       return await this.plugins.put(files, { official: true });
     } catch (error) {

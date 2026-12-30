@@ -347,6 +347,25 @@ async function shop(t, entries) {
   return { source: 'http://127.0.0.1:' + server.address().port + '/plugins/catalog.json', offer, files };
 }
 
+test('Macros repeat without a limit only in plugins from the list of WormDive', async (t) => {
+  const endless = { features: ['macros'], macros: [{ name: 'Go on', steps: ['click it'], repeat: 0 }, { name: 'Often', steps: ['click it'], repeat: 5000 }] };
+  const { plugins, json, make, folder } = setup(t), { source } = await shop(t, [{ extra: endless }]);
+  await assert.rejects(plugins.importFrom(json({ ...base, ...endless, authors: [{ name: 'WormDive', github: 'WormDive' }] })), /not from the list/, 'Its author alone proves nothing');
+  const store = new PluginStore({ source, version: '1.0.0', plugins, onChange() {} });
+  await store.check();
+  const [entry] = store.view(await plugins.list()).plugins;
+  assert.match(entry.access.join(), /Go on \([^)]*until you stop it\).*Often \([^)]*5000 times\)/, 'The user sees it before the download');
+  assert.equal((await store.download('sample', entry.mark)).enabled, true);
+  assert.deepEqual((await make().macros()).map(({ repeat }) => repeat), [0, 5000], 'Also after a restart');
+  // A changed copy is no longer that of WormDive.
+  const file = path.join(folder, 'sample', 'plugin.json'), changed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  changed.macros[0].steps = ['delete it'];
+  fs.writeFileSync(file, JSON.stringify(changed));
+  const [view] = await make().list();
+  assert.deepEqual([view.enabled, view.official], [false, false]);
+  assert.match(view.problem, /not from the list/);
+});
+
 test('A plugin is downloaded, checked, turned on, and updated', async (t) => {
   const { plugins } = setup(t), { source, offer, files } = await shop(t, [{ extra: { features: ['macros'] }, more: { 'notes/read me.md': 'x'.repeat(5000) } }]);
   const seen = [], store = new PluginStore({ source, version: '1.0.0', plugins, onChange: () => { const [first] = store.view([]).plugins; if (first?.progress != null) seen.push(first.progress); } });
