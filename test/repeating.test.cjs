@@ -121,7 +121,19 @@ test('a game is started and played with one call', async () => {
   const { order } = await reacting({ first: { x: 500, y: 400 } });
   assert.deepEqual(order.map(([method]) => method), ['action', 'react']);
   assert.deepEqual([order[0][1].action.type, order[0][1].action.x, order[0][1].action.y], ['click', 500, 400]);
-  await assert.rejects(reacting({ first: { x: 5, y: 5 }, rules: [{ ...rule, color: undefined, colorX: 5, colorY: 5 }] }), /changes the screen/);
+  // The color comes from the picture before the click, so that costs no call of its own.
+  await reacting({ first: { x: 5, y: 5 }, rules: [{ ...rule, color: undefined, colorX: 5, colorY: 5 }] });
+});
+
+test('a plan repeats until something shows, or while something is there, without the AI', async () => {
+  for (const [how, texts, rounds, ended] of [['until', ['', '', '', 'All done'], 4, /“All done” is in view/], ['while', ['Next', 'Next', ''], 3, /“Next” is no longer in view/]]) {
+    const task = desktop();
+    let looks = 0;
+    task.controller.plan.shows = async (_session, text) => texts[looks++].includes(text);
+    const { text } = await task.plan({ steps, repeat: { [how]: how === 'until' ? 'All done' : 'Next' } });
+    assert.deepEqual([text.performed, text.rounds, task.pressed.length], [true, rounds, rounds * 2], how);
+    assert.match(text.ended, ended);
+  }
 });
 
 test('use_web gives a picture only when it is wanted', async () => {

@@ -53,7 +53,7 @@ const definitions = Object.entries(desktopTools).map(define);
 const undivided = Object.entries(desktopTools).map(([name, tool]) => define([name, tool.schema.shape.more ? { ...tool, schema: tool.schema.omit({ more: true }) } : tool]));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
-const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'react', 'learn_object', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
+const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'play', 'react', 'learn_object', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
 const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use run_plan with the names of apps, windows, and controls, and read_controls to learn what is on screen and to check results. Where an app describes nothing, such as a game or a remote desktop, both work with the words that WormDive reads in its picture. If a task can only be done by looking, such as a game, a drawing, or a picture, say that a model that can see the screen is needed.';
 
 // What is sent with every call costs the most, so tools for special work are left out unless the request is about such work.
@@ -66,22 +66,32 @@ const ABOUT = { hearing: 'To hear what was just said on this PC', connections: '
   watching: 'To tell the user or do something when something happens later', diary: 'To look up what was on the screen before', pictures: 'To make a finished picture, photo, or logo' };
 const SHORT = 800;
 const inputOf = ({ name, schema }) => name + '(' + Object.keys(schema.properties ?? {}).map((field) => field + (schema.required?.includes(field) ? '' : '?')).join(', ') + ')';
-function chooseTools(tools, words, alike = () => false, { guides = false, passing = [] } = {}) {
+// A chat needs hardly any tools, and a game only those for playing. The rest stays within reach of more_tools.
+const ENOUGH_FOR = {
+  talk: new Set(['observe', 'recent_sound', 'recent_screen']),
+  game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'learn_object', 'find_objects']),
+};
+function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false } = {}) {
   const has = (group, list = tools) => group.tools.some((name) => list.some((tool) => tool.name === name));
   // A group whose tools the user has not set up is not mentioned at all.
   const known = Object.entries({ ...special, ...older }).map(([kind, group]) => ({ kind, ...group })).filter((group) => has(group));
   const fitting = known.filter(({ fits, like, guides: forGuides }) => fits?.test(words) || like && alike(like) || guides && forGuides);
   const inGroup = (list, name) => list.some((group) => group.tools.includes(name));
   const brief = known.filter((group) => !group.about && JSON.stringify(tools.filter(({ name }) => group.tools.includes(name))).length < SHORT);
-  const always = ({ name }) => !passing.includes(name) && (!inGroup(known, name) || inGroup(brief, name));
-  const spare = tools.filter((tool) => inGroup(known, tool.name) && !passing.includes(tool.name) && !always(tool)), groups = known.filter((group) => has(group, spare));
-  const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : tool.name).join(', ')).join('. ');
+  // Only when the request is about nothing else that has tools of its own
+  const about = fitting.filter((group) => !brief.includes(group));
+  const enough = talk && !about.length ? ENOUGH_FOR.talk : about.length === 1 && about[0].kind === 'games' ? ENOUGH_FOR.game : null;
+  const kept = ({ name }) => !enough || enough.has(name);
+  const always = (tool) => !passing.includes(tool.name) && kept(tool) && (!inGroup(known, tool.name) || inGroup(brief, tool.name));
+  const spare = tools.filter((tool) => !passing.includes(tool.name) && !always(tool) && (inGroup(known, tool.name) || !kept(tool))), groups = known.filter((group) => has(group, spare));
+  const rest = spare.filter(({ name }) => !inGroup(known, name)).map(({ name }) => name).join(', ');
+  const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : tool.name).join(', ')).concat(rest ? ['To control apps and the PC, and for files: ' + rest] : []).join('. ');
   return {
     spare, note: fitting.map(({ note }) => note).join(' '),
     tools: [...tools.filter(always), ...(spare.length ? [{
       name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
-    }] : []), ...tools.filter((tool) => inGroup(fitting, tool.name) && !always(tool)).map((tool) => ({ ...tool, now: true }))],
+    }] : []), ...tools.filter((tool) => inGroup(fitting, tool.name) && !always(tool) && kept(tool)).map((tool) => ({ ...tool, now: true }))],
   };
 }
 
@@ -580,7 +590,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
         if (error instanceof RepeatedClick) throw error;
         return { text: JSON.stringify({ error: error.message }), error: true };
       }
-      const { note } = Object.values({ ...special, ...older }).find(({ tools: names }) => names.includes(wanted.name));
+      const { note } = Object.values({ ...special, ...older }).find(({ tools: names }) => names.includes(wanted.name)) ?? {};
       return { text: JSON.stringify({ tool: wanted.name, about: wanted.description, input: wanted.schema, note, next: 'Call more_tools with tool and input.' }) };
     }
     const acts = !!desktopTools[name]?.type;
@@ -811,13 +821,15 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const wanted = prompt.split('\n').at(-1), foreign = session.source === 'MCP client', meaning = controller.plan?.meaning;
   const known = controller.settings?.approvals === 'always' ? undivided : definitions;
   const usable = [...(controller.side ? known.filter(({ name }) => controller.side.has(name)) : known), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && !foreign) && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(wanted)) && !foreign) && (name !== 'watch_for' || controller.watcher && !foreign) && (name !== 'use_connection' || controller.connections));
+  // Words are the answer, so it does not need the tools for work. If it does after all, more_tools has them.
+  const seen = sightOf(prompt, meaning?.sense), canChat = seen.chat && !seen.points && !seen.looks && !foreign && !progress?.effects.length && !controller.playing?.(session);
   const choose = (blind) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
-    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'] });
+    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat });
   const { spare, note: about, ...chosen } = choose(config.blind);
   let { tools } = chosen;
-  const seen = sightOf(prompt, meaning?.sense), canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
+  const canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(wanted) ? await readyToDraw(controller, session, signal) : null;
   // Looking and reading do not wait for each other. A task that goes on from earlier steps starts from what the screen shows now.
   const look = !ready && canLook && (seen.looks || !!progress?.effects.length || session.mode !== 'control');

@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const sense = require('../src/ui/object-sense.js');
-const { Objects, guarded } = require('../src/objects.cjs');
+const { Objects } = require('../src/objects.cjs');
 const { desktopTools } = require('../src/protocol.cjs');
 
 const WIDTH = 24 * sense.SIDE, HEIGHT = 14 * sense.SIDE;
@@ -57,11 +57,11 @@ test('pictures of every shape are looked at with about as many squares', () => {
   }
 });
 
-async function setup(t, { app = 'Yard Walk', title = 'Yard', program = null, installed = true, browsers = [] } = {}) {
+async function setup(t, { app = 'Yard Walk', title = 'Yard', installed = true, browsers = [] } = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'wormdive-objects-')), asked = [], sent = [];
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const window = { handle: '7', app, title, process: 1, area: { x: 0, y: 0, width: 1280, height: 720 } };
-  const native = { request: async (what, value) => { asked.push(what); return { findWindows: [window], browsers, program, see: value && { data: 'AAAA', at: 5, area: value.area } }[what]; } };
+  const native = { request: async (what, value) => { asked.push(what); return { findWindows: [window], browsers, see: value && { data: 'AAAA', at: 5, area: value.area } }[what]; } };
   const objects = new Objects({ folder: path.join(home, 'objects'), model: home, native, page: async () => ({
     send: (id, what, value) => { sent.push([what, value]); setImmediate(() => objects.answer({ id, value: {
       example: { example: { own: new Int8Array([1, -2]), others: new Int8Array([3]), wrong: new Int8Array(), colors: Array(13).fill(0.1) }, picture: 'data:image/png;base64,AA==' },
@@ -77,17 +77,15 @@ async function setup(t, { app = 'Yard Walk', title = 'Yard', program = null, ins
   return { objects, home, asked, sent };
 }
 
-test('the user confirms once for each game that it is played alone, and what was learned stays', async (t) => {
-  const { objects, home, sent } = await setup(t), questions = [], ask = async (name) => { questions.push(name); return questions.length > 1; };
-  await assert.rejects(objects.allow('7', ask), /did not confirm/);
-  const { game } = await objects.allow('7', ask);
+test('what was learned about a game stays', async (t) => {
+  const { objects, home, sent } = await setup(t);
+  const { game } = await objects.allow('7');
   await objects.learn(game, { name: 'Coin', image: Buffer.from('x'), area: {}, boxes: [{}] });
-  const again = await objects.allow('7', ask);
-  assert.deepEqual(questions, ['Yard', 'Yard']);
+  const again = await objects.allow('7');
   await objects.learn(again.game, { name: 'coin', image: Buffer.from('x'), area: {}, boxes: [{}] });
   assert.deepEqual(objects.view().games.map(({ name, objects: known }) => [name, known.map((one) => [one.name, one.examples])]), [['Yard', [['Coin', 2]]]]);
   assert.deepEqual(['grab the coins!', 'Where is the COIN?', 'open Coinbase'].map((said) => objects.mentioned(said)), [true, true, false]);
-  const { game: now } = await objects.allow('7', ask);
+  const { game: now } = await objects.allow('7');
   assert.deepEqual(objects.named(now, ['COIN']), ['Coin']);
   assert.throws(() => objects.named(now, ['Dragon']), /Known: Coin/);
   const area = { x: 100, y: 0, width: 640, height: 360 }, found = await objects.find(now, ['Coin'], { display: '1', foreground: '7', generation: 1, window: { width: 1280, height: 720 } }, area);
@@ -100,24 +98,10 @@ test('the user confirms once for each game that it is played alone, and what was
   assert.deepEqual([later.view().games, await fs.readdir(path.join(home, 'objects'))], [[], []]);
 });
 
-test('online games and games with a program against cheating are refused without a question', async (t) => {
-  const never = () => assert.fail('It must not ask.');
-  await assert.rejects((await setup(t, { app: 'RobloxPlayerBeta' })).objects.allow('7', never), /played alone/);
-  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'wormdive-guard-'));
-  t.after(() => fs.rm(folder, { recursive: true, force: true }));
-  const program = path.join(folder, 'Shooter', 'bin', 'win64', 'game.exe');
-  await fs.mkdir(path.dirname(program), { recursive: true });
-  assert.equal(await guarded(program), false);
-  await fs.mkdir(path.join(folder, 'Shooter', 'EasyAntiCheat'));
-  assert.equal(await guarded(program), true);
-  await assert.rejects((await setup(t, { program })).objects.allow('7', never), /played alone/);
-  assert.equal(await guarded(null), false);
-});
-
 test('games in a browser are told apart by their title, and a missing model is explained first', async (t) => {
   const { objects } = await setup(t, { app: 'Browser', title: 'Snake', browsers: [{ name: 'Browser' }] });
   assert.equal((await objects.gameOf('7')).game.title, 'Snake');
-  await assert.rejects((await setup(t, { installed: false })).objects.allow('7', () => assert.fail('It must not ask.')), /download it .* 89 MB/);
+  await assert.rejects((await setup(t, { installed: false })).objects.allow('7'), /download it .* 89 MB/);
 });
 
 test('rules can name an object, and boxes have to be complete', () => {
@@ -126,12 +110,12 @@ test('rules can name an object, and boxes have to be complete', () => {
   assert.ok(!desktopTools.learn_object.schema.safeParse({ frameId: '4d31ccd6-61d6-4fa5-a1be-f66e2a736c0a', name: 'Coin', boxes: [{ x: 1, y: 1, toX: 5 }] }).success);
 });
 
-test('the watcher sees one object in a picture of the window, after the same question as everywhere', async (t) => {
-  const { objects, sent } = await setup(t), ask = async () => true;
-  const { game } = await objects.allow('7', ask);
+test('the watcher sees one object in a picture of the window', async (t) => {
+  const { objects, sent } = await setup(t);
+  const { game } = await objects.allow('7');
   await objects.learn(game, { name: 'Coin', image: 'AAAA', area: { left: 0, top: 0, right: 1, bottom: 1 }, boxes: [{ left: 0.1, top: 0.1, right: 0.3, bottom: 0.3 }] });
-  await assert.rejects(objects.watch('7', 'Dragon', ask), /Known: Coin/);
-  const coin = await objects.watch('7', 'coin', ask);
+  await assert.rejects(objects.watch('7', 'Dragon'), /Known: Coin/);
+  const coin = await objects.watch('7', 'coin');
   assert.equal(coin.name, 'Coin');
   assert.deepEqual(await coin.look('AAAA'), [{ name: 'Coin', sure: 0.8 }]);
   await coin.look('AAAA');
@@ -139,5 +123,4 @@ test('the watcher sees one object in a picture of the window, after the same que
   assert.equal(sent.filter(([what]) => what === 'use').length, 1);
   await objects.forget(objects.view().games[0].id, 'Coin');
   await assert.rejects(coin.look('AAAA'), /not known any more/);
-  await assert.rejects((await setup(t, { app: 'RobloxPlayerBeta' })).objects.watch('7', 'Coin', ask), /played alone/);
 });

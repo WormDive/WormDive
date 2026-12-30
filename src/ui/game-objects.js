@@ -50,7 +50,6 @@ const objectPage = (() => {
     picture = box = null;
     byId('object-marking').hidden = true;
     byId('object-name').value = '';
-    byId('object-alone').checked = false;
   }
 
   byId('object-window').addEventListener('mousedown', windows);
@@ -93,10 +92,9 @@ const objectPage = (() => {
     const name = byId('object-name').value.trim();
     if (!box || box.right - box.left < 0.005 || box.bottom - box.top < 0.005) return tell('Draw a box around it first.');
     if (!name) return tell('Give it a name.');
-    if (!byId('object-alone').checked) return tell('This is only for games that you play alone. If this is one, check the box.');
     byId('object-save').disabled = true;
     tell('Learning what it looks like.');
-    if (await act({ what: 'teach', name, alone: true, box })) { close(); tell('WormDive knows “' + name + '” now. Show it another one from a different side to make it surer.'); }
+    if (await act({ what: 'teach', name, box })) { close(); tell('WormDive knows “' + name + '” now. Show it another one from a different side to make it surer.'); }
     byId('object-save').disabled = false;
   });
   byId('objects-act').addEventListener('click', () => act({ what: view?.progress !== null && view ? 'cancel' : 'download' }));

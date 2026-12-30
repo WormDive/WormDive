@@ -189,16 +189,32 @@ test('commands are offered with what this PC has, and not when they are turned o
   assert.doesNotMatch(JSON.stringify(off.requests[0].input), /This PC has node/);
 });
 
+test('a chat and a game carry few tools, and the others can still be reached', async () => {
+  const names = (request) => request.tools.map(({ name }) => name), ran = [];
+  const chat = run([() => call('more_tools', { tool: 'run_plan' }), () => call('more_tools', { tool: 'run_plan', input: '{"steps":[{"do":"press","keys":["A"]}]}' }), done],
+    { prompt: 'How are you today?', runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; } });
+  assert.equal(await chat.result, 'Done');
+  assert.ok(!names(chat.requests[0]).includes('run_plan') && names(chat.requests[0]).includes('more_tools'));
+  assert.ok(JSON.parse(chat.requests[1].input.at(-1).output).input.properties.steps);
+  assert.equal(ran[0][0], 'run_plan');
+  const play = run([done], { prompt: 'Play this game and get a high score' });
+  await play.result;
+  assert.ok(names(play.requests[0]).includes('play') && names(play.requests[0]).includes('run_plan') && !names(play.requests[0]).some((name) => ['react', 'write_file', 'draw_picture'].includes(name)));
+  const work = run([done], { prompt: 'Open Notepad' });
+  await work.result;
+  assert.ok(['run_plan', 'write_file', 'read_controls'].every((name) => names(work.requests[0]).includes(name)));
+});
+
 test('tools for drawing and games come only with such a request, and can still be reached', async () => {
   const names = (request) => request.tools.map(({ name }) => name);
   const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'click', input: '{}' }), done],
     { prompt: 'Open Notepad', runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; } }), ran = [];
   assert.equal(await plain.result, 'Done');
   assert.ok(names(plain.requests[0]).includes('more_tools') && !names(plain.requests[0]).some((name) => ['draw_picture', 'react'].includes(name)));
-  assert.doesNotMatch(JSON.stringify(plain.requests[0].input), /multiplayer|draw_picture/);
+  assert.doesNotMatch(JSON.stringify(plain.requests[0].input), /call play one time|draw_picture/);
   const told = JSON.parse(plain.requests[1].input.at(-1).output);
   assert.match(told.about, /90 times a second/);
-  assert.match(told.note, /multiplayer/);
+  assert.match(told.note, /call play one time/);
   assert.ok(told.input.properties.rules);
   assert.deepEqual(ran, [['react', { seconds: 1 }]], 'It runs under its own name, so the same rules apply');
   assert.match(JSON.stringify(plain.requests[3].input.at(-1)), /Choose one of these tools/);

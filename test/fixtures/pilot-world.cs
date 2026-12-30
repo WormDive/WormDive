@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+// Made-up games for native/Pilot.cs. They have what makes real ones hard: a picture that is old by the time it is seen, an unknown
+// mouse speed, targets that turn around, and a sight in the color of the target. Each line that this prints is one game.
+internal static class World
+{
+    private sealed class Thing { public double X, Y, VX, VY, R, Until = 1e18, Flip; }
+    private sealed class Shown { public double At; public List<Pilot.Seen> Things; }
+
+    private static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
+    private const double Wide = 1600, High = 900, Focal = 800;
+
+    private static void Main(string[] args)
+    {
+        bool old = args.Length > 0 && args[0] == "old";
+        string[] kinds = { "grid", "track", "flick", "sight", "cursor" };
+        foreach (string kind in kinds)
+            foreach (double fps in new double[] { 60, 144, 240 })
+                foreach (double delay in new double[] { 12, 30, 60 })
+                    foreach (double speed in kind == "cursor" ? new double[] { 1 } : new double[] { 0.0004, 0.002, 0.008 })
+                        for (int seed = 0; seed < 2; seed++) Play(kind, fps, delay, speed, seed, old);
+    }
+
+    private static void Play(string kind, double fps, double delay, double speed, int seed, bool old)
+    {
+        var random = new Random(seed * 77 + 5);
+        bool camera = kind != "cursor", hold = kind == "track" || kind == "sight";
+        double viewX = 0, viewY = 0, upside = seed == 1 && camera ? -1 : 1, cursorX = 800, cursorY = 450;
+        var things = new List<Thing>();
+        int count = kind == "grid" ? 3 : 1;
+        for (int i = 0; i < (kind == "cursor" ? 3 : count); i++) things.Add(New(kind, random, things, 0));
+        var pilot = new Pilot(camera ? Pilot.Way.Camera : Pilot.Way.Cursor, hold ? Pilot.Fire.Hold : Pilot.Fire.Tap, Wide, 90);
+        var screen = new Queue<Shown>();
+        var inputs = new Queue<Tuple<double, double, double, int>>();
+        double tick = 0, step = 1000 / fps, until = 20000, on = 0, fired = 0, firedOn = 0, nextOld = 0, nextClick = 0;
+        int shots = 0, hits = 0, gone = 0;
+        bool down = false;
+        Shown now = null;
+        for (double time = 0; time < until; time += 0.5)
+        {
+            if (time >= tick)
+            {
+                tick += step;
+                // The game takes the inputs that arrived, then moves, then draws.
+                while (inputs.Count > 0 && inputs.Peek().Item1 <= time)
+                {
+                    var input = inputs.Dequeue();
+                    if (camera) { viewX += input.Item2 * speed; viewY = Math.Max(-1.5, Math.Min(1.5, viewY - upside * input.Item3 * speed)); }
+                    else if (input.Item4 != 2 && input.Item4 != 3 && input.Item4 != 1 || input.Item4 == 1) { if (!double.IsNaN(input.Item2)) { cursorX = input.Item2; cursorY = input.Item3; } }
+                    if (input.Item4 == 1)
+                    {
+                        shots++;
+                        for (int i = 0; i < things.Count; i++) if (Hit(things[i], camera, viewX, viewY, cursorX, cursorY)) { hits++; things[i] = New(kind, random, things, time); break; }
+                    }
+                    if (input.Item4 == 2) down = true;
+                    if (input.Item4 == 3) down = false;
+                }
+                for (int i = 0; i < things.Count; i++)
+                {
+                    Thing thing = things[i];
+                    if (time > thing.Until) { gone++; things[i] = New(kind, random, things, time); continue; }
+                    thing.X += thing.VX * step / 1000; thing.Y += thing.VY * step / 1000;
+                    if (hold && time > thing.Flip) { thing.VX = (random.NextDouble() < 0.5 ? -1 : 1) * (0.25 + 0.45 * random.NextDouble()); thing.Flip = time + 350 + random.Next(900); }
+                    if (hold && Math.Abs(thing.X) > 0.9) thing.VX = -Math.Sign(thing.X) * Math.Abs(thing.VX);
+                    if (!camera) { if (thing.X < 40 || thing.X > Wide - 40) thing.VX *= -1; if (thing.Y < 40 || thing.Y > High - 40) thing.VY *= -1; }
+                }
+                if (hold && time > 1500)
+                {
+                    bool good = Hit(things[0], camera, viewX, viewY, 0, 0);
+                    if (good) on += step;
+                    if (down) { fired += step; if (good) firedOn += step; }
+                }
+                screen.Enqueue(new Shown { At = time + delay, Things = Draw(kind, things, camera, viewX, viewY) });
+            }
+            if (time % 8 != 0) continue;
+            bool isNew = false;
+            while (screen.Count > 0 && screen.Peek().At <= time) { now = screen.Dequeue(); isNew = true; }
+            if (now == null) continue;
+            if (old)
+            {
+                // As before: the middle of everything in that color, a part of the way, and a click whenever the color is seen.
+                double sum = 0, x = 0, y = 0;
+                foreach (Pilot.Seen seen in now.Things) { double size = seen.W * seen.H; sum += size; x += (seen.X) * size; y += (seen.Y) * size; }
+                if (sum == 0) continue;
+                x /= sum; y /= sum;
+                if (camera && time >= nextOld && (Math.Abs(x) > 2 || Math.Abs(y) > 2))
+                {
+                    inputs.Enqueue(Tuple.Create(time + 1, (double)Math.Max(-120, Math.Min(120, (int)Math.Round(x * 0.4))), (double)Math.Max(-120, Math.Min(120, (int)Math.Round(y * 0.4))), 0));
+                    nextOld = time + 16;
+                }
+                if (hold) { if (!down) inputs.Enqueue(Tuple.Create(time + 1, camera ? 0.0 : double.NaN, 0.0, 2)); }
+                else if (time >= nextClick) { inputs.Enqueue(Tuple.Create(time + 1, camera ? 0 : x, camera ? 0 : y, 1)); nextClick = time + 250; }
+                continue;
+            }
+            if (isNew) pilot.Look(now.Things, now.At);
+            Pilot.Act act = pilot.Decide(isNew ? now.Things : null, time, cursorX, cursorY);
+            double goX = camera ? act.Dx : act.Move ? act.X : double.NaN, goY = camera ? act.Dy : act.Y;
+            if (act.Dx != 0 || act.Dy != 0 || act.Move) inputs.Enqueue(Tuple.Create(time + 1, goX, goY, 0));
+            if (act.Shoot) inputs.Enqueue(Tuple.Create(time + 1.2, camera ? 0 : double.NaN, 0.0, 1));
+            if (act.Down != down && hold) inputs.Enqueue(Tuple.Create(time + 1.2, camera ? 0 : double.NaN, 0.0, act.Down ? 2 : 3));
+        }
+        Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"fps\":{1},\"delay\":{2},\"speed\":{3},\"seed\":{4},\"shots\":{5},\"hits\":{6},\"missed\":{7},\"on\":{8:0.000},\"clean\":{9:0.000},\"gain\":{10:0.000},\"lag\":{11:0},\"said\":[{12},{13},{14}]}}",
+            kind, fps, delay, speed, seed, shots, hits, gone, on / (until - 1500), fired > 0 ? firedOn / fired : 0, pilot.GainX / (Focal * speed), pilot.Lag, pilot.Shots, pilot.Hits, pilot.Misses));
+    }
+
+    private static Thing New(string kind, Random random, List<Thing> others, double time)
+    {
+        if (kind == "cursor") return new Thing { X = 100 + random.Next(1400), Y = 100 + random.Next(700), VX = random.Next(-500, 500), VY = random.Next(-400, 400), R = 22 };
+        if (kind == "track" || kind == "sight") return new Thing { X = 0.3, Y = 0.02, VX = 0.4, R = 0.035, Flip = 600 };
+        for (;;)
+        {
+            var made = new Thing { X = (random.Next(5) - 2) * 0.13, Y = (random.Next(5) - 2) * 0.1, R = kind == "flick" ? 0.018 : 0.03 };
+            if (kind == "flick") { made.X = random.NextDouble() * 1.2 - 0.6; made.Y = random.NextDouble() * 0.5 - 0.25; made.Until = time + 900; }
+            bool free = true;
+            foreach (Thing other in others) if (Math.Abs(other.X - made.X) + Math.Abs(other.Y - made.Y) < 0.08) free = false;
+            if (free) return made;
+        }
+    }
+
+    private static bool Hit(Thing thing, bool camera, double viewX, double viewY, double cursorX, double cursorY)
+    {
+        double x = camera ? viewX : cursorX, y = camera ? viewY : cursorY;
+        return Math.Sqrt(Math.Pow(thing.X - x, 2) + Math.Pow(thing.Y - y, 2)) < thing.R;
+    }
+
+    // What a search for the color finds: boxes, a few points rough.
+    private static List<Pilot.Seen> Draw(string kind, List<Thing> things, bool camera, double viewX, double viewY)
+    {
+        var seen = new List<Pilot.Seen>();
+        foreach (Thing thing in things)
+        {
+            double x = thing.X, y = thing.Y, w = thing.R * 2, h = w;
+            if (camera)
+            {
+                double side = thing.X - viewX, up = thing.Y - viewY;
+                if (Math.Abs(side) > 0.78 || Math.Abs(up) > 0.5) continue;
+                x = Focal * Math.Tan(side); y = -Focal * Math.Tan(up) / Math.Cos(side); w = 2 * thing.R * Focal / Math.Pow(Math.Cos(side), 2); h = 2 * thing.R * Focal / Math.Cos(side);
+            }
+            seen.Add(Box(x - w / 2, y - h / 2, x + w / 2, y + h / 2));
+        }
+        if (kind == "sight")
+        {
+            Pilot.Seen sight = Box(-6, -6, 6, 6);
+            for (int i = seen.Count - 1; i >= 0; i--)
+                if (Math.Abs(seen[i].X) < seen[i].W / 2 + 8 && Math.Abs(seen[i].Y) < seen[i].H / 2 + 8)
+                {
+                    sight = Box(Math.Min(-6, seen[i].X - seen[i].W / 2), Math.Min(-6, seen[i].Y - seen[i].H / 2), Math.Max(6, seen[i].X + seen[i].W / 2), Math.Max(6, seen[i].Y + seen[i].H / 2));
+                    seen.RemoveAt(i);
+                }
+            seen.Add(sight);
+        }
+        return seen;
+    }
+
+    private static Pilot.Seen Box(double left, double top, double right, double bottom)
+    {
+        left = Math.Round(left / 2) * 2; top = Math.Round(top / 2) * 2; right = Math.Round(right / 2) * 2; bottom = Math.Round(bottom / 2) * 2;
+        return new Pilot.Seen { X = (left + right) / 2, Y = (top + bottom) / 2, W = Math.Max(2, right - left), H = Math.Max(2, bottom - top) };
+    }
+}

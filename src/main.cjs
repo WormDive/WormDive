@@ -1502,7 +1502,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, controller.playing(session) && 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.', (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and react with no rules stops it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
@@ -1942,7 +1942,7 @@ const share = z.number().min(0).max(1);
 const ObjectsRequest = z.discriminatedUnion('what', [
   ...['view', 'download', 'cancel', 'remove-model'].map((what) => z.strictObject({ what: z.literal(what) })),
   z.strictObject({ what: z.literal('picture'), handle: z.string().regex(/^\d{1,20}$/) }),
-  z.strictObject({ what: z.literal('teach'), name: z.string().trim().min(1).max(40), alone: z.literal(true), box: z.strictObject({ left: share, top: share, right: share, bottom: share }) }),
+  z.strictObject({ what: z.literal('teach'), name: z.string().trim().min(1).max(40), box: z.strictObject({ left: share, top: share, right: share, bottom: share }) }),
   z.strictObject({ what: z.literal('forget'), id: z.string().max(600), name: z.string().max(40) }),
 ]);
 let objectPicture;
@@ -1977,7 +1977,7 @@ async function manageObjects(raw) {
   }
   if (input.what === 'teach') {
     if (!objectPicture) throw new Error('Take a picture of the game first.');
-    const { game } = await objects.allow(objectPicture.handle, () => true);
+    const { game } = await objects.allow(objectPicture.handle);
     await objects.learn(game, { name: input.name, image: objectPicture.image, area: objectPicture.part, boxes: [input.box] });
   }
   return objects.view();

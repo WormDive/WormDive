@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Text;
 
 // The hands and eyes of object recognition. The page src/ui/objects.html recognizes, here the screen is read and the input is made.
 internal static partial class Desktop
@@ -77,22 +76,4 @@ internal static partial class Desktop
         if (rule.Do != "turn") rule.Last = match;
         return true;
     }
-
-    // The file a program runs from, or null for one that hides it.
-    private static string ProgramOf(uint process)
-    {
-        IntPtr handle = OpenProcess(0x1000, false, process);
-        if (handle == IntPtr.Zero) return null;
-        try
-        {
-            var path = new StringBuilder(1024);
-            int length = path.Capacity;
-            return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
-        }
-        finally { CloseHandle(handle); }
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int length);
-    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 }

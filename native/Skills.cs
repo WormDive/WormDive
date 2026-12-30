@@ -1,0 +1,388 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+// Plays by a goal instead of single rules: the AI says once what to go for, what to stay away from, and which keys there are. From then
+// on this sees every new picture, native/Pilot.cs decides, and the inputs are made here, without the AI.
+internal static partial class Desktop
+{
+    // Something to look for. Kind 0 is wanted, 1 is to be avoided, and 2 is the figure of the player.
+    private sealed class Target
+    {
+        public int Kind;
+        public string Object;
+        public Color Wanted;
+        public int Tolerance, Hue, Strength;
+        public bool Colorful;
+        public Rule Picture;
+        public Pilot.Seen Still;
+        public bool IsStill;
+    }
+
+    private static List<Target> TargetsOf(Dictionary<string, object> request, Rectangle bounds, Rectangle area, Bitmap image)
+    {
+        var targets = new List<Target>();
+        foreach (object item in (System.Collections.IEnumerable)request["targets"])
+        {
+            var source = (Dictionary<string, object>)item;
+            var target = new Target { Kind = Int(source, "kind"), Tolerance = source.ContainsKey("tolerance") ? Int(source, "tolerance") : 40 };
+            targets.Add(target);
+            if (source.ContainsKey("object")) target.Object = (string)source["object"];
+            else if (source.ContainsKey("imageX"))
+            {
+                Point from = PointAt(bounds, source, "imageX", "imageY"), to = PointAt(bounds, source, "imageToX", "imageToY");
+                target.Picture = new Rule { When = "image_appears", Area = area, Tolerance = target.Tolerance, Image = image };
+                LearnLook(target.Picture, Rectangle.FromLTRB(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y)), request, bounds);
+            }
+            else if (source.ContainsKey("atX"))
+            {
+                Point at = PointAt(bounds, source, "atX", "atY");
+                target.IsStill = true;
+                target.Still = new Pilot.Seen { X = at.X, Y = at.Y, W = bounds.Width / 40.0, H = bounds.Width / 40.0, Kind = target.Kind };
+            }
+            else
+            {
+                target.Wanted = source.ContainsKey("color") ? ColorTranslator.FromHtml((string)source["color"]) : SeenColor(request, bounds, PointAt(bounds, source, "colorX", "colorY"));
+                int high = Math.Max(target.Wanted.R, Math.Max(target.Wanted.G, target.Wanted.B)), low = Math.Min(target.Wanted.R, Math.Min(target.Wanted.G, target.Wanted.B));
+                // A strong color is known by its shade, so light and shadow on it do not matter.
+                target.Strength = high == 0 ? 0 : Math.Max(34, (high - low) * 60 / high);
+                target.Colorful = high > 70 && high - low > high * 0.4;
+                target.Hue = HueOf(target.Wanted.R, target.Wanted.G, target.Wanted.B, high, high - low);
+            }
+        }
+        return targets;
+    }
+
+    // 0 to 1535, once around the circle of colors
+    private static int HueOf(int r, int g, int b, int high, int range)
+    {
+        if (range == 0) return 0;
+        int hue = high == r ? (g - b) * 256 / range : high == g ? 512 + (b - r) * 256 / range : 1024 + (r - g) * 256 / range;
+        return hue < 0 ? hue + 1536 : hue;
+    }
+
+    private static bool Fits(Target target, int value)
+    {
+        int r = value >> 16 & 255, g = value >> 8 & 255, b = value & 255;
+        if (!target.Colorful) return Math.Abs(r - target.Wanted.R) <= target.Tolerance && Math.Abs(g - target.Wanted.G) <= target.Tolerance && Math.Abs(b - target.Wanted.B) <= target.Tolerance;
+        int high = Math.Max(r, Math.Max(g, b)), low = Math.Min(r, Math.Min(g, b)), range = high - low;
+        if (high < 50 || range * 100 < high * target.Strength) return false;
+        int off = Math.Abs(HueOf(r, g, b, high, range) - target.Hue);
+        return Math.Min(off, 1536 - off) <= 26 + target.Tolerance;
+    }
+
+    private sealed class Stretch { public int Left, Right, Row, Root; }
+
+    // Every separate patch of a color, not their middle: between two targets there is nothing to aim at.
+    private static void Patches(Target target, BitmapData data, Size size, Rectangle area, List<Pilot.Seen> found)
+    {
+        int step = Math.Max(1, (int)Math.Sqrt(area.Width * (double)area.Height / 330000)), rows = size.Height / step, columns = size.Width / step;
+        var lines = new List<Stretch>[rows];
+        System.Threading.Tasks.Parallel.For(0, rows, delegate(int y)
+        {
+            var row = new int[size.Width];
+            Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * step * data.Stride), row, 0, row.Length);
+            List<Stretch> runs = null;
+            Stretch open = null;
+            int last = -1;
+            bool fits = false;
+            for (int x = 0, at = 0; x < columns; x++, at += step)
+            {
+                // Neighbors are often the same.
+                if (at == 0 || row[at] != last) { last = row[at]; fits = Fits(target, last); }
+                if (!fits) continue;
+                if (open != null && x - open.Right <= 2) open.Right = x;
+                else { open = new Stretch { Left = x, Right = x, Row = y }; if (runs == null) runs = new List<Stretch>(); runs.Add(open); }
+            }
+            lines[y] = runs;
+        });
+        var all = new List<Stretch>();
+        for (int y = 0; y < rows; y++)
+        {
+            if (lines[y] == null) continue;
+            foreach (Stretch run in lines[y])
+            {
+                run.Root = all.Count;
+                all.Add(run);
+                for (int above = 1; above <= 2 && y - above >= 0; above++)
+                    if (lines[y - above] != null) foreach (Stretch other in lines[y - above])
+                        if (other.Left <= run.Right + 1 && other.Right >= run.Left - 1) { int a = RootOf(all, all.Count - 1), b = RootOf(all, other.Root); if (a != b) all[a].Root = b; }
+            }
+            if (all.Count > 20000) break;
+        }
+        var boxes = new Dictionary<int, int[]>();
+        for (int i = 0; i < all.Count; i++)
+        {
+            int root = RootOf(all, i);
+            int[] box;
+            if (!boxes.TryGetValue(root, out box)) boxes[root] = box = new[] { int.MaxValue, int.MaxValue, 0, 0, 0 };
+            box[0] = Math.Min(box[0], all[i].Left); box[1] = Math.Min(box[1], all[i].Row); box[2] = Math.Max(box[2], all[i].Right); box[3] = Math.Max(box[3], all[i].Row); box[4] += all[i].Right - all[i].Left + 1;
+        }
+        var kept = new List<int[]>(boxes.Values);
+        kept.Sort(delegate(int[] a, int[] b) { return b[4].CompareTo(a[4]); });
+        for (int i = 0; i < kept.Count && i < 16; i++)
+        {
+            int[] box = kept[i];
+            // Specks beside a large patch belong to an edge or an effect.
+            if (box[4] < 4 || box[4] < kept[0][4] * 0.06) break;
+            double w = (box[2] - box[0] + 1) * step, h = (box[3] - box[1] + 1) * step;
+            found.Add(new Pilot.Seen { X = area.X + box[0] * step + w / 2, Y = area.Y + box[1] * step + h / 2, W = w, H = h, Kind = target.Kind });
+        }
+    }
+
+    private static int RootOf(List<Stretch> all, int at)
+    {
+        while (all[at].Root != at) { all[at].Root = all[all[at].Root].Root; at = all[at].Root; }
+        return at;
+    }
+
+    private static List<Pilot.Seen> LookFor(List<Target> targets, Bitmap image, Rectangle area)
+    {
+        var found = new List<Pilot.Seen>();
+        BitmapData data = null;
+        try
+        {
+            foreach (Target target in targets)
+            {
+                if (target.Object != null || target.Picture != null) continue;
+                if (target.IsStill) { found.Add(target.Still); continue; }
+                if (data == null) data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                Patches(target, data, area.Size, area, found);
+            }
+        }
+        finally { if (data != null) image.UnlockBits(data); }
+        foreach (Target target in targets)
+        {
+            Point match;
+            if (target.Picture != null && FindLook(target.Picture, out match))
+                found.Add(new Pilot.Seen { X = match.X, Y = match.Y, W = target.Picture.Look.Width * target.Picture.Step, H = target.Picture.Look.Height * target.Picture.Step, Kind = target.Kind });
+        }
+        return found;
+    }
+
+    private static double Instant { get { return Clock.Elapsed.TotalMilliseconds; } }
+
+    // Which button a name stands for, as the flag for pressing it. The next flag lets go of it.
+    private static uint ButtonOf(string name) { return name == "right" ? 8u : name == "middle" ? 32u : 2u; }
+
+    private static object PlayFor(Dictionary<string, object> request)
+    {
+        int version = Int(request, "generation");
+        CheckControl(version);
+        IntPtr window = GetForegroundWindow();
+        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
+        if (Protected(request, window)) throw new InvalidOperationException("Focus the app you want to control, then observe again.");
+        if (game != null) throw new InvalidOperationException("A game is already being played.");
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        CheckLayout(request, bounds);
+        Rect inner;
+        var corner = new Point();
+        if (!GetClientRect(window, out inner) || !ClientToScreen(window, ref corner)) throw new InvalidOperationException("The window closed.");
+        Rectangle whole = Rectangle.Intersect(bounds, new Rectangle(corner.X, corner.Y, inner.right, inner.bottom)), area = whole;
+        if (request.ContainsKey("area"))
+        {
+            var place = (Dictionary<string, object>)request["area"];
+            Point first = PointAt(bounds, place, "x", "y"), last = PointAt(bounds, place, "toX", "toY");
+            area = Rectangle.Intersect(whole, Rectangle.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y), Math.Max(first.X, last.X) + 1, Math.Max(first.Y, last.Y) + 1));
+        }
+        if (area.Width < 24 || area.Height < 24) throw new InvalidOperationException("The game is not on this display.");
+        var middle = new Point(corner.X + inner.right / 2, corner.Y + inner.bottom / 2);
+        string how = (string)request["how"], fire = (string)request["fire"];
+        bool camera = how == "camera", cursor = how == "cursor", keys = how == "keys";
+        uint button = ButtonOf(request.ContainsKey("button") ? (string)request["button"] : "left");
+        var fireKeys = new Rule { Keys = KeysOf(request, "fireKeys") };
+        bool byKey = fireKeys.Keys.Count > 0;
+        var moves = new Dictionary<string, Rule>();
+        foreach (string name in new[] { "left", "right", "up", "down", "act" }) moves[name] = new Rule { Keys = KeysOf(request, name) };
+        int cooldown = Int(request, "cooldownMs"), duration = Int(request, "duration"), idle = Int(request, "idle");
+        Pilot.Fire kind = fire == "tap" ? Pilot.Fire.Tap : fire == "hold" ? Pilot.Fire.Hold : Pilot.Fire.None;
+        Pilot.Way way = camera ? Pilot.Way.Camera : cursor ? Pilot.Way.Cursor : Pilot.Way.Keys;
+        // Learned objects are seen less often than colors and pictures, so each has a clock of its own.
+        Pilot quick = new Pilot(way, kind, inner.right, cooldown), slow = new Pilot(way, kind, inner.right, cooldown);
+        Walker walker = keys ? new Walker(moves["left"].Keys.Count + moves["right"].Keys.Count > 0, moves["up"].Keys.Count + moves["down"].Keys.Count > 0, moves["act"].Keys.Count > 0, area.Width) : null;
+        bool weaponDown = false;
+        int inputs = 0, acts = 0;
+        string ended = "time";
+        var cleared = new HashSet<long>();
+        Game now = null;
+        List<Target> targets;
+        long lookedAt = 0, frames = 0, withTarget = 0, withMe = 0, away = 0, objectAt = 0, filmed = 0;
+        double shownLast = -1, wantedLast = Instant;
+        var held = new List<Rule>(moves.Values);
+        held.Add(fireKeys);
+        timeBeginPeriod(1);
+        var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
+        Graphics reader = Graphics.FromImage(image);
+        try
+        {
+            targets = TargetsOf(request, bounds, area, image);
+            bool objects = false, others = false, wantsObject = false;
+            foreach (Target target in targets) { if (target.Object != null) { objects = true; if (target.Kind == 0) wantsObject = true; } else others = true; }
+            Pilot pilot = wantsObject ? slow : quick;
+            now = game = new Game { Rules = new List<Rule>(), Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
+            ClearMoments();
+            now.Say = delegate
+            {
+                double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
+                return new {
+                    seconds = Math.Round(seconds, 1), looksPerSecond = (int)Math.Round(frames / seconds), targetSeenPercent = frames == 0 ? 0 : (int)(withTarget * 100 / frames),
+                    ownFigureSeenPercent = keys && frames > 0 ? (int?)(withMe * 100 / frames) : null,
+                    sinceTargetSeconds = Math.Round((Instant - wantedLast) / 1000, 1),
+                    shots = kind == Pilot.Fire.Tap ? (int?)pilot.Shots : null, hits = kind == Pilot.Fire.Tap ? (int?)pilot.Hits : null, misses = kind == Pilot.Fire.Tap ? (int?)pilot.Misses : null,
+                    onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
+                    viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
+                    keyChanges = keys ? (int?)inputs : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
+                };
+            };
+            long until = duration > 0 ? Clock.ElapsedMilliseconds + duration : long.MaxValue;
+            sight = null;
+            while (Clock.ElapsedMilliseconds < until)
+            {
+                if (now.Quit != null) { ended = now.Quit; break; }
+                if (Rests(now, ref version, ref away))
+                {
+                    foreach (Rule rule in held) if (rule.Down) Press(rule, false);
+                    if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
+                    wantedLast = Instant;
+                    Monitor.Wait(Queue, 40);
+                    continue;
+                }
+                try
+                {
+                    CheckControl(version);
+                    if (GetForegroundWindow() != window) { ended = "another window came forward"; break; }
+                    if (idle > 0 && Instant - wantedLast > idle) { ended = "nothing to go for was seen for " + idle / 1000 + " seconds"; break; }
+                    double time = Instant, shown;
+                    List<Pilot.Seen> things = null, known = null;
+                    // Only a new picture is read. That keeps the load on the game low.
+                    if (others && time - lookedAt >= 6 && Fresh(area, shownLast, out shown))
+                    {
+                        lookedAt = (long)time;
+                        Grab(reader, image, area.Location, area.Size);
+                        shownLast = shown;
+                        things = Placed(LookFor(targets, image, area), camera, middle);
+                        quick.Look(things, shown);
+                        if (Clock.ElapsedMilliseconds - filmed > 500) { filmed = Clock.ElapsedMilliseconds; Remember(image, filmed); }
+                    }
+                    Sight seen = sight;
+                    if (objects && seen != null && seen.At > objectAt)
+                    {
+                        objectAt = seen.At;
+                        known = Placed(Recognized(targets, seen, area), camera, middle);
+                        slow.Look(known, seen.At);
+                        if (!others && Clock.ElapsedMilliseconds - filmed > 500) { filmed = Clock.ElapsedMilliseconds; Grab(reader, image, area.Location, area.Size); Remember(image, filmed); }
+                    }
+                    List<Pilot.Seen> main = wantsObject ? known : things;
+                    if (main != null || keys && (things ?? known) != null)
+                    {
+                        frames++;
+                        now.Checks = frames;
+                        bool wanted = false, me = false;
+                        foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else wanted = true; }
+                        if (wanted) { withTarget++; wantedLast = Instant; }
+                        if (me) withMe++;
+                    }
+                    time = Instant;
+                    if (keys)
+                    {
+                        var goals = quick.Courses(0, time); goals.AddRange(slow.Courses(0, time));
+                        var threats = quick.Courses(1, time); threats.AddRange(slow.Courses(1, time));
+                        var own = quick.Courses(2, time); own.AddRange(slow.Courses(2, time));
+                        var next = new Walker.Keys();
+                        if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
+                        inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
+                        Rule act = moves["act"];
+                        if (act.Down && Clock.ElapsedMilliseconds >= act.Release) Press(act, false);
+                        if (next.Act && act.Keys.Count > 0 && !act.Down) { Press(act, true); act.Release = Clock.ElapsedMilliseconds + 70; acts++; }
+                    }
+                    else
+                    {
+                        Point at;
+                        if (!GetCursorPos(out at)) throw new InvalidOperationException("The desktop cursor is unavailable.");
+                        Pilot.Act act = pilot.Decide(main, time, at.X, at.Y);
+                        if (camera) { if (act.Dx != 0 || act.Dy != 0) Send(Mouse(act.Dx, act.Dy, 0, 1)); }
+                        else if (act.Move || act.Shoot || act.Down)
+                        {
+                            var point = new Point((int)Math.Round(act.X), (int)Math.Round(act.Y));
+                            if (area.Contains(point))
+                            {
+                                if (kind != Pilot.Fire.None && (ended = Blocked(point, window, request, cleared)) != null) break;
+                                ended = "time";
+                                Move(point, 0, version);
+                            }
+                            else act.Shoot = act.Down = false;
+                        }
+                        if (act.Shoot) { if (byKey) { Press(fireKeys, true); fireKeys.Release = Clock.ElapsedMilliseconds + 40; } else Send(Mouse(0, 0, 0, button), Mouse(0, 0, 0, button << 1)); }
+                        else if (byKey && kind == Pilot.Fire.Tap && fireKeys.Down && Clock.ElapsedMilliseconds >= fireKeys.Release) Press(fireKeys, false);
+                        if (kind == Pilot.Fire.Hold && act.Down != (byKey ? fireKeys.Down : weaponDown))
+                        {
+                            if (byKey) Press(fireKeys, act.Down); else { Send(Mouse(0, 0, 0, act.Down ? button : button << 1)); weaponDown = act.Down; }
+                        }
+                    }
+                }
+                // The user took over in the middle of a round, or the task went on under a new number.
+                catch (InvalidOperationException) { if (!armed || !UserHasIt() && (version == generation || carried != generation)) throw; continue; }
+                Monitor.Wait(Queue, 2);
+            }
+        }
+        finally
+        {
+            if (now != null) game = null;
+            foreach (Rule rule in held) if (rule.Down) Press(rule, false);
+            if (weaponDown) Send(Mouse(0, 0, 0, button << 1));
+            reader.Dispose();
+            image.Dispose();
+            timeEndPeriod(1);
+        }
+        return new { ended = ended, played = now.Say() };
+    }
+
+    private static List<ushort> KeysOf(Dictionary<string, object> request, string name)
+    {
+        var keys = new List<ushort>();
+        if (request.ContainsKey(name) && request[name] != null) foreach (object value in (System.Collections.IEnumerable)request[name]) keys.Add((ushort)(System.Windows.Forms.Keys)Enum.Parse(typeof(System.Windows.Forms.Keys), (string)value, true));
+        return keys;
+    }
+
+    private static int Set(Rule rule, bool down)
+    {
+        if (rule.Keys.Count == 0 || rule.Down == down) return 0;
+        Press(rule, down);
+        return 1;
+    }
+
+    // With a camera everything counts from the middle of the view.
+    private static List<Pilot.Seen> Placed(List<Pilot.Seen> things, bool camera, Point middle)
+    {
+        if (!camera) return things;
+        for (int i = 0; i < things.Count; i++) { Pilot.Seen one = things[i]; one.X -= middle.X; one.Y -= middle.Y; things[i] = one; }
+        return things;
+    }
+
+    private static List<Pilot.Seen> Recognized(List<Target> targets, Sight seen, Rectangle area)
+    {
+        var found = new List<Pilot.Seen>();
+        foreach (Thing thing in seen.Things) foreach (Target target in targets)
+            if (target.Object == thing.Name && area.Contains(thing.At)) found.Add(new Pilot.Seen { X = thing.At.X, Y = thing.At.Y, W = thing.Box.Width, H = thing.Box.Height, Kind = target.Kind });
+        return found;
+    }
+
+    // A small picture for the AI, from what was read anyway.
+    private static void Remember(Bitmap source, long at)
+    {
+        var small = new Bitmap(400, Math.Max(1, source.Height * 400 / source.Width), PixelFormat.Format24bppRgb);
+        using (Graphics output = Graphics.FromImage(small))
+        {
+            output.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            output.DrawImage(source, new Rectangle(Point.Empty, small.Size));
+        }
+        lock (Moments)
+        {
+            Moments.Add(new Moment { At = at, Picture = small });
+            if (Moments.Count > Kept) { Moments[0].Picture.Dispose(); Moments.RemoveAt(0); }
+        }
+    }
+}

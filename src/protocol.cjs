@@ -26,6 +26,18 @@ const SAME_KEY = {
 const keyNames = new Map(KEYS.map((name) => [name.toLowerCase(), name]));
 const key = z.string().max(30).transform((name) => keyNames.get(name.toLowerCase()) ?? SAME_KEY[name.toLowerCase()] ?? (/^\d$/.test(name) ? 'D' + name : name)).pipe(z.enum(KEYS));
 const keyList = (most) => z.array(key).min(1).max(most);
+// In games a button of the mouse is a key like any other.
+const BUTTONS = {
+  LButton: /^(?:(?:l|left)(?:mouse|click|mouseclick|button|mousebutton|mb)|mouse(?:1|left|button|button1|leftbutton|click)?|click|lbutton)$/,
+  RButton: /^(?:(?:r|right)(?:mouse|click|mouseclick|button|mousebutton|mb)|mouse(?:2|right|button2|rightbutton)|rbutton)$/,
+  MButton: /^(?:(?:m|middle)(?:mouse|click|mouseclick|button|mousebutton|mb)|mouse(?:3|middle|button3|wheel)|wheel|mbutton)$/,
+};
+const isButton = (name) => Object.hasOwn(BUTTONS, name);
+const buttonOf = (name) => Object.keys(BUTTONS).find((button) => BUTTONS[button].test(name.toLowerCase().replace(/[ _-]/g, '')));
+const gameKey = z.string().max(30).transform((name) => buttonOf(name) ?? name).pipe(z.union([z.enum(Object.keys(BUTTONS)), key]));
+// Left alone is an arrow key when a figure walks, and a button of the mouse when something shoots.
+const fireKey = z.string().max(30).transform((name) => /^(?:left|right|middle)$/i.test(name.trim()) ? name.trim() + ' mouse' : name).pipe(gameKey);
+const gameKeys = (most) => z.array(gameKey).min(1).max(most);
 // Saves a whole turn at the end of a task.
 const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply. If it all works, the task ends with it.');
 const more = (words) => z.boolean().optional().describe('For long work in parts: set it when you will send another part right after this one. WormDive starts this part at once and works on it while you write the next, so the user does not wait for all of it to be written. ' + words);
@@ -45,6 +57,12 @@ const SHAPE = z.strictObject({
   fill: z.boolean().optional().describe('Fill the closed shape with its color'),
 });
 
+// Something in a game, by whatever tells it from the rest
+const thing = z.strictObject({
+  object: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(), colorX: coordinate.optional(), colorY: coordinate.optional(),
+  imageX: coordinate.optional(), imageY: coordinate.optional(), imageToX: coordinate.optional(), imageToY: coordinate.optional(),
+  atX: coordinate.optional(), atY: coordinate.optional(), tolerance: z.number().int().min(0).max(200).optional(),
+});
 const box = { x: coordinate, y: coordinate, toX: coordinate, toY: coordinate };
 const desktopTools = {
   observe: tool('Get an image of the shared display. Coordinates go from 0 to 1000, from the upper left to the lower right of the whole image. Set waitSeconds when something needs time to load, instead of observing repeatedly.', {
@@ -93,8 +111,8 @@ const desktopTools = {
       unless: z.string().trim().min(1).max(200).optional().describe('Do this step only when it is not in view'),
       optional: z.boolean().optional().describe('Go on with the next step when this one cannot be done'),
     })).min(1).max(20),
-    repeat: z.strictObject({ times: z.number().int().min(2).max(1_000_000).optional(), everySeconds: z.number().min(0).max(86_400).optional() }).optional()
-      .describe('Do all steps again and again without you, for anything the user wants repeated: clicks, keys, typing, or a whole routine. times: how often in total. Without times it goes on until the user stops it. everySeconds: time from one round to the next. Never do the same thing many times with calls of your own'),
+    repeat: z.strictObject({ until: z.string().trim().min(1).max(200).optional(), while: z.string().trim().min(1).max(200).optional(), times: z.number().int().min(2).max(1_000_000).optional(), everySeconds: z.number().min(0).max(86_400).optional() }).optional()
+      .describe('Do all steps again and again without you, for anything the user wants repeated: clicks, keys, typing, or a whole routine. until: ends as soon as these words or this control are in view. while: goes on only as long as they are, such as Next for all pages or Delete for a whole list. times: how often in total at most. Without any of them it goes on until the user stops it. everySeconds: time from one round to the next. Never do the same thing many times with calls of your own'),
     look: z.boolean().optional().describe('Set to true when you need a picture of the screen afterwards, for example to click by position, draw, or judge how something looks. Otherwise you get text.'),
     more: more('Use it when the steps hold long text or are many: first only the opening steps and the first paragraph, then the rest in a few parts, the last one without more. Leave it out when a later step depends on what this part shows, and for anything short.'),
     reply,
@@ -246,12 +264,27 @@ const desktopTools = {
     open: z.boolean().optional(),
     reply,
   }),
-  react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it clicks, presses keys, and moves the mouse by them. Without seconds it goes on while you think, so that nothing is missed in between: you soon get a picture, and calling it again with other rules replaces the old ones without a break. Rules can be empty to stop it. Take images and colors from your current frame, also of things that move. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), object_appears or object_gone (object: the name of something learned with learn_object, found at any size, angle, and distance), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (turn the camera of a game so that it comes to the middle of its window, or to atX,atY; speed is how much of the distance each step covers in percent, 40 by default, lower if it swings). Use turn only in a game that the user plays alone, never against other people. Keep areas small. share is the percent of the area that must match, 2 by default. It rests while the user uses the PC and ends when another window stays in front.', {
+  play: tool('Play by a goal, the best way to aim, shoot, hit, follow, collect, steer, and dodge in any game, 2D or 3D. You say once what to go for, what to stay away from, and how the game is controlled. This PC then looks at every new picture and acts by itself, without you: it follows each thing on its own, moves along with what moves, finds out the mouse speed, shoots only when the aim is on the target, and goes from one to the next. So prepare everything before a round begins, and give the button that begins it as first. It looks by itself how the first seconds go and tells you only if something is wrong. how: camera (moving the mouse turns the view, as in first person games), cursor (the mouse pointer goes to the thing), keys (keys move a figure, a paddle, or a car). Calling it again replaces what plays now. For menus use run_plan. For other fixed reactions use react.', {
+    frameId: frame,
+    how: z.enum(['camera', 'cursor', 'keys']),
+    target: z.array(thing).max(4).optional().describe('What to go for. Give each by a learned object, a color (colorX,colorY takes the exact one from your frame, a place in the middle of the thing), or a tight box imageX,imageY to imageToX,imageToY around it if it always looks the same. A strong color that nothing else has is quickest. If the game can change the color of targets or of the sight, that helps'),
+    avoid: z.array(thing).max(4).optional().describe('With keys: what must not touch the figure'),
+    me: thing.optional().describe('With keys: the own figure, or atX,atY if it always stays at one place'),
+    fire: z.enum(['none', 'tap', 'hold']).optional().describe('tap: one shot or click at each target, the default. hold: pressed for as long as the aim is on it, for targets that take many hits. none: only follow'),
+    fireWith: fireKey.optional().describe('LeftMouse by default, or RightMouse, or a key'),
+    keys: z.strictObject({ left: gameKeys(2).optional(), right: gameKeys(2).optional(), up: gameKeys(2).optional(), down: gameKeys(2).optional(), quick: gameKeys(2).optional().describe('Pressed just before something to avoid arrives, such as jump') }).optional().describe('With how keys: only those that the game has'),
+    area: z.strictObject(box).optional().describe('Only when parts of the window have to be left out, such as a list in the same color'),
+    first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button'),
+    seconds: z.number().int().min(1).max(86_400).optional().describe('Only when the user names a time'),
+    idleSeconds: z.number().int().min(0).max(86_400).optional().describe('End when nothing to go for was seen for this long, for example because the round is over. 12 by default. 0 for never'),
+    reply,
+  }, 'play'),
+  react: tool('Fixed reactions, up to 90 times a second and without you, for what play does not cover: press a key when a color or picture shows up, or hold one while it does. Without seconds it goes on while you think, and calling it again with other rules replaces the old ones without a break. Empty rules stop everything that plays, also play. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (color as #rrggbb, or better colorX,colorY to take it from your frame), image_appears or image_gone (a tight box imageX,imageY to imageToX,imageToY around the thing, which is then found anywhere in the area), changes, object_appears or object_gone (object: a name from learn_object), always. do: press, hold (as long as the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (bring it to the middle of the view; speed is the percent of the way for each step). share is the percent of the area that must match, 2 by default. It rests while the user uses the PC and ends when another window stays in front.', {
     frameId: frame,
     seconds: z.number().int().min(1).max(86_400).optional().describe('Only when the user names a time. Up to 15, you wait for the end. Otherwise leave it out, and it goes on until the user or you stop it or nothing has happened for idleSeconds. Never play in short rounds, because the game goes on in between.'),
     idleSeconds: z.number().int().min(0).max(86_400).optional().describe('End when no rule has applied for this long, for example because the game is over. 20 by default without seconds. 0 for never.'),
     limit: z.number().int().min(1).max(100_000_000).optional().describe('Stop after this many reactions, only when the user wants a number of them.'),
-    first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button of the game, instead of a call of its own. Then give colors as #rrggbb.'),
+    first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button of the game, instead of a call of its own.'),
     rules: z.array(z.strictObject({
       when: z.enum(['image_appears', 'image_gone', 'color_appears', 'color_gone', 'object_appears', 'object_gone', 'changes', 'always']),
       object: z.string().min(1).max(40).optional(),
@@ -263,13 +296,13 @@ const desktopTools = {
       share: z.number().min(0.0001).max(100).optional(),
       do: z.enum(['press', 'hold', 'click', 'follow', 'turn']),
       speed: z.number().int().min(1).max(100).optional(),
-      keys: keyList(3).optional(),
+      keys: gameKeys(3).optional().describe('For press and hold. LeftMouse and RightMouse work too, to shoot without moving the aim'),
       atX: coordinate.optional(), atY: coordinate.optional(),
       holdMs: z.number().int().min(10).max(3000).optional(),
       cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
     })).max(6),
   }, 'react'),
-  learn_object: tool('Teach WormDive to recognize a kind of thing in a game that the user plays alone, such as a coin, a door, or an enemy, by marking it in the current frame. It then finds others of that kind by itself at any size, angle, and distance, and remembers them for this game. Mark every one that is visible, each with a tight box, and choose a frame where they are large and clear. The answer tells where it finds them now. Call it again with the same name to add an example from another side or distance, or with wrong around things that it took for it by mistake. Two or three examples make it much better.', {
+  learn_object: tool('Teach WormDive to recognize a kind of thing in a game, such as a coin, a door, or an enemy, by marking it in the current frame. It then finds others of that kind by itself at any size, angle, and distance, and remembers them for this game. Mark every one that is visible, each with a tight box, and choose a frame where they are large and clear. The answer tells where it finds them now. Call it again with the same name to add an example from another side or distance, or with wrong around things that it took for it by mistake. Two or three examples make it much better.', {
     frameId: frame, name: z.string().trim().min(1).max(40).describe('What it is, in one or two words'),
     boxes: z.array(z.strictObject(box)).max(8).optional(), wrong: z.array(z.strictObject(box)).max(8).optional(),
   }),
@@ -392,10 +425,10 @@ const special = {
     note: 'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
   },
   games: {
-    tools: ['react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
+    tools: ['play', 'react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
     like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
       'this is a monster, remember it', 'memorize what this creature looks like', 'find more creatures like this one', 'run away from the ghosts', 'chop the trees and mine the ore', 'where are the treasure chests', 'walk to the nearest castle door', 'watch for zombies and click them'],
-    note: 'For a game or fast animation, look once, then start react without seconds with your best rules, even simple ones: it plays on while you think. Its result has a new picture. Then improve the rules with react from what you see, without stopping, and look again with observe and waitSeconds. Rules decide in milliseconds and you in seconds, so give everything that has to be quick to rules, and choose the tactics yourself. Click a start button with first. Once it does well, answer briefly without a tool, and it plays on by itself. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
+    note: 'For a game, look once, then call play one time with the goal and set reply. The PC plays by itself from there, and you are called again when the round ends or something goes wrong, so do not look again in between and do not wait. Get everything ready before a timed round starts: what the target looks like, its color, and the keys. Then begin the round with first. Use react only for what play does not cover, such as keys at certain signs. For things without a color of their own that turn or grow, teach them with learn_object and use object. In games where thinking matters more than speed, such as chess or puzzles, plan several moves ahead and give them to run_plan or perform_steps in one call.',
   },
 };
 
@@ -447,5 +480,5 @@ const instructions = lines.map((line) => line.outside ?? line).join(' '), ownIns
 // What a task can use that runs without the screen, next to the one that has the mouse.
 const SIDE_TOOLS = new Set(['find_files', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'recent_screen', 'watch_for', 'confirm', 'read_web', 'use_web']);
 
-module.exports = { SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, special, older };
+module.exports = { isButton, SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, special, older };
 

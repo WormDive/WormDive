@@ -34,6 +34,22 @@ internal static partial class Desktop
         }
     }
 
+    // Whether there is a newer picture than the one from that time. Without the feed nobody can tell, so 60 times a second counts as new.
+    private static bool Fresh(Rectangle area, double last, out double shown)
+    {
+        shown = Clock.Elapsed.TotalMilliseconds;
+        if (!Direct) return shown - last > 15;
+        System.Windows.Forms.Screen screen = System.Windows.Forms.Screen.FromRectangle(area);
+        lock (ScreenLock)
+        {
+            Feed feed = screen.Bounds.Contains(area) ? FeedOf(screen) : null;
+            bool changed;
+            if (feed == null || !feed.Update(0, out changed)) return shown - last > 15;
+            shown = feed.Shown;
+            return shown > last;
+        }
+    }
+
     // Called while the lock is held.
     private static Feed FeedOf(System.Windows.Forms.Screen screen)
     {
@@ -263,6 +279,8 @@ internal static partial class Desktop
         private bool filled;
         private long retry, wait = 1000;
         public long Used;
+        // When the newest picture came on the screen, on the clock of this program
+        public double Shown;
 
         public Feed(string name) { this.name = name; }
 
@@ -350,7 +368,11 @@ internal static partial class Desktop
                 }
                 finally { Marshal.Release(texture); }
                 // The very first picture can still be empty.
-                if (about.Presented != 0) filled = changed = true;
+                if (about.Presented != 0)
+                {
+                    filled = changed = true;
+                    Shown = Clock.Elapsed.TotalMilliseconds - Math.Max(0, Math.Min(500, (Stopwatch.GetTimestamp() - about.Presented) * 1000.0 / Stopwatch.Frequency));
+                }
                 return true;
             }
             finally

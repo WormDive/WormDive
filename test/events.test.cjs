@@ -130,14 +130,13 @@ test('An app starts and ends, but a page about it does not count', async () => {
 
 test('An object of a game appears and goes away, on this PC alone', async () => {
   const views = [], screen = { image: 'AA', sign: 1, process: 1 };
-  let things = [], played = true;
+  let things = [];
   const { watcher, told, pass } = setup({
     peek: async () => ({ window: '5', process: 1, app: 'game', full: 'Cave', title: 'Cave', text: '' }), find: async () => [{ handle: '5' }],
     view: async (what) => { views.push(what); return { ...screen, sign: ++screen.sign }; }, judge: async () => { throw new Error('no AI'); },
-    objects: () => ({ watch: async (window, name, alone) => { if (!await alone('Cave')) throw new Error('Only alone.'); return { name, look: async () => things }; } }),
+    objects: () => ({ watch: async (window, name) => ({ name, look: async () => things }) }),
   });
-  await assert.rejects(watcher.add({ until: 'object_appears', text: 'Boss', say: 'x' }), /Only alone/);
-  const add = (wish) => watcher.add(wish, async () => true, '', async () => played);
+  const add = (wish) => watcher.add(wish);
   await add({ until: 'object_appears', text: 'Boss', say: 'The boss is here.' });
   await pass();
   // A weak sight once is not enough.

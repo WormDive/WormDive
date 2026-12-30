@@ -109,7 +109,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "moments" || method == "windowPicture" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "moments" || method == "windowPicture" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -185,6 +185,7 @@ internal static partial class Desktop
             case "seek": return SeekLook(request);
             case "react": return React(request);
             case "tune": return Tune(request);
+            case "playFor": return PlayFor(request);
             case "playing": return HowItGoes(NowPlaying());
             case "quit": NowPlaying().Quit = (string)request["why"]; return true;
             case "moments": return Recent(request);
@@ -192,7 +193,6 @@ internal static partial class Desktop
             case "glance": return Glance(request);
             case "see": return See(request);
             case "seen": return TakeSeen(request);
-            case "program": return ProgramOf(Convert.ToUInt32(request["process"]));
             case "play": return Play(request);
             case "playCheck": return PlayCheck(request);
             case "colors": return Colors(request);
@@ -1282,15 +1282,7 @@ internal static partial class Desktop
                         lively = Clock.ElapsedMilliseconds;
                         until = duration > 0 ? lively + duration : long.MaxValue;
                     }
-                    if (version != generation && carried == generation) version = generation;
-                    // The bar of WormDive has the focus while the user types. Another window may only pass by.
-                    IntPtr front = GetForegroundWindow();
-                    uint owner = 0;
-                    if (front != window) GetWindowThreadProcessId(front, out owner);
-                    if (front == window) away = 0;
-                    else if (owner == appProcess) away = 0;
-                    else if (away == 0) away = Clock.ElapsedMilliseconds;
-                    if (armed && version == generation && (UserHasIt() || front != window && (away == 0 || Clock.ElapsedMilliseconds - away < 4000)))
+                    if (Rests(now, ref version, ref away))
                     {
                         Release(rules);
                         lively = Clock.ElapsedMilliseconds;
@@ -1304,6 +1296,7 @@ internal static partial class Desktop
                 try
                 {
                 if (idle > 0 && tick - lively > idle) { ended = "nothing to react to for " + idle / 1000 + " seconds"; break; }
+                bool turns = rules.Exists(delegate(Rule one) { return one.Do == "turn"; });
                 foreach (Rule rule in rules)
                 {
                     if (rule.Down && rule.Do == "press" && Clock.ElapsedMilliseconds >= rule.Release) Press(rule, false);
@@ -1322,8 +1315,9 @@ internal static partial class Desktop
                         if (Math.Abs(right) > 2 || Math.Abs(down) > 2)
                         {
                             Send(Mouse(Part(right, rule.Speed), Part(down, rule.Speed), 0, 1));
-                            // Everything is somewhere else now, so what was recognized before no longer counts.
-                            foreach (Rule other in rules) other.Acted = Clock.ElapsedMilliseconds + 12;
+                            rule.Fired++;
+                            // Everything is somewhere else now, so what was recognized before no longer counts for turning.
+                            foreach (Rule other in rules) if (other.Do == "turn") other.Acted = Clock.ElapsedMilliseconds + 12;
                         }
                         // The game has to show the last turn before the next one is worked out.
                         rule.Next = Clock.ElapsedMilliseconds + 16;
@@ -1333,21 +1327,14 @@ internal static partial class Desktop
                     else
                     {
                         Point target = rule.AtMatch ? match : rule.Target;
-                        if (rule.Do == "click")
+                        if (rule.Do == "click" && !turns)
                         {
-                            IntPtr under = GetAncestor(WindowFromPoint(target), 2);
-                            if (under != window || Protected(request, under)) { ended = "another window covers the target"; break; }
-                            // A named button needs the ordinary click, which can ask the user first.
-                            long cell = ((long)(target.X / 40) << 32) | (uint)(target.Y / 40);
-                            if (!cleared.Contains(cell))
-                            {
-                                string named = Pressable(target);
-                                if (named != null) { ended = "the target is the control “" + named + "”. Use an ordinary click"; break; }
-                                cleared.Add(cell);
-                            }
+                            string blocked = Blocked(target, window, request, cleared);
+                            if (blocked != null) { ended = blocked; break; }
                         }
                         CheckControl(version);
-                        Move(target, 0, version);
+                        // In a view that the mouse turns, a click goes to its middle, and moving the mouse would spoil the aim.
+                        if (!turns || rule.Do != "click") Move(target, 0, version);
                         if (rule.Do == "click") Send(Mouse(0, 0, 0, 2), Mouse(0, 0, 0, 4));
                     }
                     rule.Next = Clock.ElapsedMilliseconds + rule.Cooldown;
@@ -1421,7 +1408,8 @@ internal static partial class Desktop
     {
         rule.Down = down;
         var inputs = new List<Input>();
-        foreach (ushort key in rule.Keys) inputs.Add(Key(key, 0, Extended(key) | (down ? 0u : 2u)));
+        // The buttons of the mouse have key numbers too, but Windows takes them only as mouse input.
+        foreach (ushort key in rule.Keys) inputs.Add(key == 1 || key == 2 || key == 4 ? Mouse(0, 0, 0, (key == 1 ? 2u : key == 2 ? 8u : 32u) << (down ? 0 : 1)) : Key(key, 0, Extended(key) | (down ? 0u : 2u)));
         if (!down) inputs.Reverse();
         Send(inputs.ToArray());
     }

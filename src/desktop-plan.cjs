@@ -1252,6 +1252,11 @@ class DesktopPlan {
   }
 
   // Whether the conditions of a step hold. What a step before it opens gets a moment to appear.
+  // Whether some words or a control are in view right now
+  async shows(session, text, signal) {
+    return this.waitFor(session, text, 0.4, signal).then(() => true, (error) => { if (error.absent) return false; throw error; });
+  }
+
   async applies(session, step, decided, signal) {
     for (const [text, wanted] of [[step.if, true], [step.unless, false]]) {
       if (!text) continue;

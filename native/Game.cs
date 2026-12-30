@@ -18,6 +18,8 @@ internal static partial class Desktop
         public IntPtr Window;
         public long Began, Checks;
         public string Quit;
+        // How a game played by a goal goes. Rules have their own counts.
+        public Func<object> Say;
         // New duration, idle time, and limit
         public long[] Next;
     }
@@ -28,7 +30,7 @@ internal static partial class Desktop
     private static volatile int carried = -1;
     private static volatile bool resting;
 
-    private const int Kept = 14, Every = 350;
+    private const int Kept = 14, Every = 600;
     private sealed class Moment { public long At; public Bitmap Picture; }
     private static readonly List<Moment> Moments = new List<Moment>();
 
@@ -40,6 +42,7 @@ internal static partial class Desktop
 
     private static object HowItGoes(Game now)
     {
+        if (now.Say != null) return now.Say();
         var counts = new List<int>();
         foreach (Rule rule in now.Rules) counts.Add(rule.Fired);
         double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
@@ -50,6 +53,7 @@ internal static partial class Desktop
     private static object Tune(Dictionary<string, object> request)
     {
         Game now = NowPlaying();
+        if (now.Say != null) throw new InvalidOperationException("That plays by a goal and takes no single rules.");
         CheckControl(Int(request, "generation"));
         if (GetForegroundWindow() != now.Window) throw new InvalidOperationException("The focused window changed. Observe again.");
         CheckLayout(request, now.Bounds);
@@ -81,6 +85,33 @@ internal static partial class Desktop
     {
         Release(rules);
         foreach (Rule rule in rules) { if (rule.Reader != null) rule.Reader.Dispose(); if (rule.Image != null) rule.Image.Dispose(); }
+    }
+
+    // Whether the inputs have to wait: the user has the PC, or another window passes by.
+    private static bool Rests(Game now, ref int version, ref long away)
+    {
+        if (version != generation && carried == generation) version = generation;
+        // The bar of WormDive has the focus while the user types. Another window may only pass by.
+        IntPtr front = GetForegroundWindow();
+        uint owner = 0;
+        if (front != now.Window) GetWindowThreadProcessId(front, out owner);
+        if (front == now.Window || owner == appProcess) away = 0;
+        else if (away == 0) away = Clock.ElapsedMilliseconds;
+        return armed && version == generation && (UserHasIt() || front != now.Window && (away == 0 || Clock.ElapsedMilliseconds - away < 4000));
+    }
+
+    // Why a click there must not be made by a rule, or null.
+    private static string Blocked(Point target, IntPtr window, Dictionary<string, object> request, HashSet<long> cleared)
+    {
+        IntPtr under = GetAncestor(WindowFromPoint(target), 2);
+        if (under != window || Protected(request, under)) return "another window covers the target";
+        // A named button needs the ordinary click, which can ask the user first.
+        long cell = ((long)(target.X / 40) << 32) | (uint)(target.Y / 40);
+        if (cleared.Contains(cell)) return null;
+        string named = Pressable(target);
+        if (named != null) return "the target is the control “" + named + "”. Use an ordinary click";
+        cleared.Add(cell);
+        return null;
     }
 
     // The user has the PC, or asked for a pause.

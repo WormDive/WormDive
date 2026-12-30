@@ -503,7 +503,7 @@
         </div>
       </section>
         <section class="tab" id="tab-games" role="tabpanel" aria-labelledby="open-games" hidden>
-          <div class="note"><p class="hint">WormDive plays games it was trained for. Say “play” and the name of the game. For single-player games only.</p><details class="help"><summary aria-label="More about games">?</summary><p>It runs on this PC and needs no AI account.</p></details></div>
+          <div class="note"><p class="hint">WormDive plays games it was trained for. Say “play” and the name of the game.</p><details class="help"><summary aria-label="More about games">?</summary><p>It runs on this PC and needs no AI account.</p></details></div>
           <div id="game-list"></div>
           <div class="card group" id="teach-game" hidden>
             <h3>Teach a game</h3>
@@ -519,7 +519,7 @@
           <p id="game-note" class="hint" role="status"></p>
           <div class="card group" id="game-objects">
             <div class="tab-head"><h3>Objects</h3><div class="account-actions"><button type="button" id="objects-remove" class="plain remove" hidden>Remove</button><button type="button" id="objects-act">Download</button></div></div>
-            <p class="hint">WormDive can recognize things in a game that you play alone, such as coins, doors, or enemies, also when they turn or are far away. Show it one, and it finds the others. Then ask for what you want, such as “collect the coins”. The recognizing happens on this PC. What to do with it is up to your AI.</p>
+            <p class="hint">WormDive can recognize things in a game, such as coins, doors, or enemies, also when they turn or are far away. Show it one, and it finds the others. Then ask for what you want, such as “collect the coins”. The recognizing happens on this PC. What to do with it is up to your AI.</p>
             <progress id="objects-progress" max="100" aria-label="Download of object recognition" hidden></progress>
             <p id="objects-note" class="hint" role="status"></p>
             <div id="object-list"></div>
@@ -531,7 +531,6 @@
                 <p class="hint">Draw a tight box around one of them.</p>
                 <canvas id="object-canvas" tabindex="0" aria-label="Picture of the game. Draw a box with the mouse. With the keyboard, move the box with the arrow keys and change its size with Shift and the arrow keys."></canvas>
                 <label>What is it? <input id="object-name" maxlength="40" placeholder="Coin"></label>
-                <label class="check"><input id="object-alone" type="checkbox"> I play this game alone, without other people</label>
                 <div class="account-actions"><button type="button" id="object-save" class="primary">Save</button><button type="button" id="object-cancel" class="plain">Cancel</button></div>
               </div>
             </div>

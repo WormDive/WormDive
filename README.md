@@ -173,7 +173,7 @@ WormDive can watch for something while you do something else. For downloads, the
 | “Tell me when that command is done.” | It waits for the end of a command that runs in the background |
 | “Tell me when the battery is at 80%.” “… when the PC is plugged in.” | It checks the power of the PC |
 | “Tell me when the app Blender closes.” | It checks which apps are open |
-| “Tell me when an enemy appears.” | It recognizes an [object](#games) that you taught it, in a game that you play alone |
+| “Tell me when an enemy appears.” | It recognizes an [object](#games) that you taught it |
 
 - **When your AI has to look**, because there are no words to read, WormDive asks you first. It looks about every 10 seconds for 20 minutes, or for an hour about every 30 seconds, and never more than 120 times, and each look counts toward your plan or bill.
 - **It can do something then:** “When the render is done, close the app.” It can also run one of your macros or play a game it was trained for. WormDive asks first whether it may. When it happens, this starts as soon as no other task runs, and important steps are asked about as usual. Without an answer in 55 seconds it does not go ahead.
@@ -253,11 +253,11 @@ WormDive can learn to play a game on this PC, without an AI account. The plugin 
 
 Say “play” and the name of the game, and it plays until you take over. That works without the plugin. **Games shared by others** lists trained games from the [games](games) folder of this repository to download. **Share** shows everything that your file would contain and saves it. WormDive never sends it anywhere.
 
-Game training is for single-player games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Online games and games that bring a program against cheating are refused, also for playing. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
+Game training is for games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
 
-**Objects**, also under **Games**, lets WormDive recognize things in a game that you play alone, such as coins, doors, or enemies, at other angles, sizes, and distances. **Download** fetches the vision model for it once (89 MB). Then open the game, take a picture, draw a box around one of them, and give it a name. Or leave that to your AI: “This is a barrel. Find the others.” After that, ask for what you want, such as “collect the coins” or “turn toward the nearest enemy”. Your AI sets the rules, and WormDive looks many times a second and reacts by itself. It plays on while your AI thinks and improves the rules, so nothing is missed in between. Two or three examples from different sides make it much surer. If it mixes something up, say so, such as “that is a rock, not a coin”.
+**Objects**, also under **Games**, lets WormDive recognize things in a game, such as coins, doors, or enemies, at other angles, sizes, and distances. **Download** fetches the vision model for it once (89 MB). Then open the game, take a picture, draw a box around one of them, and give it a name. Or leave that to your AI: “This is a barrel. Find the others.” After that, ask for what you want, such as “collect the coins” or “turn toward the nearest enemy”. Your AI sets the rules, and WormDive looks many times a second and reacts by itself. It plays on while your AI thinks and improves the rules, so nothing is missed in between. Two or three examples from different sides make it much surer. If it mixes something up, say so, such as “that is a rock, not a coin”.
 
-WormDive asks once for each game whether you play it alone, and refuses online games such as Roblox and games that bring a program against cheating. The recognizing happens on this PC, quickly on a graphics card and about once a second without a fast one. Things that are very small, far away, or mostly hidden are missed. What it learned stays in the **objects** folder of the WormDive data folder until you remove it under **Games**.
+The recognizing happens on this PC, quickly on a graphics card and about once a second without a fast one. Things that are very small, far away, or mostly hidden are missed. What it learned stays in the **objects** folder of the WormDive data folder until you remove it under **Games**.
 
 ### Plugins and macros
 
@@ -313,7 +313,7 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 ## Limits
 
 - Windows blocks control of programs that run as administrator, and of sign-in and permission screens.
-- Reaction to what appears on screen is fast (about 10 milliseconds) when WormDive knows what to watch for. It can also turn the camera toward something, which is meant for games you play alone. Decisions by the AI take seconds, so it is not suited to fast competitive games. Some games forbid automation.
+- Reaction to what appears on screen is fast (about 10 milliseconds) when WormDive knows what to watch for. In games your AI says once what to go for and which keys there are. This PC then follows every target at each new picture, finds out the mouse speed, aims a moment ahead, and shoots only when it is on target, in 2D and 3D. A target that turns around suddenly can still be missed for a moment. Decisions by the AI take seconds, so it is not suited to fast competitive games.
 - While the PC is locked, WormDive watches only for downloads, commands, and the power, and while it is asleep for nothing. It can miss what shows for only a few seconds.
 - Words in pictures are read with the text reader of Windows. It needs a language that has one, such as English. You can add one in Windows Settings under **Time & language > Language**. Read words can have wrong letters.
 - Web searches through an API key cost about 1 cent each. You can turn them off.
@@ -343,7 +343,7 @@ To publish a new version:
 | Folder | Contents |
 | --- | --- |
 | src | The app. `main.cjs` starts it, `controller.cjs` runs tools, `desktop-plan.cjs` runs plans, `providers.cjs` and `ai-clients.cjs` talk to the AI, and `ai-ready.cjs` keeps AI programs ready for the next task. `remarks.cjs` brings what you say during a task into its conversation. `watcher.cjs` waits for what happens in windows, and `events.cjs` for downloads, commands, the power, and apps. `picture-words.cjs` finds words read in a picture. `sight.cjs` tells whether a request needs a look at the screen, and `nearest.cjs` picks notes, messages, and tools that fit it. `ui-feed.cjs` tells the windows of WormDive what is new |
-| native | The Windows helper for input, capture, and reading controls. `Eyes.cs` looks at single windows and reads the words in their picture, `Awake.cs` keeps covered apps up to date, and `Game.cs` keeps reacting to the screen while the AI thinks. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
+| native | The Windows helper for input, capture, and reading controls. `Eyes.cs` looks at single windows and reads the words in their picture, `Awake.cs` keeps covered apps up to date, and `Game.cs` keeps reacting to the screen while the AI thinks, and `Skills.cs` with `Pilot.cs` plays by a goal: it follows what moves, aims, and steers. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | training | Example requests that teach WormDive what people mean. After a change, run `node scripts/setup-meaning.cjs` |
 | extension | The browser extension |

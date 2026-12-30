@@ -15,7 +15,7 @@ const { EVENTS, describe, lacks } = require('./events.cjs');
 // view({ picture, name, read, keep }) does the same with a picture of a video that the browser extension took.
 // notices() gives { allowed, items: [{ id, app, text }] }.
 // events: what happens without anything to see, such as the end of a download. See events.cjs.
-// objects.watch(window, name, alone) gives { name, look(image) } for something that WormDive learned to recognize in a game.
+// objects.watch(window, name) gives { name, look(image) } for something that WormDive learned to recognize in a game.
 
 const MOST = 10, KEPT = [10, 30, 60], LONGEST = 12 * 60;
 // The PC rests at least this many times longer than a check took, so quick checks come often and slow ones do not load it.
@@ -207,9 +207,9 @@ class Watcher {
   }
 
   // until: appears, disappears, closes, changes, seen, said, notified, object_appears, object_gone, or one of EVENTS. text: the words it is about.
-  // alone(name): whether the user plays that game alone. what: for an AI that looks.
+  // what: for an AI that looks.
   // then: what to do afterwards. again: go on and tell every time. agree({ title, every, most }): whether an AI may look.
-  async add({ until, text, alike, what, window: named, picture, level, job, minutes = until === 'seen' ? 20 : EVENTS[until] ? LONGEST : 60, say, then, again }, agree = async () => true, asked = '', alone = async () => false) {
+  async add({ until, text, alike, what, window: named, picture, level, job, minutes = until === 'seen' ? 20 : EVENTS[until] ? LONGEST : 60, say, then, again }, agree = async () => true, asked = '') {
     if (this.watches.filter(({ macro }) => !macro).length >= MOST) throw new Error('WormDive already watches for ' + MOST + ' things. Stop one first.');
     if (['appears', 'disappears', 'said', 'object_appears', 'object_gone'].includes(until) && !text) throw new Error('Give the words in text.');
     if (until === 'seen' && !what) throw new Error('Say in what how it looks when it happens.');
@@ -241,7 +241,7 @@ class Watcher {
     if (seen.gone || seen.own) throw new Error('No window is there to watch.');
     if (this.hidden(seen)) throw new Error('WormDive does not watch private windows, password managers, or apps that the user left out.');
     if (until === 'closes') return this.begin(seen, about, { way: 'window' });
-    if (/^object/.test(until)) return this.addObject(seen, about, alone);
+    if (/^object/.test(until)) return this.addObject(seen, about);
     if (until === 'seen') {
       if (!this.view || !this.judge || !this.canSee()) throw new Error('The AI the user chose cannot look at pictures. It needs a model that can see.');
       const every = Math.max(NEAREST, Math.min(LONGEST, minutes) * 60_000 / LOOKS);
@@ -311,11 +311,11 @@ class Watcher {
     } catch (error) { if (error.told) return error.message; throw error; }
   }
 
-  // Only in games that the user plays alone, and only on this PC. No AI sees the picture.
-  async addObject(seen, about, alone) {
+  // Only on this PC. No AI sees the picture.
+  async addObject(seen, about) {
     const objects = this.objects();
     if (!objects || !this.view) throw new Error('Recognizing objects is unavailable.');
-    const thing = await objects.watch(seen.window, about.text, alone), now = await this.view({ window: seen.window, send: 'one' });
+    const thing = await objects.watch(seen.window, about.text), now = await this.view({ window: seen.window, send: 'one' });
     if (!now.image || now.black) throw new Error('Nothing in that window can be seen now. Bring it into view and try again.');
     const there = (await thing.look(now.image)).some(({ name }) => name === thing.name), gone = about.until === 'object_gone';
     if (gone ? !there : there && !about.again) return { already: true, note: '“' + thing.name + '” is ' + (gone ? 'not there. Look at the game, and teach it again with learn_object if it is.' : 'there already.' + (about.then ? ' Do now what the user wanted afterwards.' : '')) };

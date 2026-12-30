@@ -11,16 +11,11 @@ const FILES = [{ name: 'onnx/model.onnx', size: 88532934, hash: 'f22797eabf810a7
 
 // FINE and COARSE: squares in a picture. A PC without a fast graphics card gets fewer. CLOSE: how much nearer a small area is looked at.
 const FINE = 1296, COARSE = 576, SLOW = 150, CLOSE = 4, MOST = 24, EXAMPLES = 8, REST = 180_000, ANSWER = 60_000;
-// What programs against cheating are called. A game that brings one is played against others, and may close the account of whoever uses this.
-const GUARD = /easy.?anti.?cheat|^eac(?:$|[ _.-])|battl.?eye|^be(?:client|service|launcher)|_be\.exe$|anti.?cheat|ricochet|faceit|nprotect|gameguard|xigncode|^equ8|start_protected_game|byfron|hyperion/i;
-const ONLINE = /^roblox(?!studio)/i;
-// Folders that hold many programs. What is beside the game there belongs to others.
-const SHARED = /^(?:common|steamapps|program files.*|programs|windowsapps|(?:my |epic )?games|system32|windows|desktop|downloads|documents|users)$|^$/i;
 
 const name = z.string().trim().min(1).max(40).regex(/^[^\p{Cc}\p{Cf}]*$/u);
 const packed = z.string().max(1_000_000).regex(/^[A-Za-z0-9+/]*=*$/);
 const kept = z.object({
-  app: z.string().max(200), title: z.string().max(300), name: z.string().max(60), alone: z.boolean(),
+  app: z.string().max(200), title: z.string().max(300), name: z.string().max(60),
   objects: z.array(z.object({
     name, picture: z.string().max(60_000).regex(/^data:image\/png;base64,/).nullable(),
     examples: z.array(z.object({ own: packed, others: packed, wrong: packed, colors: z.array(z.number()).length(13).nullable() })).min(1).max(EXAMPLES),
@@ -30,19 +25,6 @@ const kept = z.object({
 const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const numbers = (text) => { const data = Buffer.from(text, 'base64'); return new Int8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.length)); };
 const text = (data) => Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64');
-
-// Whether a program against cheating lies next to the game, or in one of the two folders above.
-async function guarded(file) {
-  if (!file) return false;
-  let folder = path.dirname(file);
-  if (GUARD.test(path.basename(file))) return true;
-  for (let i = 0; i < 3 && !SHARED.test(path.basename(folder)); i++, folder = path.dirname(folder))
-    if ((await fs.readdir(folder).catch(() => [])).some((entry) => GUARD.test(entry))) return true;
-  return false;
-}
-
-// Whether this is a game against other people, where help from a program is cheating.
-async function online(native, window) { return ONLINE.test(window.app) || guarded(await native.request('program', { process: window.process }).catch(() => null)); }
 
 // Objects that WormDive learned to recognize, for each game. The numbers that describe them stay on this PC. page: opens the hidden page that does the recognizing.
 class Objects {
@@ -86,19 +68,12 @@ class Objects {
     const browser = (await this.native.request('browsers').catch(() => []))?.some?.((entry) => plain(entry.name ?? entry) === plain(window.app));
     const about = { app: window.app.slice(0, 200), title: browser ? window.title.slice(0, 300) : '' };
     const name = (window.title || window.app).slice(0, 60);
-    return { window, name, game: this.games.get(this.keyOf(about)) ?? { ...about, name, alone: false, objects: [] } };
+    return { window, name, game: this.games.get(this.keyOf(about)) ?? { ...about, name, objects: [] } };
   }
 
-  // Only for games without other people. ask: gets the name of the game and gives whether the user plays it alone.
-  async allow(handle, ask) {
-    const { window, name, game } = await this.gameOf(handle);
-    if (await online(this.native, window)) throw new Error('“' + name + '” is an online game or has a program against cheating. WormDive recognizes objects only in games that are played alone. Tell the user, and do not try it another way.');
+  async allow(handle) {
+    const { window, game } = await this.gameOf(handle);
     if (!this.model.installed) throw new Error('Object recognition is not on this PC yet. The user can download it in the WormDive window under Games, Objects. It is ' + Math.round(this.model.total / 1e6) + ' MB.');
-    if (!game.alone) {
-      if (!await ask(name)) throw new Error('The user did not confirm that this game is played alone. Do not recognize objects in it, and do not try it another way.');
-      game.alone = true;
-      await this.save(game);
-    }
     return { window, game };
   }
 
@@ -206,8 +181,8 @@ class Objects {
   }
 
   // For the watcher: one object of the game in a window. look(image): what of the game is in a picture of that window, as { name, sure }.
-  async watch(handle, wanted, ask) {
-    const { game } = await this.allow(handle, ask), [name] = this.named(game, [wanted]);
+  async watch(handle, wanted) {
+    const { game } = await this.allow(handle), [name] = this.named(game, [wanted]);
     return { name, look: async (image) => {
       // It may have been taught again or forgotten meanwhile.
       const now = this.games.get(this.keyOf(game));
@@ -235,4 +210,4 @@ class Objects {
   dispose() { this.model.cancel(); this.close(); }
 }
 
-module.exports = { Objects, guarded, online };
+module.exports = { Objects };

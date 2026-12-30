@@ -164,7 +164,7 @@ class PipeClient {
         };
         signal?.addEventListener('abort', cancel, { once: true });
         // A large picture and a long command take minutes. What repeats goes on until it is done or stopped.
-        const endless = args?.repeat || name === 'react' && !(args?.seconds <= 60);
+        const endless = args?.repeat || ['react', 'play'].includes(name) && !(args?.seconds <= 60);
         if (!endless) timeout = setTimeout(cancel, name === 'draw_picture' || name === 'run_command' ? 11 * 60_000 : 125_000);
         socket.write(JSON.stringify({ id, name, args }) + '\n');
       });
