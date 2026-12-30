@@ -206,7 +206,7 @@
     const capture = current.captures[source];
     current.captures[source] = null;
     if (!capture) return;
-    if (capture.node) { capture.node.onaudioprocess = null; capture.node.disconnect(); }
+    capture.node?.disconnect();
     release(capture.stream);
     capture.context?.close().catch(() => {});
     deliver(current, source, capture.segmenter?.finish(capture.clock.time ?? Date.now()));
@@ -229,12 +229,10 @@
       capture.heard = Date.now();
       // It plays nothing, so it must not stall when the speakers are unplugged.
       capture.context = new AudioContext({ sampleRate: RATE, sinkId: { type: 'none' } });
-      capture.node = capture.context.createScriptProcessor(1024, 1, 1);
-      capture.node.onaudioprocess = ({ inputBuffer }) => {
+      const node = await window.wormdiveSound.tap(capture.context, 1024, (chunk) => {
         if (!wanted()) return;
         capture.heard = Date.now();
         if (!capture.works) { capture.works = true; current.problems.delete(source); }
-        const chunk = inputBuffer.getChannelData(0).slice();
         const now = capture.clock.after(chunk.length, capture.heard);
         // WormDive's own voice is not part of the meeting.
         if (window.wormdiveSpeech?.active && (source === 'microphone' || isPlain(capture))) {
@@ -247,9 +245,10 @@
         const utterance = capture.segmenter.push(chunk, now, capture.watch.voice);
         current.onLevel?.(source, Math.min(100, Math.round(320 * capture.segmenter.level)));
         deliver(current, source, utterance);
-      };
-      capture.context.createMediaStreamSource(stream).connect(capture.node);
-      capture.node.connect(capture.context.destination);
+      });
+      if (!wanted()) return;
+      capture.node = node;
+      capture.context.createMediaStreamSource(stream).connect(node);
       await capture.context.resume();
     } catch (error) {
       if (!wanted()) return;

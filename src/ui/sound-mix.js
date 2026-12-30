@@ -23,7 +23,7 @@
   function close(mix) {
     if (!open.delete(mix)) return;
     clearInterval(mix.timer);
-    if (mix.tap) { mix.tap.port.onmessage = null; mix.tap.disconnect(); }
+    mix.tap?.disconnect();
     for (const { stream } of Object.values(mix.inputs)) release(stream);
     mix.context.close().catch(() => {});
   }
@@ -42,8 +42,6 @@
         mix.all = context.createDynamicsCompressor();
         mix.all.threshold.value = -6;
         mix.all.ratio.value = 12;
-        await context.audioWorklet.addModule('sound-tap.js');
-        mix.tap = new AudioWorkletNode(context, 'sound-tap', { channelCount: CHANNELS, channelCountMode: 'explicit', processorOptions: { block: BLOCK, channels: CHANNELS } });
         mix.encoder = new AudioEncoder({ output: onChunk, error(error) { if (open.has(mix)) onError(error); } });
         const config = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: CHANNELS, bitrate: 128_000, aac: { format } };
         if (!(await AudioEncoder.isConfigSupported(config)).supported) throw new Error('This Windows has no AAC sound. Install the Media Feature Pack in Windows Settings, under Optional features.');
@@ -52,15 +50,17 @@
         mix.missing = sources.filter((name) => mix.inputs[name].error);
         if (!silent && mix.missing.length === sources.length) throw mix.inputs[sources[0]].error;
         if (!open.has(mix)) return null;
-        mix.tap.port.onmessage = ({ data }) => {
+        const tap = await window.wormdiveSound.tap(context, BLOCK, (data) => {
+          if (!open.has(mix)) return;
           const block = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: BLOCK, numberOfChannels: CHANNELS, timestamp: Math.round(mix.samples / RATE * 1e6), data });
           mix.samples += BLOCK;
           onBlock(mix.samples);
           mix.encoder.encode(block);
           block.close();
-        };
+        }, CHANNELS);
+        if (!open.has(mix)) return null;
+        mix.tap = tap;
         mix.all.connect(mix.tap);
-        mix.tap.connect(context.destination);
         await context.resume();
         // A device that was unplugged or changed is opened again. Until then the other one goes on.
         mix.timer = setInterval(() => {
@@ -70,7 +70,11 @@
           }
         }, 1000);
         return mix;
-      } catch (error) { close(mix); throw error; }
+      } catch (error) {
+        if (!open.has(mix)) return null;
+        close(mix);
+        throw error;
+      }
     })();
     return mix;
   }

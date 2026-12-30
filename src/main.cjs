@@ -1979,6 +1979,8 @@ function talking(on) {
   const more = settings.followUps && handsFree.after;
   if (more) listenForFollowUp();
   handsFree.followUntil = Math.max(held === Infinity ? 0 : held, more ? handsFree.followUntil : 0);
+  // The bar shows how much time is left.
+  renderState(controller.snapshot());
 }
 
 // Whether the last thing WormDive said was a question, so that any words can be the answer.

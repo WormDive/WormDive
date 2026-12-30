@@ -38,11 +38,9 @@
       const segmenter = new window.SpeechSegmenter({ rate, maximum: LONGEST });
       const watch = window.wormdiveSound.voiceWatch();
       const nods = window.wormdiveNods?.listener();
-      current.node = current.context.createScriptProcessor(1024, 1, 1);
-      current.node.onaudioprocess = ({ inputBuffer }) => {
+      const node = await window.wormdiveSound.tap(current.context, 1024, (samples) => {
         if (capture !== current) return;
         if (blocked) { segmenter.reset(); watch.restart(); nods?.take(); return; }
-        const samples = inputBuffer.getChannelData(0).slice();
         watch.hear(samples);
         segmenter.silence = patience;
         const speech = segmenter.push(samples, watch.voice);
@@ -57,9 +55,10 @@
         const pause = segmenter.pauses;
         if (audio) api.call('utterance', { audio, part: !speech, same: !!speech && segmenter.same, ...(over && { over }), ...(nodded?.length && { nodded: [...nodded] }) }).then((wait) => { if (segmenter.settle(pause, wait) && wait >= 3) nods?.encourage(); }).catch((error) =>
           window.dispatchEvent(new CustomEvent('voice-error', { detail: error.message })));
-      };
-      current.context.createMediaStreamSource(stream).connect(current.node);
-      current.node.connect(current.context.destination);
+      });
+      if (capture !== current) return;
+      current.node = node;
+      current.context.createMediaStreamSource(stream).connect(node);
       await current.context.resume();
     } catch (error) {
       if (capture === current) fail(error);

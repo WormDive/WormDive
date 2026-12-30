@@ -54,6 +54,15 @@ window.wormdiveSound = (() => {
     });
   }
 
+  // Gives every sample that is played into it, in blocks, however busy the window is. A second channel follows the first in the same block.
+  async function tap(context, block, onBlock, channels = 1) {
+    await context.audioWorklet.addModule('sound-tap.js');
+    const node = new AudioWorkletNode(context, 'sound-tap', { channelCount: channels, channelCountMode: 'explicit', processorOptions: { block, channels } });
+    node.port.onmessage = ({ data }) => onBlock(data);
+    node.connect(context.destination);
+    return node;
+  }
+
   // How loud it is right now, from 0 to 100.
   function levelOf(analyser) {
     const samples = new Uint8Array(analyser.fftSize);
@@ -107,5 +116,5 @@ window.wormdiveSound = (() => {
     };
   }
 
-  return { list, find, openMicrophone, useSpeaker, play, levelOf, voiceWatch, meter };
+  return { list, find, openMicrophone, useSpeaker, play, tap, levelOf, voiceWatch, meter };
 })();

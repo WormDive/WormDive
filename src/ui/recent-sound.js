@@ -36,7 +36,7 @@
     capture = null;
     if (!current) return;
     clearInterval(current.timer);
-    if (current.node) { current.node.onaudioprocess = null; current.node.disconnect(); }
+    current.node?.disconnect();
     current.stream?.getTracks().forEach((track) => track.stop());
     current.context?.close().catch(() => {});
   }
@@ -58,17 +58,16 @@
       current.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => { if (wanted()) start(recent); });
       current.context = new AudioContext({ sampleRate: RATE, sinkId: { type: 'none' } });
-      current.node = current.context.createScriptProcessor(4096, 1, 1);
-      current.node.onaudioprocess = ({ inputBuffer }) => {
+      const node = await window.wormdiveSound.tap(current.context, 4096, (chunk) => {
         if (!wanted()) return;
         current.heard = Date.now();
         told = false;
-        const chunk = inputBuffer.getChannelData(0);
         // WormDive's own voice is nothing the user asks about.
         recent.push(window.wormdiveSpeech?.active && isPlain(current) ? new Float32Array(chunk.length) : chunk);
-      };
-      current.context.createMediaStreamSource(stream).connect(current.node);
-      current.node.connect(current.context.destination);
+      });
+      if (!wanted()) return;
+      current.node = node;
+      current.context.createMediaStreamSource(stream).connect(node);
       await current.context.resume();
     } catch (error) {
       if (!wanted()) return;

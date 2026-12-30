@@ -128,17 +128,16 @@
       current.analyser.fftSize = 256;
       const source = current.context.createMediaStreamSource(stream);
       source.connect(current.analyser);
-      current.node = current.context.createScriptProcessor(1024, 1, 1);
-      current.node.onaudioprocess = ({ inputBuffer }) => {
+      const node = await sound.tap(current.context, 1024, (heard) => {
         if (current.releasing) return;
-        const heard = inputBuffer.getChannelData(0);
         current.watch.hear(heard);
         // While keys are held, the end is not a pause, but a small sound still fits in one.
         if (current.said) current.nods?.hear(heard.length / rate, talking);
-        current.sound.push(new Float32Array(heard));
-      };
-      source.connect(current.node);
-      current.node.connect(current.context.destination);
+        current.sound.push(heard);
+      });
+      if (clip !== current || current.releasing) return;
+      current.node = node;
+      source.connect(node);
       const recorder = new MediaRecorder(stream);
       current.recorder = recorder;
       current.encoded = new Promise((resolve) => {

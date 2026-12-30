@@ -85,10 +85,7 @@ const audioPage = (() => {
       current.stream = await sound.openMicrophone(value('audioinput'));
       current.stream.getTracks()[0].addEventListener('ended', () => { if (test === current) stop('The microphone was disconnected.'); });
       const source = current.context.createMediaStreamSource(current.stream);
-      const node = current.context.createScriptProcessor(1024, 1, 1);
-      node.onaudioprocess = ({ inputBuffer }) => { if (test === current) watch.hear(inputBuffer.getChannelData(0)); };
-      source.connect(node);
-      node.connect(current.context.destination);
+      source.connect(await sound.tap(current.context, 1024, (samples) => { if (test === current) watch.hear(samples); }));
       return source;
     }, (level, time) => {
       if (level > 4) heard++;
