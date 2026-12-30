@@ -104,7 +104,7 @@ const settingInput = z.strictObject({
   includeInFallback: z.boolean(), blind: z.boolean().optional(),
   fallbackEnabled: z.boolean(),
   model: z.string().trim().max(180),
-  effort: z.enum(['', ...EFFORTS]).optional(),
+  effort: z.enum(['', ...EFFORTS]).optional(), tier: z.string().regex(/^[\w.-]{0,40}$/).optional(),
   base: z.string().trim().max(400),
   key: z.string().trim().max(2048),
   removeKey: z.boolean(),
@@ -484,7 +484,7 @@ function providerPool(id) {
     resolve(account) {
       const id = account.provider;
       const current = providerProfiles(id, settings.profiles).accounts.find(({ id }) => id === account.id);
-      if (!current || current.secret !== account.secret || current.base !== account.base || current.model !== account.model || (current.effort ?? '') !== (account.effort ?? ''))
+      if (!current || current.secret !== account.secret || current.base !== account.base || current.model !== account.model || (current.effort ?? '') !== (account.effort ?? '') || (current.tier ?? '') !== (account.tier ?? ''))
         throw Object.assign(new Error('An account used by this task changed. Start a new request with the updated settings.'), { changed: true });
       return providerConfig(id, account);
     },

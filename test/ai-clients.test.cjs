@@ -40,6 +40,9 @@ for (const kind of ['codex', 'claude']) {
       assert.equal(thread.config['features.shell_tool'], false);
       assert.equal(thread.config['mcp_servers.personal.enabled'], false);
       assert.equal(turn.effort, 'low');
+      assert.ok(!('serviceTier' in turn), 'Fast mode is only used when it was turned on');
+      const { options: more } = task();
+      assert.equal(JSON.parse(await runProvider({ ...more, config: { ...config(kind), tier: 'priority' } })).input.turn.serviceTier, 'priority');
     } else {
       assert.equal(answer.args[answer.args.indexOf('--tools') + 1], '');
       assert.equal(answer.args[answer.args.indexOf('--effort') + 1], 'low');
@@ -78,6 +81,7 @@ for (const kind of ['codex', 'claude']) {
     const { models, note } = await listModels(config(kind), new AbortController().signal);
     assert.equal(models.length, 1);
     assert.deepEqual(models[0].efforts, kind === 'codex' ? ['low'] : ['low', 'high']);
+    assert.deepEqual(models[0].fast, kind === 'codex' ? { id: 'priority', about: '2x speed' } : undefined);
     assert.match(note, /^Using/);
   });
 }

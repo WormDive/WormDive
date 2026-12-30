@@ -88,7 +88,7 @@ function configFor(provider, profile, key) {
   if (!Object.hasOwn(providers, provider)) throw new Error('Select an AI provider.');
   const defaults = providers[provider];
   const model = (profile.model ?? defaults.model).trim();
-  if (defaults.client) return { ...defaults, model, effort: profile.effort || '', ...(profile.blind && { blind: true }), program: profile.base?.trim() || '' };
+  if (defaults.client) return { ...defaults, model, effort: profile.effort || '', ...(profile.tier && { tier: profile.tier }), ...(profile.blind && { blind: true }), program: profile.base?.trim() || '' };
   if (!model) throw new Error('Enter the exact API model ID for ' + defaults.label + '.');
   let base;
   try { base = new URL(provider === 'compatible' ? profile.base : defaults.base); }

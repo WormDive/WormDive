@@ -131,7 +131,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('backup').value = next.backup;
   const group = next.profiles[next.provider];
   const active = group.accounts.find(({ id }) => id === group.active);
-  byId('model-label').textContent = !next.ready ? 'No AI chosen yet' : [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning'].filter(Boolean).join(' · ');
+  byId('model-label').textContent = !next.ready ? 'No AI chosen yet' : [group.label, active.model, active.effort && effortNames[active.effort].replace(/ \(.*/, '') + ' reasoning', active.tier && 'Fast mode'].filter(Boolean).join(' · ');
   byId('speed').value = next.speed;
   byId('tasks-at-once').value = next.tasksAtOnce;
   keyBoxes.show(byId('shortcut'), next.shortcut);
@@ -200,6 +200,15 @@ function renderModels(selected) {
   byId('other-model-field').hidden = byId('model').value !== OTHER || !byId('model-note').dataset.failed;
 }
 
+// Only for a model that offers it. Until the list is there, what was saved stays as it is.
+function renderFast(on, saved = '') {
+  const fast = models.find(({ id }) => id === chosenModel())?.fast, tier = fast?.id ?? (models.length ? '' : saved);
+  byId('fast').value = tier;
+  byId('fast').checked = !!tier && on;
+  byId('fast-field').hidden = !tier;
+  byId('fast-field').title = fast?.about ?? '';
+}
+
 function renderEfforts(selected) {
   const levels = models.find(({ id }) => id === chosenModel())?.efforts ?? ['low', 'medium', 'high', 'xhigh'];
   const shown = ['', ...levels];
@@ -238,7 +247,7 @@ async function loadModels() {
     if (turn !== modelRequest) return;
   }
   const model = wanted ?? (chosenModel() || account?.model || group.model);
-  const effort = byId('effort').value;
+  const effort = byId('effort').value, fast = byId('fast').checked;
   const note = byId('model-note');
   const key = byId('key').value.trim(), base = byId('base').value.trim();
   delete note.dataset.failed;
@@ -264,6 +273,7 @@ async function loadModels() {
   renderModels(models.find(({ id }) => wanted && id.startsWith(wanted) && !/[a-z]/i.test(id.slice(wanted.length)))?.id ?? model);
   wanted = undefined;
   renderEfforts(effort);
+  renderFast(fast, byId('fast').value);
 }
 
 function renderAccounts() {
@@ -308,6 +318,7 @@ function renderAccount() {
   byId('other-model').value = '';
   renderModels(account?.model ?? group.model);
   renderEfforts(account?.effort ?? '');
+  renderFast(!!account?.tier, account?.tier);
   byId('key').value = '';
   byId('key').placeholder = account?.savedKey ? 'Saved key available' : account?.environmentKey ? 'Key available from environment' : 'Enter API key';
   byId('remove-key').checked = false;
@@ -422,7 +433,7 @@ async function save(test) {
       provider, backup: byId('backup').value, accountId: byId('account').value || null, accountName: byId('account-name').value,
       priority: byId('priority').valueAsNumber, includeInFallback: byId('include-fallback').checked,
       fallbackEnabled: byId('fallback-enabled').checked,
-      model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, base: byId('base').value, key: byId('key').value,
+      model: chosenModel(), ...(models.some(({ id }) => id === chosenModel()) && { blind: models.find(({ id }) => id === chosenModel()).images === false }), effort: byId('effort').value, tier: byId('fast').checked ? byId('fast').value : '', base: byId('base').value, key: byId('key').value,
       removeKey: byId('remove-key').checked, speed: byId('speed').value, tasksAtOnce: Number(byId('tasks-at-once').value), shortcut: keyBoxes.read(byId('shortcut')),
       // Unchanged text is left out, so it cannot undo what was changed by voice or in the file meanwhile.
       ...(byId('personality').value !== savedPersonality && { personality: byId('personality').value }), approvals: document.querySelector('input[name=approvals]:checked').value, ...Object.fromEntries(Object.entries(switches).map(([id, name]) => [name, byId(id).checked])),
@@ -543,6 +554,7 @@ byId('model').addEventListener('change', () => {
   byId('other-model-field').hidden = byId('model').value !== OTHER;
   if (byId('model').value === OTHER) byId('other-model').focus();
   renderEfforts(byId('effort').value);
+  renderFast(byId('fast').checked);
 });
 byId('open-client').addEventListener('click', async () => {
   await call('open-client', { provider: byId('provider').value, base: byId('base').value });

@@ -77,7 +77,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (!message.method) return waiting.get(String(message.id))?.(message);
     const results = {
       initialize: {}, 'account/read': { account: mode === 'out' ? null : { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true },
-      'model/list': { data: [{ model: 'm1', displayName: 'M One', hidden: false, inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }] }, { model: 'h', hidden: true }] },
+      'model/list': { data: [{ model: 'm1', displayName: 'M One', hidden: false, defaultServiceTier: null, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }], inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }] }, { model: 'h', hidden: true }] },
       'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: mode === 'chatty' ? 't' + ++next : 't' } }, 'turn/start': mode === 'talk' ? { turn: { id: 'u' } } : {},
     };
     if (message.id !== undefined) send({ id: message.id, result: results[message.method] });

@@ -38,6 +38,7 @@ function savedAccount(provider, group, input, encrypt) {
     ...(existing ?? defaultAccount(provider)),
     id: existing?.id ?? randomUUID(),
     name: input.accountName, model: input.model, blind: input.blind ?? (input.model === existing?.model && !!existing?.blind), effort: input.effort ?? existing?.effort ?? '',
+    tier: input.tier ?? (input.model === existing?.model && existing?.tier || ''),
     base: provider === 'compatible' || providers[provider].client ? input.base : providers[provider].base,
     priority: input.priority, fallback: input.includeInFallback,
   };

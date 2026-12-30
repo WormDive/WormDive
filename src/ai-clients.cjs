@@ -199,6 +199,11 @@ const recent = new Map(), sameChoice = ({ program, model, effort, webSearch, fol
 
 const problem = (message, limit) => Object.assign(new Error(message), { limit });
 
+const fastTier = ({ serviceTiers = [], defaultServiceTier: usual }) => {
+  const tier = serviceTiers.find(({ id, name }) => id !== usual && /\bfast\b/i.test(name));
+  return tier && { fast: { id: tier.id, about: tier.description ?? '' } };
+};
+
 // Codex speaks JSON-RPC and can call tools that this app provides.
 const codex = {
   // What belongs to no conversation of the task at hand goes nowhere: one from before can still say something.
@@ -242,6 +247,8 @@ const codex = {
         models: data.filter(({ hidden }) => !hidden).sort((left, right) => right.isDefault - left.isDefault).map((model) => ({
           id: model.model, name: model.displayName, images: model.inputModalities?.includes('image') ?? null,
           efforts: LEVELS.filter((level) => model.supportedReasoningEfforts.some(({ reasoningEffort }) => reasoningEffort === level)),
+          // A quicker way to the same model, which uses the plan faster.
+          ...fastTier(model),
         })),
       };
     } finally { link.close(); }
@@ -357,7 +364,7 @@ const codex = {
         last = '';
         well = false;
         const begun = await call('turn/start', {
-          threadId: thread.id, ...(options.effort && { effort: options.effort }),
+          threadId: thread.id, ...(options.effort && { effort: options.effort }), ...(options.tier && { serviceTier: options.tier }),
           input: [{ type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', url: 'data:' + picture.mime + ';base64,' + picture.image })), ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
         });
         turn.id ??= begun?.turn?.id;
