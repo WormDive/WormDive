@@ -1,3 +1,4 @@
+const { Playing, beside, inputsOf, FIRST_LOOK, NOTE } = require('./playing.cjs');
 const { EventEmitter } = require('node:events');
 const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -22,6 +23,9 @@ function inputStep({ action, ...fields }, index) {
   if (missing.length) throw new Error('Step ' + (index + 1) + ' (' + action + ') needs ' + missing.join(' and ') + '. No step was performed.');
   return { ...fields, type: action, ...(action === 'scroll' && { vertical: fields.vertical ?? 0, horizontal: fields.horizontal ?? 0 }) };
 }
+
+// The picture that the AI had. One message to the helper has room for about two million characters.
+const pictureOf = ({ data }) => typeof data === 'string' && data.length < 1_500_000 ? { picture: data } : {};
 
 function checkRules(rules, first) {
   for (const [index, rule] of rules.entries()) {
@@ -181,9 +185,17 @@ class Controller extends EventEmitter {
     session.layoutAt = Date.now();
     session.observeAfter = Date.now();
     session.frame = null;
-    if (!session.acting) return;
+    if (!session.acting && !this.playing(session)) return;
     session.generation = ++this.generation;
     this.native.arm(session.generation, session.mode === 'control', true);
+  }
+
+  // What reacts to the screen beside the AI right now, or null.
+  playing(session) { return session?.playing && !session.playing.result ? session.playing : null; }
+
+  // The task goes on under its new number. What runs beside it stays, and rests during a pause.
+  rearm(session, asked = false) {
+    this.native.arm(session.generation, session.mode === 'control', true, asked, { keep: !!this.playing(session), resting: !!session.paused });
   }
 
   layoutChangedDuring(began) { return (this.session?.layoutAt ?? 0) >= began; }
@@ -343,7 +355,7 @@ class Controller extends EventEmitter {
     if (approved && review.choices && !review.choices.includes(choice)) throw new Error('Choose one of the answers.');
     this.review = null;
     clearTimeout(review.timeout);
-    if (approved && this.session) this.native.arm(this.session.generation, this.session.mode === 'control', true, true);
+    if (approved && this.session) this.rearm(this.session, true);
     review.resolve(review.choices ? (approved ? choice : null) : approved);
     while (!this.review && this.questions.length) this.questions.shift()();
     this.emit('marks');
@@ -396,6 +408,15 @@ class Controller extends EventEmitter {
   }
 
   async observe(session, signal) {
+    const play = session?.playing, result = await this.look(session, signal);
+    if (!play) return result;
+    const { text, recent } = await play.seen();
+    // Its end is told once.
+    if (text?.over && session.playing === play) session.playing = null;
+    return text ? { ...result, text: { ...result.text, playing: text }, ...(recent && { recent }) } : result;
+  }
+
+  async look(session, signal) {
     this.require(session, signal);
     if (session.acting) throw new Error('Wait for the current input to finish.');
     if (session.beforeObserve) {
@@ -525,7 +546,7 @@ class Controller extends EventEmitter {
     session.doing = this.status;
     session.generation = ++this.generation;
     session.frame = null;
-    this.native.arm(session.generation, session.mode === 'control', true);
+    this.rearm(session);
     this.status = 'Paused. Say “continue” when ready';
     this.emit('marks');
     this.update();
@@ -535,7 +556,7 @@ class Controller extends EventEmitter {
   resumeTask() {
     if (!this.session?.paused) return false;
     this.session.paused = false;
-    this.native.arm(this.session.generation, this.session.mode === 'control', true, true);
+    this.rearm(this.session, true);
     this.emit('marks');
     this.status = this.session.doing;
     this.update();
@@ -631,6 +652,9 @@ class Controller extends EventEmitter {
       this.lastPoint = { x: action.x, y: action.y };
       this.update();
     }
+    // While it plays on, the picture that the AI had may be old. A named control is found again wherever it is.
+    if (this.playing(session) && action.type === 'click' && !control?.name && !await this.native.request('samePlace', { display: this.display, x: action.x, y: action.y, ...pictureOf(frame) }).catch(() => true))
+      throw new Error('Nothing was clicked, because this place has changed since your picture. If the thing keeps moving, use a react rule that clicks it.');
     const restorePath = this.clearPath?.(action, frame.bounds);
     const ended = this.activity?.begin({ action, bounds: frame.bounds, control, app: frame.app, task: session.request });
     let worked = false;
@@ -653,6 +677,8 @@ class Controller extends EventEmitter {
   // Before the AI gets its next picture: the window in front has answered to the input and stands still, or the time is up.
   // It has to rest longer than between two steps, because a dialog can come a moment after the button has moved.
   async answered(session, signal) {
+    // A game never stands still, so there is nothing to wait for.
+    if (this.playing(session)) return;
     const { putIn } = session, limit = putIn ? 450 : 320, began = Date.now();
     session.putIn = false;
     await this.native.request('calm', { limit, quiet: 180, ...(!putIn && { again: true }) })
@@ -722,16 +748,23 @@ class Controller extends EventEmitter {
     const { bounds } = frame, sides = (low, high) => rules.flatMap((rule) => [rule[low], rule[high]]), xs = sides('x', 'toX'), ys = sides('y', 'toY');
     const left = bounds.x + Math.min(...xs) * bounds.width / 1000, top = bounds.y + Math.min(...ys) * bounds.height / 1000;
     const wanted = { x: Math.floor(left), y: Math.floor(top), width: Math.ceil(bounds.x + Math.max(...xs) * bounds.width / 1000 - left), height: Math.ceil(bounds.y + Math.max(...ys) * bounds.height / 1000 - top) };
-    const area = this.visible(wanted, this.visible(window.area, bounds)), look = this.sightOf(session, frame, window), only = [...new Set(names)];
+    const area = this.visible(wanted, this.visible(window.area, bounds)), look = () => this.sightOf(session, frame, window), only = [...new Set(names)];
     if (area.width < 14 || area.height < 14) throw new Error('The area to search is outside of the game.');
     // The first look loads everything, so it must not cost time of the game.
-    await this.objects.find(game, only, look, area);
+    await this.objects.find(game, only, look(), area);
     this.require(session, signal);
     const seen = Object.fromEntries(only.map((name) => [name, 0]));
     let on = true, looks = 0, problem = null;
     const began = Date.now(), done = (async () => {
       while (on) {
-        const now = await this.objects.find(game, only, look, area);
+        let now;
+        try { now = await this.objects.find(game, only, look(), area); }
+        catch (error) {
+          // The user has the PC for a moment, or the task goes on under a new number.
+          if (!on || !this.playing(session)) throw error;
+          await delay(150);
+          continue;
+        }
         if (!on) break;
         await this.native.request('seen', now);
         looks++;
@@ -747,6 +780,14 @@ class Controller extends EventEmitter {
   }
 
   async react(session, frame, { first, rules, seconds, idleSeconds, limit }, signal) {
+    const going = this.playing(session);
+    if (!rules.length) {
+      if (!going) throw new Error('Nothing is playing, so there is nothing to stop. Give rules to start.');
+      const result = await going.stop();
+      session.playing = null;
+      this.require(session, signal);
+      return { performed: true, ...result };
+    }
     for (const { do: kind, keys } of rules) if (kind === 'press' || kind === 'hold') {
       if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
@@ -755,15 +796,53 @@ class Controller extends EventEmitter {
       if (!await this.input(session, frame, { ...action, control }, signal, 0)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
     const known = rules.filter(({ when }) => when.startsWith('object')), finish = known.length ? await this.watchObjects(session, frame, known, signal) : null;
-    let sight;
-    const result = await this.native.request('react', {
+    const fields = {
       display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation,
       protectedWindows: this.protectedWindows?.() ?? [], duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 20)) * 1000, limit: limit ?? 0,
+      // After first, the picture shows the time before the game began.
+      ...(!first && pictureOf(frame)),
       rules: rules.map((rule) => ({ tolerance: 40, share: 2, holdMs: 60, cooldownMs: 250, ...rule })),
-    }).finally(async () => { sight = await finish?.(); });
+    };
+    const count = ({ reactions, seconds: time }) => session.log?.push('reacted ' + reactions.reduce((sum, count) => sum + count, 0) + ' times in ' + (time ?? 0) + ' s');
+    if (going && this.playing(session)) {
+      let before;
+      try { before = await this.native.request('tune', fields); }
+      catch (error) { await finish?.(); throw error; }
+      const old = going.finish;
+      going.finish = finish;
+      going.allow(rules);
+      const sight = await old?.();
+      this.require(session, signal);
+      return { performed: true, changed: 'The new rules hold now, without a break.', before: { ...before, ...sight } };
+    }
+    if (!beside({ seconds })) {
+      let sight;
+      const result = await this.native.request('react', fields).finally(async () => { sight = await finish?.(); });
+      this.require(session, signal);
+      count(result);
+      return { performed: true, ...result, ...sight };
+    }
+    const play = session.playing = new Playing({ native: this.native, allowed: new Set(inputsOf(rules)), run: this.native.request('react', { ...fields, beside: true }) });
+    play.finish = finish;
+    play.done.then((result) => { if (this.session === session) { count(result); this.update(); } });
+    // What is wrong from the start, or over at once, is said right away.
+    const over = await play.wait(FIRST_LOOK, session.abort.signal);
     this.require(session, signal);
-    session.log?.push('reacted ' + result.reactions.reduce((sum, count) => sum + count, 0) + ' times in ' + result.seconds + ' s');
-    return { performed: true, ...result, ...sight };
+    if (!over) return { performed: true, playing: true, note: NOTE };
+    session.playing = null;
+    if (!over.checksPerSecond) throw new Error(over.ended);
+    return { performed: true, ...over };
+  }
+
+  // The AI has given its answer, and what it started plays on. Resolves with the result when it is over.
+  async played(session, signal) {
+    const play = this.playing(session);
+    if (!play) return null;
+    this.status = 'Playing';
+    this.update();
+    const result = await play.wait(2 ** 31 - 1, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]));
+    if (session.playing === play) session.playing = null;
+    return result;
   }
 
   async focusWindow(session, target, signal) {
@@ -1643,6 +1722,8 @@ class Controller extends EventEmitter {
     }
     if (session.mode !== 'control') throw new Error('This session permits guidance only.');
     if (session.acting) throw new Error('A desktop input is already running.');
+    // Rules like those that play already need no new yes.
+    const tunes = name === 'react' && !!this.playing(session) && (!input.rules.length || session.playing.covers(input.rules));
     if (name === 'react') checkRules(input.rules, input.first);
     if (frame) await this.returnTo(session, frame, signal);
     const usesKeys = ({ type }) => type === 'type' || type === 'press';
@@ -1659,7 +1740,7 @@ class Controller extends EventEmitter {
     const cancelInput = () => {
       if (this.session !== session || session.generation !== generation) return;
       session.generation = ++this.generation;
-      this.native.arm(session.generation, session.mode === 'control', true);
+      this.rearm(session);
     };
     signal?.addEventListener('abort', cancelInput, { once: true });
     const label = {
@@ -1668,7 +1749,8 @@ class Controller extends EventEmitter {
     }[tool.type];
     try {
       // Single inputs and the steps of a plan ask for themselves, where the thing in question is.
-      if (this.settings.approvals === 'always' && ['draw', 'react', 'turn', 'focus'].includes(tool.type)) {
+      if (tunes) session.granted = true;
+      else if (this.settings.approvals === 'always' && ['draw', 'react', 'turn', 'focus'].includes(tool.type)) {
         const approved = await this.askReview(session, { draw: 'Draw this with the mouse', react: 'React to the screen ' + (input.seconds ? 'for ' + input.seconds + ' seconds' : 'until you stop it'), turn: 'Turn the view with the mouse', focus: 'Switch to “' + target?.title.slice(0, 60) + '”' }[tool.type] + '?', signal);
         this.require(session, signal);
         if (!approved) return { text: { performed: false, reason: 'User declined. Do not retry the same action.' } };

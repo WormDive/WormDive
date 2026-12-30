@@ -88,6 +88,8 @@ internal static partial class Desktop
                 string method = (string)request["method"];
                 if (method == "arm")
                 {
+                    carried = request.ContainsKey("keep") && (bool)request["keep"] ? Int(request, "generation") : -1;
+                    resting = request.ContainsKey("resting") && (bool)request["resting"];
                     generation = Int(request, "generation");
                     armed = (bool)request["enabled"];
                     sessionActive = (bool)request["active"];
@@ -107,7 +109,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "moments" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -181,6 +183,11 @@ internal static partial class Desktop
             case "look": return TakeLook(request);
             case "seek": return SeekLook(request);
             case "react": return React(request);
+            case "tune": return Tune(request);
+            case "playing": return HowItGoes(NowPlaying());
+            case "quit": NowPlaying().Quit = (string)request["why"]; return true;
+            case "moments": return Recent(request);
+            case "samePlace": return SamePlace(request);
             case "glance": return Glance(request);
             case "see": return See(request);
             case "seen": return TakeSeen(request);
@@ -1079,7 +1086,7 @@ internal static partial class Desktop
         return small;
     }
 
-    private static void LearnLook(Rule rule, Rectangle box)
+    private static void LearnLook(Rule rule, Rectangle box, Dictionary<string, object> request, Rectangle bounds)
     {
         if (box.Width < 8 || box.Height < 8) throw new InvalidOperationException("Draw a larger box around the picture to find.");
         if (box.Width > rule.Area.Width || box.Height > rule.Area.Height) throw new InvalidOperationException("The area to search is smaller than the picture.");
@@ -1088,7 +1095,9 @@ internal static partial class Desktop
         using (var image = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppRgb))
         using (Graphics reader = Graphics.FromImage(image))
         {
-            Grab(reader, image, box.Location, box.Size);
+            // What moves is somewhere else by now, so it is taken from the picture that the AI had.
+            if (Moved(request, bounds, box)) FromPicture(request, bounds, box, image);
+            else Grab(reader, image, box.Location, box.Size);
             rule.Look = Shrink(image, rule.Step);
         }
         int low = 255, high = 0;
@@ -1178,21 +1187,10 @@ internal static partial class Desktop
         return found;
     }
 
-    // Watch small parts of the screen many times a second and answer at once, without the model.
-    private static object React(Dictionary<string, object> request)
+    // What each rule looks at and does, in positions of this display.
+    private static List<Rule> RulesOf(Dictionary<string, object> request, Rectangle bounds, IntPtr window)
     {
-        int version = Int(request, "generation");
-        CheckControl(version);
-        IntPtr window = GetForegroundWindow();
-        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
-        if (Protected(request, window)) throw new InvalidOperationException("Focus the app you want to control, then observe again.");
-        Rectangle bounds = Display((string)request["display"]).Bounds;
-        CheckLayout(request, bounds);
         var rules = new List<Rule>();
-        var cleared = new HashSet<long>();
-        string ended = "time";
-        long checks = 0, began = 0;
-        timeBeginPeriod(1);
         try
         {
             foreach (object item in (System.Collections.IEnumerable)request["rules"])
@@ -1216,7 +1214,7 @@ internal static partial class Desktop
                 }
                 rule.Speed = source.ContainsKey("speed") ? Int(source, "speed") : 40;
                 if (source.ContainsKey("color")) rule.Wanted = ColorTranslator.FromHtml((string)source["color"]);
-                else if (source.ContainsKey("colorX")) rule.Wanted = ColorAt(PointAt(bounds, source, "colorX", "colorY"));
+                else if (source.ContainsKey("colorX")) rule.Wanted = SeenColor(request, bounds, PointAt(bounds, source, "colorX", "colorY"));
                 if (rule.When.StartsWith("object", StringComparison.Ordinal)) { rule.Object = (string)source["object"]; rule.Last = rule.Target; }
                 if (source.ContainsKey("keys")) foreach (object value in (System.Collections.IEnumerable)source["keys"])
                     rule.Keys.Add((ushort)(Keys)Enum.Parse(typeof(Keys), (string)value, true));
@@ -1226,20 +1224,84 @@ internal static partial class Desktop
                 if (rule.When.StartsWith("image", StringComparison.Ordinal))
                 {
                     Point from = PointAt(bounds, source, "imageX", "imageY"), to = PointAt(bounds, source, "imageToX", "imageToY");
-                    LearnLook(rule, Rectangle.FromLTRB(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y)));
+                    LearnLook(rule, Rectangle.FromLTRB(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y)), request, bounds);
                 }
+            }
+            foreach (Rule rule in rules) rule.Acted = Clock.ElapsedMilliseconds;
+            return rules;
+        }
+        catch { Forget(rules); throw; }
+    }
+
+    // Watch small parts of the screen many times a second and answer at once, without the model.
+    private static object React(Dictionary<string, object> request)
+    {
+        int version = Int(request, "generation");
+        CheckControl(version);
+        IntPtr window = GetForegroundWindow();
+        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
+        if (Protected(request, window)) throw new InvalidOperationException("Focus the app you want to control, then observe again.");
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        CheckLayout(request, bounds);
+        // beside: it goes on while the AI thinks, and other inputs come in between.
+        bool beside = request.ContainsKey("beside") && (bool)request["beside"];
+        if (beside && game != null) throw new InvalidOperationException("A game is already being played.");
+        Game now = null;
+        var rules = new List<Rule>();
+        var cleared = new HashSet<long>();
+        string ended = "time";
+        long checks = 0, began = 0;
+        timeBeginPeriod(1);
+        try
+        {
+            rules = RulesOf(request, bounds, window);
+            if (beside)
+            {
+                now = game = new Game { Rules = rules, Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
+                ClearMoments();
+                new Thread(delegate() { Film(now); }) { IsBackground = true }.Start();
             }
             int limit = Int(request, "limit");
             began = Clock.ElapsedMilliseconds;
-            foreach (Rule rule in rules) rule.Acted = began;
             // Without a duration it goes on until something else ends it. idle: how long nothing may happen before it does, or 0.
             long duration = Int(request, "duration"), idle = Int(request, "idle"), until = duration > 0 ? began + duration : long.MaxValue, lively = began;
             int total = 0;
+            long away = 0;
             while (Clock.ElapsedMilliseconds < until && ended == "time")
             {
+                if (beside)
+                {
+                    rules = now.Rules;
+                    if (now.Quit != null) { ended = now.Quit; break; }
+                    if (now.Next != null)
+                    {
+                        duration = now.Next[0]; idle = now.Next[1]; limit = (int)now.Next[2];
+                        now.Next = null;
+                        total = 0;
+                        lively = Clock.ElapsedMilliseconds;
+                        until = duration > 0 ? lively + duration : long.MaxValue;
+                    }
+                    if (version != generation && carried == generation) version = generation;
+                    // The bar of WormDive has the focus while the user types. Another window may only pass by.
+                    IntPtr front = GetForegroundWindow();
+                    uint owner = 0;
+                    if (front != window) GetWindowThreadProcessId(front, out owner);
+                    if (front == window) away = 0;
+                    else if (owner == appProcess) away = 0;
+                    else if (away == 0) away = Clock.ElapsedMilliseconds;
+                    if (armed && version == generation && (UserHasIt() || front != window && (away == 0 || Clock.ElapsedMilliseconds - away < 4000)))
+                    {
+                        Release(rules);
+                        lively = Clock.ElapsedMilliseconds;
+                        Monitor.Wait(Queue, 40);
+                        continue;
+                    }
+                }
                 CheckControl(version);
                 if (GetForegroundWindow() != window) { ended = "another window came forward"; break; }
                 long tick = Clock.ElapsedMilliseconds;
+                try
+                {
                 if (idle > 0 && tick - lively > idle) { ended = "nothing to react to for " + idle / 1000 + " seconds"; break; }
                 foreach (Rule rule in rules)
                 {
@@ -1247,6 +1309,8 @@ internal static partial class Desktop
                     Point match;
                     bool met = Met(rule, out match);
                     if (met) lively = tick;
+                    // An input of the AI in between can have let go of the same key.
+                    if (beside && rule.Do == "hold" && met && rule.Down && !Held(rule.Keys[rule.Keys.Count - 1])) rule.Down = false;
                     if (rule.Do == "hold") { if (met != rule.Down) { Press(rule, met); if (met) { rule.Fired++; total++; } } continue; }
                     if (!met || rule.Down || Clock.ElapsedMilliseconds < rule.Next) continue;
                     if (rule.Do == "turn")
@@ -1291,21 +1355,22 @@ internal static partial class Desktop
                     if (rule.Do != "follow") { rule.Fired++; total++; }
                     if (limit > 0 && total >= limit) { ended = "the limit was reached"; break; }
                 }
+                }
+                // The user took over in the middle of a round, or the task went on under a new number.
+                catch (InvalidOperationException) { if (!beside || !armed || !UserHasIt() && (version == generation || carried != generation)) throw; continue; }
                 checks++;
                 int spare = 8 - (int)(Clock.ElapsedMilliseconds - tick);
-                if (spare > 0) Thread.Sleep(spare);
+                // Waiting this way lets other inputs in.
+                if (beside) { now.Checks = checks; Monitor.Wait(Queue, Math.Max(1, spare)); }
+                else if (spare > 0) Thread.Sleep(spare);
             }
             long finish = Clock.ElapsedMilliseconds;
             foreach (Rule rule in rules) if (rule.Down && rule.Do == "press" && rule.Release > finish) Thread.Sleep((int)Math.Min(1000, rule.Release - finish));
         }
         finally
         {
-            foreach (Rule rule in rules)
-            {
-                if (rule.Down) Press(rule, false);
-                rule.Reader.Dispose();
-                rule.Image.Dispose();
-            }
+            if (now != null) { rules = now.Rules; game = null; }
+            Forget(rules);
             timeEndPeriod(1);
         }
         var counts = new List<int>();

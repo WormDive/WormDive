@@ -18,12 +18,12 @@ The app in `src` talks to one helper program per system. On Windows that is `Wor
 | Apps and files | apps, launch, handlers, browsers, reveal, findFiles | Launch Services and Spotlight | .desktop files, xdg-mime, and the search of the desktop |
 | Sound | talking, soundState, volume, outputs, output | Core Audio | PipeWire or PulseAudio |
 | The PC itself | machine: lock, sleep, signout, empty, battery, theme, brightness | IOKit and system events | logind, UPower, and the settings of the desktop |
-| Games | glance (the game as a small gray grid, and which of the named keys are held), play (a tiny net plays by itself), playCheck (what the net answers, to compare with `src/tiny-net.cjs`), see (a small picture for recognizing objects), seen (where they are, for the rules of react), program (the file that a process runs from, or null) | As above. `Play.cs` is plain arithmetic apart from looking and pressing | As above. Held keys cannot be read in other apps on Wayland |
+| Games | glance (the game as a small gray grid, and which of the named keys are held), play (a tiny net plays by itself), playCheck (what the net answers, to compare with `src/tiny-net.cjs`), see (a small picture for recognizing objects), seen (where they are, for the rules of react), tune, playing, moments, samePlace, quit (new rules, state, small pictures of the last seconds, whether a place still looks the same, and the end of a react that runs beside other requests), program (the file that a process runs from, or null) | As above. `Play.cs` is plain arithmetic apart from looking and pressing | As above. Held keys cannot be read in other apps on Wayland |
 | The rest | letters (outlines of a font), copied, cursor | Core Text, NSPasteboard | FreeType with fontconfig, the clipboard of X11 or Wayland |
 
 ### Messages that look and watch
 
-Windows are named by their number, as text. Places are in pixels of the screen, and pictures are in base64. `Screen.cs`, `Watch.cs`, `Eyes.cs`, `Objects.cs`, and `Awake.cs` have the code.
+Windows are named by their number, as text. Places are in pixels of the screen, and pictures are in base64. `Screen.cs`, `Watch.cs`, `Eyes.cs`, `Objects.cs`, `Awake.cs`, and `Game.cs` have the code.
 
 | Message | Takes | Gives | On another system |
 | --- | --- | --- | --- |

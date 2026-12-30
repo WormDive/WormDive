@@ -214,7 +214,7 @@ const codex = {
     const reply = (body) => link.send({ id: message.id, ...body });
     if (message.method === 'item/tool/call' && ours && onTool) return onTool(message.params.tool, message.params.arguments).then((result) => result.last ? link.last?.(message.params) : reply({ result: {
       success: !result.error,
-      contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : [])],
+      contentItems: [{ type: 'inputText', text: result.text }, ...(result.image ? [{ type: 'inputImage', imageUrl: 'data:' + (result.mime ?? 'image/jpeg') + ';base64,' + result.image }] : []), ...(result.image && result.recent ? [{ type: 'inputImage', imageUrl: 'data:image/jpeg;base64,' + result.recent }] : [])],
     } }), (error) => reply({ error: { code: -32000, message: error.message } }));
     // Only WormDive's own tools may act, so its approvals always apply.
     reply({ error: { code: -32601, message: 'WormDive does not allow this.' } });

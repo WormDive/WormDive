@@ -88,8 +88,8 @@ class NativeDesktop extends EventEmitter {
   }
 
   // asked: the user has just sent or approved this, so that click or key does not count as them using the PC.
-  arm(generation, enabled, active = enabled, asked = false) {
-    this.armed = { method: 'arm', generation, enabled, active, asked };
+  arm(generation, enabled, active = enabled, asked = false, more = {}) {
+    this.armed = { method: 'arm', generation, enabled, active, asked, ...more };
     if (!this.failure && !this.waiting && this.child.stdin.writable) this.child.stdin.write(JSON.stringify(this.armed) + '\n');
   }
 
@@ -100,7 +100,7 @@ class NativeDesktop extends EventEmitter {
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       // Reactions without an end go on until the user or the task stops them.
-      const endless = method === 'react' && !fields.duration;
+      const endless = method === 'react' && (!fields.duration || fields.beside);
       const timer = endless ? null : setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('Windows did not complete ' + method + ' in time.'));

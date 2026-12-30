@@ -18,7 +18,7 @@ async function answerTools({ method, params }, { tools, onTool, onLast }) {
   const result = await onTool(params.name, params.arguments ?? {});
   // The task is over, so the AI is not asked to say it again.
   if (result.last) { onLast(); return new Promise(() => {}); }
-  return { isError: !!result.error, content: [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', mimeType: result.mime ?? 'image/jpeg', data: result.image }] : [])] };
+  return { isError: !!result.error, content: [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', mimeType: result.mime ?? 'image/jpeg', data: result.image }] : []), ...(result.image && result.recent ? [{ type: 'image', mimeType: 'image/jpeg', data: result.recent }] : [])] };
 }
 
 // Every program has to support MCP servers that it starts itself, so the tools are offered that way. Only who knows the key gets in.

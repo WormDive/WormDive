@@ -56,6 +56,7 @@ const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
 const { Remarks } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
+const { ENDED } = require('./playing.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
@@ -1174,7 +1175,7 @@ function renewControl(session) {
   session.frame = null;
   session.observeAfter = Date.now();
   session.generation = ++controller.generation;
-  native.arm(session.generation, session.mode === 'control', true, true);
+  controller.rearm(session, true);
 }
 
 // Run a plain command with the tools on this PC. Returns null when the model should take over.
@@ -1501,7 +1502,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, controller.playing(session) && 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.', (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
@@ -1515,9 +1516,25 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
         },
       });
       let answer = '';
-      for (let next = prompt, before = -1; next;) {
+      for (let next = prompt, before = -1, brief = 0; next;) {
         before = attempt.progress.effects.length;
         answer = await ask(next);
+        // What the AI started plays on after its answer. That costs no calls, and the AI is asked again when it is over.
+        if (controller.playing(session) && run === attempt && !signal.aborted && !answer.includes(NOT_FOR_ME)) {
+          controller.message('model', answer);
+          session.said = { text: answer };
+          if (speaksFor(session)) sayAnswer(session, answer);
+          renderState(controller.snapshot());
+          const began = Date.now(), over = await controller.played(session, signal);
+          if (run !== attempt || signal.aborted) return;
+          brief = Date.now() - began < 10_000 ? brief + 1 : 0;
+          if (over && brief < 3) {
+            tellAlong(session, attempt);
+            next = ENDED + (session.standing ? ' ' + standing.AGAIN : '') + ' How it ended: ' + JSON.stringify(over) + '\nThe user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n');
+            continue;
+          }
+          answer = 'It ended again right after it began, so I stopped.';
+        }
         // Only the user ends what they wanted to go on. When a round got nothing done, or asks something, there is a reason to stop.
         const more = session.standing && session.mode === 'control' && !signal.aborted && run === attempt && attempt.progress.effects.length > before && !answer.includes(NOT_FOR_ME) && !/\?\s*$/.test(answer);
         next = more ? standing.AGAIN + ' The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n') : '';

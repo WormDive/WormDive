@@ -23,6 +23,7 @@ for (const [name, { description, schema }] of Object.entries(tools)) {
       const result = await bridge.call(name, args, context.signal);
       const content = [{ type: 'text', text: JSON.stringify(result.text) }];
       if (result.image) content.push({ type: 'image', mimeType: 'image/jpeg', data: result.image });
+      if (result.recent) content.push({ type: 'image', mimeType: 'image/jpeg', data: result.recent });
       return { content };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };

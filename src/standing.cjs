@@ -27,7 +27,7 @@ const HOLDS = 15 * 60_000;
 const still = (held) => held && Date.now() - held.at < HOLDS ? held : null;
 
 const note = ({ said }, earlier) => (earlier ? 'Earlier the user said: “' + said + '”. If this request is about the same thing, that still holds: ' : 'The user wants this to go on until they say stop: ') +
-  'choose a way that runs by itself without an end, such as react without seconds and with idleSeconds 0, or run_plan with repeat and no times. When a round or a game ends, start the next one yourself. Do not stop to report, and do not ask whether to go on.';
+  'choose a way that runs by itself without an end, such as react without seconds, or run_plan with repeat and no times. When a round or a game ends, start the next one yourself. Do not stop to report, and do not ask whether to go on.';
 const AGAIN = 'You stopped, but the user has not said stop. Look at the current state and go on, in a way that runs by itself without an end. If it truly cannot go on, use no tool and say why in one sentence.';
 
 module.exports = { lasts, ends, heldBy, still, note, AGAIN };
