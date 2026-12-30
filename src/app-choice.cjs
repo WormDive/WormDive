@@ -16,13 +16,13 @@ const KINDS = {
 };
 // The app, a place in it, or something in front is named, so nothing has to be chosen.
 const NAMED = /\b(?:in|on|with|using|into) (?:the |my |a |an )?(?:[A-Z][\w.]+|website|browser|web|app|board|whiteboard|canva|discord|word|excel|paint|figma|this|that|here|it)\b|\b(?:website|online)\b|\b(?:on|over|around|under|next to) (?:this|that|it|the)\b/;
-const POLITE = /^(?:(?:um+|uh+|oh|yeah|yes|so|okay|ok|hey|yo|well|now|then|and|also|please|just|(?:can|could|would|will) you|i want you to|i.?d like you to|i need you to|go ahead and|let.?s)[\s,.!]+)+/i;
+const POLITE = /^(?:(?:um+|uh+|oh|yeah|yes|so|okay|ok|hey|yo|well|now|then|and|also|please|just|(?:can|could|would|will) you|(?:why don.?t|how about) (?:you|we)|i(?:.?d| would)? (?:(?:just|really|only|kinda|also) )*(?:want|need|like|love|wanna have) (?:for )?you to|you (?:should|could|can)|try to|try and|go ahead and|go and|let.?s|let us|maybe|actually|real quick|quickly)[\s,.!]+)+/i;
 const plain = (text) => String(text).split(/(?<=[.!?])\s+/).map((part) => part.replace(POLITE, '')).filter(Boolean);
 const list = (names) => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
 
 // The kind of work a request asks for, unless it says itself where to do it.
 const workOf = (text) => { for (const part of plain(text).flatMap((said) => said.split(/,?\s+(?:and|then)\s+|,\s*/i))) for (const [kind, { asks }] of Object.entries(KINDS)) if (asks.test(part)) return kind; return null; };
-const kindOf = (text) => NAMED.test(text) || /^\W*(?:how|why|what|should|would it|do you)\b[^.!?]*\?\W*$/i.test(text) ? null : workOf(text);
+const kindOf = (text) => NAMED.test(text) || /^\W*(?:how(?! about (?:you|we)\b)|why(?! don.?t (?:you|we)\b)|what|should|would it|do you)\b[^.!?]*\?\W*$/i.test(text) ? null : workOf(text);
 
 const APP = String.raw`(?<app>(?:this|that|the|your)(?: (?:app|one|program))?|it|(?:the )?(?:microsoft |ms )?[\w.+-]+(?: [\w.+-]+){0,2}?)`;
 const WORK = String.raw`(?: (?:for|to|when i|when you) (?<work>[\w ]{3,40}))?`;

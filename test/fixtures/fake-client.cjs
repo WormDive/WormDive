@@ -8,7 +8,15 @@ const waiting = new Map();
 let next = 100;
 const ask = (build) => new Promise((resolve) => { const id = String(++next); waiting.set(id, resolve); send(build(id)); });
 
+// "talk": the first turn goes on until it is broken off. Every later one tells what it was given.
+let turns = 0;
 async function codexTurn(input) {
+  if (mode === 'talk') {
+    const first = !turns++;
+    if (first) return void ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: 't', turnId: 'u' } }));
+    send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: JSON.stringify({ turns, input, pid: process.pid }) } } });
+    return send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+  }
   if (mode.startsWith('picture')) {
     if (mode === 'picture-told') send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: JSON.stringify(input) } } });
     else send({ method: 'item/completed', params: { item: { type: 'imageGeneration', id: 'i', status: mode === 'picture' ? 'completed' : 'failed', result: mode === 'picture' ? 'UElDVFVSRQ==' : '', failure: mode === 'picture' ? null : { type: 'usageLimitExceeded', limitId: 'x' } } } });
@@ -29,6 +37,7 @@ async function codexTurn(input) {
   send({ method: 'turn/completed', params: { turn: mode === 'limit' ? { status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } } : { status: 'completed' } } });
 }
 async function claudeTurn(content) {
+  if (mode === 'talk' && turns++) return send({ type: 'result', subtype: 'success', is_error: false, result: JSON.stringify({ turns, input: content, pid: process.pid }), usage: { input_tokens: 10, output_tokens: 1 } });
   const mcp = (method, params) => ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'wormdive', message: { jsonrpc: '2.0', id: 1, method, params } } }));
   const listed = await mcp('tools/list', {});
   if (mode === 'last') {
@@ -69,7 +78,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const results = {
       initialize: {}, 'account/read': { account: mode === 'out' ? null : { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true },
       'model/list': { data: [{ model: 'm1', displayName: 'M One', hidden: false, inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }] }, { model: 'h', hidden: true }] },
-      'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: mode === 'chatty' ? 't' + ++next : 't' } }, 'turn/start': {},
+      'config/read': { config: { mcp_servers: { personal: {} } } }, 'thread/start': { thread: { id: mode === 'chatty' ? 't' + ++next : 't' } }, 'turn/start': mode === 'talk' ? { turn: { id: 'u' } } : {},
     };
     if (message.id !== undefined) send({ id: message.id, result: results[message.method] });
     // The real program tells what it used once the turn is broken off.
@@ -89,6 +98,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (message.method === 'turn/start') codexTurn({ turn: message.params, thread: globalThis.thread });
     return;
   }
+  if (message.type === 'control_request' && message.request.subtype === 'interrupt') setTimeout(() => send({ type: 'result', subtype: 'error_during_execution', is_error: true, usage: {} }), 30);
   if (message.type === 'control_request') return send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { models: [{ value: 'opus', displayName: 'Opus', description: 'Opus X · good', supportsEffort: true, supportedEffortLevels: ['low', 'high'] }] } } });
   if (message.type === 'control_response') return waiting.get(message.response.request_id)?.(message.response.response);
   if (message.type === 'user') claudeTurn(message.message.content);

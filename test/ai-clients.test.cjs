@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { Remarks } = require('../src/remarks.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -170,4 +171,35 @@ test('codex passes on the words of its final answer while it writes them, and th
   const { options } = task('words'), words = [];
   assert.equal(await runProvider({ ...options, config: config('codex'), onWords: (text, sure) => words.push([text, sure]) }), 'It is b. Yes.');
   assert.deepEqual(words, [[null, undefined], ['It is ', true], ['It is b. ', true], ['It is b. Yes.', true]]);
+});
+
+for (const kind of ['codex', 'claude']) test('what the user says while ' + kind + ' works joins its conversation, and nothing is sent again', async () => {
+  closeClients();
+  const { options } = task('talk'), remarks = new Remarks(), began = Promise.withResolvers();
+  let stopped = false;
+  Object.assign(options.session, { remarks, log: [] });
+  options.controller.runTool = async (session, _name, _args, signal) => {
+    session.log.push('clicked Red');
+    began.resolve();
+    return new Promise((_, reject) => signal.addEventListener('abort', () => { stopped = true; reject(signal.reason); }, { once: true }));
+  };
+  const running = runProvider({ ...options, config: config(kind) });
+  await began.promise;
+  assert.equal(remarks.add({ text: 'No, the blue one' }), true);
+  assert.equal(remarks.add({ text: 'And hurry' }), true);
+  const { turns, input } = JSON.parse(await running), heard = JSON.stringify(input.turn?.input ?? input);
+  assert.ok(stopped, 'The step under way stops at once');
+  assert.equal(turns, 2, 'The same program goes on');
+  assert.match(heard, /clicked Red.*No, the blue one.*And hurry/);
+  assert.doesNotMatch(heard, /Click it/, 'The request is not sent a second time');
+  assert.equal(remarks.open, false);
+  // Ending the task still ends it at once.
+  const { options: more } = task('talk'), abort = new AbortController(), started = Promise.withResolvers();
+  closeClients();
+  Object.assign(more.session, { remarks: new Remarks(), log: [] });
+  more.controller.runTool = async (_session, _name, _args, signal) => { started.resolve(); return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })); };
+  const ending = runProvider({ ...more, signal: abort.signal, config: config(kind) });
+  await started.promise;
+  abort.abort();
+  await assert.rejects(ending, { name: 'AbortError' });
 });

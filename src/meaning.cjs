@@ -142,6 +142,14 @@ class Meaning {
     return !!of && examples.some((example) => likeness(of, this.sense.of(example)) >= LIKE);
   }
 
+  // Whether it is about the same as one of these, and more than about any of the others.
+  nearer(text, examples, others) {
+    const of = words(text).length > 30 ? null : this.sense.of(plain(text)), best = (list) => Math.max(...list.map((example) => likeness(of, this.sense.of(example))));
+    if (!of) return false;
+    const near = best(examples);
+    return near >= LIKE && near > best(others);
+  }
+
   // The one name that means the same as what was said, or null when none or more than one could.
   alike(said, names) {
     const of = this.sense.of(plain(said));

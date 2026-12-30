@@ -8,6 +8,7 @@ const { createInterface } = require('node:readline');
 
 const { acpDriver, answerTools } = require('./ai-acp.cjs');
 const { Ready } = require('./ai-ready.cjs');
+const { Turns } = require('./ai-turns.cjs');
 
 const env = (name) => process.env[name] ?? '';
 const home = (...parts) => path.join(env('USERPROFILE') || require('node:os').homedir(), ...parts);
@@ -296,11 +297,12 @@ const codex = {
       throw error;
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onWords, onUsage, webSearch }) {
-    const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
-    done.catch(() => {});
-    let last = '', ending = false, writing = {}, well = false;
+  // talk(turn): what the conversation is made of. turn(input, signal) gives the answer to one input. Without it, there is one turn.
+  async run(options, { system, tools, onTool, onText, onWords, onUsage, webSearch, talk, ...first }) {
+    let last = '', writing = {}, well = false, call;
+    const turns = new Turns((turn) => { if (turn.id) call('turn/interrupt', { threadId: link.work.thread, turnId: turn.id }).catch(() => {}); });
     const link = this.open(options, (method, params) => {
+      if (method === 'turn/started' && turns.now && !turns.now.over) turns.now.id ??= params.turn?.id;
       if (method === 'item/started' && params.item?.type === 'agentMessage') writing = { id: params.item.id, phase: params.item.phase, text: '' };
       if (method === 'item/agentMessage/delta') {
         if (writing.id !== params.itemId) writing = { id: params.itemId, text: '' };
@@ -313,22 +315,28 @@ const codex = {
         if (total) onUsage({ input: total.inputTokens, output: total.outputTokens, cached: total.cachedInputTokens });
       }
       if (method === 'turn/completed') {
-        const { status, error } = params.turn;
-        well = ending || status === 'completed';
-        if (well) return finish(last);
+        const { id, status, error } = params.turn;
+        // The late end of a turn from before
+        if (id && turns.now?.id && id !== turns.now.id) return;
+        const turn = turns.ended();
+        if (!turn) return;
+        well = turn.ending || status === 'completed';
+        if (well) return turn.resolve(last);
         const kind = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
-        failTurn(problem(error?.message ?? 'Codex stopped before it finished.',
+        turn.reject(problem(error?.message ?? 'Codex stopped before it finished.',
           /(?:usage|spend)Limit|SpendLimit|sessionBudget/i.test(kind) ? 'quota' : /rateLimit|serverOverloaded/i.test(kind) ? 'rate' : kind === 'unauthorized' ? 'unavailable' : undefined));
       }
     }, onTool, true);
     try {
-      const { call, signedIn } = await this.start(link);
-      if (!signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
+      const started = await this.start(link);
+      ({ call } = started);
+      if (!started.signedIn) throw problem('Codex is not signed in. ' + clients.codex.signIn, 'unavailable');
       // The task is over. Codex tells what it used only when the turn ends, and an answer to the call would make it think once more.
       link.last = ({ threadId, turnId }) => {
-        ending = true;
+        const turn = turns.now;
+        Object.assign(turn, { ending: true, id: turn.id ?? turnId });
         call('turn/interrupt', { threadId, turnId }).catch(() => {});
-        setTimeout(() => finish(last), 800).unref();
+        setTimeout(() => { well ||= turn === turns.now; turn.resolve(last); }, 800).unref();
       };
       const config = await this.setup(call, webSearch);
       const offered = tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema }));
@@ -345,11 +353,18 @@ const codex = {
         return begin(offered);
       });
       link.work.thread = thread.id;
-      await call('turn/start', {
-        threadId: thread.id, ...(options.effort && { effort: options.effort }),
-        input: [{ type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', url: 'data:' + picture.mime + ';base64,' + picture.image })), ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
-      });
-      return await Promise.race([done, link.closed]);
+      const turn = ({ text, pictures = [], image, mime = 'image/jpeg' }, signal) => turns.run(async (turn) => {
+        last = '';
+        well = false;
+        const begun = await call('turn/start', {
+          threadId: thread.id, ...(options.effort && { effort: options.effort }),
+          input: [{ type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', url: 'data:' + picture.mime + ';base64,' + picture.image })), ...(image ? [{ type: 'image', url: 'data:' + mime + ';base64,' + image }] : [])],
+        });
+        turn.id ??= begun?.turn?.id;
+        // It was broken off before it had a name.
+        if (turn.left && !turn.over) turns.stop(turn);
+      }, signal);
+      return await Promise.race([talk ? talk(turn) : turn(first), link.closed]);
     } finally { link.done(well); }
   },
 };
@@ -411,11 +426,10 @@ const claude = {
       };
     } finally { link.close(); }
   },
-  async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onUsage, onEvent, webSearch }) {
-    const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
-    done.catch(() => {});
+  async run(options, { system, tools, onTool, onText, onUsage, onEvent, webSearch, talk, ...first }) {
     const none = { input: 0, output: 0, cached: 0 };
-    let spent = none, latest = none, now = none;
+    let spent = none, latest = none, now = none, before = none;
+    const turns = new Turns(() => { link.ask((id) => ({ type: 'control_request', request_id: id, request: { subtype: 'interrupt' } })).catch(() => {}); });
     const args = [
       ...(onEvent ? ['--include-partial-messages'] : []), '--mcp-config', JSON.stringify({ mcpServers: { wormdive: { type: 'sdk', name: 'wormdive' } } }),
       '--tools', webSearch ? 'WebSearch' : '', '--allowedTools', 'mcp__wormdive' + (webSearch ? ',WebSearch' : ''), '--system-prompt', system,
@@ -442,25 +456,32 @@ const claude = {
       }
       if (message.type === 'result') {
         const { usage = {} } = message;
-        onUsage({
-          input: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
-          output: usage.output_tokens ?? 0, cached: usage.cache_read_input_tokens ?? 0,
-        });
-        if (!message.is_error && message.subtype === 'success') return finish(message.result);
+        const turn = turns.ended();
+        // One that was broken off reports less than it used.
+        if (turn) {
+          now = {
+            input: before.input + (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+            output: before.output + (usage.output_tokens ?? 0), cached: before.cached + (usage.cache_read_input_tokens ?? 0),
+          };
+          onUsage(now);
+        }
+        before = now;
+        if (!turn) return;
+        if (!message.is_error && message.subtype === 'success') return turn.resolve(message.result);
         const detail = String(message.result || message.errors?.join(' ') || 'Claude Code stopped before it finished.').slice(0, 400);
-        failTurn(problem(detail, /(?:usage|session|weekly|spend\w*) limit|hit your limit|out of (?:extra )?(?:usage|credit)/i.test(detail) ? 'quota'
+        turn.reject(problem(detail, /(?:usage|session|weekly|spend\w*) limit|hit your limit|out of (?:extra )?(?:usage|credit)/i.test(detail) ? 'quota'
           : /rate limit|overloaded|\b(?:429|529)\b/i.test(detail) ? 'rate' : /log ?in|sign ?in|authenticat|\b401\b/i.test(detail) ? 'unavailable' : undefined));
       }
     }, tools, onTool, true);
     if (tools.length) recent.set('claude', { fits: sameChoice(options), args });
     // What the last answer used is reported right after its call.
-    link.last = () => { setTimeout(() => finish(''), 60); };
+    link.last = () => { const turn = turns.now; setTimeout(() => turn.resolve(''), 60); };
     try {
       await this.hello(link, { sdkMcpServers: ['wormdive'] });
-      link.send({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [
+      const turn = ({ text, pictures = [], image, mime = 'image/jpeg' }, signal) => turns.run(async () => link.send({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [
         { type: 'text', text }, ...pictures.map((picture) => ({ type: 'image', source: { type: 'base64', media_type: picture.mime, data: picture.image } })), ...(image ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: image } }] : []),
-      ] } });
-      return await Promise.race([done, link.closed]);
+      ] } }), signal);
+      return await Promise.race([talk ? talk(turn) : turn(first), link.closed]);
     } finally {
       link.close();
       // It can hold only one conversation. While one short request follows the other, as in a meeting that is translated, the next one is started right away.

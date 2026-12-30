@@ -55,6 +55,7 @@ const { authors, authorPage } = require('./authors.cjs');
 const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
 const { Remarks } = require('./remarks.cjs');
+const { asksProgress, progress } = require('./progress.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
@@ -1351,7 +1352,19 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     onDone({});
     return;
   }
-  // The AI hears it in the same conversation when WormDive keeps that one. What runs now stops at once, and an earlier yes covers nothing new.
+  // Only a question about how far it is. The work goes on meanwhile.
+  if (existing && !given && !later && !existing.paused && asksProgress(text, meaning)) {
+    controller.message('user', said);
+    onAccepted();
+    // What the AI says next is about its work, so this stands by itself.
+    const answer = progress({ status: controller.status, seconds: (Date.now() - existing.began) / 1000, last: existing.log.at(-1), ai: run.provider ? providers[run.provider].label : undefined });
+    controller.message('model', answer);
+    if (spoken ? settings.speakReplies : settings.speakTyped) send(hud, 'speak-note', answer);
+    renderState(controller.snapshot());
+    onDone({});
+    return;
+  }
+  // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
   if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given })) {
     session.approval = null;
     renewControl(session);
@@ -2188,6 +2201,8 @@ function understand(text, began, listening) {
   if (began < listening.awakeUntil) return parseWake(text, true, name);
   if (!following && needName) return parseWake(text, false, name);
   const heard = parseFollowUp(text, name, following && listening.after ? controller.session ? 'during' : 'done' : '', !needName);
+  // "Yeah" answers something. When nothing was asked, it is said to somebody else or means nothing.
+  if (heard.kind === 'command' && heard.unsure && parseAnswer(text) === true && !asksUser() && !controller.review && !controller.session?.paused) return { kind: 'ignore' };
   // While a message is on its way, or its words are shown before it goes out, more words can belong to it.
   if (heard.kind === 'ignore' && following && listening.after && (controller.review?.message || began < (controller.session?.dictatedUntil ?? 0)) && !controller.session?.paused && /[\p{L}\p{N}]{2}/u.test(text)) return { kind: 'command', text, unsure: true };
   // One word can be the whole answer to what WormDive just asked: "Which app?" "Discord."
@@ -2273,6 +2288,8 @@ async function hearPart(audio, began, listening, nodded) {
   const text = await part.text;
   if (text === null) return;
   const heard = understand(text, began, listening);
+  // The program of the AI starts while the user is still being heard out.
+  if (heard.kind !== 'ignore') warmAi();
   // Talk in the room is not waited for. A name on its own is: the request comes next.
   return heard.kind === 'ignore' ? pauseFor('') : pauseFor(heard.text ?? text, asksUser());
 }

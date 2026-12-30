@@ -662,9 +662,9 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
 
 // The user's own AI client keeps the conversation and calls the tools until it is done.
 async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, onResponse, onWords = () => {} }) {
-  const perform = toolRunner({ controller, session, signal, budget, tools, spare, extra, shown: first.image });
+  const runner = (signal, shown) => toolRunner({ controller, session, signal, budget, tools, spare, extra, shown });
   const stop = new AbortController();
-  let said = '', failure, ended, early = null, trouble = '';
+  let perform = runner(signal, first.image), current = signal, picture = first.image, said = '', failure, ended, early = null, trouble = '';
   // Claude Code passes on what Claude is writing. Codex sends a tool call only when it is complete.
   const follow = followMessages((call) => !early?.lost && early?.take({ ...call, name: call.name.replace(/^mcp__wormdive__/, '') }), onWords);
   const before = { input: budget.input ?? 0, output: budget.output ?? 0, cached: budget.cached ?? 0 };
@@ -677,9 +677,31 @@ async function runWithClient({ config, controller, session, signal, budget, tool
     asked = Date.now();
     onResponse?.();
   };
+  // Without a word at the end, a step that failed must not pass for a finished task.
+  const outcome = (answer) => ended || answer || said || (trouble ? 'I did not finish this. ' + trouble : 'Done.');
+  // What the user says meanwhile joins the conversation that the program keeps.
+  const talk = session.remarks && ((turn) => {
+    let input = first;
+    return session.remarks.follow(signal, async (now) => {
+      const next = input;
+      input = null;
+      current = now;
+      perform = runner(now, picture);
+      [said, ended, trouble, asked, waiting] = ['', undefined, '', Date.now(), true];
+      session.logged = session.log?.length;
+      return outcome(await turn(next, now));
+    }, async (remarks, answer) => {
+      onWords(null);
+      await early?.finish(null)?.catch(() => {});
+      early = null;
+      const heard = await remarkFor({ controller, session, signal, budget, blind: config.blind || !picture }, remarks, answer, picture);
+      picture = heard.image ?? picture;
+      input = { text: [input?.text, heard.text].filter(Boolean).join('\n\n'), image: heard.image ?? input?.image, pictures: config.blind ? [] : [...input?.pictures ?? [], ...heard.pictures] };
+    });
+  });
   try {
     const answer = await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
-      system, tools, text: first.text, pictures: first.pictures, image: first.image, webSearch: config.webSearch,
+      system, tools, talk, text: first.text, pictures: first.pictures, image: first.image, webSearch: config.webSearch,
       onEvent(event) {
         if (event?.type === 'message_start') {
           // The answer before broke off after its plan had started, and the program asks again by itself.
@@ -704,12 +726,15 @@ async function runWithClient({ config, controller, session, signal, budget, tool
           }
           trouble = '';
           const { reply, ...outcome } = await (begun ? begun.finish(args) : perform(name, () => typeof args === 'string' ? JSON.parse(args) : args));
+          picture = outcome.image ?? picture;
           if (outcome.error) try { trouble = JSON.parse(outcome.text.split('\n').at(-1)).error ?? ''; } catch {}
           if (!reply) return outcome;
           // The client would think once more only to say this.
           ended = reply;
           return { ...outcome, last: true };
         } catch (error) {
+          // Only this turn was broken off, because the user said something.
+          if (current.aborted && !signal.aborted) throw error;
           // Nothing more may run after a hard stop, so close the client instead of reporting it as a tool error.
           failure = error;
           stop.abort();
@@ -719,8 +744,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
       onText(text) { if (said) controller.message('model', said); said = text; if (waiting) answered(); },
       onUsage(usage) { for (const kind of Object.keys(before)) budget[kind] = before[kind] + (usage[kind] ?? 0); },
     });
-    // Without a word at the end, a step that failed must not pass for a finished task.
-    return ended || answer || said || (trouble ? 'I did not finish this. ' + trouble : 'Done.');
+    return talk ? answer : outcome(answer);
   } catch (error) {
     signal.throwIfAborted();
     if (ended) return ended;
@@ -786,30 +810,39 @@ async function runProvider({ extra, config, controller, session, prompt, context
 const lastPicture = (history) => history.flatMap((entry) => [entry, ...entry.results ?? []]).findLast(({ image }) => image)?.image;
 const dropPictures = (history) => { for (const entry of history) { delete entry.image; for (const previous of entry.results ?? []) delete previous.image; } };
 
-// The user said something while the AI worked. It goes into the same conversation, after what became of the step that was under way.
-async function hearRemarks({ config, controller, session, signal, budget, history, onWords }, remarks, answer) {
-  onWords?.(null);
+// What the AI hears when the user said something while it worked. saw: the last picture it got. pending: a call of it still waits for its result.
+async function remarkFor({ controller, session, signal, budget, blind }, remarks, answer, saw, pending = false) {
   while (session.acting) await delay(20, undefined, { signal });
   // A yes that was given for the step before does not count for what comes now.
   Object.assign(session, { approval: null, granted: false, once: false });
-  const last = history.at(-1), done = session.log?.slice(session.logged ?? 0) ?? [];
-  if (last.open) {
+  const done = session.log?.slice(session.logged ?? 0) ?? [];
+  // A plan can begin before its call is complete, and then nothing else tells about its steps.
+  const begun = !pending && !answer && done.length ? 'You were stopped in the middle of an answer. WormDive had already done this of it, so do not repeat it: ' + done.join(', ') + '.' : '';
+  const look = !blind && saw ? await controller.observe(session, signal).catch(() => { signal.throwIfAborted(); return null; }) : null;
+  const image = look && look.image !== saw ? look.image : undefined;
+  budget.remaining = 48;
+  budget.since = Date.now();
+  if (image) budget.pictures = (budget.pictures ?? 0) + 1;
+  return {
+    text: [answer && 'You had just answered: “' + answer + '”', begun, 'The user says this now. It adds to what they said before unless it changes or replaces it. An approval from before does not cover anything new.\n' + remarks.map(({ text }) => text).join('\n'),
+      look ? 'The screen now: ' + JSON.stringify(look.text) + (image ? '' : ' It looks like the last picture you got.') : 'Every frameId from before is out of date.'].filter(Boolean).join('\n\n'),
+    image, pictures: remarks.flatMap(({ pictures }) => pictures ?? []),
+  };
+}
+
+// It goes into the same conversation, after what became of the step that was under way.
+async function hearRemarks({ config, controller, session, signal, budget, history, onWords }, remarks, answer) {
+  onWords?.(null);
+  while (session.acting) await delay(20, undefined, { signal });
+  const last = history.at(-1), done = session.log?.slice(session.logged ?? 0) ?? [], pending = !!last.open;
+  if (pending) {
     const results = last.open.calls.map(({ id }) => last.open.results.find((result) => result.id === id) ??
       (answer ? { id, text: '{"performed":true}' } : { id, text: JSON.stringify({ error: 'Stopped, because the user said something. It may have been done in part.', ...(done.length && { done }) }), error: true }));
     history.push({ results });
   }
-  // A plan can begin before its call is complete, and then nothing else tells about its steps.
-  const begun = !last.open && !answer && done.length ? 'You were stopped in the middle of an answer. WormDive had already done this of it, so do not repeat it: ' + done.join(', ') + '.' : '';
-  const saw = !config.blind && !!lastPicture(history), look = saw ? await controller.observe(session, signal).catch(() => { signal.throwIfAborted(); return null; }) : null;
-  const image = look && look.image !== lastPicture(history) ? look.image : undefined;
-  if (image) dropPictures(history);
-  history.push({
-    text: [answer && 'You had just answered: “' + answer + '”', begun, 'The user says this now. It adds to what they said before unless it changes or replaces it. An approval from before does not cover anything new.\n' + remarks.map(({ text }) => text).join('\n'),
-      look ? 'The screen now: ' + JSON.stringify(look.text) + (image ? '' : ' It looks like the last picture you got.') : 'Every frameId from before is out of date.'].filter(Boolean).join('\n\n'),
-    image, pictures: remarks.flatMap(({ pictures }) => pictures ?? []),
-  });
-  budget.remaining = 48;
-  budget.since = Date.now();
+  const heard = await remarkFor({ controller, session, signal, budget, blind: config.blind }, remarks, answer, lastPicture(history), pending);
+  if (heard.image) dropPictures(history);
+  history.push(heard);
 }
 
 // The conversation with an AI whose history WormDive keeps. kept: gets what was learned about the model, for when it goes on after a remark.

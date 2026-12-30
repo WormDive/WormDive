@@ -2,7 +2,8 @@ const { parseCommand } = require('./local-commands.cjs');
 const { parseSignal, parseAnswer, parseWake } = require('./wake-phrase.cjs');
 
 // People stop to think in the middle of a request. How long a silence means the end depends on what was said so far.
-const AT_ONCE = 0.6, COMMAND = 0.8, SENTENCE = 1.6, ANSWER = 2.2, DICTATED = 2.6, OPEN = 3.5;
+// WHOLE: a sentence that is complete. Whatever follows it joins the task that has begun.
+const AT_ONCE = 0.6, COMMAND = 0.8, WHOLE = 1.1, SENTENCE = 1.6, ANSWER = 2.2, DICTATED = 2.6, OPEN = 3.5;
 
 const either = (...parts) => new RegExp('(?:' + parts.join('|') + ')$', 'i');
 const WHO = '(?:i|you|he|she|it|we|they)', BE = '(?:is|are|was|were)', MODAL = '(?:do|does|did|can|could|would|will|should)';
@@ -109,7 +110,8 @@ function pauseFor(raw, asked = false) {
   if (steps) return steps.at(-1).do === 'type' ? SENTENCE : COMMAND;
   if (!question && !COMPLETE.some((form) => form.test(sentence)) && ANNOUNCED.test(plain[0].toLowerCase() + plain.slice(1))) return OPEN;
   if (dictates(text)) return DICTATED;
-  return asked ? ANSWER : SENTENCE;
+  if (asked) return ANSWER;
+  return /[.!?]["”’]?$/.test(text) && sentence.split(/\s+/).length >= 4 ? WHOLE : SENTENCE;
 }
 
 module.exports = { pauseFor, dictates, lacksWords };

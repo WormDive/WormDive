@@ -129,3 +129,21 @@ test('An ACP program passes on its words while it writes them', async () => {
   assert.equal(words[0], 'Hello ');
   assert.equal(words.at(-1).trim(), answer);
 });
+
+test('A turn can be broken off for what the user says, and the next one goes on in the same conversation', async () => {
+  closeClients();
+  const { answer, got } = await run('slow', {}, { onWords: () => {}, talk: async (turn) => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 600);
+    await assert.rejects(turn({ text: 'First' }, stop.signal), { name: 'AbortError' });
+    const again = new AbortController();
+    setTimeout(() => again.abort(), 300);
+    await assert.rejects(turn({ text: 'Second' }, again.signal), { name: 'AbortError' });
+    return 'over';
+  } });
+  assert.equal(answer, 'over');
+  const prompts = got.filter(({ method }) => method === 'session/prompt').map(({ params }) => params);
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[0].sessionId, prompts[1].sessionId);
+  assert.equal(prompts[1].prompt[0].text, 'Second', 'The instructions are not sent again');
+});

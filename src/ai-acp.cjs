@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { randomUUID, timingSafeEqual } = require('node:crypto');
 const { version } = require('../package.json');
+const { Turns } = require('./ai-turns.cjs');
 
 const SERVER = 'wormdive';
 const ACTS = new Set(['edit', 'delete', 'move', 'execute']);
@@ -101,15 +102,14 @@ function acpDriver(kind, { Link, clients, problem, LEVELS, recent, sameChoice })
         };
       } finally { link.close(); }
     },
-    async run(options, { system, tools, text, pictures = [], image, mime = 'image/jpeg', onTool, onText, onWords, onUsage, webSearch }) {
-      const { promise: done, resolve: finish, reject: failTurn } = Promise.withResolvers();
-      done.catch(() => {});
-      let said = '', part, sessionId, link, over = false, well = false;
+    async run(options, { system, tools, onTool, onText, onWords, onUsage, webSearch, talk, ...first }) {
+      let said = '', part, sessionId, link, over = false, well = false, used = { input: 0, output: 0, cached: 0 };
       const calls = new Map();
       const tell = () => { if (said.trim()) onText(said.trim()); };
       const cancel = () => { if (sessionId) link.send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }); };
       const known = (call = {}) => { const all = { ...calls.get(call.toolCallId), ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }; calls.set(call.toolCallId, all); return all; };
-      const server = await openTools({ tools, onTool, onLast() { over = true; cancel(); setTimeout(() => finish(said.trim()), 800).unref(); } });
+      const turns = new Turns(() => { over = true; cancel(); });
+      const server = await openTools({ tools, onTool, onLast() { const turn = turns.now; over = true; cancel(); setTimeout(() => turn.resolve(said.trim()), 800).unref(); } });
       if (tools.length) recent?.set(kind, { fits: sameChoice(options), system, webSearch });
       link = open(options, {
         system, webSearch, keep: true,
@@ -128,7 +128,7 @@ function acpDriver(kind, { Link, clients, problem, LEVELS, recent, sameChoice })
           if (ACTS.has(call.kind) && ['in_progress', 'completed'].includes(call.status)) {
             over = true;
             cancel();
-            failTurn(problem(info.name + ' used a tool of its own instead of those of WormDive, so it was stopped.'));
+            turns.now?.reject(problem(info.name + ' used a tool of its own instead of those of WormDive, so it was stopped.'));
           }
         },
         onAsk({ toolCall, options: answers = [] }) {
@@ -141,24 +141,33 @@ function acpDriver(kind, { Link, clients, problem, LEVELS, recent, sameChoice })
       try {
         const { call, session, apart, images } = await start(link, options.folder, [server.entry], system);
         sessionId = session.sessionId;
-        const pictured = [...pictures.map((picture) => ({ mimeType: picture.mime, data: picture.image })), ...(image ? [{ mimeType: mime, data: image }] : [])];
-        if (pictured.length && !images) throw problem(info.name + ' cannot take pictures, so it cannot see the screen.', 'unavailable');
         for (const [category, value] of [['model', options.model], ['thought_level', options.effort]]) {
           const option = value && choice(session, category);
           if (option && option.currentValue !== value && flat(option.options).some((one) => one.value === value))
             session.configOptions = (await call('session/set_config_option', { sessionId, configId: option.id, value })).configOptions ?? session.configOptions;
           else if (category === 'model' && value && option?.currentValue !== value) throw problem(info.name + ' does not offer the model “' + value + '”. Choose another one under AI.', 'unavailable');
         }
-        const turn = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: apart ? text : system + '\n\n---\n\n' + text }, ...pictured.map((picture) => ({ type: 'image', ...picture }))] }, 2 ** 31 - 1);
-        turn.then(({ stopReason, usage }) => {
+        let told = apart;
+        const turn = ({ text, pictures = [], image, mime = 'image/jpeg' }, signal) => turns.run(async () => {
+          const pictured = [...pictures.map((picture) => ({ mimeType: picture.mime, data: picture.image })), ...(image ? [{ mimeType: mime, data: image }] : [])];
+          if (pictured.length && !images) throw problem(info.name + ' cannot take pictures, so it cannot see the screen.', 'unavailable');
+          const words = told ? text : system + '\n\n---\n\n' + text;
+          told = true;
+          said = '';
+          over = well = false;
+          call('session/prompt', { sessionId, prompt: [{ type: 'text', text: words }, ...pictured.map((picture) => ({ type: 'image', ...picture }))] }, 2 ** 31 - 1).then(ended, (error) => turns.ended()?.reject(error));
+        }, signal);
+        const ended = ({ stopReason, usage }) => {
+          if (usage?.inputTokens != null) onUsage(used = { input: used.input + usage.inputTokens + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0), output: used.output + (usage.outputTokens ?? 0), cached: used.cached + (usage.cachedReadTokens ?? 0) });
+          const turn = turns.ended();
+          if (!turn) return;
           well = over || stopReason === 'end_turn';
-          if (usage?.inputTokens != null) onUsage({ input: usage.inputTokens + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0), output: usage.outputTokens ?? 0, cached: usage.cachedReadTokens ?? 0 });
-          if (over) return finish(said.trim());
+          if (over) return turn.resolve(said.trim());
           tell();
-          if (stopReason === 'end_turn') return finish(said.trim());
-          failTurn(problem({ refusal: info.name + ' declined this request.', max_tokens: 'The answer became too long.', max_turn_requests: info.name + ' stopped because it took too many steps.' }[stopReason] ?? info.name + ' stopped before it finished.'));
-        }, failTurn);
-        return await Promise.race([done, link.closed]);
+          if (stopReason === 'end_turn') return turn.resolve(said.trim());
+          turn.reject(problem({ refusal: info.name + ' declined this request.', max_tokens: 'The answer became too long.', max_turn_requests: info.name + ' stopped because it took too many steps.' }[stopReason] ?? info.name + ' stopped before it finished.'));
+        };
+        return await Promise.race([talk ? talk(turn) : turn(first), link.closed]);
       } finally {
         if (sessionId) (link.past ??= new Set()).add(sessionId);
         link.done(well);
