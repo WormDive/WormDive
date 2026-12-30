@@ -73,6 +73,7 @@ const { Problems, AREAS, asText } = require('./problems.cjs');
 const { LocalSpeech, AnyLanguage } = require('./local-speech.cjs');
 const { Recorder, SOURCES, saved } = require('./recorder.cjs');
 const { Moments, LENGTHS, RATES } = require('./moments.cjs');
+const { Watcher, KEPT } = require('./watcher.cjs');
 const { MoreLanguages, ADDED } = require('./more-languages.cjs');
 const { LANGUAGES, languageIn, languageName, translate } = require('./translate.cjs');
 const { VoiceWatch } = require('./voice-watch.cjs');
@@ -129,6 +130,9 @@ const settingInput = z.strictObject({
   recentSound: z.boolean().optional(),
   meetingLanguage: z.string().max(12).optional(),
   recordingFrom: z.enum(['both', 'pc', 'microphone']).optional(),
+  screenDiary: z.boolean().optional(),
+  diaryMinutes: z.union(KEPT.map((minutes) => z.literal(minutes))).optional(),
+  diarySkip: z.string().max(500).optional(),
   keepMoments: z.boolean().optional(),
   momentsLength: z.union(LENGTHS.map((length) => z.literal(length))).optional(),
   momentsRate: z.union(RATES.map((rate) => z.literal(rate))).optional(),
@@ -155,7 +159,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -203,7 +207,7 @@ let replyVoice, soundAccess, balloonPage = '', reminders, ringing, loads, copies
 let chosen = null;
 let maker;
 let theirMouse;
-let meetings, meeting, meetingWindow, moreLanguages, recorder, moments;
+let meetings, meeting, meetingWindow, moreLanguages, recorder, moments, watcher;
 // The PC is locked or asleep, and nobody's moments are kept.
 const away = new Set();
 let reply, replyHeight = 80, replySpot = 'top';
@@ -716,7 +720,7 @@ const Recording = z.discriminatedUnion('what', [
 
 // The bar can be hidden, so the icon by the clock says it too.
 function tellTray() {
-  tray?.setToolTip(recorder?.since ? 'WormDive: recording' : settings.keepMoments ? 'WormDive: keeping the last moments of your screen' : handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
+  tray?.setToolTip(recorder?.since ? 'WormDive: recording' : settings.keepMoments ? 'WormDive: keeping the last moments of your screen' : watcher?.on ? 'WormDive: keeping a diary of your screen' : handsFree ? settings.needName ? 'WormDive: listening for “' + settings.wakeWord + '”' : 'WormDive: listening' : 'WormDive');
 }
 
 // One press opens the window and starts. While a meeting is written down, it only opens the window.
@@ -764,6 +768,31 @@ function momentsState() {
   const { id, size, scaleFactor } = momentsDisplay(), less = Math.min(1, 1080 / (Math.min(size.width, size.height) * scaleFactor));
   const fit = (side) => Math.round(side * scaleFactor * less / 2) * 2;
   return { seconds: settings.momentsLength, fps: settings.momentsRate, microphone: settings.momentsVoice, screen: String(id), width: fit(size.width), height: fit(size.height), paused: away.size > 0 };
+}
+
+// The words on the screen in the last minutes, for "what did I miss?"
+function keepDiary(on) {
+  if (settings.screenDiary !== on) persistSettings({ ...settings, screenDiary: on });
+  watcher.refresh();
+}
+
+function manageWatching(raw) {
+  const input = z.strictObject({ what: z.enum(['view', 'set', 'stop', 'forget']), on: z.boolean().optional(), minutes: settingInput.shape.diaryMinutes, skip: settingInput.shape.diarySkip, id: z.string().max(60).optional() }).parse(raw);
+  if (input.what === 'set') {
+    const { on = settings.screenDiary, minutes = settings.diaryMinutes, skip = settings.diarySkip } = input;
+    persistSettings({ ...settings, screenDiary: on, diaryMinutes: minutes, diarySkip: skip });
+    // What was kept of an app that is left out from now on must not stay.
+    if (input.skip !== undefined) watcher.forget();
+    watcher.refresh();
+  }
+  if (input.what === 'forget') watcher.forget();
+  // The button in the bar ends all of it.
+  if (input.what === 'stop') {
+    const one = input.id && watcher.watches.find(({ id }) => id === input.id);
+    if (one) watcher.drop(one);
+    else if (!input.id) { watcher.stop(); if (settings.screenDiary) keepDiary(false); }
+  }
+  return watcher.view();
 }
 
 function keepMoments(on, seconds) {
@@ -851,7 +880,7 @@ function friendly() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), tasksAtOnce: settings.tasksAtOnce, replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: settings.recentSound, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: settings.recentSound, watching: { diary: settings.screenDiary, count: watcher?.watches.length ?? 0 }, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -949,7 +978,7 @@ function ring({ title, text }) {
   send(hud, 'speak', text);
   balloonPage = '';
   tray?.displayBalloon({ icon: ICON, title, content: text });
-  const began = Date.now(), length = title === 'Reminder' || title === 'Download' ? 0 : title === 'Alarm' ? 90_000 : 12_000;
+  const began = Date.now(), length = ['Reminder', 'Download', 'Watching'].includes(title) ? 0 : title === 'Alarm' ? 90_000 : 12_000;
   hush();
   ringing = { kind: title.toLowerCase(), timer: setInterval(async () => {
     const idle = await native.request('idle', { any: true }).catch(() => 0);
@@ -2257,7 +2286,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'show-command', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'recording', 'moments', 'report',
+      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'watching', 'recording', 'moments', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -2348,6 +2377,9 @@ function initializeIpc() {
       });
       case 'meeting-open': return openMeeting();
       case 'meeting-ready': return meeting.ready(z.string().max(1000).parse(value));
+      case 'watching':
+        if (id === hud.webContents.id && value?.what !== 'stop') throw new Error('Watching request denied.');
+        return manageWatching(value);
       case 'recent-sound': {
         const input = z.union([z.strictObject({ on: z.literal(false) }), z.strictObject({ id: z.number().int(), audio: z.instanceof(Float32Array).refine((audio) => audio.length <= SAMPLE_RATE * 36) })]).parse(value);
         return 'on' in input ? keepSound(false) : controller.hearing.got(input.id, input.audio);
@@ -2564,6 +2596,11 @@ async function started() {
     powerMonitor.on(begins, () => { away.add(why); renderState(controller.snapshot()); });
     powerMonitor.on(ends, () => { away.delete(why); renderState(controller.snapshot()); });
   }
+  watcher = controller.watcher = new Watcher({
+    peek: (what) => native.request('peek', what), find: (query) => native.request('findWindows', { query }), tell: (text) => ring({ title: 'Watching', text }), web: controller.web,
+    changed: () => { tellTray(); renderState(controller.snapshot()); send(panel, 'watching', watcher.view()); },
+    diary: () => settings.screenDiary, minutes: () => settings.diaryMinutes, skip: () => settings.diarySkip, away: () => away.size > 0, slow: () => powerMonitor.isOnBatteryPower(), turn: keepDiary,
+  });
   moreLanguages = new MoreLanguages(path.join(home, 'languages'), { onChange: () => send(panel, 'languages', languagesView()) });
   const more = { folder: moreLanguages.folder, installed: () => moreLanguages.installed, chosen: () => settings.listenFor };
   anyLanguage = new AnyLanguage(localSpeech, more);
@@ -2693,7 +2730,7 @@ async function started() {
   });
   copies.start();
   controller.plan.pc = new Pc({
-    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, moments, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
+    native, reminders, loads, copies, hearing: controller.hearing, interpret, record, moments, watcher, unread: () => controller.connections.unread(), files: new FileWork({ folder }), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
     open: (page) => shell.openExternal(page), openFile: (file) => native.request('allowForeground', { any: true }).catch(() => {}).then(() => shell.openPath(file)),
     display: () => controller.display, copyPicture: clip.writePicture,
     folder,
@@ -2795,6 +2832,8 @@ async function started() {
   native.on('mouse', mouseTaken);
   native.on('binding', onBinding);
   try { await native.request('bind', { bindings: watchedKeys(settings) }); } catch (error) { bootError = error.message; }
+  watcher.start();
+  tellTray();
   watchForUpdates();
   hud.webContents.once('did-finish-load', () => reminders.start());
   if (settings.listenAtStart) hud.webContents.once('did-finish-load', () => setHandsFree(true));
@@ -2886,6 +2925,7 @@ else {
     abilities?.dispose().catch(() => {});
     reminders?.dispose();
     loads?.dispose();
+    watcher?.close();
     copies?.dispose();
     controller?.commands?.dispose();
     hush();

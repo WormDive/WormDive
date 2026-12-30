@@ -10,7 +10,8 @@ const { configFor, testProvider } = require('../src/providers.cjs');
 
 const program = path.join(__dirname, 'fixtures', 'acp-agent.cjs');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-acp-'));
-test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+// Windows holds the files of a program that has just ended for a moment.
+test.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 const tools = [{ name: 'look', description: 'Looks', schema: { type: 'object', properties: {} } }];
 let logs = 0;
 

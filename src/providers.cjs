@@ -685,8 +685,11 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   } finally { await early?.finish(null)?.catch(() => {}); }
 }
 
+// What only the screen diary could answer. While it is off, the AI learns from the tool how the user can turn it on.
+const MISSED = /\b(?:did i miss|i(?:'ve| have)? missed|(?:was|were) (?:i|that|it|there) .*\b(?:ago|earlier|before|just now)|what was i|i (?:just )?closed)\b/i;
+
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
+  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(prompt.split('\n').at(-1))) && session.source !== 'MCP client') && (name !== 'watch_for' || controller.watcher && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(prompt.split('\n').at(-1)) ? 'game' : '', controller.web?.link.recent ? 'web page' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.

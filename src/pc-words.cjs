@@ -71,6 +71,7 @@ const PAST = "(?:(?:the |my )?(?:last|past|previous|final) (?:(?:few|couple of|c
 const SCREEN = '(?: (?:of|on|from) (?:(?:my|the|this) )?(?:screen|display|monitor|game|desktop|gameplay|pc|computer))?';
 const ASKED = '(?:please |hey |quick |quickly |now |yo |oh |wow |okay |ok |can you |could you |would you |just |only )*';
 const KEEP = '(?:keep(?:ing)?|remember(?:ing)?|buffer(?:ing)?)';
+const DIARY = '(?:(?:the |my |a )?(?:screen|desktop) (?:diary|memory|log|journal)|(?:the )?diary of (?:my|the) screen)';
 const saveMoments = () => pc('moments', { act: 'save' });
 const CLIPS = [
   [new RegExp(`^${ASKED}(?:clip (?:that|it)|record that)(?: (?:please|now|for me|one|moment|play|last (?:bit|part|moment|play)))?(?:,? ?(?:for |but |and )?(?:only |just )?the last moments)?$|^(?:please )?clip (?:this|this moment|this please)$|^${ASKED}(?:save|make|create|take|get|grab) (?:me )?(?:a|that|this|the) (?:video |screen |game )?clip(?: of (?:that|this|it|what just happened|my screen|the screen|the last moments))?$`), saveMoments],
@@ -108,6 +109,7 @@ const FACTS = [
   [new RegExp(`^(?:what|which) (?:cpu|processor) (?:do i have|does ${MY}${PC} have|is in ${MY}${PC})$`), () => pc('processor')],
   [new RegExp(`^what(?:.?s| is) ${MY}${PC}(?:.?s)? name$|^what(?:.?s| is) the name of ${MY}${PC}$`), () => pc('name')],
   [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
+  [/^what are you (?:watching|waiting|looking out)(?: for)?(?: right now)?$|^are you (?:still )?watching(?: for)? (?:something|anything)$/, () => pc('diary', { act: 'list' })],
 ];
 
 const TAKE = '(?:take|grab|get|make|snap|do)(?: me)? (?:a |another )?(?:quick |new |full )?', SHOT = '(?:screen ?shot|screen ?cap(?:ture)?|screen ?grab|print ?screen)';
@@ -123,6 +125,9 @@ const RULES = [
     const up = /raise|increase/.test(verb);
     return /bright/.test(what) ? pc('brightness', { change: up ? 'up' : 'down', amount: little ? 10 : lot ? 40 : 20 }) : { ...press(up ? 'VolumeUp' : 'VolumeDown'), count: little ? 2 : lot ? 15 : 5 };
   }],
+  [new RegExp(`^(?:please )?(?:(?:turn|switch) on|enable|start|begin|keep) ${DIARY}$|^(?:please )?(?:turn|switch) ${DIARY} on$`), () => pc('diary', { act: 'on' })],
+  [new RegExp(`^(?:please )?(?:(?:turn|switch) off|disable|stop|end|delete|clear|forget) ${DIARY}$|^(?:please )?(?:turn|switch) ${DIARY} off$`), () => pc('diary', { act: 'off' })],
+  [/^(?:please )?(?:stop|quit) watching(?: (?:for )?(?:it|that|this|everything|anything|the screen|my screen))?$/, () => pc('diary', { act: 'stop' })],
   [/^(?:tell me|let me know|notify me|say something) (?:when|once|as soon as) (?:the |my |this )?downloads? (?:is|are|has|have|finish(?:es)?|completes?)(?: (?:done|finished|complete|ready|completed))?$/, () => pc('watch')],
   [/^paste (?:what|the (?:thing|text|one)) (?:i )?(?:had )?(?:copied )?before(?: (?:that|this|the last one|this one))?$|^paste (?:the |my )?previous (?:copy|clipboard(?: item)?|text)$|^paste (?:the )?(second|third|fourth|fifth)(?: to)? last (?:thing|text|copy)(?: (?:that )?i copied)?$/, (_, which) => pc('earlier', { amount: which ? ['second', 'third', 'fourth', 'fifth'].indexOf(which) + 1 : 1 })],
   // Folders and drives that every PC has
@@ -295,7 +300,7 @@ function pcWords(text) {
 // What an AI may ask for by the same names.
 const ACTS = ['screenshot', 'clip', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'screenshot']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'screenshot']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.

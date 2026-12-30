@@ -7,12 +7,12 @@ const { desktopTools, instructions, special } = require('./protocol.cjs');
 
 const bridge = new PipeClient();
 const server = new McpServer({ name: 'wormdive', version }, {
-  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + [instructions, ...Object.values(special).filter((group) => ![special.hearing, special.web].includes(group)).map(({ note }) => note)].join(' '),
+  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + [instructions, ...Object.values(special).filter((group) => ![special.hearing, special.web, special.watching, special.diary].includes(group)).map(({ note }) => note)].join(' '),
 });
 const tools = {
   begin_session: { description: 'Request user permission for one desktop task. Guide mode observes and annotates. Control mode can also use the mouse and keyboard.', schema: sessionRequest },
   // Only WormDive's own loop can end a task with the last call. Other clients end it with finish_session.
-  ...Object.fromEntries(Object.entries(desktopTools).filter(([name]) => !['recent_sound', 'make_picture'].includes(name)).map(([name, tool]) => [name, tool.schema.shape.reply ? { ...tool, schema: tool.schema.omit({ reply: true }) } : tool])),
+  ...Object.fromEntries(Object.entries(desktopTools).filter(([name]) => !['recent_sound', 'recent_screen', 'watch_for', 'make_picture'].includes(name)).map(([name, tool]) => [name, tool.schema.shape.reply ? { ...tool, schema: tool.schema.omit({ reply: true }) } : tool])),
   get_updates: { description: 'Read any new instructions submitted by the user from the WormDive panel.', schema: z.strictObject({}) },
   finish_session: { description: 'Return a short result to the user and release screen and input access.', schema: finished },
 };

@@ -108,7 +108,7 @@ internal static partial class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
+                            method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -148,6 +148,7 @@ internal static partial class Desktop
                 return AllowSetForegroundWindow(request.ContainsKey("any") ? 0xFFFFFFFF : appProcess);
             case "state": return ForegroundState((string)request["display"]);
             case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
+            case "peek": return Timed(delegate { return Peek(request); }, 5000, false);
             case "caret": return Timed(delegate { return Caret((string)request["foreground"]); }, 1500, false);
             case "elementAt": return Timed(delegate { return ElementAt(Int(request, "x"), Int(request, "y")); }, 1500, false);
             case "cursor": return Cursor();

@@ -67,6 +67,7 @@ Everyday commands run on this PC and use no AI at all. They are quick, they work
 - **Making pictures:** “Make me a logo for my bakery.” WormDive makes it with your ChatGPT plan or an API key, and saves, copies, and opens it. “Draw” draws it by hand in your paint app. If it is unclear which you want, WormDive asks once, out loud if you talk to it, and remembers the answer.
 - **Quick answers:** the time, sums, battery, free space, the song that is playing, and what is on your clipboard.
 - **Timers, alarms, and reminders:** “Set a timer for 10 minutes.” “Remind me at 5 to call Mom.” They ring while WormDive runs. One that came due while it was closed is told when it starts.
+- **Tell me when:** “Tell me when the upload is finished.” “Let me know when Sam answers.” “Tell me when this window closes.” The AI finds out once what to look for. Then your PC watches by itself, for an hour unless you say how long, without using your AI. The bar shows an eye meanwhile. Press it, or say “stop watching”, to end it. Browsers and apps made like them stop updating while they are minimized or fully covered, so leave a part in view, or set up the [browser extension](#browser-extension), which also watches tabs behind others.
 - **Searches and music:** “Search for tacos.” “Play Thriller by Michael Jackson” uses Spotify if it is installed, and YouTube otherwise.
 - **Many files at once:** “Move all PDFs from downloads to documents.” “Sort my downloads by type.” “Zip the pictures on my desktop.” It never replaces a file, and “put the files back” undoes a move.
 - **Waiting for you:** “Tell me when my download is done.”
@@ -154,6 +155,12 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 Say “listen to this PC”, or turn it on under **Voice**. From then on WormDive keeps the last half minute of what the PC plays. Missed something in a call, video, or stream? Ask “what did that person say?” or “what was said in the last 20 seconds?”. It answers on this PC, without the AI. For more, such as “explain what he just meant”, the AI gets the words.
 
 It is off until you turn it on. While it is on, the bar shows a speaker button. Press it, or say “stop listening to this PC”, to turn it off. It hears the PC and not the room, does not tell who spoke, and leaves out WormDive's own voice.
+
+### What did I miss?
+
+Say “turn on the screen diary”, or turn it on under **Personal > Memory**. From then on WormDive keeps the words that were on your screen in the last 30 minutes, or 10 or 60. Then ask “what was that error I just closed?” or “which site had the cheap flights?”.
+
+It is off until you turn it on, and the bar shows an eye while it is on. It keeps no pictures. Private browser windows, password managers, password fields, and the apps and pages you list are left out.
 
 ### Translation
 
@@ -264,6 +271,7 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - The AI you choose receives your request, recent messages of the same conversation, what the last task was, the screen images needed for it, and what WormDive reads for it, such as the names of controls, the text of a page, the results of a file search, or what a command printed. API keys that WormDive recognizes in what a command prints are left out. It also gets the descriptions of the plugins that are turned on. It receives nothing while no task runs, except when you test a connection, WormDive loads the list of models, or you have a meeting translated.
 - WormDive has no server of its own. It asks GitHub for updates, which you can turn off, and downloads public model prices at most once a day. It loads the lists of plugins and trained games from GitHub, and the speech model for more languages and the model that recognizes objects from Hugging Face when you ask for them. It looks up MCP servers by the name you type in the public MCP registry. A picture you ask for is made by OpenAI or Google, which get your description and the picture to change. The [privacy guide](https://wormdive.github.io/docs/privacy.html) lists every connection and every file.
 - With “listen to this PC” on, the last half minute of the PC’s sound is kept in memory only and is written over all the time. It is turned into words only when you ask, and those words are left out of the history. The AI gets them only if your request needs it, or if you ask it something in the same conversation afterwards.
+- With the screen diary on, the words on your screen are kept in memory only, for up to an hour, and are gone when you turn it off or quit. The AI gets them only when your request is about what was on the screen before, and the history leaves them out. While WormDive watches for something you asked for, it reads that one window or page on this PC, sends nothing of that to the AI, and keeps nothing when it ends.
 - A recording is an ordinary sound file on this PC. It is not encrypted and is not sent anywhere. WormDive records only after you press the button or ask for it. No AI and no other program can start it through WormDive.
 - With “keep my last moments” on, the last moments of your screen and its sound are kept in memory only, and the oldest part is dropped all the time. Only what you save becomes a file, in **WormDive clips** in your Videos folder. It shows everything that was on that screen. Neither goes to an AI. An AI can save a clip when you ask in unusual words, but it cannot turn this on. Locking the PC empties the memory.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.

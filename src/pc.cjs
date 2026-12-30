@@ -138,6 +138,7 @@ class Pc {
       case 'calendar': return calendar((script) => this.shell(script), /^(?:today|tomorrow|week)$/.test(text) ? text : 'today');
       case 'heard': return this.hearing.answer(step);
       case 'record': return this.record(step.act, step.source);
+      case 'diary': return this.watcher.do(step.act);
       case 'moments': return this.moments.do(step.act, step);
       // An AI can only save, and only while the user keeps the moments.
       case 'clip': return this.moments.do('save', { seconds: amount, sound: text === 'sound' });

@@ -17,6 +17,7 @@
   <script src="updates.js" defer></script>
   <script src="languages.js" defer></script>
   <script src="recordings.js" defer></script>
+  <script src="screen-diary.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
   <script src="connections.js" defer></script>
@@ -405,6 +406,20 @@
             <p id="memory-empty" class="empty">Nothing remembered yet.</p>
             <div class="row"><input id="memory-text" maxlength="300" placeholder="My notes are in Documents\Notes" aria-label="Something to remember"><button type="button" id="add-memory">Add</button></div>
             <p id="memory-note" class="hint" role="status"></p>
+          </div>
+          <div class="card group">
+            <h3>What did I miss?</h3>
+            <label class="check"><input id="diary-on" type="checkbox"> Keep a diary of the words on my screen, so that I can ask</label>
+            <div class="two-columns">
+              <label>How much <select id="diary-minutes"><option value="10">The last 10 minutes</option><option value="30">The last 30 minutes</option><option value="60">The last hour</option></select></label>
+              <label>Leave out these apps and pages <input id="diary-skip" maxlength="500" placeholder="WhatsApp, my bank"></label>
+            </div>
+            <div class="note"><p class="hint">It stays in memory on this PC. The AI you chose gets it only when you ask about it.</p><details class="help"><summary aria-label="More about the screen diary">?</summary><p>WormDive keeps the names of windows and pages and the words in them, but no pictures. Private browser windows, password managers, and password fields are always left out. Everything is gone when you turn it off or quit WormDive. While it is on, the bar shows an eye that turns it off.</p></details></div>
+            <p id="diary-note" class="hint" role="status"></p>
+          </div>
+          <div id="watch-card" class="card group" hidden>
+            <h3>Watching for</h3>
+            <ul id="watch-list" class="memory"></ul>
           </div>
         </div>
         <div class="part" id="part-learned" hidden>

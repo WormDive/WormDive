@@ -28,6 +28,26 @@ class WebPages {
     return { ...page, ...(!page.text && { note: input.find ? 'It is not on this page.' : 'This page shows no text that can be read, for example because it draws everything itself. Use the screen for it.' }) };
   }
 
+  // The tab that a window shows, or the one the user named, so that it can be watched. app: the program, such as "msedge".
+  async locate({ title, app, named }) {
+    const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+    for (const browser of [...this.link.browsers].sort((a, b) => b.used - a.used)) {
+      if (app && !plain(browser.name).includes(plain(app).replace(/^ms/, ''))) continue;
+      const tabs = (await this.link.ask(browser, 'tabs', {}, null, 3000).catch(() => [])).filter((tab) => !tab.private && tab.title && /^https?:/.test(tab.url));
+      const found = named ? tabs.find((tab) => plain(tab.title + ' ' + tab.url.split(/[?#]/)[0]).includes(plain(named))) : tabs.find((tab) => tab.active && plain(title).startsWith(plain(tab.title)));
+      if (found) return { browser: browser.name, tab: found.id, title: found.title };
+    }
+    return null;
+  }
+
+  // The words of that tab, wherever it is. Null: ask again later, the browser does not answer.
+  async glance({ browser, tab }) {
+    try {
+      const page = await this.link.ask(this.link.choose(browser), 'read', { tab, most: 60_000 }, null, 5000);
+      return { title: page.tab.title, text: page.text.replace(/<(?:\d+\.)?[a-z]{2}\d+ (?:\w+ ?)?([^>]*)>/g, '$1') };
+    } catch (error) { return /tab is closed/.test(error.message) ? { gone: true } : null; }
+  }
+
   async use(session, { tab, browser: name, steps }, signal, check = () => {}) {
     const browser = this.link.choose(name), done = [], ask = (what, input, longest) => this.link.ask(browser, what, input, signal, longest);
     let now = tab, from, first = true, opened, stopped, declined = false, touched = false;

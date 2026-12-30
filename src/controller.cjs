@@ -1401,7 +1401,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'make_picture', 'read_web', 'use_web'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'recent_screen', 'watch_for', 'make_picture', 'read_web', 'use_web'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1462,6 +1462,22 @@ class Controller extends EventEmitter {
       this.require(session, signal);
       session.log?.push('went over what was said on this PC');
       return { text: { said: said || '(nobody talked)', ...(this.hearing.unclear && { note: 'The speech program could not make this out. It may be a language it does not know. The user can add more languages under Plugins, Languages.' }) } };
+    }
+    if (name === 'recent_screen') {
+      if (!this.watcher?.on || session.source === 'MCP client') throw new Error('WormDive does not keep what was on the screen. The user can say “turn on the screen diary” to change that.');
+      session.byHand = session.heard = true;
+      this.status = 'Going over what was on the screen';
+      this.update();
+      session.log?.push('went over what was on the screen');
+      return { text: { seen: this.watcher.recall(input) || '(nothing' + (input.find ? ' with these words' : '') + ')' } };
+    }
+    if (name === 'watch_for') {
+      if (!this.watcher || session.source === 'MCP client') throw new Error('Watching cannot be started from here.');
+      session.byHand = true;
+      const started = await this.watcher.add(input);
+      this.require(session, signal);
+      session.log?.push(started.watching ? 'began to watch ' + started.in : 'looked whether it happened already');
+      return { text: started };
     }
     if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
     if (name === 'find_objects') return { text: await this.findObjects(session, input.names, signal) };

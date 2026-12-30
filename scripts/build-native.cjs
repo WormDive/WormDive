@@ -21,7 +21,7 @@ const result = spawnSync(join(framework, 'csc.exe'), [
   '/lib:' + join(framework, 'WPF'), '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll', '/r:WindowsBase.dll',
   '/r:Microsoft.CSharp.dll', '/r:System.Core.dll', '/r:System.Data.dll', '/r:System.Drawing.dll', '/r:System.Management.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
   `/out:${join(root, 'build', 'WormDiveNative.exe')}`,
-  join(root, 'native', 'Desktop.cs'), join(root, 'native', 'Talking.cs'), join(root, 'native', 'Machine.cs'), join(root, 'native', 'Play.cs'), join(root, 'native', 'Screen.cs'), join(root, 'native', 'Objects.cs'), join(root, 'native', 'BrowserHost.cs'), about,
+  join(root, 'native', 'Desktop.cs'), join(root, 'native', 'Talking.cs'), join(root, 'native', 'Machine.cs'), join(root, 'native', 'Play.cs'), join(root, 'native', 'Screen.cs'), join(root, 'native', 'Objects.cs'), join(root, 'native', 'BrowserHost.cs'), join(root, 'native', 'Watch.cs'), about,
 ], { stdio: 'inherit' });
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
