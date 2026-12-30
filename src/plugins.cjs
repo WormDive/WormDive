@@ -42,7 +42,8 @@ const manifest = z.strictObject({
   icon: visible(200).optional(),
   needs: z.string().regex(/^\d+\.\d+\.\d+$/, 'Use a version of WormDive such as 1.2.0.').optional(),
   features: z.array(z.enum(Object.keys(FEATURES))).max(10).transform((names) => [...new Set(names)]).default([]),
-  macros: z.array(z.strictObject({ ...macroFields, name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
+  // They come from someone else, so they cannot go on without an end. The user can change that afterwards.
+  macros: z.array(z.strictObject({ ...macroFields, repeat: z.number().int().min(1).max(100).default(1), name: visible(60), steps: z.array(visible(2000)).min(1).max(50) })).max(50).refine(unique, 'Two macros have the same name.').default([]),
   words: z.array(z.strictObject({ say: visible(60).refine((text) => /[\p{L}\p{N}]{2}/u.test(text) && text.split('*').length < 3, 'Use a word, and at most one star.'), means: visible(120) })).max(2000).default([]),
   skills: z.array(z.strictObject({ name: visible(60), description: visible(500), file: visible(200) })).max(50).refine(unique, 'Two skills have the same name.').default([]),
   mcpServers: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,30}$/), z.union([

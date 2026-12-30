@@ -36,7 +36,7 @@ test('Macros are checked, saved, changed, found, and removed', (t) => {
   assert.deepEqual([item.repeat, item.schedule, item.enabled, item.lastRun, item.nextRun], [1, null, true, null, null]);
   assert.equal(macros.save({ id: item.id, repeat: 3 }).steps[0], 'open the news');
   macros.save({ name: 'Close everything', steps: ['close it'] });
-  for (const bad of [{}, { name: 'x', steps: [] }, { name: '', steps: ['a'] }, { name: 'x', steps: ['a'], repeat: 101 }, { name: 'x', steps: ['a'], repeat: 1.5 },
+  for (const bad of [{}, { name: 'x', steps: [] }, { name: '', steps: ['a'] }, { name: 'x', steps: ['a'], repeat: -1 }, { name: 'x', steps: ['a'], repeat: 1.5 },
     { name: 'x', steps: ['a'], schedule: { every: 0 } }, { name: 'x', steps: ['a'], schedule: { at: '24:00', days: [1] } }, { name: 'x', steps: ['a'], schedule: { at: '09:00', days: [] } },
     { name: 'x', steps: ['a'], schedule: { at: '09:00', days: [7] } }, { name: 'MORNING news', steps: ['a'] }, { id: 'gone', name: 'x', steps: ['a'] }])
     assert.throws(() => macros.save(bad), Error, JSON.stringify(bad));
@@ -107,6 +107,18 @@ test('Intervals run on time, and time asleep or closed is skipped', async (t) =>
   assert.equal(ran.length, 4, 'Nothing is replayed after a restart');
   await pass(10, again);
   assert.equal(ran.length, 5);
+});
+
+test('A macro with 0 repeats until it is stopped', async (t) => {
+  let ran = 0;
+  const { macros } = setup(t, { run: async () => { ran++; await new Promise((done) => setTimeout(done, 1)); return { ok: true }; } });
+  const item = macros.save({ name: 'On and on', steps: ['a'], repeat: 0, enabled: false }), running = macros.start(item.id);
+  while (ran < 150) await new Promise((done) => setTimeout(done, 5));
+  macros.stop();
+  await running;
+  const count = ran;
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(ran, count);
 });
 
 test('Daily times follow the chosen days and are not repeated or replayed', async (t) => {

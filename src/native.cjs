@@ -99,7 +99,9 @@ class NativeDesktop extends EventEmitter {
     if (this.waiting && !first) return this.waiting.then((back) => { if (!back) throw this.failure; return this.request(method, fields); });
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      // Reactions without an end go on until the user or the task stops them.
+      const endless = method === 'react' && !fields.duration;
+      const timer = endless ? null : setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('Windows did not complete ' + method + ' in time.'));
       }, method === 'action' ? 60_000 : ['react', 'play'].includes(method) ? fields.duration + 10_000 : 15_000);

@@ -448,6 +448,26 @@ class Controller extends EventEmitter {
     this.require(session, signal);
   }
 
+  // Does the steps of a plan again, as often as wanted or until the user stops it. A round that fails ends it.
+  async again(session, steps, { times, everySeconds = 0 }, first, signal) {
+    let round = 1, result = first, began = Date.now();
+    const said = session.log?.length, ends = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
+    // Hundreds of rounds are no steps to learn.
+    session.byHand = true;
+    while (result.performed && !result.stopped && !(round >= times)) {
+      await delay(Math.max(10, began + everySeconds * 1000 - Date.now()), undefined, { signal: ends });
+      await this.waitForFollowUp(session, signal);
+      began = Date.now();
+      this.status = 'Round ' + (round + 1) + (times ? ' of ' + times : '');
+      this.update();
+      result = await this.plan.run(session, steps.map((step) => ({ ...step })), signal);
+      if (!result.stopped) round++;
+      if (session.log) session.log.splice(said, Infinity, 'did it ' + round + ' times');
+      session.done?.splice(steps.length);
+    }
+    return { ...result, performed: result.performed || round > 1, rounds: round, ...(result.stopped && { stopped: 'Round ' + (round + (first.stopped ? 0 : 1)) + ': ' + result.stopped }) };
+  }
+
   // Whether the person has the mouse and keyboard back for a moment.
   rest(session, resting) {
     if (!!session.resting === resting) return;
@@ -709,7 +729,7 @@ class Controller extends EventEmitter {
     };
   }
 
-  async react(session, frame, { rules, seconds, limit }, signal) {
+  async react(session, frame, { rules, seconds, idleSeconds, limit }, signal) {
     for (const { do: kind, keys } of rules) if (kind === 'press' || kind === 'hold') {
       if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
@@ -717,7 +737,7 @@ class Controller extends EventEmitter {
     let sight;
     const result = await this.native.request('react', {
       display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation,
-      protectedWindows: this.protectedWindows?.() ?? [], duration: seconds * 1000, limit: limit ?? 0,
+      protectedWindows: this.protectedWindows?.() ?? [], duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 20)) * 1000, limit: limit ?? 0,
       rules: rules.map((rule) => ({ tolerance: 40, share: 2, holdMs: 60, cooldownMs: 250, ...rule })),
     }).finally(async () => { sight = await finish?.(); });
     this.require(session, signal);
@@ -1613,7 +1633,7 @@ class Controller extends EventEmitter {
     try {
       // Single inputs and the steps of a plan ask for themselves, where the thing in question is.
       if (this.settings.approvals === 'always' && ['draw', 'react', 'turn', 'focus'].includes(tool.type)) {
-        const approved = await this.askReview(session, { draw: 'Draw this with the mouse', react: 'React to the screen for ' + input.seconds + ' seconds', turn: 'Turn the view with the mouse', focus: 'Switch to “' + target?.title.slice(0, 60) + '”' }[tool.type] + '?', signal);
+        const approved = await this.askReview(session, { draw: 'Draw this with the mouse', react: 'React to the screen ' + (input.seconds ? 'for ' + input.seconds + ' seconds' : 'until you stop it'), turn: 'Turn the view with the mouse', focus: 'Switch to “' + target?.title.slice(0, 60) + '”' }[tool.type] + '?', signal);
         this.require(session, signal);
         if (!approved) return { text: { performed: false, reason: 'User declined. Do not retry the same action.' } };
         await delay(200, undefined, { signal: session.abort.signal });
@@ -1630,7 +1650,10 @@ class Controller extends EventEmitter {
           this.require(session, signal);
           this.pump();
         }
-        return { text: await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal, feed) };
+        const text = await this.plan.run(session, input.steps.map((step) => ({ ...step, sure })), signal, feed);
+        // A plan that was still being written says at its end whether it repeats.
+        const repeat = feed ? tool.schema.shape.repeat.safeParse((await feed.whole)?.repeat).data : input.repeat;
+        return { text: repeat ? await this.again(session, feed ? feed.steps : input.steps, repeat, text, signal) : text };
       }
       if (target) {
         await this.focusWindow(session, target, signal);

@@ -63,10 +63,14 @@ test('dropped connections, busy servers, and short rate limits are retried witho
 });
 
 test('a model stuck on one spot is warned, then stopped', { timeout: 20_000 }, async () => {
-  const task = run([() => call('click', { x: 500, y: 500, frameId: 'f' })]);
-  await assert.rejects(task.result, /12 times in a row/);
-  assert.match(task.requests[3].input.at(-1).output[0].text, /3 times in a row/);
-  assert.equal(task.requests.length, 13);
+  const click = () => call('click', { x: 500, y: 500, frameId: 'f' });
+  const task = run([click], { controller: { message() {}, observe: async () => ({ text: {}, image: 'same' }), runTool: async () => ({ text: { performed: true } }) } });
+  await assert.rejects(task.result, /12 times in a row and nothing changed/);
+  assert.match(JSON.stringify(task.requests[3].input.at(-1)), /3 times in a row[^]*with repeat/);
+  assert.equal(task.requests.length, 14);
+  // Where something happens each time, it may go on longer.
+  const lively = run([click]);
+  await assert.rejects(lively.result, /got nothing done in 48 steps/);
 });
 
 function desktop(action) {

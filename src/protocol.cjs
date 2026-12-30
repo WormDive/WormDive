@@ -84,7 +84,7 @@ const desktopTools = {
       display: z.string().trim().min(1).max(100).optional(),
       when: z.string().max(30).optional(),
       keys: keyList(5).optional().describe('Modifiers first, such as ["Ctrl","Shift","T"]. Names such as Enter, Escape, Down, PageUp, F5, A, 1, VolumeUp, MediaPlayPause'),
-      count: z.number().int().min(1).max(50).optional(),
+      count: z.number().int().min(1).max(10_000).optional(),
       button: z.enum(['left', 'right']).optional(),
       unsaved: z.enum(['save', 'discard']).optional(),
       amount: z.number().int().min(-20).max(100).optional(),
@@ -93,6 +93,8 @@ const desktopTools = {
       unless: z.string().trim().min(1).max(200).optional().describe('Do this step only when it is not in view'),
       optional: z.boolean().optional().describe('Go on with the next step when this one cannot be done'),
     })).min(1).max(20),
+    repeat: z.strictObject({ times: z.number().int().min(2).max(1_000_000).optional(), everySeconds: z.number().min(0).max(86_400).optional() }).optional()
+      .describe('Do all steps again and again without you, for anything the user wants repeated: clicks, keys, typing, or a whole routine. times: how often in total. Without times it goes on until the user stops it. everySeconds: time from one round to the next. Never do the same thing many times with calls of your own'),
     look: z.boolean().optional().describe('Set to true when you need a picture of the screen afterwards, for example to click by position, draw, or judge how something looks. Otherwise you get text.'),
     more: more('Use it when the steps hold long text or are many: first only the opening steps and the first paragraph, then the rest in a few parts, the last one without more. Leave it out when a later step depends on what this part shows, and for anything short.'),
     reply,
@@ -243,10 +245,11 @@ const desktopTools = {
     open: z.boolean().optional(),
     reply,
   }),
-  react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it plays for the given seconds, then you see the result and adjust. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), object_appears or object_gone (object: the name of something learned with learn_object, found at any size, angle, and distance), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (turn the camera of a game so that it comes to the middle of its window, or to atX,atY; speed is how much of the distance each step covers in percent, 40 by default, lower if it swings). Use turn only in a game that the user plays alone, never against other people. Keep areas small. share is the percent of the area that must match, 2 by default. It ends early if the user takes over or another window comes forward.', {
+  react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it clicks, presses keys, and moves the mouse by them until it ends, then you see the result. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), object_appears or object_gone (object: the name of something learned with learn_object, found at any size, angle, and distance), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (turn the camera of a game so that it comes to the middle of its window, or to atX,atY; speed is how much of the distance each step covers in percent, 40 by default, lower if it swings). Use turn only in a game that the user plays alone, never against other people. Keep areas small. share is the percent of the area that must match, 2 by default. It ends early if the user takes over or another window comes forward.', {
     frameId: frame,
-    seconds: z.number().int().min(1).max(60),
-    limit: z.number().int().min(1).max(1000).optional().describe('Stop after this many reactions.'),
+    seconds: z.number().int().min(1).max(86_400).optional().describe('Only to try out new rules, about 10, or when the user names a time. Otherwise leave it out, and it goes on without a break until the user stops it or nothing has happened for idleSeconds. Never play in short rounds when the rules work, because the game goes on in between.'),
+    idleSeconds: z.number().int().min(0).max(86_400).optional().describe('End when no rule has applied for this long, for example because the game is over. 20 by default without seconds. 0 for never.'),
+    limit: z.number().int().min(1).max(100_000_000).optional().describe('Stop after this many reactions, only when the user wants a number of them.'),
     rules: z.array(z.strictObject({
       when: z.enum(['image_appears', 'image_gone', 'color_appears', 'color_gone', 'object_appears', 'object_gone', 'changes', 'always']),
       object: z.string().min(1).max(40).optional(),
@@ -255,13 +258,13 @@ const desktopTools = {
       color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
       colorX: coordinate.optional(), colorY: coordinate.optional(),
       tolerance: z.number().int().min(0).max(200).optional(),
-      share: z.number().min(0.01).max(100).optional(),
+      share: z.number().min(0.0001).max(100).optional(),
       do: z.enum(['press', 'hold', 'click', 'follow', 'turn']),
       speed: z.number().int().min(1).max(100).optional(),
       keys: keyList(3).optional(),
       atX: coordinate.optional(), atY: coordinate.optional(),
       holdMs: z.number().int().min(10).max(3000).optional(),
-      cooldownMs: z.number().int().min(0).max(10_000).optional(),
+      cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
     })).min(1).max(6),
   }, 'react'),
   learn_object: tool('Teach WormDive to recognize a kind of thing in a game that the user plays alone, such as a coin, a door, or an enemy, by marking it in the current frame. It then finds others of that kind by itself at any size, angle, and distance, and remembers them for this game. Mark every one that is visible, each with a tight box, and choose a frame where they are large and clear. The answer tells where it finds them now. Call it again with the same name to add an example from another side or distance, or with wrong around things that it took for it by mistake. Two or three examples make it much better.', {
@@ -390,7 +393,7 @@ const special = {
     tools: ['react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
     like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
       'this is a monster, remember it', 'memorize what this creature looks like', 'find more creatures like this one', 'run away from the ghosts', 'chop the trees and mine the ore', 'where are the treasure chests', 'walk to the nearest castle door', 'watch for zombies and click them'],
-    note: 'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
+    note: 'For a game or fast animation, look once or use watch_motion, then try your rules with react for a few seconds and improve them from what happened. Once they work, leave seconds out so that it plays on without a break. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   },
 };
 

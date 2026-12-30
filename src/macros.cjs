@@ -31,7 +31,8 @@ const schedule = z.union(times, WRONG).nullable();
 const macroFields = {
   name: z.string().trim().min(1).max(60),
   steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
-  repeat: z.number().int().min(1).max(100).default(1),
+  // 0: until the user stops it.
+  repeat: z.number().int().min(0).max(1_000_000).default(1),
   schedule: schedule.default(null),
 };
 const macroInput = z.object({ ...macroFields, schedule: z.union([...times, z.strictObject({ on: trigger })], WRONG).nullable().default(null), enabled: z.boolean().default(true) });
@@ -272,7 +273,7 @@ class Macros {
     let result = { ok: true, message: 'Finished.' };
     try {
       this.note(id, { lastRun: this.now(), lastResult: null });
-      rounds: for (let round = 1; round <= repeat; round++) {
+      rounds: for (let round = 1; !repeat || round <= repeat; round++) {
         for (const [i, text] of steps.entries()) {
           if (signal.aborted) break rounds;
           Object.assign(active, { step: i + 1, round });
@@ -280,7 +281,7 @@ class Macros {
           const done = await (async () => this.run(text, { signal }))().catch((error) => ({ ok: false, message: error?.message }));
           if (signal.aborted) break rounds;
           if (done?.ok) { if (done.message) result = { ok: true, message: String(done.message).slice(0, 2000) }; continue; }
-          const where = 'Step ' + (i + 1) + ' of ' + steps.length + (repeat > 1 ? ', round ' + round + ' of ' + repeat : '');
+          const where = 'Step ' + (i + 1) + ' of ' + steps.length + (repeat === 1 ? '' : ', round ' + round + (repeat ? ' of ' + repeat : ''));
           result = { ok: false, message: (where + ' did not work: ' + (done?.message || 'no reason was given.')).slice(0, 2000) };
           break rounds;
         }

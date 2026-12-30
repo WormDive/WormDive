@@ -99,8 +99,8 @@ const pluginPage = (() => {
     const about = make('div');
     const running = view.running?.id === macro.id;
     const when = macro.schedule && (macro.enabled ? ' · ' + macro.when + (macro.nextRun ? ', next ' + new Date(macro.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '') : ' · paused');
-    about.append(make('strong', macro.name), make('span', ' ' + macro.steps.length + (macro.steps.length === 1 ? ' step' : ' steps') + (macro.repeat > 1 ? ', ' + macro.repeat + ' times' : '') + (when || ''), 'muted'));
-    if (running) about.append(make('p', 'Running step ' + view.running.step + ' of ' + view.running.steps + '…'));
+    about.append(make('strong', macro.name), make('span', ' ' + macro.steps.length + (macro.steps.length === 1 ? ' step' : ' steps') + (macro.repeat > 1 ? ', ' + macro.repeat + ' times' : macro.repeat === 0 ? ', until you stop it' : '') + (when || ''), 'muted'));
+    if (running) about.append(make('p', 'Running step ' + view.running.step + ' of ' + view.running.steps + (view.running.repeat === 1 ? '' : ', round ' + view.running.round + (view.running.repeat ? ' of ' + view.running.repeat : '')) + '…'));
     else if (macro.lastResult) about.append(make('p', macro.lastResult.message, macro.lastResult.ok ? 'muted' : 'error'));
     const tools = make('div', '', 'account-actions');
     tools.append(running ? button('Stop', () => act('stop-macro')) : button('Run', () => act('run-macro', { id: macro.id })),

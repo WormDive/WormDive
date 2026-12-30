@@ -1232,18 +1232,21 @@ internal static partial class Desktop
             int limit = Int(request, "limit");
             began = Clock.ElapsedMilliseconds;
             foreach (Rule rule in rules) rule.Acted = began;
-            long until = began + Int(request, "duration");
+            // Without a duration it goes on until something else ends it. idle: how long nothing may happen before it does, or 0.
+            long duration = Int(request, "duration"), idle = Int(request, "idle"), until = duration > 0 ? began + duration : long.MaxValue, lively = began;
             int total = 0;
             while (Clock.ElapsedMilliseconds < until && ended == "time")
             {
                 CheckControl(version);
                 if (GetForegroundWindow() != window) { ended = "another window came forward"; break; }
                 long tick = Clock.ElapsedMilliseconds;
+                if (idle > 0 && tick - lively > idle) { ended = "nothing to react to for " + idle / 1000 + " seconds"; break; }
                 foreach (Rule rule in rules)
                 {
                     if (rule.Down && rule.Do == "press" && Clock.ElapsedMilliseconds >= rule.Release) Press(rule, false);
                     Point match;
                     bool met = Met(rule, out match);
+                    if (met) lively = tick;
                     if (rule.Do == "hold") { if (met != rule.Down) { Press(rule, met); if (met) { rule.Fired++; total++; } } continue; }
                     if (!met || rule.Down || Clock.ElapsedMilliseconds < rule.Next) continue;
                     if (rule.Do == "turn")

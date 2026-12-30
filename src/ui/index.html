@@ -479,7 +479,7 @@
           <label>Name <input id="macro-name" maxlength="60"></label>
           <label>Steps, one on each line, in your own words <textarea id="macro-steps" rows="5"></textarea></label>
           <div class="two-columns">
-            <label>Repeat <input id="macro-repeat" type="number" min="1" max="100" value="1"></label>
+            <label>Repeat, 0 for until I stop it <input id="macro-repeat" type="number" min="0" max="1000000" value="1"></label>
             <label>Run it <select id="macro-when"><option value="">When I ask</option><option value="every">Every so often</option><option value="at">At a set time</option><option value="on">When something happens</option></select></label>
           </div>
           <label id="macro-every-field" hidden>Minutes between runs <input id="macro-every" type="number" min="1" max="43200" value="60"></label>
