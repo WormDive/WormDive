@@ -23,9 +23,10 @@ function inputStep({ action, ...fields }, index) {
   return { ...fields, type: action, ...(action === 'scroll' && { vertical: fields.vertical ?? 0, horizontal: fields.horizontal ?? 0 }) };
 }
 
-function checkRules(rules) {
+function checkRules(rules, first) {
   for (const [index, rule] of rules.entries()) {
-    const problem = rule.when.startsWith('color') && !rule.color && (rule.colorX === undefined || rule.colorY === undefined) ? 'needs color, or colorX and colorY' :
+    const problem = first && (rule.when.startsWith('image') || rule.colorX !== undefined && !rule.color) ? 'takes its image or color from the screen, and first changes the screen. Give color as #rrggbb, or click first with another call' :
+      rule.when.startsWith('color') && !rule.color && (rule.colorX === undefined || rule.colorY === undefined) ? 'needs color, or colorX and colorY' :
       rule.when.startsWith('image') && [rule.imageX, rule.imageY, rule.imageToX, rule.imageToY].includes(undefined) ? 'needs imageX, imageY, imageToX, and imageToY' :
       rule.when.startsWith('object') && !rule.object ? 'needs object' :
       ['press', 'hold'].includes(rule.do) && !rule.keys ? 'needs keys' :
@@ -33,6 +34,22 @@ function checkRules(rules) {
           (rule.atX === undefined) !== (rule.atY === undefined) ? 'needs both atX and atY' : null;
     if (problem) throw new Error('Rule ' + (index + 1) + ' ' + problem + '. Nothing was performed.');
   }
+}
+
+// A number a little out of range is not worth another call of the AI, which costs seconds and tokens. The nearest one that is allowed
+// does what was meant, and the result says so. Places on the screen and numbers that pick something are never moved.
+function fitted({ schema, type }, raw) {
+  const first = schema.safeParse(raw);
+  if (first.success || !type) return { input: schema.parse(raw), changed: [] };
+  const input = structuredClone(raw), changed = [];
+  for (const { code, origin, path, maximum, minimum } of first.error.issues) {
+    const limit = code === 'too_big' ? maximum : code === 'too_small' ? minimum : undefined, name = path.at(-1);
+    const holder = path.slice(0, -1).reduce((part, key) => part?.[key], input), value = holder?.[name];
+    if (origin !== 'number' || limit === undefined || !(value > 0) || !Number.isFinite(value) || /^(?:x|y|\w*[XY]|id|tab|index|nth|frameId)$/.test(String(name))) return { input: schema.parse(raw), changed: [] };
+    holder[name] = limit;
+    changed.push(path.join('.') + ' was ' + value + ', and ' + limit + ' is the ' + (code === 'too_big' ? 'most' : 'least'));
+  }
+  return { input: schema.parse(input), changed };
 }
 
 // Turn the model's few points into the full line the mouse follows.
@@ -729,9 +746,13 @@ class Controller extends EventEmitter {
     };
   }
 
-  async react(session, frame, { rules, seconds, idleSeconds, limit }, signal) {
+  async react(session, frame, { first, rules, seconds, idleSeconds, limit }, signal) {
     for (const { do: kind, keys } of rules) if (kind === 'press' || kind === 'hold') {
       if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
+    }
+    if (first) {
+      const { action, control } = await this.aim({ type: 'click', button: 'left', count: 1, ...first }, frame);
+      if (!await this.input(session, frame, { ...action, control }, signal, 0)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
     const known = rules.filter(({ when }) => when.startsWith('object')), finish = known.length ? await this.watchObjects(session, frame, known, signal) : null;
     let sight;
@@ -1452,6 +1473,15 @@ class Controller extends EventEmitter {
   }
 
   async runTool(session, name, raw, signal, sure = false, feed = null) {
+    const tool = !sure && Object.hasOwn(desktopTools, name) && desktopTools[name];
+    if (!tool || feed) return this.carryOut(session, name, raw, signal, sure, feed);
+    this.require(session, signal);
+    const { input, changed } = fitted(tool, raw ?? {}), result = await this.carryOut(session, name, input, signal);
+    if (changed.length && result.text && typeof result.text === 'object') result.text.adjusted = changed;
+    return result;
+  }
+
+  async carryOut(session, name, raw, signal, sure = false, feed = null) {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
     if (!tool) throw new Error('Unknown desktop tool.');
@@ -1546,7 +1576,13 @@ class Controller extends EventEmitter {
     if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
     if (name === 'find_objects') return { text: await this.findObjects(session, input.names, signal) };
     if (name === 'read_web') return { text: await this.readWeb(session, input, signal) };
-    if (name === 'use_web') return { text: await this.useWeb(session, input, signal) };
+    if (name === 'use_web') {
+      const { look, ...asked } = input, text = await this.useWeb(session, asked, signal);
+      if (!look || this.side || text.declined) return { text };
+      await this.answered(session, signal);
+      const seen = await this.observe(session, signal).catch(() => { this.require(session, signal); return null; });
+      return seen ? { text: { ...text, screen: seen.text }, image: seen.image } : { text };
+    }
     if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);
@@ -1607,7 +1643,7 @@ class Controller extends EventEmitter {
     }
     if (session.mode !== 'control') throw new Error('This session permits guidance only.');
     if (session.acting) throw new Error('A desktop input is already running.');
-    if (name === 'react') checkRules(input.rules);
+    if (name === 'react') checkRules(input.rules, input.first);
     if (frame) await this.returnTo(session, frame, signal);
     const usesKeys = ({ type }) => type === 'type' || type === 'press';
     if ((steps ?? [tool]).some(usesKeys) && !await this.sameApp(session, frame))

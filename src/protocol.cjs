@@ -191,6 +191,7 @@ const desktopTools = {
   }),
   use_web: tool('Use web pages and tabs without the mouse, also in tabs behind others, while the user does something else. Read the page first with read_web, then give all steps you are sure of in one call. The answer has what is new on the page, or the start of a new page, so do not read it again. do: click, fill (replaces the text of a field), choose (text: an entry of a list), press (key, in a field), scroll (to, or to ref), wait (until text is on the page), open (url), back, forward, reload, show (brings the tab to the front), close (tabs, or this one), mute, unmute. It asks the user itself before it sends, pays, or deletes, so do not call confirm for it. It cannot choose files, play protected players, or fill in passwords, codes, and cards. If a page does not react, use run_plan. Close the tabs you opened when they are no longer needed.', {
     tab: z.number().int().optional().describe('Its number. The tab in front by default'), browser: z.string().trim().min(1).max(40).optional(),
+    look: z.boolean().optional().describe('Also give a picture of the screen at the end, for a game or anything else that text cannot show. The tab must be in front.'),
     steps: z.array(z.strictObject({
       do: z.enum(['click', 'fill', 'choose', 'press', 'scroll', 'wait', 'open', 'back', 'forward', 'reload', 'show', 'close', 'mute', 'unmute']),
       ref: z.string().regex(/^(?:\d+\.)?[a-z]{2}\d+$/).optional().describe('The short name from read_web'), text: z.string().max(50_000).optional(),
@@ -250,6 +251,7 @@ const desktopTools = {
     seconds: z.number().int().min(1).max(86_400).optional().describe('Only to try out new rules, about 10, or when the user names a time. Otherwise leave it out, and it goes on without a break until the user stops it or nothing has happened for idleSeconds. Never play in short rounds when the rules work, because the game goes on in between.'),
     idleSeconds: z.number().int().min(0).max(86_400).optional().describe('End when no rule has applied for this long, for example because the game is over. 20 by default without seconds. 0 for never.'),
     limit: z.number().int().min(1).max(100_000_000).optional().describe('Stop after this many reactions, only when the user wants a number of them.'),
+    first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button of the game, instead of a call of its own. Then give colors as #rrggbb.'),
     rules: z.array(z.strictObject({
       when: z.enum(['image_appears', 'image_gone', 'color_appears', 'color_gone', 'object_appears', 'object_gone', 'changes', 'always']),
       object: z.string().min(1).max(40).optional(),
@@ -393,7 +395,7 @@ const special = {
     tools: ['react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
     like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
       'this is a monster, remember it', 'memorize what this creature looks like', 'find more creatures like this one', 'run away from the ghosts', 'chop the trees and mine the ore', 'where are the treasure chests', 'walk to the nearest castle door', 'watch for zombies and click them'],
-    note: 'For a game or fast animation, look once or use watch_motion, then try your rules with react for a few seconds and improve them from what happened. Once they work, leave seconds out so that it plays on without a break. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
+    note: 'For a game or fast animation, look once or use watch_motion, then try your rules with react for a few seconds and improve them from what happened. Its result has a new picture, so do not call observe after it. Click a start button with first. Once the rules work, leave seconds out so that it plays on without a break. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   },
 };
 

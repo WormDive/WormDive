@@ -458,11 +458,12 @@ function answer(approved, choice) {
 }
 
 // Where the tokens of a task went. The provider counts only whole calls, so the parts are estimates.
-function spentText({ calls, spent: { input, output, cached, pictures, tools = 0, instructions = 0, request = 0 } }) {
+function spentText({ calls, spent: { input, output, cached, pictures, tools = 0, instructions = 0, request = 0, tier } }) {
   const count = (value) => Math.round(value).toLocaleString('en-US'), every = (tools + instructions + request) * calls;
   return count(input + output) + ' tokens: ' + count(input) + ' read by the AI' + (cached ? ' (' + count(cached) + ' of them repeated, which usually costs less)' : '') + ' and ' + count(output) + ' written by it. ' +
     'Each call carries about ' + count(tools) + ' for tools, ' + count(instructions) + ' for instructions, and ' + count(request) + ' for your request.' +
-    (input - every > 500 ? ' About ' + count(input - every) + ' were earlier steps and what was on the screen' + (pictures ? ', with ' + pictures + (pictures === 1 ? ' picture' : ' pictures') : '') + '.' : '');
+    (input - every > 500 ? ' About ' + count(input - every) + ' were earlier steps and what was on the screen' + (pictures ? ', with ' + pictures + (pictures === 1 ? ' picture' : ' pictures') : '') + '.' : '') +
+    (tier ? ' Fast mode was on, which uses up the plan sooner.' : '');
 }
 
 function dayName(time) {

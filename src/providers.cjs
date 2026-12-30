@@ -843,7 +843,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   // What goes along with every call, and what this request brought, to show where the tokens went.
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
-  budget.each = { tools: tokensOf(tools), instructions: tokensOf(steady.join('')), request: tokensOf(history[0].text) };
+  budget.each = { tools: tokensOf(tools), instructions: tokensOf(steady.join('')), request: tokensOf(history[0].text), model: config.model, ...(config.tier && { tier: config.tier }) };
   if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
     system: systemFor(config.blind).join(''), tools });
   const task = { config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };

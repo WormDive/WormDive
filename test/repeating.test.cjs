@@ -96,3 +96,40 @@ test('a long task may take as many steps as it needs, and only one that gets now
   assert.equal((await work(same))[0], 'Ready', 'The same spot may be clicked while something happens');
   assert.match((await work(same, { changes: false }))[0], /nothing changed/);
 });
+
+const rule = { when: 'color_appears', x: 0, y: 0, toX: 900, toY: 900, color: '#ff0000', do: 'click' };
+async function reacting(input) {
+  const task = desktop();
+  task.session.frame = { id: 'f1', foreground: '1', bounds: { x: 0, y: 0, width: 1001, height: 1001 }, time: Date.now() };
+  const result = await task.controller.runTool(task.session, 'react', { frameId: 'f1', rules: [rule], ...input });
+  return { ...task, ...result, order: task.asked.filter(([method]) => ['action', 'react'].includes(method)) };
+}
+
+test('a number a little out of range is corrected and not refused', async () => {
+  const { order, text } = await reacting({ seconds: 100_000, rules: [{ ...rule, share: 0.00001, cooldownMs: 90_000_000 }] });
+  const [[, sent]] = order;
+  assert.deepEqual([sent.duration, sent.rules[0].share, sent.rules[0].cooldownMs], [86_400_000, 0.0001, 86_400_000]);
+  assert.equal(text.adjusted.length, 3, 'The AI is told');
+});
+
+test('places, and numbers that mean nothing, are still refused', async () => {
+  for (const wrong of [{ rules: [{ ...rule, toX: 1200 }] }, { rules: [{ ...rule, share: -1 }] }, { seconds: 'long' }, { seconds: 100_000, rules: [{ ...rule, atX: 2000, atY: 5 }] }, { surprise: 1 }])
+    await assert.rejects(reacting(wrong));
+});
+
+test('a game is started and played with one call', async () => {
+  const { order } = await reacting({ first: { x: 500, y: 400 } });
+  assert.deepEqual(order.map(([method]) => method), ['action', 'react']);
+  assert.deepEqual([order[0][1].action.type, order[0][1].action.x, order[0][1].action.y], ['click', 500, 400]);
+  await assert.rejects(reacting({ first: { x: 5, y: 5 }, rules: [{ ...rule, color: undefined, colorX: 5, colorY: 5 }] }), /changes the screen/);
+});
+
+test('use_web gives a picture only when it is wanted', async () => {
+  const task = desktop(), given = [];
+  task.controller.web = { use: async (_session, input) => { given.push(input); return { done: ['clicked'] }; } };
+  Object.assign(task.controller, { answered: async () => {}, observe: async () => ({ text: { frameId: 'f2' }, image: 'picture' }) });
+  const use = (more) => task.controller.runTool(task.session, 'use_web', { steps: [{ do: 'reload' }], ...more });
+  assert.equal((await use()).image, undefined);
+  const seen = await use({ look: true });
+  assert.deepEqual([seen.image, seen.text.screen.frameId, given[1].look], ['picture', 'f2', undefined]);
+});
