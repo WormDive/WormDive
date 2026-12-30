@@ -43,6 +43,7 @@ const SHAPE = z.strictObject({
   fill: z.boolean().optional().describe('Fill the closed shape with its color'),
 });
 
+const box = { x: coordinate, y: coordinate, toX: coordinate, toY: coordinate };
 const desktopTools = {
   observe: tool('Get the latest image of the shared display. Coordinates use 0–1000 from the upper left to the lower right, independent of image size. Set waitSeconds when an app or page needs time to load, instead of observing repeatedly.', {
     display: z.string().trim().min(1).max(100).optional().describe('Another display to switch to: an id or position from displays.'),
@@ -207,12 +208,13 @@ const desktopTools = {
     open: z.boolean().optional(),
     reply,
   }),
-  react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it plays for the given seconds, then you see the result and adjust. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the matching pixels, or at atX,atY), follow (keep the cursor on the matching pixels), turn (turn the camera of a game so that the matching pixels come to the middle of its window, or to atX,atY; speed is how much of the distance each step covers in percent, 40 by default, lower if it swings). Use turn only in a game that the user plays alone, never against other people. Keep areas small. share is the percent of the area that must match, 2 by default. It ends early if the user takes over or another window comes forward.', {
+  react: tool('Watch parts of the screen up to 90 times a second on this PC and react at once, without you. Use it for games and anything too fast for screenshots: you set the rules, it plays for the given seconds, then you see the result and adjust. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (give color as #rrggbb, or better colorX,colorY to sample the exact color from the screen now), image_appears or image_gone (draw a tight box imageX,imageY to imageToX,imageToY around the thing as it looks on screen now, and it is found anywhere in the area, wherever it moves), changes (anything in the area changes), object_appears or object_gone (object: the name of something learned with learn_object, found at any size, angle, and distance), always. do: press (tap keys), hold (keep keys down while the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (turn the camera of a game so that it comes to the middle of its window, or to atX,atY; speed is how much of the distance each step covers in percent, 40 by default, lower if it swings). Use turn only in a game that the user plays alone, never against other people. Keep areas small. share is the percent of the area that must match, 2 by default. It ends early if the user takes over or another window comes forward.', {
     frameId: frame,
     seconds: z.number().int().min(1).max(60),
     limit: z.number().int().min(1).max(1000).optional().describe('Stop after this many reactions.'),
     rules: z.array(z.strictObject({
-      when: z.enum(['image_appears', 'image_gone', 'color_appears', 'color_gone', 'changes', 'always']),
+      when: z.enum(['image_appears', 'image_gone', 'color_appears', 'color_gone', 'object_appears', 'object_gone', 'changes', 'always']),
+      object: z.string().min(1).max(40).optional(),
       imageX: coordinate.optional(), imageY: coordinate.optional(), imageToX: coordinate.optional(), imageToY: coordinate.optional(),
       x: coordinate, y: coordinate, toX: coordinate, toY: coordinate,
       color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
@@ -227,6 +229,13 @@ const desktopTools = {
       cooldownMs: z.number().int().min(0).max(10_000).optional(),
     })).min(1).max(6),
   }, 'react'),
+  learn_object: tool('Teach WormDive to recognize a kind of thing in a game that the user plays alone, such as a coin, a door, or an enemy, by marking it in the current frame. It then finds others of that kind by itself at any size, angle, and distance, and remembers them for this game. Mark every one that is visible, each with a tight box, and choose a frame where they are large and clear. The answer tells where it finds them now. Call it again with the same name to add an example from another side or distance, or with wrong around things that it took for it by mistake. Two or three examples make it much better.', {
+    frameId: frame, name: z.string().trim().min(1).max(40).describe('What it is, in one or two words'),
+    boxes: z.array(z.strictObject(box)).max(8).optional(), wrong: z.array(z.strictObject(box)).max(8).optional(),
+  }),
+  find_objects: tool('Where the learned objects of the game in front are right now, without a picture, so it is quick and costs little. Gives a new frameId for the next input. Leave names out for all of them.', {
+    names: z.array(z.string().min(1).max(40)).min(1).max(24).optional(),
+  }),
   turn_view: tool('Move the mouse by an amount instead of to a place, for games that turn the camera with the mouse.', {
     frameId: frame, dx: z.number().int().min(-3000).max(3000), dy: z.number().int().min(-3000).max(3000),
   }, 'turn'),
@@ -314,9 +323,10 @@ const special = {
     note: 'When asked to draw or paint something, use draw_picture in a paint program and make it look good, not just recognizable. Put words that belong to the picture into the same call as text shapes instead of using the text tool of the app. Before you draw a picture again, take the old one back with an undo step, or start with a filled background that covers all of it.',
   },
   games: {
-    tools: ['react', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
-    like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track'],
-    note: 'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
+    tools: ['react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion'], fits: /\b(?:games?|gaming|gameplay|playing|play (?!(?:some|the song|music|a song|my)\b)|aim|shoot\w*|enem(?:y|ies)|jump|dodge|animat\w*|motion|moving)\b/i,
+    like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
+      'this is a monster, remember it', 'memorize what this creature looks like', 'find more creatures like this one', 'run away from the ghosts', 'chop the trees and mine the ore', 'where are the treasure chests', 'walk to the nearest castle door', 'watch for zombies and click them'],
+    note: 'For a game or fast animation, look once or use watch_motion, then use react with short runs and improve the rules from what happened. For things that turn, grow, or look different each time, teach them with learn_object and use object rules instead of image rules. Never use it to automate a multiplayer game against other people if the user has not said it is allowed.',
   },
 };
 

@@ -21,6 +21,7 @@
   <script src="recipes.js" defer></script>
   <script src="connections.js" defer></script>
   <script src="games.js" defer></script>
+  <script src="game-objects.js" defer></script>
   <script src="audio.js" defer></script>
   <script src="developer.js" defer></script>
   <script src="panel.js" defer></script>
@@ -475,6 +476,25 @@
           <div id="shared-games"></div>
         </div>
           <p id="game-note" class="hint" role="status"></p>
+          <div class="card group" id="game-objects">
+            <div class="tab-head"><h3>Objects</h3><div class="account-actions"><button type="button" id="objects-remove" class="plain remove" hidden>Remove</button><button type="button" id="objects-act">Download</button></div></div>
+            <p class="hint">WormDive can recognize things in a game that you play alone, such as coins, doors, or enemies, also when they turn or are far away. Show it one, and it finds the others. Then ask for what you want, such as “collect the coins”. The recognizing happens on this PC. What to do with it is up to your AI.</p>
+            <progress id="objects-progress" max="100" aria-label="Download of object recognition" hidden></progress>
+            <p id="objects-note" class="hint" role="status"></p>
+            <div id="object-list"></div>
+            <div id="show-object" class="group" hidden>
+              <h4>Show it something</h4>
+              <label>Open the game, then choose it here <select id="object-window"></select></label>
+              <div class="account-actions"><button type="button" id="object-picture">Take a picture</button></div>
+              <div id="object-marking" class="group" hidden>
+                <p class="hint">Draw a tight box around one of them.</p>
+                <canvas id="object-canvas" tabindex="0" aria-label="Picture of the game. Draw a box with the mouse. With the keyboard, move the box with the arrow keys and change its size with Shift and the arrow keys."></canvas>
+                <label>What is it? <input id="object-name" maxlength="40" placeholder="Coin"></label>
+                <label class="check"><input id="object-alone" type="checkbox"> I play this game alone, without other people</label>
+                <div class="account-actions"><button type="button" id="object-save" class="primary">Save</button><button type="button" id="object-cancel" class="plain">Cancel</button></div>
+              </div>
+            </div>
+          </div>
         </section>
         <section class="tab" id="tab-about" role="tabpanel" aria-labelledby="open-about" hidden>
         <div class="segmented parts" role="group" aria-label="About page"><button type="button" data-part="updates" aria-pressed="true">Updates</button><button type="button" data-part="trouble" aria-pressed="false">Troubleshooting</button></div>

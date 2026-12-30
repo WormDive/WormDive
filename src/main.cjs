@@ -47,6 +47,7 @@ const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { Games, GameStore } = require('./games.cjs');
+const { Objects } = require('./objects.cjs');
 const { authors, authorPage } = require('./authors.cjs');
 const { sendToAi } = require('./ai-apps.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
@@ -163,7 +164,7 @@ function testSound(on) {
   if (on) send(hud, 'speak', '');
 }
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
-let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore;
+let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore, objects, objectPage;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
@@ -1647,6 +1648,52 @@ async function manageRecipes(raw) {
   return [...recipes.list(), ...meaning?.list() ?? []];
 }
 
+// The hidden page that recognizes objects, while it is needed.
+async function openObjectPage(onGone) {
+  const wasm = await fs.readFile(path.join(__dirname, '..', 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.asyncify.wasm'));
+  const window = windowFor('objects.html', { width: 200, height: 200, skipTaskbar: true, focusable: false });
+  await new Promise((resolve, reject) => {
+    const late = setTimeout(reject, 20_000, new Error('Recognizing did not start.'));
+    objectPage = { window, ready: () => { clearTimeout(late); resolve(); } };
+  }).catch((error) => { window.destroy(); throw error; });
+  window.webContents.once('render-process-gone', onGone);
+  return {
+    send: (id, what, value) => window.webContents.send('objects', { id, what, value: what === 'start' ? { ...value, wasm } : value }),
+    close: () => { if (objectPage?.window === window) objectPage = null; if (!window.isDestroyed()) window.destroy(); },
+  };
+}
+
+const share = z.number().min(0).max(1);
+const ObjectsRequest = z.discriminatedUnion('what', [
+  ...['view', 'download', 'cancel', 'remove-model'].map((what) => z.strictObject({ what: z.literal(what) })),
+  z.strictObject({ what: z.literal('picture'), handle: z.string().regex(/^\d{1,20}$/) }),
+  z.strictObject({ what: z.literal('teach'), name: z.string().trim().min(1).max(40), alone: z.literal(true), box: z.strictObject({ left: share, top: share, right: share, bottom: share }) }),
+  z.strictObject({ what: z.literal('forget'), id: z.string().max(600), name: z.string().max(40) }),
+]);
+let objectPicture;
+
+async function manageObjects(raw) {
+  const input = ObjectsRequest.parse(raw);
+  if (input.what === 'download') objects.model.download();
+  if (input.what === 'cancel') await objects.model.cancel();
+  if (input.what === 'remove-model') { objects.close(); await objects.model.remove(); }
+  if (input.what === 'forget') await objects.forget(input.id, input.name);
+  if (input.what === 'picture') {
+    const window = (await native.request('findWindows', { query: '' })).find(({ handle }) => handle === input.handle);
+    if (!window || window.minimized) throw new Error('Open the window of the game, so that it can be seen.');
+    const { data, bounds } = await native.request('capture', { display: window.display, maxWidth: 2400, pixels: 1600 * 900 });
+    const { area } = window, part = { left: Math.max(0, (area.x - bounds.x) / bounds.width), top: Math.max(0, (area.y - bounds.y) / bounds.height), right: Math.min(1, (area.x + area.width - bounds.x) / bounds.width), bottom: Math.min(1, (area.y + area.height - bounds.y) / bounds.height) };
+    objectPicture = { handle: input.handle, image: Buffer.from(data, 'base64'), part };
+    return { data, part };
+  }
+  if (input.what === 'teach') {
+    if (!objectPicture) throw new Error('Take a picture of the game first.');
+    const { game } = await objects.allow(objectPicture.handle, () => true);
+    await objects.learn(game, { name: input.name, image: objectPicture.image, area: objectPicture.part, boxes: [input.box] });
+  }
+  return objects.view();
+}
+
 async function manageGames(raw) {
   const { what, id, name, handle, still, minutes, by } = z.strictObject({
     by: authors.optional(),
@@ -2182,7 +2229,9 @@ async function watchForUpdates() {
 function initializeIpc() {
   ipcMain.handle('wormdive', async (event, action, value) => {
     const id = event.sender.id;
-    if (![panel, hud, reply, overlay, card, meetingWindow].some((window) => window.webContents.id === id) ||
+    const sees = !!objectPage && !objectPage.window.isDestroyed() && objectPage.window.webContents.id === id;
+    if (sees !== (action === 'objects-done')) throw new Error('Object request denied.');
+    if (!sees && ![panel, hud, reply, overlay, card, meetingWindow].some((window) => window.webContents.id === id) ||
         event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
     if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
     if (id === meetingWindow.webContents.id && !['meeting', 'meeting-languages'].includes(action)) throw new Error('Meeting request denied.');
@@ -2326,6 +2375,10 @@ function initializeIpc() {
       case 'recipes': return manageRecipes(value);
       case 'connections': return manageConnections(value);
       case 'games': return manageGames(value);
+      case 'objects': return manageObjects(value);
+      case 'objects-done':
+        if (value.id === 0) objectPage.ready(); else objects.answer(value);
+        return;
       case 'personality': return personality.read();
       case 'open-personality': {
         const problem = await shell.openPath(personality.open());
@@ -2739,6 +2792,8 @@ async function started() {
   const gamesChanged = () => send(panel, 'games-changed', null);
   gameStore = new GameStore({ source: process.env.WORMDIVE_HOME ? process.env.WORMDIVE_GAME_LIST : require('../package.json').games, onChange: gamesChanged });
   games = new Games({ folder: path.join(home, 'games'), controller, store: gameStore, onChange: gamesChanged });
+  objects = controller.objects = new Objects({ folder: path.join(home, 'objects'), model: path.join(home, 'object-model'), native, page: openObjectPage, onChange: () => send(panel, 'objects', objects.view()) });
+  await objects.load();
   await abilities.refresh().catch((error) => { bootError ||= error.message; });
   try { closeBridge = await startBridge(controller); } catch (error) { bootError = error.message; }
   if (bootError) controller.reportError(bootError);
@@ -2811,6 +2866,7 @@ else {
     hush();
     anyLanguage?.close();
     moreLanguages?.cancel();
+    objects?.dispose();
     voiceWatch?.close();
     meetings?.stop().catch(() => {});
     replyVoice?.close();

@@ -22,6 +22,7 @@ function checkRules(rules) {
   for (const [index, rule] of rules.entries()) {
     const problem = rule.when.startsWith('color') && !rule.color && (rule.colorX === undefined || rule.colorY === undefined) ? 'needs color, or colorX and colorY' :
       rule.when.startsWith('image') && [rule.imageX, rule.imageY, rule.imageToX, rule.imageToY].includes(undefined) ? 'needs imageX, imageY, imageToX, and imageToY' :
+      rule.when.startsWith('object') && !rule.object ? 'needs object' :
       ['press', 'hold'].includes(rule.do) && !rule.keys ? 'needs keys' :
         rule.keys?.some((key) => ['LWin', 'Menu', 'Delete'].includes(key)) ? 'cannot use the Windows, Alt, or Delete key' :
           (rule.atX === undefined) !== (rule.atY === undefined) ? 'needs both atX and atY' : null;
@@ -385,7 +386,7 @@ class Controller extends EventEmitter {
     if (session.acting) throw new Error('Wait for the current input to finish, then observe again.');
     const { data, width, height, foreground, bounds, active } = this.latest;
     const frameId = randomUUID();
-    session.frame = { foreground, bounds, id: frameId, time: this.latest.started };
+    session.frame = { foreground, bounds, id: frameId, time: this.latest.started, data };
     return {
       text: {
         frameId, width, height, mode: session.mode,
@@ -596,18 +597,103 @@ class Controller extends EventEmitter {
     return true;
   }
 
+  // Asks once for each game whether the user plays it alone.
+  async gameAlone(session, handle, signal) {
+    if (!this.objects) throw new Error('Recognizing objects is unavailable.');
+    const found = await this.objects.allow(handle, (name) => this.askReview(session, 'I only recognize objects in games without other people. Do you play “' + name + '” alone?', signal, { must: true }));
+    this.require(session, signal);
+    return found;
+  }
+
+  // Positions as the AI knows them, from 0 to 1000 across the display.
+  placed(things, bounds) {
+    const across = (x) => Math.max(0, Math.min(1000, Math.round((x - bounds.x) * 1000 / (bounds.width - 1)))), down = (y) => Math.max(0, Math.min(1000, Math.round((y - bounds.y) * 1000 / (bounds.height - 1))));
+    return things.map(({ name, x, y, left, top, right, bottom }) => ({ name, x: across(x), y: down(y), box: [across(left), down(top), across(right), down(bottom)] }));
+  }
+
+  async learnObject(session, { frameId, name, boxes = [], wrong = [] }, signal) {
+    const frame = this.validateFrame(session, frameId), { bounds } = frame;
+    if (!boxes.length && !wrong.length) throw new Error('Mark at least one with boxes, or a mistake with wrong.');
+    const { window, game } = await this.gameAlone(session, frame.foreground, signal), { area } = window;
+    this.status = 'Learning what “' + name + '” looks like';
+    this.update();
+    const inside = ({ x, y, toX, toY }) => {
+      const across = (value) => Math.max(0, Math.min(1, (bounds.x + value * (bounds.width - 1) / 1000 - area.x) / area.width)), down = (value) => Math.max(0, Math.min(1, (bounds.y + value * (bounds.height - 1) / 1000 - area.y) / area.height));
+      const box = { left: across(Math.min(x, toX)), top: down(Math.min(y, toY)), right: across(Math.max(x, toX)), bottom: down(Math.max(y, toY)) };
+      if (box.right - box.left < 0.002 || box.bottom - box.top < 0.002) throw new Error('A box is too small or outside of the game.');
+      return box;
+    };
+    const part = { left: (area.x - bounds.x) / bounds.width, top: (area.y - bounds.y) / bounds.height, right: (area.x + area.width - bounds.x) / bounds.width, bottom: (area.y + area.height - bounds.y) / bounds.height };
+    const learned = await this.objects.learn(game, { name, image: Buffer.from(frame.data, 'base64'), area: part, boxes: boxes.map(inside), wrong: wrong.map(inside) });
+    this.require(session, signal);
+    session.byHand = true;
+    session.log?.push('learned what “' + learned + '” looks like');
+    return { learned, ...await this.findObjects(session, [learned], signal) };
+  }
+
+  async findObjects(session, names, signal) {
+    session.byHand = true;
+    // The next input needs a frame, but not its picture.
+    const { text: { frameId } } = await this.observe(session, signal), frame = session.frame;
+    const { window, game } = await this.gameAlone(session, frame.foreground, signal);
+    const { things } = await this.objects.find(game, this.objects.named(game, names), this.sightOf(session, frame, window), this.visible(window.area, frame.bounds));
+    this.require(session, signal);
+    return { frameId, objects: this.placed(things, frame.bounds) };
+  }
+
+  sightOf(session, frame, window) { return { display: this.display, foreground: frame.foreground, generation: session.generation, window: window.area }; }
+
+  // The part of an area that is on the display.
+  visible(area, bounds) {
+    const x = Math.max(area.x, bounds.x), y = Math.max(area.y, bounds.y);
+    return { x, y, width: Math.min(area.x + area.width, bounds.x + bounds.width) - x, height: Math.min(area.y + area.height, bounds.y + bounds.height) - y };
+  }
+
+  // Looks for objects again and again while "react" runs, and hands on where they are.
+  async watchObjects(session, frame, rules, signal) {
+    const { window, game } = await this.gameAlone(session, frame.foreground, signal), names = this.objects.named(game, rules.map(({ object }) => object));
+    rules.forEach((rule, i) => { rule.object = names[i]; });
+    const { bounds } = frame, sides = (low, high) => rules.flatMap((rule) => [rule[low], rule[high]]), xs = sides('x', 'toX'), ys = sides('y', 'toY');
+    const left = bounds.x + Math.min(...xs) * bounds.width / 1000, top = bounds.y + Math.min(...ys) * bounds.height / 1000;
+    const wanted = { x: Math.floor(left), y: Math.floor(top), width: Math.ceil(bounds.x + Math.max(...xs) * bounds.width / 1000 - left), height: Math.ceil(bounds.y + Math.max(...ys) * bounds.height / 1000 - top) };
+    const area = this.visible(wanted, this.visible(window.area, bounds)), look = this.sightOf(session, frame, window), only = [...new Set(names)];
+    if (area.width < 14 || area.height < 14) throw new Error('The area to search is outside of the game.');
+    // The first look loads everything, so it must not cost time of the game.
+    await this.objects.find(game, only, look, area);
+    this.require(session, signal);
+    const seen = Object.fromEntries(only.map((name) => [name, 0]));
+    let on = true, looks = 0, problem = null;
+    const began = Date.now(), done = (async () => {
+      while (on) {
+        const now = await this.objects.find(game, only, look, area);
+        if (!on) break;
+        await this.native.request('seen', now);
+        looks++;
+        for (const name of only) if (now.things.some((thing) => thing.name === name)) seen[name]++;
+      }
+    })().catch((error) => { problem = error.message; });
+    return async () => {
+      on = false;
+      const seconds = (Date.now() - began) / 1000;
+      await done;
+      return { looksPerSecond: Math.round(looks / seconds), seenPercent: Object.fromEntries(only.map((name) => [name, Math.round(seen[name] / Math.max(1, looks) * 100)])), ...(problem && looks === 0 && { problem }) };
+    };
+  }
+
   async react(session, frame, { rules, seconds, limit }, signal) {
     for (const { do: kind, keys } of rules) if (kind === 'press' || kind === 'hold') {
       if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
+    const known = rules.filter(({ when }) => when.startsWith('object')), finish = known.length ? await this.watchObjects(session, frame, known, signal) : null;
+    let sight;
     const result = await this.native.request('react', {
       display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation,
       protectedWindows: this.protectedWindows?.() ?? [], duration: seconds * 1000, limit: limit ?? 0,
       rules: rules.map((rule) => ({ tolerance: 40, share: 2, holdMs: 60, cooldownMs: 250, ...rule })),
-    });
+    }).finally(async () => { sight = await finish?.(); });
     this.require(session, signal);
     session.log?.push('reacted ' + result.reactions.reduce((sum, count) => sum + count, 0) + ' times in ' + result.seconds + ' s');
-    return { performed: true, ...result };
+    return { performed: true, ...result, ...sight };
   }
 
   async focusWindow(session, target, signal) {
@@ -1339,6 +1425,8 @@ class Controller extends EventEmitter {
       session.log?.push('went over what was said on this PC');
       return { text: { said: said || '(nobody talked)', ...(this.hearing.unclear && { note: 'The speech program could not make this out. It may be a language it does not know. The user can add more languages under Plugins, Languages.' }) } };
     }
+    if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
+    if (name === 'find_objects') return { text: await this.findObjects(session, input.names, signal) };
     if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);

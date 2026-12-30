@@ -106,7 +106,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "glance" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "glance" || method == "see" || method == "seen" || method == "program" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -175,6 +175,9 @@ internal static partial class Desktop
             case "seek": return SeekLook(request);
             case "react": return React(request);
             case "glance": return Glance(request);
+            case "see": return See(request);
+            case "seen": return TakeSeen(request);
+            case "program": return ProgramOf(Convert.ToUInt32(request["process"]));
             case "play": return Play(request);
             case "playCheck": return PlayCheck(request);
             case "colors": return Colors(request);
@@ -1029,6 +1032,9 @@ internal static partial class Desktop
         public Graphics Reader;
         public Small Look;
         public int Step;
+        public string Object;
+        public long Acted;
+        public Point Last;
     }
 
     private sealed class Small { public int Width, Height; public byte[] Data; }
@@ -1200,6 +1206,7 @@ internal static partial class Desktop
                 rule.Speed = source.ContainsKey("speed") ? Int(source, "speed") : 40;
                 if (source.ContainsKey("color")) rule.Wanted = ColorTranslator.FromHtml((string)source["color"]);
                 else if (source.ContainsKey("colorX")) rule.Wanted = ColorAt(PointAt(bounds, source, "colorX", "colorY"));
+                if (rule.When.StartsWith("object", StringComparison.Ordinal)) { rule.Object = (string)source["object"]; rule.Last = rule.Target; }
                 if (source.ContainsKey("keys")) foreach (object value in (System.Collections.IEnumerable)source["keys"])
                     rule.Keys.Add((ushort)(Keys)Enum.Parse(typeof(Keys), (string)value, true));
                 rule.Image = new Bitmap(rule.Area.Width, rule.Area.Height, PixelFormat.Format32bppRgb);
@@ -1213,6 +1220,7 @@ internal static partial class Desktop
             }
             int limit = Int(request, "limit");
             began = Clock.ElapsedMilliseconds;
+            foreach (Rule rule in rules) rule.Acted = began;
             long until = began + Int(request, "duration");
             int total = 0;
             while (Clock.ElapsedMilliseconds < until && ended == "time")
@@ -1232,7 +1240,12 @@ internal static partial class Desktop
                         int right = match.X - rule.Target.X, down = match.Y - rule.Target.Y;
                         CheckControl(version);
                         // Part of the way each time, so that it does not swing past the target.
-                        if (Math.Abs(right) > 2 || Math.Abs(down) > 2) Send(Mouse(Part(right, rule.Speed), Part(down, rule.Speed), 0, 1));
+                        if (Math.Abs(right) > 2 || Math.Abs(down) > 2)
+                        {
+                            Send(Mouse(Part(right, rule.Speed), Part(down, rule.Speed), 0, 1));
+                            // Everything is somewhere else now, so what was recognized before no longer counts.
+                            foreach (Rule other in rules) other.Acted = Clock.ElapsedMilliseconds + 12;
+                        }
                         // The game has to show the last turn before the next one is worked out.
                         rule.Next = Clock.ElapsedMilliseconds + 16;
                         continue;
@@ -1259,6 +1272,7 @@ internal static partial class Desktop
                         if (rule.Do == "click") Send(Mouse(0, 0, 0, 2), Mouse(0, 0, 0, 4));
                     }
                     rule.Next = Clock.ElapsedMilliseconds + rule.Cooldown;
+                    rule.Acted = Clock.ElapsedMilliseconds;
                     rule.Before = null;
                     if (rule.Do != "follow") { rule.Fired++; total++; }
                     if (limit > 0 && total >= limit) { ended = "the limit was reached"; break; }
@@ -1336,6 +1350,7 @@ internal static partial class Desktop
     {
         match = new Point(rule.Area.X + rule.Area.Width / 2, rule.Area.Y + rule.Area.Height / 2);
         if (rule.When == "always") return true;
+        if (rule.Object != null) return MetObject(rule, ref match);
         Grab(rule.Reader, rule.Image, rule.Area.Location, rule.Area.Size);
         if (rule.Look != null) return FindLook(rule, out match) == (rule.When == "image_appears");
         BitmapData data = rule.Image.LockBits(new Rectangle(Point.Empty, rule.Area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);

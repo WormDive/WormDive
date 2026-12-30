@@ -195,5 +195,5 @@ const gamePage = (() => {
   byId('get-game-training').addEventListener('click', () => { openTab('plugins'); openPart('store'); });
   byId('check-games').addEventListener('click', () => act({ what: 'check' }));
   on('games-changed', refresh);
-  return { load: () => { shown = true; act({ what: 'list' }); windows(); } };
+  return { load: () => { shown = true; act({ what: 'list' }); windows(); objectPage.load(); } };
 })();
