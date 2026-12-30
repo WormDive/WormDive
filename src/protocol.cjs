@@ -28,6 +28,7 @@ const key = z.string().max(30).transform((name) => keyNames.get(name.toLowerCase
 const keyList = (most) => z.array(key).min(1).max(most);
 // Saves a whole turn at the end of a task.
 const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply. If it all works, the task ends with it.');
+const more = (words) => z.boolean().optional().describe('For long work in parts: set it when you will send another part right after this one. WormDive starts this part at once and works on it while you write the next, so the user does not wait for all of it to be written. ' + words);
 const tool = (description, fields = {}, type) => ({ description, schema: z.strictObject(fields), type });
 
 const SHAPE = z.strictObject({
@@ -93,6 +94,7 @@ const desktopTools = {
       optional: z.boolean().optional().describe('Go on with the next step when this one cannot be done'),
     })).min(1).max(20),
     look: z.boolean().optional().describe('Set to true when you need a picture of the screen afterwards, for example to click by position, draw, or judge how something looks. Otherwise you get text.'),
+    more: more('Use it when the steps hold long text or are many: first only the opening steps and the first paragraph, then the rest in a few parts, the last one without more. Leave it out when a later step depends on what this part shows, and for anything short.'),
     reply,
   }, 'plan'),
   read_controls: tool('Read the active window as text, in any app or web page. Alone it lists the names and positions of the controls in view, for run_plan. includeText adds the text of the whole page or document, also what is not in view, including tables. find returns only the places that mention something, the cheapest way on a long page. links lists the links of the page with their addresses. To collect everything from a page, continue with offset until nextOffset is gone, then follow its next page if it has one. If a page loads more while scrolling, scroll and read again.', {
@@ -130,6 +132,7 @@ const desktopTools = {
     height: z.number().min(10).max(4000).optional(),
     shapes: z.array(SHAPE).min(1).max(120).optional(),
     fix: z.array(z.strictObject({ shape: z.number().int().min(1).max(120), as: SHAPE.optional() })).min(1).max(120).optional().describe('Only after a picture was refused: the numbers of the shapes that were wrong, each with its new form, or without one to leave it out. Everything else is kept, so do not send it again'),
+    more: more('Use it for every picture of more than about 8 shapes. Plan the entire picture first. Then send only its beginning, about 4 shapes such as the background and the largest form, and after that the rest in parts of about 12 shapes, from back to front, the last one without more. After the first part give only the same frameId and the new shapes. Everything else stays as it was, with the same scale.'),
     palette: z.strictObject({ x: coordinate, y: coordinate, toX: coordinate, toY: coordinate }).optional().describe('Where the color boxes are on the screen. Colors are picked there'),
     mixer: z.string().max(60).optional().describe('Name of the button that opens the box for exact colors, such as Edit colors. Without it, the nearest color in the palette is used'),
     pencil: z.string().max(60).optional().describe('Name of the drawing tool button'),
@@ -428,7 +431,7 @@ const lines = [
   'When the user dictates a message, what they say in several parts belongs together: send all of it, in their order and with their words, as one message. Leave out only what they say to you, such as “send that” or “no, wait”, and slips they correct themselves. If the end or the point of it seems to be missing, ask for the rest before you send. Never say that something was sent, saved, or changed unless a result or the screen shows it.',
   'Never ask the user to share credentials in conversation. Pause for a user to enter sign-in or verification details themselves.',
   'WormDive also asks the user itself before a control that sends, buys, or deletes. If that is declined, stop.',
-  'Work in as few calls as you can. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, contractions, plain words, the result soon. Now and then use a small word such as “Okay,” or “So,” and close naturally when it fits, at most one or two in a reply, varied, and never in anything you write into apps or files. Never list steps, tool names, keys, or coordinates.',
+  'Work in as few calls as you can. Only what takes long to write, such as a picture or a long text for an app, goes in parts when the tool has the field more, with a small first part. Do not narrate between steps. Keep the final reply to one or two short sentences unless the user asks for detail. It is read aloud, so talk like a helpful person: first person, contractions, plain words, the result soon. Now and then use a small word such as “Okay,” or “So,” and close naturally when it fits, at most one or two in a reply, varied, and never in anything you write into apps or files. Never list steps, tool names, keys, or coordinates.',
   'When the user judges the last result instead of naming a change, such as “you can do better”, that is a request to improve it. Find what is weakest and redo it clearly better, in place of the old one, with what the user asked for unchanged. Take any short remark after a task, such as “too formal”, “wrong tab”, or “a bit louder”, as a change to what was just done. If a remark clearly has nothing to do with the task, it is only talk: change nothing and answer in a few words. Do not only apologize, ask what they mean, or repeat what you did.',
   'A picture of the screen costs time. Ask for one only when names and text are not enough, and put your final reply into the reply field of the last call when that call finishes the task.',
   'If you cannot complete or verify the task, report the current state clearly.',

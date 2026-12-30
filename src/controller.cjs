@@ -55,7 +55,8 @@ function strokePath({ points, smooth, closed }) {
 
 // The picture to draw: a new one, or the refused one with its corrections.
 function sketched(session, { fix, ...input }) {
-  const kept = input.shapes ? null : session.sketch;
+  // Later shapes of the same picture lie on the same scale and use the same tools.
+  const { open, color, ...base } = session.canvas ?? {}, kept = input.shapes ? base : session.sketch;
   const picture = { ...kept, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
   if (!picture.shapes || !picture.area || !picture.width || !picture.height) throw new Error('Give area, width, height, and shapes. No refused picture is kept.');
   if (fix) {
@@ -64,6 +65,8 @@ function sketched(session, { fix, ...input }) {
     picture.shapes = picture.shapes.flatMap((shape, index) => changes.has(index + 1) ? changes.get(index + 1) ?? [] : shape);
     if (!picture.shapes.length) throw new Error('No shape is left.');
   }
+  // The color of the part before stays too.
+  if (open && color && !picture.shapes[0].color) picture.shapes = [{ ...picture.shapes[0], color }, ...picture.shapes.slice(1)];
   return picture;
 }
 
@@ -848,7 +851,8 @@ class Controller extends EventEmitter {
     });
   }
 
-  async drawPicture(session, frame, { area, width, height, shapes: asked, palette, mixer, pencil, brush, bucket }, signal) {
+  // part: it is only a part of the picture, so how much of it is done says nothing.
+  async drawPicture(session, frame, { area, width, height, shapes: asked, palette, mixer, pencil, brush, bucket }, signal, part = false) {
     const { bounds } = frame;
     const across = bounds.width - 1, down = bounds.height - 1;
     const room = { x: area.x * across / 1000, y: area.y * down / 1000, width: (area.toX - area.x) * across / 1000, height: (area.toY - area.y) * down / 1000 };
@@ -1167,7 +1171,7 @@ class Controller extends EventEmitter {
       const wanted = shapes.slice(0, index + 1).findLast((shape) => shape.color)?.color ?? null;
       try {
         await this.waitForFollowUp(session, signal);
-        this.status = 'Drawing' + (index ? ', ' + Math.round(index / shapes.length * 100) + '%' : '');
+        this.status = 'Drawing' + (index && !part ? ', ' + Math.round(index / shapes.length * 100) + '%' : '');
         this.update();
         if (wanted && color !== wanted) { shown = await pick(wanted); color = wanted; }
         const { tool: asks, stamp: exact, size, fill, written } = shapes[index];
@@ -1234,8 +1238,16 @@ class Controller extends EventEmitter {
     return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { absent: [...absent], missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
   }
 
-  // Takes back everything the last picture changed, one step of the app at a time. Null when something else was changed since.
+  // Takes back the last picture with all its parts. Null when something else was changed since.
   async undoPicture(session, frame, signal) {
+    const earlier = this.picture?.earlier, whole = await this.undoPart(session, frame, signal);
+    if (!earlier || whole !== 'undid the whole picture') return whole;
+    this.picture = earlier;
+    return await this.undoPicture(session, frame, signal) ?? 'undid the last part of the picture';
+  }
+
+  // Takes back everything that was drawn in one go, one step of the app at a time.
+  async undoPart(session, frame, signal) {
     const { picture } = this;
     this.picture = null;
     if (!picture?.after || picture.window !== frame.foreground || picture.display !== this.display) return null;
@@ -1628,14 +1640,18 @@ class Controller extends EventEmitter {
       }
       if (tool.type === 'react') return { text: await this.react(session, frame, input, signal) };
       if (name === 'draw_picture') {
-        const picture = sketched(session, input), written = await this.byHand.before(frame, name, { type: 'picture', input: picture });
-        const text = await this.drawPicture(session, frame, picture, signal).catch((error) => {
+        const { more, ...asked } = input, going = !!session.canvas?.open, before = going ? this.picture : null;
+        const picture = sketched(session, asked), written = await this.byHand.before(frame, name, { type: 'picture', input: picture });
+        const text = await this.drawPicture(session, frame, picture, signal, going || more).catch((error) => {
           if (!/Nothing was drawn/.test(error.message)) throw error;
           // Writing all shapes again takes the AI most of a minute, so they stay and only what was wrong is sent.
           session.sketch = picture;
           throw new Error(error.message + ' All ' + picture.shapes.length + ' shapes are kept. Call draw_picture again with only frameId, fix for the wrong shapes, and any other field that has to change.');
         });
         session.sketch = null;
+        const { shapes, frameId, ...canvas } = picture;
+        session.canvas = { ...canvas, color: shapes.findLast(({ color }) => color)?.color, open: !!more };
+        if (before?.after && before !== this.picture && before.window === this.picture?.window && before.display === this.picture.display) this.picture.earlier = before;
         if (text.performed !== false && written) session.done?.push({ step: written, kind: null });
         else session.byHand = true;
         return { text };

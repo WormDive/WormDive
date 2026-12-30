@@ -215,6 +215,20 @@ test('Undo takes back a whole picture, but not after something else was changed'
   controller.stop('Done');
 });
 
+test('Undo takes back all parts of a picture', async () => {
+  const program = paintProgram(), controller = new Controller(program.native, { speed: 'fast', approvals: 'important' });
+  await controller.refreshDisplays();
+  const session = controller.start('Test', 'Test', 'control'), frame = { id: 'x', time: Date.now(), bounds: program.bounds, foreground: '7', process: 70, display: '1' };
+  const draw = async (input) => { session.frame = { ...frame, time: Date.now() }; return controller.runTool(session, 'draw_picture', { frameId: 'x', ...input }); };
+  await draw({ area: { x: 0, y: 100, toX: 1000, toY: 1000 }, width: 240, height: 216, pencil: 'Pencil', brush: 'Brush', bucket: 'Fill', shapes: PICTURE.slice(0, 1), more: true });
+  await draw({ shapes: PICTURE.slice(1, 2), more: true });
+  await draw({ shapes: PICTURE.slice(2) });
+  checkPicture(program);
+  assert.equal(await controller.undoPicture(session, frame), 'undid the whole picture');
+  for (const [x, y] of [[40, 60], [120, 134], [40, 200], [20, 44]]) assert.equal(program.color(x, y), '#ffffff');
+  controller.stop('Done');
+});
+
 test('Exact forms are told apart from freehand ones', () => {
   const name = (path, filled = true) => figure(flatten(path), filled)?.names[0] ?? null;
   assert.equal(name('M85 50A35 35 0 1 1 15 50A35 35 0 1 1 85 50Z'), 'oval');
