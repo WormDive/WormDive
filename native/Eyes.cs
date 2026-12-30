@@ -135,6 +135,25 @@ internal static partial class Desktop
         finally { Monitor.Exit(viewed); }
     }
 
+    // A large picture of the inside of one window, without what lies over it. picture is null when it cannot be seen.
+    private static object WindowPicture(Dictionary<string, object> request)
+    {
+        var window = new IntPtr(Int64.Parse((string)request["window"]));
+        uint process;
+        Rect outer, inner;
+        var corner = new Point();
+        if (GetWindowThreadProcessId(window, out process) == 0 || process == appProcess || process == HelperProcess || IsIconic(window) ||
+            !GetWindowRect(window, out outer) || !GetClientRect(window, out inner) || !ClientToScreen(window, ref corner)) return new { picture = (string)null };
+        var area = new Rectangle(corner.X, corner.Y, inner.right, inner.bottom);
+        if (area.Width < SignWidth || area.Height < SignHeight || (long)area.Width * area.Height > 40000000) return new { picture = (string)null };
+        bool covered, black, clear = InView(window, area, out covered);
+        using (Bitmap whole = PictureOf(window, area, Rectangle.FromLTRB(outer.left, outer.top, outer.right, outer.bottom), clear, clear, IsHungAppWindow(window), out black))
+        {
+            if (whole == null || black) return new { picture = (string)null };
+            using (Bitmap small = Shrink(whole, 1600, 1600)) return new { picture = Jpeg(small) };
+        }
+    }
+
     // The asked part of the window, or null for all of it.
     private static RectangleF? PartOf(Dictionary<string, object> request)
     {

@@ -1947,6 +1947,21 @@ const ObjectsRequest = z.discriminatedUnion('what', [
 ]);
 let objectPicture;
 
+// Only the game itself, whatever lies over it. WormDive's own window steps aside, because many games stop drawing what is covered.
+async function pictureOfGame({ handle, area }) {
+  const own = panel.getBounds(), game = screen.screenToDipRect(null, area);
+  const over = panelSeen() && own.x < game.x + game.width && own.x + own.width > game.x && own.y < game.y + game.height && own.y + own.height > game.y;
+  if (over) {
+    panel.hide();
+    await delay(350);
+  }
+  try {
+    const { picture } = await native.request('windowPicture', { window: handle });
+    if (!picture) throw new Error('This game cannot be seen while something is in front of it. Move other windows aside, then take the picture again.');
+    return picture;
+  } finally { if (over) await showPanel(); }
+}
+
 async function manageObjects(raw) {
   const input = ObjectsRequest.parse(raw);
   if (input.what === 'download') objects.model.download();
@@ -1956,10 +1971,9 @@ async function manageObjects(raw) {
   if (input.what === 'picture') {
     const window = (await native.request('findWindows', { query: '' })).find(({ handle }) => handle === input.handle);
     if (!window || window.minimized) throw new Error('Open the window of the game, so that it can be seen.');
-    const { data, bounds } = await native.request('capture', { display: window.display, maxWidth: 2400, pixels: 1600 * 900 });
-    const { area } = window, part = { left: Math.max(0, (area.x - bounds.x) / bounds.width), top: Math.max(0, (area.y - bounds.y) / bounds.height), right: Math.min(1, (area.x + area.width - bounds.x) / bounds.width), bottom: Math.min(1, (area.y + area.height - bounds.y) / bounds.height) };
-    objectPicture = { handle: input.handle, image: Buffer.from(data, 'base64'), part };
-    return { data, part };
+    const data = await pictureOfGame(window);
+    objectPicture = { handle: input.handle, image: Buffer.from(data, 'base64'), part: { left: 0, top: 0, right: 1, bottom: 1 } };
+    return { data, part: objectPicture.part };
   }
   if (input.what === 'teach') {
     if (!objectPicture) throw new Error('Take a picture of the game first.');
