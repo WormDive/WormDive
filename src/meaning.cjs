@@ -3,6 +3,7 @@ const path = require('node:path');
 const { WordSense, likeness } = require('./word-sense.cjs');
 const { SECRET } = require('./memory.cjs');
 const { words, score } = require('./match.cjs');
+const { nods } = require('./small-talk.cjs');
 
 // Understands what somebody wants to get done, whatever words they use for it. A small classifier compares the meaning of a
 // request with the things WormDive can do by itself. When it is not sure, the AI decides, and what the AI did is remembered.
@@ -27,7 +28,7 @@ const LATER = new RegExp([
 ].join('|'), 'i');
 // The same for a request to be told later, where “as soon as” is no second request.
 const SECOND = /\b(?:and|then|or|unless|until|till|except|but|every|each|after that)\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
-const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
+const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|all right|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
 const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
 
 const plain = (text) => String(text).normalize('NFKC').replace(/[’‘]/g, "'").replace(LEAD, '').replace(/[.!?\s]+$/, '').replace(TAIL, '').replace(/\s+/g, ' ').trim();
@@ -115,7 +116,8 @@ class Meaning {
     const text = plain(raw);
     // Only some deeds wait for something by themselves. Nothing else that is to happen later is done at once.
     const later = LATER.test(text);
-    if (!text || (later ? SECOND : MORE).test(text) || words(text).length > 18) return null;
+    // "All right" is no word for the right side.
+    if (!text || nods(raw) || (later ? SECOND : MORE).test(text) || words(text).length > 18) return null;
     let best = null;
     const readings = this.readings(text, apps);
     for (const reading of readings) {

@@ -55,6 +55,7 @@ const { authors, authorPage } = require('./authors.cjs');
 const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
 const { Remarks } = require('./remarks.cjs');
+const standing = require('./standing.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
@@ -1226,6 +1227,15 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   }
   // From here on, the user's own words are what they stand for. The chat shows what was said.
   const text = dictionary?.meant(said) ?? said;
+  // "All right" and "cool" ask for nothing, so they cost no call and disturb no task. After a question they are the answer to it.
+  if (settings.localFirst && !given && !later && !controller.waiting && !controller.review && controller.session?.source !== 'MCP client' && smallTalk.nods(said) && !/\?|\b(?:want me to|should i|shall i|let me know|if you (?:like|want))\b/i.test(controller.messages.findLast(({ role }) => role === 'model')?.text ?? '')) {
+    if (controller.session?.early) controller.end(controller.session, 'Finished', true);
+    controller.message('user', said);
+    onAccepted();
+    renderState(controller.snapshot());
+    onDone({});
+    return;
+  }
   // An app that is still being opened for a sentence in progress gives way to a finished request.
   if (controller.session?.early) controller.end(controller.session, 'Finished', true);
   const existing = controller.session;
@@ -1312,7 +1322,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     throw new Error('The desktop session changed before this request started. Review the draft and send again.');
   }
   const instruction = spoken ? [
-    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for. If a word makes no sense, take the likely word that sounds like it. Names on the screen help. If it is still unclear and goes into something that gets sent, ask.',
+    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for. If a word makes no sense, take the likely word that sounds like it. Names on the screen and in your last replies help: a word that sounds like something just talked about usually means that. If the end of the sentence is missing, ask for it. If it is still unclear and goes into something that gets sent, ask.',
     'When the user dictates a short phrase to type, use lowercase without that final period. Write full sentences, messages, and documents with normal capitals and punctuation. Keep proper names, and follow any case, spelling, or punctuation the user asks for.',
     ...(unsure ? ['It was heard without your name, so it may have been said to someone else. ' + (existing
       ? 'If it could be about this task, such as a correction of a name, a place, or what you understood, follow it. If it is plainly about something else, carry on with the task as if it was not said, and do not mention it.'
@@ -1367,6 +1377,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
   if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given })) {
     session.approval = null;
+    session.standing = standing.heldBy(text, session.standing);
     renewControl(session);
     // What was being said answers the request as it was before.
     session.telling?.drop(true);
@@ -1418,6 +1429,10 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   const opening = !existing && !local && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? leadingSteps(text).slice(early ? 1 : 0) : [];
   run = attempt;
   session.remarks = new Remarks();
+  // What holds from the last task may be about something else now, so the AI judges that.
+  const held = existing ? null : standing.still(standing.heldBy(text, lastTask?.standing));
+  session.standing = standing.heldBy(text, session.standing ?? null);
+  if (held && !session.standing) session.stood = held;
   bubbleVisible = true;
   session.request = [session.request, later ? later.asked : text].filter(Boolean).join('\n');
   session.spoken = spoken;
@@ -1486,8 +1501,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
-        signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && session.telling?.write(text, sure),
+        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
           attempt.account = account.id;
@@ -1499,7 +1514,14 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           controller.update();
         },
       });
-      let answer = await ask(prompt);
+      let answer = '';
+      for (let next = prompt, before = -1; next;) {
+        before = attempt.progress.effects.length;
+        answer = await ask(next);
+        // Only the user ends what they wanted to go on. When a round got nothing done, or asks something, there is a reason to stop.
+        const more = session.standing && session.mode === 'control' && !signal.aborted && run === attempt && attempt.progress.effects.length > before && !answer.includes(NOT_FOR_ME) && !/\?\s*$/.test(answer);
+        next = more ? standing.AGAIN + ' The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n') : '';
+      }
       if (answer.includes(NOT_FOR_ME) && !signal.aborted) {
         // The task itself still has to be finished.
         if (prior.length) answer = await ask('Continue from the current desktop state. The user’s instructions, oldest to newest:\n' + prior.join('\n'));
@@ -1708,12 +1730,16 @@ function finished(session, status) {
   listenForFollowUp();
   // Turning the music down does not make people forget what they were working on.
   if (session.request && !(session.log.length && session.log.every((step) => /^pressed (?:Volume|Mute|Play|Next track|Previous track)/.test(step)))) {
+    // A question in between does not make "it" mean something else, so the last task that did something stays.
+    const talked = status === 'Finished' && !session.log.length && lastTask?.steps.length;
     const window = session.focusedWindow ? { handle: session.focusedWindow, process: session.focusedProcess, title: '' } : null;
     // Words that were only typed on this PC stay on it.
     const typed = !session.progress?.calls && session.log.some((step) => /^typed /.test(step));
-    lastTask = { request: typed ? 'typing something, without the AI' : session.request, status, steps: session.log.slice(-12), ended: Date.now(), window };
+    const kept = status === 'Stopped' ? null : session.standing ?? standing.heldBy(session.request.split('\n').at(-1), session.stood ?? null);
+    if (talked) lastTask.standing = kept ?? (standing.ends(session.request) ? null : lastTask.standing);
+    else lastTask = { standing: kept, request: typed ? 'typing something, without the AI' : session.request, status, steps: session.log.slice(-12), ended: Date.now(), window };
     const task = lastTask;
-    if (window) controller.plan.allWindows().then((all) => { task.window.title = all.find(({ handle }) => handle === window.handle)?.title ?? 'a window that closed'; }).catch(() => {});
+    if (window && !talked) controller.plan.allWindows().then((all) => { task.window.title = all.find(({ handle }) => handle === window.handle)?.title ?? 'a window that closed'; }).catch(() => {});
   }
   const answer = status === 'Finished' ? controller.messages.findLast(({ role }) => role === 'model')?.text : session.failure;
   if (speaksFor(session) && answer) status === 'Finished' ? sayAnswer(session, answer) : send(hud, 'speak', answer);

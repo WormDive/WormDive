@@ -22,7 +22,7 @@ function pick(list, random = Math.random) {
   return text;
 }
 
-const FILLER = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|alright|please|just|actually)[\s,.]+)+/i;
+const FILLER = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|alright|all right|please|just|actually)[\s,.]+)+/i;
 const ASKED = /^(?:(?:can|could|would|will) you|(?:why don.?t|how about) (?:you|we)(?! (?:like|love|know|have|want|think|feel|talk|answer|work|understand|hear|remember)\b)|i (?:want|need) you to)\s+(?:(?:please|maybe|just|like)\s+)*/i;
 // Words to WormDive itself: a greeting, thanks, how it is, what it likes, or a joke.
 const TO_IT = new RegExp('^(?:' + [
@@ -76,4 +76,11 @@ function hello({ name = '', wishes = '', recent = false, hour = new Date().getHo
 // "No small talk" or "be brief" in the user's own notes turns it off.
 const wanted = (wishes = '') => !/\b(?:no|without|skip|stop|don.?t|less|avoid)\b[^.\n]{0,25}\b(?:small ?talk|fillers?|chit.?chat|chatter)\b|\b(?:be|keep it|talk) (?:very )?(?:brief|terse|short|quiet)\b/i.test(wishes);
 
-module.exports = { hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };
+// Words that only say that something was heard or is fine, in any combination: "All right.", "Oh okay, cool." They ask for nothing.
+// "Yes" is not among them, because it answers something, and neither are thanks and praise, which deserve an answer.
+const NOD = String.raw`(?:okay|okey|ok|okie|oki|o\.?k\.?|k|kay|al(?:l |l)?right(?:y|ie)?|a'?ight|right(?: on| then)?|cool|nice|great|good|very good|perfect|awesome|sweet|neat|excellent|fantastic|wonderful|lovely|fine|gotcha|got (?:it|you|ya)|i (?:see|got (?:it|you)|understand|hear you)|understood|noted|fair(?: enough)?|makes sense|that makes sense|that(?:'s| is| was)? (?:works|fine|good|great|okay|ok|cool|all right|alright|perfect)|works for me|no (?:worries|problem|prob)|all good|we(?:'re| are) good|sounds (?:good|great|fine)|(?:t?here|here) (?:we|you|it) (?:go|goes|are)|wow|huh|hm+|mhm+|ah+|oh+|aha|interesting|whatever|bet|word|good to know|very (?:nice|cool)|nice one|good one)`;
+const SMALL = String.raw`(?:um+|uh+|oh|ah|so|well|yeah|then|now|man|bro|dude|buddy|really|just|and)`;
+const NODS = new RegExp('^(?:' + SMALL + String.raw`[\s,.!]+)*` + NOD + String.raw`(?:[\s,.!]+(?:` + NOD + '|' + SMALL + String.raw`))*[\s,.!…]*$`, 'i');
+const nods = (text) => NODS.test(String(text).trim().replace(/[’‘]/g, "'"));
+
+module.exports = { nods, hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };

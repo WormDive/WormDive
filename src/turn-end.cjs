@@ -25,6 +25,10 @@ const OPENER = new RegExp('^(?:' + [
   // A verb that still needs its object
   String.raw`(?:(?:can|could|would|will) you (?:please )?(?:send|click|search|close|play|delete|read)|(?:(?:can|could|would|will) you (?:please )?)?(?:open|launch|type|write|say|find|find me|show me|give me|tell me|look (?:up|for)|put|move|rename|change|draw|make|click on|add|ask|remind me|set|turn|turn (?:on|off)|create|which|how|where))`,
 ].join('|') + ')$', 'i');
+// "Why were you", "Why is the automated", "How come it": what it is about is still missing. "Why is that" is whole.
+const WHYS = new RegExp(String.raw`^(?:why|how come)(?: ` + BE + '| ' + MODAL + String.raw`|(?:(?: ` + BE + '| ' + MODAL + String.raw`)n.?t))? (?:` + WHO + String.raw`|(?:the|my|your|our|his|her|their|its) [\w'’-]+)$`, 'i');
+// "Why don't you go make me", "I want you to go find", "so I want you": an order without what it is for.
+const ORDERED = new RegExp(String.raw`\b(?:(?:why don.?t|how about|can|could|would|will) (?:you|we)|(?:want|need|like) you(?: to)?|go(?: ahead)?(?: and)?)(?: (?:please|just|maybe|then|also))*(?: go(?: ahead)?)?(?: and)? (?:make|find|get|grab|build|create|write|draw|open|show|give|bring|buy|play|put|pick|try and|try to)(?: me| us)?$|\b(?:i|we) (?:just |really |still )?(?:want|need) you(?: to)?$`, 'i');
 // Words that need another one after them, whatever came before, also when a question mark was heard.
 const DANGLING = either(String.raw`\b(?:and|or|but|because|cause|if|while|unless|until|the|an?|my|your|our|their|than|except|into|onto|between|gonna|wanna|every|the next|not only|[a-z]+['’](?:re|m|ll|ve))`,
   String.raw`\b(?:it|that|there|here|what|who|where|how|he|she|let|one)['’]s`, String.raw`\blet me`, String.raw`\bhow (?:many|much)`,
@@ -84,7 +88,7 @@ function lacksWords(raw) {
 function unfinished(sentence) {
   if (THINKING.test(sentence) || OPENER.test(sentence) || DANGLING.test(sentence)) return true;
   const plain = sentence.replace(LEAD, '');
-  if (OPENER.test(plain)) return true;
+  if (OPENER.test(plain) || WHYS.test(plain) || ORDERED.test(plain)) return true;
   if (!LOOSE.test(plain) || COMPLETE.some((form) => form.test(plain))) return false;
   const asks = ASKS.test(plain);
   if (asks && /\b(?:is|was) that$/i.test(plain)) return false;
@@ -104,7 +108,7 @@ function pauseFor(raw, asked = false) {
   // "You know" at the end says nothing, so what came before it counts. "Tell me what you know" is something else.
   plain = plain.replace(/(?<!\b(?:do|did|as|if|what|that|all|how|who|everything|let))[\s,]+(?:you know(?: what i mean)?|i mean|so,? yeah)$/i, '');
   const question = /\?["”’]?$/.test(text), sentence = plain.split(/[.!?…]+\s+/).at(-1);
-  if (question ? DANGLING.test(sentence) || THINKING.test(sentence) : unfinished(sentence)) return OPEN;
+  if (question ? ORDERED.test(sentence) || DANGLING.test(sentence) || THINKING.test(sentence) : unfinished(sentence)) return OPEN;
   const steps = parseCommand(text);
   // Words to type can always go on.
   if (steps) return steps.at(-1).do === 'type' ? SENTENCE : COMMAND;
