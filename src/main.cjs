@@ -1,6 +1,6 @@
 const early = require('./early.cjs');
 early.watch();
-const { app, dialog, BrowserWindow, Tray, Menu, desktopCapturer, powerMonitor, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, shell, session: electronSession } = require('electron');
+const { app, dialog, BrowserWindow, Tray, Menu, desktopCapturer, powerMonitor, globalShortcut, ipcMain, nativeImage, screen, safeStorage, systemPreferences, shell, session: electronSession, clipboard } = require('electron');
 const { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -64,6 +64,8 @@ const { describe, explain } = require('./reply-text.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
 const { Hearing } = require('./hearing.cjs');
 const { Connections } = require('./connections.cjs');
+const { BrowserLink } = require('./browser-link.cjs');
+const { WebPages } = require('./web-pages.cjs');
 const { findServers: findMcp } = require('./connect-mcp.cjs');
 const { settingsFor } = require('./connect-mail.cjs');
 const { History } = require('./history.cjs');
@@ -164,7 +166,7 @@ function testSound(on) {
   if (on) send(hud, 'speak', '');
 }
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
-let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore, objects, objectPage;
+let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore, objects, objectPage, browserLink;
 const voiceDraft = new VoiceDraft();
 const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
@@ -1096,7 +1098,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           turn({ text: said, mode, spoken, unsure, pictures: given, place: answer === 'Separate task' ? 'beside' : 'change' }, { onAccepted() {}, onDone })).catch((error) => { if (controller.session === running) controller.reportError(error.message); });
         return;
       }
-      const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || usesScreen(job, controller.plan.installed?.map(({ name }) => name));
+      const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || usesScreen(job, controller.plan.installed?.map(({ name }) => name), browserLink.connected);
       if (running || !screen) {
         if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
         controller.message('user', said);
@@ -1613,6 +1615,22 @@ function keepSound(on) {
 }
 
 let signingIn = null;
+// The extension for browsers. The user adds it there by hand, because browsers let no program do that.
+async function manageBrowserLink(raw) {
+  const { what, name } = z.strictObject({ what: z.enum(['view', 'set-up', 'turn-off', 'folder', 'copy', 'open']), name: z.string().max(60).optional() }).parse(raw);
+  if (what === 'set-up') await browserLink.setUp();
+  if (what === 'turn-off') await browserLink.turnOff();
+  if (what === 'folder') shell.showItemInFolder(browserLink.place);
+  if (what === 'copy') clipboard.writeText(browserLink.place);
+  const found = (await native.request('browsers').catch(() => [])).filter((browser) => /chrome|edge|brave|vivaldi|opera|chromium|arc|thorium/i.test(browser.name + ' ' + browser.command));
+  if (what === 'open') {
+    const browser = found.find((one) => one.name === name), page = /edge/i.test(browser?.name) ? 'edge://extensions' : 'chrome://extensions', program = browser && /^"([^"]+\.exe)"|^(\S+\.exe)/i.exec(browser.command);
+    if (!program) throw new Error('That browser was not found. Open its page for extensions by hand.');
+    require('node:child_process').spawn(program[1] ?? program[2], [page], { detached: true, stdio: 'ignore' }).unref();
+  }
+  return { ...browserLink.view(), found: found.map((browser) => browser.name) };
+}
+
 async function manageConnections(raw) {
   const { what, id, connection, trusted, address } = z.strictObject({
     what: z.enum(['list', 'test', 'save', 'remove', 'mail-servers', 'find-mcp', 'sign-in', 'cancel']), id: z.string().max(40).optional(), connection: z.record(z.string(), z.unknown()).optional(),
@@ -2374,6 +2392,7 @@ function initializeIpc() {
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
       case 'connections': return manageConnections(value);
+      case 'browser-link': return manageBrowserLink(value);
       case 'games': return manageGames(value);
       case 'objects': return manageObjects(value);
       case 'objects-done':
@@ -2623,6 +2642,12 @@ async function started() {
     file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
     local: (file) => controller.files.resolve(file), downloads: app.getPath('downloads'), kept: path.join(app.getPath('userData'), 'replaced-on-servers'),
   });
+  browserLink = new BrowserLink({
+    home, extension: app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '..', 'extension'), helper,
+    onChange: () => send(panel, 'browser-link', browserLink.view()),
+  });
+  controller.web = new WebPages({ link: browserLink, review: (...about) => (about[0].desk ?? controller).reviewWeb(...about), always: (session) => settings.approvals === 'always' && !session.granted });
+  browserLink.start().catch((error) => { problems.note('app', 'The browser extension could not be prepared. ' + error.message); });
   controller.addConnection = async (name) => { await showPanel(); send(panel, 'add-connection', name.slice(0, 40)); };
   controller.hearing = new Hearing({
     on: () => settings.recentSound, turn: keepSound, ask: (id) => send(hud, 'recent-sound', id), transcribe: (audio) => anyLanguage.hear(audio, AbortSignal.timeout(90_000)), own: ownLanguage,
@@ -2867,6 +2892,7 @@ else {
     anyLanguage?.close();
     moreLanguages?.cancel();
     objects?.dispose();
+    browserLink?.close();
     voiceWatch?.close();
     meetings?.stop().catch(() => {});
     replyVoice?.close();

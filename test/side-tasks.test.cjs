@@ -28,6 +28,8 @@ test('What is said during a task changes it, unless it is plainly another job', 
   assert.deepEqual(placeOf('oh and in the meantime, check my email', running), { where: 'beside', text: 'check my email' });
   assert.equal(placeOf('convert the report in my documents to pdf', running).where, 'ask');
   assert.ok(usesScreen('open the calculator') && usesScreen('write a poem in Obsidian', ['Obsidian']) && !usesScreen('find the biggest files in my downloads', ['Obsidian']));
+  const reads = 'look up the price on the website of the shop in Chrome';
+  assert.deepEqual([usesScreen(reads, ['Google Chrome', 'Chrome']), usesScreen(reads, ['Google Chrome', 'Chrome'], true), usesScreen('play a song on YouTube', [], true), usesScreen('open the pricing page', [], true)], [true, false, true, true]);
 });
 
 test('Tasks can be counted, listed, and stopped by what they are about', () => {

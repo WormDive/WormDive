@@ -1355,6 +1355,44 @@ class Controller extends EventEmitter {
     return { ...result, ...(plan.risk !== 'read' && { did }) };
   }
 
+  // Reads web pages through the extension of the browser. Neither this nor using them needs the mouse.
+  async readWeb(session, input, signal) {
+    if (!this.web) throw new Error('No browser is connected here.');
+    session.byHand = true;
+    this.status = input.what === 'tabs' ? 'Looking at your tabs' : 'Reading the page';
+    this.update();
+    const found = await this.web.read(input, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]));
+    this.require(session, signal);
+    return found;
+  }
+
+  async useWeb(session, input, signal) {
+    if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+    if (!this.web) throw new Error('No browser is connected here.');
+    session.byHand = true;
+    this.status = 'Using the browser';
+    this.update();
+    const result = await this.web.use(session, input, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]), () => this.require(session, signal));
+    this.require(session, signal);
+    session.log?.push('in the browser: ' + (result.done.join(', ') || 'nothing done').slice(0, 300));
+    return result;
+  }
+
+  // The question before a step on a page, by the same rules as for a click
+  async reviewWeb(session, { risk, reason, must }, signal) {
+    if (risk) {
+      const given = session.approval;
+      session.approval = null;
+      if (given && given.until > Date.now() && covers(given.reason, risk)) return true;
+    }
+    const approved = await this.askReview(session, reason, signal, { must });
+    this.require(session, signal);
+    if (approved && !risk && session.once) session.granted = true;
+    this.status = 'Using the browser';
+    this.update();
+    return approved;
+  }
+
   async runTool(session, name, raw, signal, sure = false, feed = null) {
     this.require(session, signal);
     const tool = Object.hasOwn(desktopTools, name) && desktopTools[name];
@@ -1363,7 +1401,7 @@ class Controller extends EventEmitter {
     // The reply is for whoever runs the tool, not part of an input.
     const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
-    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'make_picture'].includes(name)) this.see(session);
+    if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'make_picture', 'read_web', 'use_web'].includes(name)) this.see(session);
     if (name === 'observe') {
       if (input.display) {
         if (session.acting) throw new Error('Wait for the current input to finish.');
@@ -1427,6 +1465,8 @@ class Controller extends EventEmitter {
     }
     if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
     if (name === 'find_objects') return { text: await this.findObjects(session, input.names, signal) };
+    if (name === 'read_web') return { text: await this.readWeb(session, input, signal) };
+    if (name === 'use_web') return { text: await this.useWeb(session, input, signal) };
     if (name === 'use_connection') return { text: await this.useConnection(session, input, signal) };
     if (name === 'say') {
       this.say?.(input);

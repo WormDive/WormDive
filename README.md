@@ -108,6 +108,18 @@ Under **Connections** you can add APIs, file servers, email accounts, and MCP se
 - **Email**: reading over IMAP and sending over SMTP. WormDive looks up the servers for your address. Many providers want an app password. Microsoft has turned off passwords for most of its accounts, so use the Outlook app or website for those. Mail that WormDive removes goes to the trash.
 - **MCP server**: many services have one, such as Notion, Canva, or Hugging Face. Enter the name and WormDive looks for the address its maker has published, or paste an address, a command, or the JSON text a service gives you. If the service has its own sign-in page, it opens in your browser. A command starts a program on this PC that can do anything you can, so use only ones you trust. “Connect my Notion” opens the right place.
 
+### Browser extension
+
+With its extension, WormDive reads and uses web pages directly instead of looking at the screen. That is quicker, uses less of your AI, and works in tabs behind others while you keep the mouse. So a second task can look something up on a website while the first one works on the screen. “Compare the prices in my open tabs.” “Fill in this form with my address.” “Close everything about shoes.”
+
+Open **Connections** and choose **Set up** under **Browser**. Then open the page for extensions in your browser, turn on **Developer mode**, choose **Load unpacked**, and pick the folder that WormDive shows. This works in Chrome, Edge, Brave, and other browsers made from Chromium. Firefox and Safari are not supported yet.
+
+- Your approval setting counts here too. By default it asks before a click sends, orders, pays, or deletes, and names the button and the website.
+- It never fills in passwords, codes, or cards, and it leaves out what stands in such fields.
+- Only WormDive on this PC can use the extension. Your browser starts a small helper program for it, and no port on your network is opened.
+- Click the WormDive button in the browser to turn it off there.
+- Some things need the real mouse, such as choosing a file or drawing. WormDive then uses the screen as before.
+
 **Test** tries an account before you save it. An MCP server is tried when you choose **Connect**. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
 
 ### What it may do on its own
@@ -297,6 +309,7 @@ To publish a new version:
 | native | The Windows helper for input, capture, and reading controls. [PORTING.md](native/PORTING.md) lists what Mac and Linux need |
 | plugins | Plugins to download, and the guide to write one. After a change, run `npm run catalog` |
 | training | Example requests that teach WormDive what people mean. After a change, run `node scripts/setup-meaning.cjs` |
+| extension | The browser extension |
 | games | The list of trained games to download. After a change, run `npm run catalog` |
 | test, scripts | Tests, builds, and downloads |
 

@@ -7,7 +7,7 @@ const { desktopTools, instructions, special } = require('./protocol.cjs');
 
 const bridge = new PipeClient();
 const server = new McpServer({ name: 'wormdive', version }, {
-  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + [instructions, ...Object.values(special).filter((group) => group !== special.hearing).map(({ note }) => note)].join(' '),
+  instructions: 'Call begin_session, wait for the user to approve, use observe before each action, and finish_session when done. ' + [instructions, ...Object.values(special).filter((group) => ![special.hearing, special.web].includes(group)).map(({ note }) => note)].join(' '),
 });
 const tools = {
   begin_session: { description: 'Request user permission for one desktop task. Guide mode observes and annotates. Control mode can also use the mouse and keyboard.', schema: sessionRequest },

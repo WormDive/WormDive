@@ -17,6 +17,7 @@ const ABOUT_YOU = /\b(?:you|your|we|left|yet|done|long|going|here|screen|now|so 
 // Work that is complete in itself and needs no window
 const APART = /^(?:please |can you |could you )?(?:look up|find out|search (?:for|the web)|google|check (?:my|the|if|whether|what)|convert|compress|zip|back ?up|download|e-?mail|send (?:an?|the|my)|summari[sz]e|translate|research|compare|tell me|remind me|count|list|rename|sort|organi[sz]e|write (?:me )?(?:a|an) (?:file|e-?mail|report|summary|note))\b/i;
 const SCREEN = /\b(?:open|launch|click|press|type|scroll|drag|draw|paint|sketch|play|watch|windows?|screen|tab|button|browser|log ?in(?:to)?|sign ?in|on (?:the |that |this )?(?:web ?site|page)|(?:on|in) (?:youtube|google docs|discord|spotify|paint|word|excel|powerpoint|photoshop|notepad))\b/i;
+const ON_WEB = /\b(?:(?:in|on|with|using|from) )?(?:(?:the|my|a|this|that|your|another|google|microsoft) )*(?:chrome|edge|browser|web ?sites?|pages?|tabs?|youtube|google docs)\b/gi;
 const SEPARATE = ['do this in the meantime', 'take care of something else at the same time', 'here is another job for you', 'start a second task next to this one', 'while you are busy with that, do something else', 'handle this in the background'];
 const CHANGES = ['change what you are doing', 'make it look different', 'add something to it', 'that is not what I meant', 'use another color', 'fix that part'];
 const SMALL = new Set('about after also around been before between could does doing each every find from give have help into just know like look make more most much need only open other over please really should show some something task tell than that their them then there these they thing this those through time turn very want what when where which while will with would write your'.split(' '));
@@ -43,7 +44,8 @@ function placeOf(text, running, near = () => false) {
   return { where: APART.test(rest) && !same ? 'ask' : 'change', text: rest };
 }
 
-const usesScreen = (text, apps = []) => SCREEN.test(text) || apps.some((name) => name.length > 2 && new RegExp(String.raw`\b(?:in|on|with|using|into|from) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\b`, 'i').test(text));
+// web: a browser is connected, so work on web pages needs no screen. Showing or playing something still does.
+const usesScreen = (said, apps = [], web = false) => { const text = web ? said.replace(ON_WEB, ' ') : said; return SCREEN.test(text) || apps.some((name) => name.length > 2 && new RegExp(String.raw`\b(?:in|on|with|using|into|from) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\b`, 'i').test(text)); };
 
 // Words about the tasks themselves: how many at once, what is running, and stopping one of them.
 function parseTaskTalk(raw, tasks = []) {

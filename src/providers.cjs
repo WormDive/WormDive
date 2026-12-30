@@ -40,7 +40,7 @@ const thorough = (effort) => ['high', 'xhigh', 'max'].includes(effort);
 const imageUrl = (data, mime = 'image/jpeg') => 'data:' + mime + ';base64,' + data;
 const imageSource = (data, mime = 'image/jpeg') => ({ type: 'base64', media_type: mime, data });
 const definitions = Object.entries(desktopTools).map(([name, { description, schema, type }]) => ({
-  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item', 'run_command', 'use_connection'].includes(name),
+  name, description, schema: jsonSchema(schema), control: !!type || ['write_file', 'open_item', 'run_command', 'use_connection', 'use_web'].includes(name),
 }));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
@@ -60,7 +60,7 @@ function chooseTools(tools, words, alike = () => false) {
     spare, note: known.filter((group) => !away.includes(group)).map(({ note }) => ' ' + note).join(''),
     tools: [...tools.filter((tool) => !spare.includes(tool)), {
       name: 'more_tools', description: 'More tools, for special work. ' + Object.entries(special).filter(([, group]) => away.includes(group) && group.tools.some((name) => spare.some((tool) => tool.name === name)))
-        .map(([kind, group]) => ({ hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', drawing: 'To draw or paint', games: 'For games, fast movement, and recognizing things in a game' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
+        .map(([kind, group]) => ({ hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', web: 'To read and use web pages and tabs of the browser', drawing: 'To draw or paint', games: 'For games, fast movement, and recognizing things in a game' })[kind] + ': ' + group.tools.join(', ')).join('. ') + '. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
     }],
   };
@@ -555,6 +555,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       if (name === 'write_file') budget.effects.push('Saved the file ' + value.text.path + '.');
       if (name === 'run_command' && args?.command) budget.effects.push('Ran the command “' + args.command.slice(0, 200) + '”' + (value.text.performed ? value.text.warning ? '. ' + value.text.warning : '.' : ', but the user declined it.'));
       if (name === 'use_connection' && value.text.did) budget.effects.push(value.text.did + (value.text.declined ? ' The user declined it.' : value.text.warning ? ' ' + value.text.warning : ''));
+      if (name === 'use_web' && (value.text.done.length || value.text.declined)) budget.effects.push('In the browser: ' + (value.text.done.join(', ') || 'nothing') + '.' + (value.text.stopped ? ' Then stopped. ' + value.text.stopped.slice(0, 200) : ''));
       if (name === 'confirm') {
         budget.effects.push(value.text?.approved ? value.text.answer ? 'The user chose “' + value.text.answer + '”.' : 'The user approved a specific confirmation. Ask again if its scope is unclear.' :
           'The user denied a confirmation. Respect the denial.');
@@ -685,9 +686,9 @@ async function runWithClient({ config, controller, session, signal, budget, tool
 }
 
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, waitForRate = false }) {
-  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
+  const { tools, spare, note: about } = chooseTools([...(controller.side ? definitions.filter(({ name }) => controller.side.has(name)) : definitions), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && session.source !== 'MCP client') && (name !== 'use_connection' || controller.connections)),
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
-    [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(prompt.split('\n').at(-1)) ? 'game' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
+    [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(prompt.split('\n').at(-1)) ? 'game' : '', controller.web?.link.recent ? 'web page' : ''].join('\n'), (examples) => !!controller.plan?.meaning?.near(prompt.split('\n').at(-1), examples));
   // A task that goes on from earlier steps starts from what the screen shows now.
   const sight = !config.blind && !controller.side && (needsSight(prompt) || !!progress?.effects.length);
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(prompt.split('\n').at(-1)) ? await readyToDraw(controller, session, signal) : null;
@@ -697,7 +698,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const wanted = prompt.split('\n').at(-1);
   // What begins with opening something else is not about this window.
   const names = front && !front.own && front.title && !openingStep(wanted) && !['question', 'talk'].includes(kindOf(wanted, true)) ? await namesInView(controller, signal) : null;
-  const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
+  const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web' + (controller.web?.link.connected ? ', also in the browser of the user with use_web. Open tabs of your own there, and close them when you are done' : '') + '. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
     (front && !front.own && front.title ? 'The window in front is “' + front.title.slice(0, 120) + '” (' + front.app + '). ' : '') + 'No screen image has been shared yet. If words are all the user wants, answer without one. If the task names an app, window, or site, start with run_plan. Call observe first only when the task depends on what is on the screen.' +
     (names ? '\nWhat is in that window now, if the task is about it: ' + JSON.stringify(names) : '');
   // Models do not know the day. It stands here and not in the instructions, which stay the same so that they can be reused.

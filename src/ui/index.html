@@ -20,6 +20,7 @@
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
   <script src="connections.js" defer></script>
+  <script src="browser-link.js" defer></script>
   <script src="games.js" defer></script>
   <script src="game-objects.js" defer></script>
   <script src="audio.js" defer></script>
@@ -248,6 +249,15 @@
             <p id="connection-note" class="hint" role="status"></p>
           </div>
           <div class="note"><p class="hint">Windows encrypts your logins for your account on this PC. The AI never gets them, but it sees what a server sends back, such as an email.</p><details class="help"><summary aria-label="More about your logins">?</summary><p>A login goes only to the server it belongs to. Deleting always asks first, and so does the first email to somebody you did not name. Everything else follows Controls, Permissions.</p></details></div>
+          <div class="card group" id="browser-link">
+            <div class="tab-head"><div><h3>Browser</h3><p class="hint">With this extension, WormDive reads and uses web pages directly, also in tabs behind others, while you keep the mouse. For Chrome, Edge, Brave, and other browsers made from Chromium.</p></div><div class="account-actions"><button type="button" id="browser-off" class="plain remove" hidden>Remove</button><button type="button" id="browser-set-up">Set up</button></div></div>
+            <p id="browser-state" class="hint" role="status"></p>
+            <ol id="browser-steps" hidden>
+              <li>Open the page for extensions in your browser. <span id="browser-open" class="account-actions"></span></li>
+              <li>Turn on <strong>Developer mode</strong> there. In Chrome it is at the top right, in Edge at the left.</li>
+              <li>Choose <strong>Load unpacked</strong> and pick this folder: <code id="browser-folder"></code> <span class="account-actions"><button type="button" id="browser-copy">Copy path</button><button type="button" id="browser-show">Show folder</button></span></li>
+            </ol>
+          </div>
           <div class="card group">
             <div class="tab-head"><div><h3>Let other AI apps use WormDive</h3><p class="hint">Copy this and paste it into the MCP settings of the other app. WormDive asks you before each session.</p></div><button type="button" id="copy-mcp">Copy MCP settings</button></div>
           </div>

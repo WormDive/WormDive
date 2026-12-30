@@ -90,6 +90,10 @@
         "to": "reply-voice"
       },
       {
+        "from": "extension",
+        "to": "extension"
+      },
+      {
         "from": "plugins/README.md",
         "to": "plugins/README.md"
       }

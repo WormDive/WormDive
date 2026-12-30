@@ -37,6 +37,7 @@ internal static partial class Desktop
     [STAThread]
     private static int Main(string[] args)
     {
+        if (BrowserHost.Wanted(args)) return BrowserHost.Run();
         appProcess = UInt32.Parse(args[0]);
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
