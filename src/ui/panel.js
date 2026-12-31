@@ -33,8 +33,17 @@ async function call(action, value) {
   }
 }
 
+// The bar can be dragged while this window is open.
+let barPosition;
+function showBarPosition(position) {
+  barPosition = position;
+  byId('bubble-position').querySelector('[value=dragged]').hidden = position !== 'dragged';
+  byId('bubble-position').value = position;
+}
+
 function render(next) {
   state = next;
+  if (preferences && next.barPosition && next.barPosition !== barPosition) showBarPosition(next.barPosition);
   document.body.classList.toggle('active', !!next.session);
   byId('sharing').textContent = next.session
     ? next.session.mode === 'guide' ? 'Sharing for guidance' : 'Sharing with desktop control'
@@ -138,7 +147,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   for (const [id, name] of Object.entries(bindingFields)) keyBoxes.show(byId(id), next.bindings[name]);
   byId('wake-word').value = next.wakeWord;
   byId('wake-word').disabled = !next.needName;
-  byId('bubble-position').value = next.bubblePosition;
+  showBarPosition(next.bubblePosition);
   byId('glow-color').value = next.glowColor;
   byId('glow-strength').value = next.glowStrength;
   byId('reply-voice').replaceChildren(...next.voices.map((name) => new Option(name[0].toUpperCase() + name.slice(1), name)));

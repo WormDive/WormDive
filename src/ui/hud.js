@@ -87,6 +87,20 @@ function selectMode(mode) {
   api.voiceMode(mode);
 }
 
+// Holding the logo moves the bar. The mouse is followed outside of this page, because the bar moves under it.
+const handle = byId('hud-move');
+handle.addEventListener('pointerdown', (event) => {
+  if (event.button || !event.isPrimary) return;
+  event.preventDefault();
+  handle.setPointerCapture(event.pointerId);
+  handle.classList.add('held');
+  call('drag-bar', true);
+});
+// Also when the press ends in another way than by letting go of it.
+handle.addEventListener('lostpointercapture', () => {
+  handle.classList.remove('held');
+  call('drag-bar', false);
+});
 byId('open').addEventListener('click', () => call('show'));
 byId('hud-tasks').addEventListener('click', () => call('show'));
 byId('hide').addEventListener('click', () => call('hide-bubble'));

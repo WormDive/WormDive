@@ -49,6 +49,7 @@ const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { useSense } = require('./nearest.cjs');
+const { spotOf, placeBar, besideBar, overlap } = require('./bar-place.cjs');
 const { ABILITIES, Self, asks } = require('./self.cjs');
 const { Games, GameStore } = require('./games.cjs');
 const { Objects } = require('./objects.cjs');
@@ -159,7 +160,7 @@ const settingInput = z.strictObject({
   cursorTrail: z.boolean().optional(),
   glowColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   glowStrength: z.enum(['slight', 'medium', 'strong']).optional(),
-  bubblePosition: z.enum(['left', 'center', 'right']).optional(),
+  bubblePosition: z.enum(['left', 'center', 'right', 'dragged']).optional(),
   replyColors: z.strictObject({ color: z.string().optional(), background: z.string().optional() }).optional(),
 });
 const ICON = path.join(__dirname, 'wormdive.ico');
@@ -994,7 +995,7 @@ function friendly() {
 
 function sharedState() {
   return {
-    bubbleShown: hud.isVisible(), updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), tasksAtOnce: settings.tasksAtOnce, replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
+    bubbleShown: hud.isVisible(), barPosition: settings.bubblePosition, updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), tasksAtOnce: settings.tasksAtOnce, replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
     meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: hears(), watching: { diary: settings.screenDiary, count: (watcher?.watches.length ?? 0) + (watcher?.queue.length ?? 0), says: watcher?.watches.map(({ say }) => say) ?? [] }, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
@@ -1012,18 +1013,48 @@ function bubbleView(state) {
 }
 
 // Where the reply bubble goes: under the bar, or a bottom corner when the work or a mark is in the way.
+// A bar that was dragged stays on that display. Without it, the bar goes to the same place on the one that is in use.
+let dragging = null;
+function barDisplay() {
+  const spot = dragging?.spot ?? (settings.bubblePosition === 'dragged' ? settings.barSpot : null);
+  return { spot, display: spot && screen.getAllDisplays().find(({ id }) => String(id) === spot.display) || selectedElectronDisplay() };
+}
+
+// The bar follows the mouse while its logo is held. A press without a move changes nothing.
+function dragBar(on) {
+  if (!on) {
+    const { timer, spot } = dragging ?? {};
+    clearInterval(timer);
+    if (spot) persistSettings({ ...settings, bubblePosition: 'dragged', barSpot: spot });
+    dragging = null;
+    if (spot) renderState(controller.snapshot());
+    return;
+  }
+  if (dragging) return;
+  const from = screen.getCursorScreenPoint(), bar = hud.getBounds();
+  let last = from;
+  dragging = { spot: null, timer: setInterval(() => {
+    if (hud.isDestroyed() || !hud.isVisible()) return dragBar(false);
+    const now = screen.getCursorScreenPoint();
+    if (now.x === last.x && now.y === last.y || !dragging.spot && Math.hypot(now.x - from.x, now.y - from.y) < 4) return;
+    last = now;
+    dragging.spot = spotOf({ x: bar.x + now.x - from.x, y: bar.y + now.y - from.y, width: bar.width }, screen.getDisplayNearestPoint(now));
+    renderState(controller.snapshot());
+  }, 8) };
+}
+
 function replyBounds(desktop, bar, wanted) {
   const width = Math.min(400, desktop.width - 24), height = Math.min(replyHeight, Math.floor(desktop.height / 2));
   const bottom = desktop.y + desktop.height - height - 12;
   const spots = {
-    top: { x: bar.x + Math.floor((bar.width - width) / 2), y: bar.y + bar.height + 6 },
+    top: besideBar(bar, { width, height }, desktop),
     'bottom-right': { x: desktop.x + desktop.width - width - 12, y: bottom },
     'bottom-left': { x: desktop.x + 12, y: bottom },
   };
   const screenArea = selectedElectronDisplay().bounds;
   const busy = [controller.lastPoint, ...controller.markings.filter(({ away }) => !away).flatMap((mark) => [mark, ...(mark.points ?? []), ...(mark.toX === undefined ? [] : [{ x: mark.toX, y: mark.toY }])])]
     .filter(Boolean).map(({ x, y }) => ({ x: screenArea.x + screenArea.width * x / 1000, y: screenArea.y + screenArea.height * y / 1000 }));
-  const free = (name) => !busy.some(({ x, y }) => x > spots[name].x - 50 && x < spots[name].x + width + 50 && y > spots[name].y - 50 && y < spots[name].y + height + 50);
+  const free = (name) => (name === 'top' || !overlap({ ...spots[name], width, height }, bar)) && !busy.some(({ x, y }) => x > spots[name].x - 50 && x < spots[name].x + width + 50 && y > spots[name].y - 50 && y < spots[name].y + height + 50);
   // Stay put while the current place is free, so the bubble does not jump around.
   replySpot = [wanted, 'top', replySpot, 'bottom-right', 'bottom-left'].filter((name) => spots[name]).find(free) ?? 'top';
   return { ...spots[replySpot], width, height };
@@ -1152,7 +1183,7 @@ function renderState(state) {
     hudState = null;
     return;
   }
-  const desktop = selectedElectronDisplay().workArea;
+  const { spot, display: { workArea: desktop } } = barDisplay();
   const meter = state.microphone || handsFree;
   // Keep an input box in reach while a task runs and after it finishes.
   const { followUp } = bubbleView(state);
@@ -1163,10 +1194,7 @@ function renderState(state) {
   // A message about to be sent is shown in full.
   const lines = state.review?.message || state.review?.long ? Math.min(12, [...state.review.reason.split('\n'), ...(state.review.detail ? ['', ...(commandShown === state.review.id ? state.review.detail.split('\n') : [])] : [])].reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 56)), 0)) : 0;
   const height = (asks ? 175 + Math.max(0, rows - 1) * 46 + Math.max(0, lines - 3) * 19 + (composing && state.review ? 134 : 0) : composing ? composerHeight : 56) + (followUp ? 50 : 0) + (meter ? 49 : 0);
-  const x = settings.bubblePosition === 'left' ? desktop.x + 12 :
-    settings.bubblePosition === 'right' ? desktop.x + desktop.width - width - 12 :
-      desktop.x + Math.floor((desktop.width - width) / 2);
-  const bounds = { x, y: desktop.y + 12, width, height };
+  const bounds = placeBar({ spot, side: settings.bubblePosition, width, height, work: desktop });
   if (hudState !== JSON.stringify(bounds)) {
     placeWindow(hud, bounds);
     hudState = JSON.stringify(bounds);
@@ -2566,7 +2594,7 @@ function initializeIpc() {
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![
       'state', 'show', 'stop', 'pause', 'review', 'session', 'clear', 'compose', 'compose-pictures', 'show-command', 'close-compose',
-      'hide-bubble', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'watching', 'recording', 'moments', 'report',
+      'hide-bubble', 'drag-bar', 'dismiss-reply', 'voice-start', 'voice-ready', 'voice-cancel', 'voice-part', 'voice-finish', 'voice-discard', 'prompt', 'hands-free', 'utterance', 'voice-watch', 'voice-audio', 'audio-devices', 'microphone-result', 'speaking', 'talking', 'meeting-open', 'meeting-heard', 'meeting-ready', 'recent-sound', 'watching', 'recording', 'moments', 'report',
     ].includes(action))
       throw new Error('Controller request denied.');
     switch (action) {
@@ -2716,6 +2744,8 @@ function initializeIpc() {
         if (problem) throw new Error(problem);
         return;
       }
+      case 'drag-bar':
+        return dragBar(value === true);
       case 'hide-bubble':
         return hideBubble();
       case 'pause': if (!controller.resumeTask()) controller.pauseTask(); return;

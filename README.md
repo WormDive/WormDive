@@ -9,7 +9,7 @@ WormDive lets an AI see and control a Windows PC. Ask by voice or text. It opens
 1. Download the .zip from [Releases](https://github.com/WormDive/WormDive/releases) and extract all of it to a folder of your own, such as Documents. To build it from this source instead, see [Develop](#develop).
 2. Run **WormDive.exe** and keep its companion files in the same folder. WormDive is not code-signed yet, so Windows may show “Windows protected your PC”. If you downloaded it from the Releases page of this repository, choose **More info > Run anyway**.
 
-A small dark bar opens at the top of the screen. Its buttons are icons. Point at one to see what it does:
+A small dark bar opens at the top of the screen. If it is in the way, hold its logo and drag it anywhere, also to another display. It stays there, and **Controls > Look** puts it back at the top. Its buttons are icons. Point at one to see what it does:
 
 - **Microphone**: turn hands-free on or off. Under **Voice > Listening** you can make it a push-to-talk button instead: click and talk, or hold it down while you talk. A click ends about a second and a half after your last word, also when a fan or keyboard is loud, and your mouse and keyboard stay free.
 - **People**: write down a meeting
