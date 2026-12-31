@@ -205,6 +205,23 @@ test('a chat and a game carry few tools, and the others can still be reached', a
   assert.ok(['run_plan', 'write_file', 'read_controls'].every((name) => names(work.requests[0]).includes(name)));
 });
 
+test('old talk brings no tools, except when the request only goes on with it', async () => {
+  const kinds = async (prompt, context) => { const task = run([done], { prompt, context }); await task.result; return task.requests[0].tools.map(({ name }) => name); };
+  const old = 'Prior conversation:\nuser: Draw a cat in Paint\nmodel: I drew it. Tell me when you want a game or a web page.';
+  const other = await kinds('Open the settings', old + '\nuser: Open Notepad\nmodel: Done.');
+  assert.ok(!other.includes('play') && !other.includes('use_web') && other.includes('run_plan'));
+  assert.ok((await kinds('Do it again', 'Prior conversation:\nuser: Play the shooting game\nmodel: Done.')).includes('play'));
+  assert.ok(!(await kinds('How are you?', old)).includes('draw_picture'));
+});
+
+test('a chat that turns into work gets the tools for it', async () => {
+  const { Remarks } = require('../src/remarks.cjs'), session = { mode: 'control', remarks: new Remarks() };
+  const task = run([() => { session.remarks.add({ text: 'Okay, open Notepad and write that down' }); return done(); }, done], { prompt: 'How are you today?', session });
+  await task.result;
+  const names = (index) => task.requests[index].tools.map(({ name }) => name);
+  assert.ok(!names(0).includes('run_plan') && names(1).includes('run_plan'));
+});
+
 test('tools for drawing and games come only with such a request, and can still be reached', async () => {
   const names = (request) => request.tools.map(({ name }) => name);
   const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'click', input: '{}' }), done],

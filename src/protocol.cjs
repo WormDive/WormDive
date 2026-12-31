@@ -3,6 +3,7 @@ const { EVENTS } = require('./events.cjs');
 const { z } = require('zod');
 
 const frame = z.string().min(1).describe('From the latest look at the screen.');
+const frameToStart = frame.optional().describe('From the latest look at the screen. Not needed to stop.');
 const coordinate = z.number().int().min(0).max(1000);
 const point = { frameId: frame, x: coordinate, y: coordinate };
 const button = z.enum(['left', 'right', 'middle']).optional();
@@ -264,9 +265,10 @@ const desktopTools = {
     open: z.boolean().optional(),
     reply,
   }),
-  play: tool('Play by a goal, the best way to aim, shoot, hit, follow, collect, steer, and dodge in any game, 2D or 3D. You say once what to go for, what to stay away from, and how the game is controlled. This PC then looks at every new picture and acts by itself, without you: it follows each thing on its own, moves along with what moves, finds out the mouse speed, shoots only when the aim is on the target, and goes from one to the next. So prepare everything before a round begins, and give the button that begins it as first. It looks by itself how the first seconds go and tells you only if something is wrong. how: camera (moving the mouse turns the view, as in first person games), cursor (the mouse pointer goes to the thing), keys (keys move a figure, a paddle, or a car). Calling it again replaces what plays now. For menus use run_plan. For other fixed reactions use react.', {
-    frameId: frame,
-    how: z.enum(['camera', 'cursor', 'keys']),
+  play: tool('Play by a goal, the best way to aim, shoot, hit, follow, collect, steer, and dodge in any game, 2D or 3D. You say once what to go for, what to stay away from, and how the game is controlled. This PC then looks at every new picture and acts by itself, without you: it follows each thing on its own, moves along with what moves, finds out the mouse speed, shoots only when the aim is on the target, and goes from one to the next. So prepare everything before a round begins, and give the button that begins it as first. It looks by itself how the first seconds go and tells you only if something is wrong. how: camera (moving the mouse turns the view, as in first person games), cursor (the mouse pointer goes to the thing), keys (keys move a figure, a paddle, or a car). Calling it again replaces what plays now, and only stop: true ends all playing at once. For menus use run_plan. For other fixed reactions use react.', {
+    frameId: frameToStart,
+    how: z.enum(['camera', 'cursor', 'keys']).optional(),
+    stop: z.boolean().optional(),
     target: z.array(thing).max(4).optional().describe('What to go for. Give each by a learned object, a color (colorX,colorY takes the exact one from your frame, a place in the middle of the thing), or a tight box imageX,imageY to imageToX,imageToY around it if it always looks the same. A strong color that nothing else has is quickest. If the game can change the color of targets or of the sight, that helps'),
     avoid: z.array(thing).max(4).optional().describe('With keys: what must not touch the figure'),
     me: thing.optional().describe('With keys: the own figure, or atX,atY if it always stays at one place'),
@@ -280,7 +282,8 @@ const desktopTools = {
     reply,
   }, 'play'),
   react: tool('Fixed reactions, up to 90 times a second and without you, for what play does not cover: press a key when a color or picture shows up, or hold one while it does. Without seconds it goes on while you think, and calling it again with other rules replaces the old ones without a break. Empty rules stop everything that plays, also play. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (color as #rrggbb, or better colorX,colorY to take it from your frame), image_appears or image_gone (a tight box imageX,imageY to imageToX,imageToY around the thing, which is then found anywhere in the area), changes, object_appears or object_gone (object: a name from learn_object), always. do: press, hold (as long as the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (bring it to the middle of the view; speed is the percent of the way for each step). share is the percent of the area that must match, 2 by default. It rests while the user uses the PC and ends when another window stays in front.', {
-    frameId: frame,
+    frameId: frameToStart,
+    reply,
     seconds: z.number().int().min(1).max(86_400).optional().describe('Only when the user names a time. Up to 15, you wait for the end. Otherwise leave it out, and it goes on until the user or you stop it or nothing has happened for idleSeconds. Never play in short rounds, because the game goes on in between.'),
     idleSeconds: z.number().int().min(0).max(86_400).optional().describe('End when no rule has applied for this long, for example because the game is over. 20 by default without seconds. 0 for never.'),
     limit: z.number().int().min(1).max(100_000_000).optional().describe('Stop after this many reactions, only when the user wants a number of them.'),

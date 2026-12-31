@@ -88,7 +88,7 @@ test('a late answer does not click where something used to be', async () => {
 
 test('no rules stop it, and what is wrong at the start is said', async () => {
   const task = table();
-  await assert.rejects(task.run('react', { rules: [] }), /Nothing is playing/);
+  assert.match((await task.run('react', { rules: [] })).text.ended, /Nothing was playing/);
   await task.run('react', { rules: [rule] });
   assert.equal((await task.run('react', { rules: [] })).text.ended, 'you stopped it');
   assert.ok(!task.session.playing);
@@ -143,7 +143,7 @@ test('every kind of AI gets both pictures, and only the newest', () => {
 test('the picture of the moments reaches the AI', async () => {
   const bodies = [], { react } = desktopTools; let looks = 0;
   assert.ok(react.schema.safeParse({ frameId: 'f', rules: [] }).success);
-  const controller = { message() {}, observe: async () => ({ image: 'NOW' + ++looks, recent: 'STRIP', text: {} }), runTool: async () => ({ text: { performed: true, playing: true } }) };
+  const controller = { message() {}, observe: async () => ({ image: 'NOW' + ++looks, recent: 'STRIP', text: {} }), runTool: async () => ({ text: { performed: true, playing: true, note: 'It plays.' } }) };
   await runProvider({
     config: configFor('compatible', { model: 'm', base: 'http://localhost:1/v1' }, 'k'), controller, session: { mode: 'control' }, prompt: 'Play the game', signal: new AbortController().signal, progress: { remaining: 48, effects: [] },
     fetcher: async (_url, { body }) => { bodies.push(body); return Response.json({ choices: [bodies.length > 1 ? { message: { content: 'Playing.' }, finish_reason: 'stop' } : { message: { tool_calls: [{ id: 'c', type: 'function', function: { name: 'react', arguments: JSON.stringify({ frameId: 'f', rules: [rule] }) } }] }, finish_reason: 'tool_calls' }] }); },

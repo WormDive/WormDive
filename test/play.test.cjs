@@ -100,3 +100,22 @@ test('the PC hits what moves and stays on what turns around', { skip: process.pl
   // The sight has the color of the target there.
   for (const kind of ['track', 'sight']) assert.ok(mean(kind, ({ on }) => on) > 0.8, kind + ': ' + mean(kind, ({ on }) => on));
 });
+
+test('stopping needs nothing, and is no mistake when nothing plays', async () => {
+  const task = table(), run = (name, input) => task.controller.runTool(task.session, name, input).then(({ text }) => text);
+  for (const [name, input] of [['play', { stop: true, reply: 'Okay.' }], ['react', { frameId: '', rules: [], reply: 'Okay.' }]]) assert.deepEqual([(await run(name, input)).performed, (await run(name, input)).over], [true, true], name);
+  await task.play({ how: 'camera', target: [red] });
+  assert.equal((await run('play', { stop: true })).ended, 'you stopped it');
+  assert.ok(!task.session.playing && task.sent('quit').length === 1);
+  await assert.rejects(run('play', { how: 'camera', target: [red] }), /Observe|frame/i);
+});
+
+test('a color by name or in a short form is understood', async () => {
+  for (const [said, meant] of [['red', '#ff0000'], ['#0f0', '#00ff00'], ['00FF00', '#00ff00'], ['#1a2b3c', '#1a2b3c']]) {
+    const task = table();
+    await task.play({ how: 'camera', target: [{ color: said }] });
+    assert.equal(task.sent('playFor')[0].targets[0].color, meant, said);
+    await task.controller.playing(task.session).stop();
+  }
+  await assert.rejects(table().play({ how: 'camera', target: [{ color: 'the shiny one' }] }));
+});

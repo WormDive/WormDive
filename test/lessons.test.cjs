@@ -26,7 +26,8 @@ test('What worked comes back for requests like it, and for no others', async (t)
   all = await lessons.list();
   assert.deepEqual(all.filter(({ app }) => app === 'Discord').map(({ way }) => way), ['Use the bell.']);
   await assert.rejects(lessons.add({ task: 'sign in', app: 'x', way: 'The password is hunter2' }), /does not keep/);
-  await assert.rejects(lessons.add({ task: 'x', app: 'x', way: 'y'.repeat(401) }), /too long/);
+  assert.equal((await lessons.add({ task: 'x', app: 'x', way: 'Use the menu. ' + 'word '.repeat(200) })).way, 'Use the menu.');
+  await lessons.remove((await lessons.list()).at(-1).id);
   await lessons.remove(all[0].id);
   assert.equal((await lessons.list()).length, 2);
   await lessons.clear();

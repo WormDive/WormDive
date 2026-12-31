@@ -2,7 +2,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, ownInstructions, special, older } = require('./protocol.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
-const { kindOf } = require('./small-talk.cjs');
+const { kindOf, onlyWords } = require('./small-talk.cjs');
 const { mustLook } = require('./sight.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
 const { about: aboutPictures } = require('./attached.cjs');
@@ -68,26 +68,30 @@ const SHORT = 800;
 const inputOf = ({ name, schema }) => name + '(' + Object.keys(schema.properties ?? {}).map((field) => field + (schema.required?.includes(field) ? '' : '?')).join(', ') + ')';
 // A chat needs hardly any tools, and a game only those for playing. The rest stays within reach of more_tools.
 const ENOUGH_FOR = {
-  talk: new Set(['observe', 'recent_sound', 'recent_screen']),
-  game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'learn_object', 'find_objects']),
+  talk: new Set(['observe', 'recent_sound', 'recent_screen', 'remember']),
+  game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'learn_object', 'find_objects', 'remember']),
 };
-function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false } = {}) {
+// earlier: what the user said before, newest first. It only counts when the request itself names no kind of work, as in “do it again”.
+// kinds: the groups that this task already has.
+function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false, earlier = [], kinds = [] } = {}) {
   const has = (group, list = tools) => group.tools.some((name) => list.some((tool) => tool.name === name));
   // A group whose tools the user has not set up is not mentioned at all.
   const known = Object.entries({ ...special, ...older }).map(([kind, group]) => ({ kind, ...group })).filter((group) => has(group));
-  const fitting = known.filter(({ fits, like, guides: forGuides }) => fits?.test(words) || like && alike(like) || guides && forGuides);
   const inGroup = (list, name) => list.some((group) => group.tools.includes(name));
+  const large = (group) => !brief.includes(group), naming = (text) => known.filter(({ kind, fits }) => fits?.test(text) || kinds.includes(kind));
   const brief = known.filter((group) => !group.about && JSON.stringify(tools.filter(({ name }) => group.tools.includes(name))).length < SHORT);
-  // Only when the request is about nothing else that has tools of its own
-  const about = fitting.filter((group) => !brief.includes(group));
-  const enough = talk && !about.length ? ENOUGH_FOR.talk : about.length === 1 && about[0].kind === 'games' ? ENOUGH_FOR.game : null;
-  const kept = ({ name }) => !enough || enough.has(name);
+  const own = known.filter((group) => naming(words).includes(group) || group.like && alike(group.like) || guides && group.guides);
+  const before = own.some(large) ? [] : earlier.map((text) => naming(text).filter(large)).find((groups) => groups.length) ?? [];
+  const fitting = [...own, ...before];
+  // With a game or a chat, only these of the usual tools, and whole groups for whatever else the request names.
+  const game = fitting.some(({ kind }) => kind === 'games'), enough = talk ? ENOUGH_FOR.talk : game ? ENOUGH_FOR.game : null;
+  const kept = ({ name }) => !enough || enough.has(name) || fitting.some((group) => group.kind !== 'games' && large(group) && group.tools.includes(name));
   const always = (tool) => !passing.includes(tool.name) && kept(tool) && (!inGroup(known, tool.name) || inGroup(brief, tool.name));
   const spare = tools.filter((tool) => !passing.includes(tool.name) && !always(tool) && (inGroup(known, tool.name) || !kept(tool))), groups = known.filter((group) => has(group, spare));
   const rest = spare.filter(({ name }) => !inGroup(known, name)).map(({ name }) => name).join(', ');
   const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : tool.name).join(', ')).concat(rest ? ['To control apps and the PC, and for files: ' + rest] : []).join('. ');
   return {
-    spare, note: fitting.map(({ note }) => note).join(' '),
+    spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: fitting.map(({ note }) => note).join(' '),
     tools: [...tools.filter(always), ...(spare.length ? [{
       name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Give only tool to read how it works. Then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
@@ -631,6 +635,9 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
         const seen = await names();
         return { text: JSON.stringify({ ...value.text, ...(seen && { screen: seen }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
       }
+      // It plays well, or has ended because the AI wanted that. A picture would only cost time and tokens.
+      if (['play', 'react'].includes(name) && worked && (value.text.playing || value.text.over)) return { text: JSON.stringify({ ...value.text, next: value.text.playing
+        ? 'It plays well. Answer now in one short sentence without a tool, and you are called again when it ends or goes wrong.' : 'Nothing plays any more. Answer now if that is all, or call observe if you need to see the screen.' }) };
       const after = acts && (value.text?.performed || value.text?.stopped) ? await look() : null;
       const changed = !!after?.image && after.image !== shown;
       budget.still = repeats && !changed ? (budget.still ?? 0) + 1 : 0;
@@ -822,12 +829,17 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const known = controller.settings?.approvals === 'always' ? undivided : definitions;
   const usable = [...(controller.side ? known.filter(({ name }) => controller.side.has(name)) : known), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && !foreign) && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(wanted)) && !foreign) && (name !== 'watch_for' || controller.watcher && !foreign) && (name !== 'use_connection' || controller.connections));
   // Words are the answer, so it does not need the tools for work. If it does after all, more_tools has them.
-  const seen = sightOf(prompt, meaning?.sense), canChat = seen.chat && !seen.points && !seen.looks && !foreign && !progress?.effects.length && !controller.playing?.(session);
-  const choose = (blind) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
+  const seen = sightOf(prompt, meaning?.sense), going = !!progress?.effects.length, plays = !!controller.playing?.(session);
+  // A program that keeps the conversation itself cannot get other tools later, so it starts with all of them.
+  const asks = onlyWords(wanted), canChat = asks && !seen.points && !seen.looks && !foreign && !going && !plays && !config.client;
+  // Old talk about a drawing or a page would bring those tools into every later call. So the request itself decides.
+  const earlier = asks && !going ? [] : [...(context ?? '').matchAll(/^user: (.+)$/gm)].slice(-3).reverse().map(([, text]) => text);
+  const choose = (blind, work = false) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
-    [context, prompt, controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
-    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat });
-  const { spare, note: about, ...chosen } = choose(config.blind);
+    [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
+    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [] });
+  const { spare, note: about, kinds, ...chosen } = choose(config.blind);
+  session.kinds = kinds;
   let { tools } = chosen;
   const canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
   const ready = session.head && session.mode === 'control' && !config.blind && DRAWS.test(wanted) ? await readyToDraw(controller, session, signal) : null;
@@ -864,7 +876,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(steady.join('')), request: tokensOf(history[0].text), model: config.model, ...(config.tier && { tier: config.tier }) };
   if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
     system: systemFor(config.blind).join(''), tools });
-  const task = { config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
+  const task = { chats: canChat, config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
   return session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer)) : converse(task, task);
 }
 
@@ -895,7 +907,14 @@ async function remarkFor({ controller, session, signal, budget, blind }, remarks
 }
 
 // It goes into the same conversation, after what became of the step that was under way.
-async function hearRemarks({ config, controller, session, signal, budget, history, onWords }, remarks, answer) {
+async function hearRemarks(task, remarks, answer) {
+  const { config, controller, session, signal, budget, history, onWords } = task;
+  // What began as a chat has become work.
+  if (task.chats && !remarks.every(({ text }) => onlyWords(text))) {
+    const { tools, spare, kinds } = task.choose(config.blind, true);
+    Object.assign(task, { chats: false, tools, spare });
+    session.kinds = kinds;
+  }
   onWords?.(null);
   while (session.acting) await delay(20, undefined, { signal });
   const last = history.at(-1), done = session.log?.slice(session.logged ?? 0) ?? [], pending = !!last.open;
@@ -948,7 +967,7 @@ async function converseWith(perform, { config, controller, session, signal, budg
         // Some models and organizations do not allow the hosted search or a reasoning level. Everything else still works.
         const next = adapted(config, error);
         if (!next) throw error;
-        if (next.blind && !config.blind) ({ tools } = choose(true));
+        if (next.blind && !config.blind) ({ tools } = choose(true, !kept.chats));
         config = next;
         Object.assign(kept, { config, tools });
       }

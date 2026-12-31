@@ -83,4 +83,13 @@ const SMALL = String.raw`(?:um+|uh+|oh|ah|so|well|yeah|then|now|man|bro|dude|bud
 const NODS = new RegExp('^(?:' + SMALL + String.raw`[\s,.!]+)*` + NOD + String.raw`(?:[\s,.!]+(?:` + NOD + '|' + SMALL + String.raw`))*[\s,.!…]*$`, 'i');
 const nods = (text) => NODS.test(String(text).trim().replace(/[’‘]/g, "'"));
 
-module.exports = { nods, hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };
+// Whether words are the whole answer. Each sentence has to be a question or words to WormDive itself. One that wants something done is
+// enough for no, wherever it stands, and so is a plain statement, because “it should be louder” is an order too.
+const WANTS = /\b(?:(?:can|could|would|will) (?:you|we)|why don.?t (?:you|we)|(?:how|what) about|(?:want|need|like|love) you to|(?:do|did) me a (?:favou?r|solid)|let.?s|let us|go (?:ahead|on|back)|you (?:pick|choose|decide|should|need to|have to|gotta|can)|please|gonna need|should (?:we|you))\b/i;
+const EMPTY = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|yes|yep|no|nope|nah|alright|all right|right|cool|nice|great|wow|perfect|awesome|haha|lol|and|but|then|really|sure)[\s,.!?]*)*$/i;
+function onlyWords(request) {
+  const parts = request.split(/(?<=[.!?…])\s+|\n+/).map((part) => part.trim().replace(/^(?:and|but|or)\s+/i, '')).filter((part) => part && !EMPTY.test(part));
+  return !!parts.length && parts.every((part) => TO_IT.test(part.replace(FILLER, '')) && !/,\s*(?:and |then |so )?\w+/.test(part.replace(FILLER, '')) || kindOf(part, true) === 'question' && !WANTS.test(part));
+}
+
+module.exports = { nods, onlyWords, hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };

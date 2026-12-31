@@ -39,3 +39,11 @@ test('"make me" does not start a recording', () => {
   for (const text of ['make me', 'Could you make me', 'take me', 'make my voice']) assert.equal(parseCommand(text), null, text);
   for (const text of ['record me', 'record my voice', 'make a voice memo', 'start recording me']) assert.equal(parseCommand(text)?.[0].target, 'record', text);
 });
+
+test('only what words can answer counts as a chat', () => {
+  const { onlyWords } = require('../src/small-talk.cjs');
+  for (const text of ['How are you?', 'What is the capital of France?', 'Okay. How confident are you with breaking the record?', 'why is the sky blue', 'Hey, what’s up?', 'Who won the war of 1812? And when did it end?', 'Thank you!', 'Do you like pizza?', 'when was Rome founded', 'Is it even possible to break the record again?'])
+    assert.equal(onlyWords(text), true, text);
+  for (const text of ['Open Notepad', 'Hmm, okay. So can you do me a favor then? Can you open up Notepad?', 'Um, what is the m yeah, why don’t we go ahead and head on to the next one? You pick.', 'The volume should be lower', 'What time is it? Then open the calendar.', 'What about the next one?', 'Hey, open Chrome', 'how about we close that', 'Thanks, now close it', 'it needs to be louder', 'You need to enable that', 'Okay, let’s continue.', 'okay', '', 'should we close chrome?', 'Is it done? If so, save it.'])
+    assert.equal(onlyWords(text), false, text);
+});

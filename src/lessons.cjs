@@ -6,6 +6,8 @@ const { nearest, prepare } = require('./nearest.cjs');
 const MOST = 300, SHOWN = 4;
 const COMMON = new Set('a an and are as at be by can could do for from get go have how i in into is it its let make me my new of on one open or please put set so that the then there this to up use want was what when with you your'.split(' '));
 const clean = (text) => String(text ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+// What is too long is kept up to its last whole sentence or word, because a refusal costs another call of the AI.
+const cut = (text, most) => text.length <= most ? text : (/^.*[.!?](?=\s)/.exec(text.slice(0, most + 1))?.[0] ?? text.slice(0, most).replace(/\s+\S*$/, ''));
 const plain = (text) => clean(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 // "Exporting" and "exported" count as the same word.
 const wordsOf = (text) => new Set(plain(text).split(' ').filter((word) => word.length > 1 && !COMMON.has(word)).map((word) => word.length > 4 ? word.replace(/(?:ing|ed|es|s|e)$/, '') : word));
@@ -57,9 +59,8 @@ class Lessons {
 
   add({ task, app, way, instead }) {
     return this.serial(async () => {
-      const item = { task: clean(task), app: clean(app), way: clean(way) };
+      const item = { task: cut(clean(task), 120), app: cut(clean(app), 60), way: cut(clean(way), 600) };
       if (!item.task || !item.way) throw new Error('Say what the task was and what works.');
-      if (item.task.length > 120 || item.app.length > 60 || item.way.length > 400) throw new Error('That is too long. Keep only what will help the next time.');
       if (SECRET.test(item.task + ' ' + item.way)) throw new Error('WormDive does not keep passwords, codes, keys, or card numbers.');
       const items = await this.read(), next = Math.max(0, ...items.map(({ id }) => id)) + 1;
       // The same task in the same app has one best way, and the newer one is it.

@@ -41,7 +41,18 @@ function checkRules(rules) {
 
 // A number a little out of range is not worth another call of the AI, which costs seconds and tokens. The nearest one that is allowed
 // does what was meant, and the result says so. Places on the screen and numbers that pick something are never moved.
-function fitted({ schema, type }, raw) {
+// Colors by name or in a short form, and fields left empty, mean something clear. Refusing them would only cost another call of the AI.
+const NAMED = { red: '#ff0000', green: '#00c000', blue: '#0060ff', yellow: '#ffe000', orange: '#ff8c00', purple: '#8000ff', pink: '#ff60b0', white: '#ffffff', black: '#000000', gray: '#808080', grey: '#808080', cyan: '#00e0ff', brown: '#8b5a2b', gold: '#ffc800', lime: '#80ff00', magenta: '#ff00ff' };
+function tidied(value, name) {
+  if (Array.isArray(value)) return value.map((one) => tidied(one));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key, one]) => one !== null && !(one === '' && /^(?:frameId|reply|note|color|background|object)$/.test(key))).map(([key, one]) => [key, tidied(one, key)]));
+  if (!/^(?:color|background)$/.test(name) || typeof value !== 'string') return value;
+  const said = value.trim().toLowerCase(), hex = /^#?([\da-f]{3}|[\da-f]{6})(?:ff)?$/.exec(said)?.[1];
+  return hex ? '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex) : NAMED[said] ?? value;
+}
+
+function fitted({ schema, type }, given) {
+  const raw = schema.safeParse(given).success ? given : tidied(given);
   const first = schema.safeParse(raw);
   if (first.success || !type) return { input: schema.parse(raw), changed: [] };
   const input = structuredClone(raw), changed = [];
@@ -786,13 +797,6 @@ class Controller extends EventEmitter {
 
   async react(session, frame, { first, rules, seconds, idleSeconds, limit }, signal) {
     const going = this.playing(session);
-    if (!rules.length) {
-      if (!going) throw new Error('Nothing is playing, so there is nothing to stop. Give rules to start.');
-      const result = await going.stop();
-      session.playing = null;
-      this.require(session, signal);
-      return { performed: true, ...result };
-    }
     for (const { do: kind, keys } of rules) if ((kind === 'press' || kind === 'hold') && !keys.some(isButton)) {
       if (!await this.guard(session, frame, { type: 'press', keys }, signal)) return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' };
     }
@@ -842,6 +846,7 @@ class Controller extends EventEmitter {
 
   // The AI says once what to go for. From then on native/Skills.cs plays, and the AI is asked again only when it ends or goes wrong.
   async playFor(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds }, signal) {
+    if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
     for (const { kind, ...one } of targets) {
       const what = ['target', 'avoid', 'me'][kind], full = (...fields) => fields.every((field) => one[field] !== undefined);
@@ -1705,6 +1710,14 @@ class Controller extends EventEmitter {
       session.log?.push(started.watching ? 'began to watch for something' : 'looked whether it happened already');
       return { text: started };
     }
+    // Stopping needs no picture and no yes, and it is no mistake when nothing plays.
+    if (name === 'play' && input.stop || name === 'react' && !input.rules.length) {
+      if (session.mode !== 'control') throw new Error('This session permits guidance only.');
+      const play = this.playing(session), result = await play?.stop();
+      if (session.playing === play) session.playing = null;
+      this.require(session, signal);
+      return { text: { performed: true, over: true, ...(play ? result : { ended: 'Nothing was playing any more.' }) } };
+    }
     if (name === 'learn_object') return { text: await this.learnObject(session, input, signal) };
     if (name === 'find_objects') return { text: await this.findObjects(session, input.names, signal) };
     if (name === 'read_web') return { text: await this.readWeb(session, input, signal) };
@@ -1776,7 +1789,7 @@ class Controller extends EventEmitter {
     if (session.mode !== 'control') throw new Error('This session permits guidance only.');
     if (session.acting) throw new Error('A desktop input is already running.');
     // Rules like those that play already need no new yes.
-    const tunes = name === 'react' && !!this.playing(session) && (!input.rules.length || session.playing.covers(input.rules));
+    const tunes = name === 'react' && !!this.playing(session) && session.playing.covers(input.rules);
     if (name === 'react') checkRules(input.rules);
     if (frame) await this.returnTo(session, frame, signal);
     const usesKeys = ({ type }) => type === 'type' || type === 'press';
