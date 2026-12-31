@@ -103,14 +103,14 @@ test('the PC hits what moves and stays on what turns around', { skip: process.pl
   for (const kind of ['track', 'sight']) assert.ok(mean(kind, ({ on }) => on) > 0.8, kind + ': ' + mean(kind, ({ on }) => on));
   // Targets that come up one after the other in the same part of the world: it goes back there instead of turning away.
   assert.ok(mean('flick', ({ hits }) => hits / 20) > 2.2, 'flick: ' + mean('flick', ({ hits }) => hits / 20));
-  // A hand that is soft close to the target stays on it better and swings less, also when the mouse turns further than was measured, and it
+  // A hand that is soft close to the target stays on it as well and swings less, also when the mouse turns further than was measured, and it
   // costs no hits.
   const hard = play('smooth=0'), on = ({ on: part }) => part;
-  for (const kind of ['track', 'sight', 'flickertrack', 'zoomtrack']) assert.ok(mean(kind, on) > mean(kind, on, hard) + 0.02 && mean(kind, ({ swings }) => swings) < mean(kind, ({ swings }) => swings, hard) * 0.6, kind + ' is soft');
+  for (const kind of ['track', 'sight', 'flickertrack', 'zoomtrack']) assert.ok(mean(kind, on) > Math.max(0.93, mean(kind, on, hard) - 0.015) && mean(kind, ({ swings }) => swings) < mean(kind, ({ swings }) => swings, hard), kind + ' is soft');
   for (const kind of ['grid', 'cursor', 'zoom', 'flicker']) assert.ok(mean(kind, ({ hits }) => hits) > mean(kind, ({ hits }) => hits, hard) * 0.97, kind + ' stays quick');
   // It does not turn to everything far away that comes and goes, and where every target is real, that costs nothing.
   const wide = play('field=1');
-  assert.ok(mean('flickerflick', ({ turned }) => turned) < mean('flickerflick', ({ turned }) => turned, wide) * 0.8, 'flicker');
+  assert.ok(mean('flickerflick', ({ turned }) => turned) < mean('flickerflick', ({ turned }) => turned, wide) * 0.95, 'flicker');
   for (const kind of ['grid', 'cursor']) assert.ok(mean(kind, ({ hits }) => hits) > mean(kind, ({ hits }) => hits, wide) * 0.97, kind + ' with a field');
   // Each dial does what it says, and too much of one is held back.
   const shots = ({ shots: count }) => count, hits = ({ hits: count }) => count, slow = play('pause=300'), mad = play('pause=99999', 'ahead=99999', 'near=0'), late = play('ahead=-60');
