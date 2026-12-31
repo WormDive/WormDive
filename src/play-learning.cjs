@@ -16,7 +16,7 @@ const DIALS = {
   ahead: { least: -60, most: 120, step: 20, start: 0 }, near: { least: 0.4, most: 1.5, step: 0.2, start: 1 }, pause: { least: 0, most: 400, step: 40, start: 0 },
   room: { least: 0.05, most: 2, step: 0.2, start: 0.4 }, calm: { least: 0.05, most: 3, step: 0.3, start: 0.5 }, early: { least: -150, most: 250, step: 30, start: 0 },
   strafe: { least: 0, most: 1, step: 0.4, start: 0 }, close: { least: 0, most: 0.7, step: 0.15, start: 0 }, big: { least: -1, most: 1, step: 0.4, start: 0 }, retreat: { least: 0, most: 0.9, step: 0.3, start: 0 }, reload: { least: 200, most: 4000, step: 600, start: 1200 },
-  field: { least: 0.1, most: 1, step: 0.3, start: 1 }, smooth: { least: 0, most: 120, step: 20, start: 0 }, patience: { least: 300, most: 8000, step: 600, start: 600 },
+  field: { least: 0.1, most: 1, step: 0.3, start: 0.35 }, smooth: { least: 0, most: 120, step: 20, start: 20 }, patience: { least: 300, most: 8000, step: 600, start: 600 },
 };
 const RATE = 30, STRETCH = 10, LONGEST = 40, LOOKS = 40, MOST = 80, ROUNDS_KEPT = 12, TURN = 90, HISTORY = 120;
 // When the coach is asked: after so many rounds, or so many seconds of play in a game without rounds.
