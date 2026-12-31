@@ -1,7 +1,7 @@
-# The windows of the benchmark: one with an upload, one that looks like a game, one that is slow, and an unexpected notice.
+# The windows of the benchmark: one with buttons, one with an upload, one that looks like a game, one that is slow, and an unexpected notice.
 # They do nothing but show things and write down when. New lines in $Orders say what to show, $Log gets the time at which it was on the screen.
 # -Hidden runs the same without showing a window, to test the benchmark itself.
-param([ValidateSet('upload', 'game', 'slow', 'notice')][string]$Kind, [string]$Orders, [string]$Log, [string]$Code = '', [double]$Late = 0, [double]$Frozen = 0, [switch]$Hidden, [string]$Picture = '')
+param([ValidateSet('upload', 'game', 'slow', 'notice', 'board')][string]$Kind, [string]$Orders, [string]$Log, [string]$Code = '', [double]$Late = 0, [double]$Frozen = 0, [switch]$Hidden, [string]$Picture = '')
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # Drawing without flicker needs a setting that only a class of its own can reach.
 Add-Type -WarningAction SilentlyContinue -ReferencedAssemblies System.Windows.Forms, System.Drawing 'public class CalmForm : System.Windows.Forms.Form { public CalmForm() { DoubleBuffered = true; } }'
@@ -48,6 +48,39 @@ elseif ($Kind -eq 'game') {
   $timer.Interval = 33
   $timer.add_Tick({ foreach ($next in @(Read-Orders)) { if ($next.close) { $form.Close(); [System.Windows.Forms.Application]::Exit(); return }; if ($next.health) { $script:health = $next.health }; if ($next.wave) { $script:wave = $next.wave }; $script:shown = $next.id }
     $form.Invalidate(); if ($Hidden -and $script:shown) { Write-Event 'shown' @{ id = $script:shown }; $script:shown = $null } })
+}
+elseif ($Kind -eq 'board') {
+  $form.Text = 'Bench Board'; $form.ClientSize = '640,320'; $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false
+  $script:board = $null; $script:quiet = $true
+  function Show-Buttons($buttons) {
+    foreach ($old in @($form.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] })) { $form.Controls.Remove($old); $old.Dispose() }
+    foreach ($one in $buttons) {
+      $button = New-Object System.Windows.Forms.Button; $button.Bounds = [System.Drawing.Rectangle]::new($one.x, $one.y, $one.w, $one.h); $button.Tag = $one.id; $button.FlatStyle = 'Flat'
+      if ($one.text) { $button.Text = $one.text }
+      # The picture is painted, so nothing in the window says what it means. That is how many apps are.
+      elseif ($one.icon) {
+        $image = New-Object System.Drawing.Bitmap(36, 36); $g = [System.Drawing.Graphics]::FromImage($image); $g.TextRenderingHint = 'AntiAlias'
+        $g.DrawString([string][char][Convert]::ToInt32($one.icon, 16), (New-Object System.Drawing.Font('Segoe MDL2 Assets', 20)), [System.Drawing.Brushes]::Black, 0, 3); $g.Dispose(); $button.Image = $image
+      }
+      else { $button.BackColor = [System.Drawing.ColorTranslator]::FromHtml($one.color) }
+      $button.add_Click({ param($from) Invoke-Press $from })
+      $form.Controls.Add($button)
+    }
+  }
+  function Invoke-Press($button) {
+    # Whether the cursor is on it tells a click with the mouse from one that went through Windows itself.
+    $mouse = -not $Hidden -and $button.ClientRectangle.Contains($button.PointToClient([System.Windows.Forms.Cursor]::Position))
+    $id = $button.Tag; Write-Event 'pressed' @{ id = $id; mouse = $mouse }
+    if ($script:board.after -and $script:board.after.id -eq $id) { $next = $script:board.after.buttons; $script:board.after = $null; [void]$form.BeginInvoke([Action]{ Show-Buttons $next }.GetNewClosure()) }
+  }
+  foreach ($next in @(Read-Orders)) { if ($next.board) { $script:board = $next.board } }
+  foreach ($one in $script:board.labels) { $label = New-Object System.Windows.Forms.Label; $label.Text = $one.text; $label.Location = [System.Drawing.Point]::new($one.x, $one.y); $label.AutoSize = $true; $form.Controls.Add($label) }
+  Show-Buttons $script:board.buttons
+  $form.add_Shown({ $script:quiet = $false })
+  $form.add_LocationChanged({ if (-not $script:quiet) { Write-Event 'moved' } })
+  $form.add_FormClosing({ if (-not $script:quiet) { Write-Event 'closed' } })
+  Write-Event 'opened'
+  $timer.add_Tick({ foreach ($next in @(Read-Orders)) { if ($next.close) { $script:quiet = $true; [System.Windows.Forms.Application]::Exit(); return }; if ($Hidden -and $next.press) { foreach ($one in @($form.Controls | Where-Object { $_.Tag -eq $next.press })) { Invoke-Press $one } } } })
 }
 elseif ($Kind -eq 'slow') {
   Start-Sleep -Milliseconds ([int]($Late * 1000))

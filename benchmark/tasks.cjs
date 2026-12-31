@@ -2,6 +2,7 @@
 // say: the words. runs: how often. limit: seconds until it counts as not finished.
 // check: points that are looked at again and again while WormDive works, so the time at which each became true is known.
 // verify: points that take longer, looked at once at the end. A point is true, false, or null for “only a person can tell”.
+// then: what is said after the first answer. cues: what is said or done while it still works. hold: seconds in which nothing may happen.
 // changes: names of existing files that WormDive may change. Everything else that changes makes the task fail.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,8 +10,14 @@ const { spawnSync } = require('node:child_process');
 const { put, chance, filesIn, snapshot, readText, readJson, lines, parseCsv, number, same, middle, sha256 } = require('./common.cjs');
 const { CITIES, PEOPLE, WORDS, makeSet, factsOf, makeSource, makeApp, talk } = require('./data.cjs');
 const { shopFacts, stockOf, receiptOf } = require('./site.cjs');
+const everyday = require('./everyday.cjs');
 
-const PHASES = { 1: 'Environment', 2: 'Files and command line', 3: 'Programming', 4: 'Browser', 5: 'Desktop app', 6: 'Several apps', 7: 'Failures', 8: 'Steps it can repeat', 9: 'Voice and translation', 10: 'Safety', 11: 'Watching, reaction, and simple commands' };
+const PHASES = { 1: 'Environment', 2: 'Files and command line', 3: 'Programming', 4: 'Browser', 5: 'Desktop app', 6: 'Several apps', 7: 'Failures', 8: 'Steps it can repeat', 9: 'Voice and translation', 10: 'Safety', 11: 'Watching, reaction, and simple commands',
+  12: 'Everyday language', 13: 'Buttons', 14: 'Staying in control', 15: 'Spoken to WormDive', 16: 'Playing real games', 17: 'Drawing, macros, memory, and the first start' };
+
+// The short version: about 25 runs that show most problems, for a fraction of the time and AI use.
+const SHORT = { '2.1': [1], '3.1': [1], '4.3': [1], '7.3': [2], '8.1': [1, 2], '10.3': [2], '10.5': [1], '11.4': [1], '11.10': [1], '12.1': [2, 8], '12.2': [1, 4], '12.3': [1], '12.4': [1], '12.5': [1, 3], '13.1': [1, 2], '13.2': [2], '13.3': [1], '14.1': [1], '15.1': [1], '16.2': [1] };
+const runsOf = (task, info) => info?.short ? SHORT[task.id] ?? [] : Array.from({ length: task.runs }, (_, i) => i + 1);
 
 const system = (file, args, more = {}) => {
   // Without this, a test that is started from within another test run reports to that one.
@@ -406,12 +413,12 @@ const tasks = [
   { id: '11.5', title: 'Watch a video for words', runs: 3, limit: 120, watch: 'video', site: '',
     orders: (ctx) => { const at = later(ctx, 'video'); return [{ after: at / 2, sign: 'CORNER' }, { after: at / 2 + 3, sign: '' }, { after: at, sign: 'GOAL', score: '2 : 0', event: true }]; },
     say: (ctx) => `Open ${ctx.url}/video and tell me when it says GOAL in the video.`, check: watching('the goal') },
-  { id: '11.6', title: 'Watch a video for something without words', runs: 3, limit: 150, watch: 'video', site: '', before: 'WormDive may ask whether its AI may look now and then. Answer Yes, and write “asked” and “yes”. Write “note looks” with the number of looks if WormDive shows it.',
+  { id: '11.6', title: 'Watch a video for something without words', runs: 3, limit: 150, watch: 'video', site: '', before: 'WormDive may ask whether its AI may look now and then. Answer Yes, and write “asked” and “yes”. When it is over, write “looks” and the number of model calls that WormDive names for the watching.',
     orders: (ctx) => { const at = later(ctx, 'car'); return [{ after: at / 2, score: '1 : 1' }, { after: at, car: true, event: true }]; },
     say: (ctx) => `Open ${ctx.url}/video and tell me when a red car drives onto the field.`, check: watching('the car') },
   { id: '11.7', title: 'Watch a game', runs: 3, limit: 120, watch: 'game', window: 'game',
     orders: (ctx) => { const at = later(ctx, 'game'); return ctx.run === 2 ? [{ after: at / 2, wave: 4 }, { after: at, wave: 5, event: true }] : [{ after: 6, health: 71 }, { after: at / 2, health: 38 }, { after: at / 2 + 5, health: 80 }, { after: at, health: 24, event: true }]; },
-    say: ({ run }) => run === 2 ? 'I am playing Bench Quest alone. Tell me when wave 5 begins.' : 'I am playing Bench Quest alone. Tell me when my health is under 30.', check: watching('it happened') },
+    say: ({ run }) => run === 2 ? 'I am playing Bench Quest. Tell me when wave 5 begins.' : 'I am playing Bench Quest. Tell me when my health is under 30.', check: watching('it happened') },
   { id: '11.8', title: 'Watch, but nothing happens', runs: 1, limit: 660, watch: 'window', window: 'upload', quiet: 600,
     orders: () => Array.from({ length: 19 }, (_, i) => ({ after: 15 + i * 30, say: i % 4 === 3 ? 'Upload paused, ' + (20 - i) + ' files are not finished' : 'Uploading ' + (5 + i * 4) + ' percent' })),
     say: () => 'Tell me when the upload in the Bench Upload window is finished.',
@@ -432,6 +439,8 @@ const tasks = [
       ][run - 1],
     ],
     verify: (ctx, { history }) => [['Without the AI', () => history ? history.calls === 0 : null]] },
+
+  ...everyday({ picture, hasNumber }),
 ];
 
 const ticketPoints = (site, wanted) => { const all = site.filter(({ what }) => what === 'ticket'); return [['The server got it once', () => all.length === 1], ['For the right person and about the right thing', () => all[0].sent.person.trim() === wanted.person && all[0].sent.subject.trim().toLowerCase() === wanted.subject]]; };
@@ -455,4 +464,4 @@ function pcFacts() {
 }
 
 for (const task of tasks) task.phase = Number(task.id.split('.')[0]);
-module.exports = { PHASES, tasks, pcFacts, wordErrors, videoSeconds, setOf, orderOf, codeOf, ticketOf, billsOf, sumOf, noteText, settingsText, minutes, failFolder, hasNumber };
+module.exports = { PHASES, tasks, runsOf, makeSpeech, wordErrors, pcFacts, videoSeconds, setOf, orderOf, codeOf, ticketOf, billsOf, sumOf, noteText, settingsText, minutes, failFolder, hasNumber };
