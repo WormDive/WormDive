@@ -123,14 +123,56 @@ internal static partial class Desktop
         }
         var kept = new List<int[]>(boxes.Values);
         kept.Sort(delegate(int[] a, int[] b) { return b[4].CompareTo(a[4]); });
-        for (int i = 0; i < kept.Count && i < 16; i++)
+        // Something huge, such as the sky, must not hide everything else.
+        int most = 0;
+        while (most < kept.Count - 1 && kept[most][4] > rows * columns / 40) most++;
+        double least = Math.Max(4, Math.Max(kept.Count == 0 ? 0 : kept[most][4] * 0.06, most == 0 ? 0 : rows * columns / 10000.0));
+        for (int i = 0, count = 0; i < kept.Count && count < 16; i++)
         {
             int[] box = kept[i];
             // Specks beside a large patch belong to an edge or an effect.
-            if (box[4] < 4 || box[4] < kept[0][4] * 0.06) break;
+            if (box[4] < 4 || i > most && box[4] < least) break;
+            if (i > 0 && Beside(box, kept, i)) continue;
+            count++;
             double w = (box[2] - box[0] + 1) * step, h = (box[3] - box[1] + 1) * step;
-            found.Add(new Pilot.Seen { X = area.X + box[0] * step + w / 2, Y = area.Y + box[1] * step + h / 2, W = w, H = h, Kind = target.Kind });
+            found.Add(new Pilot.Seen { X = area.X + box[0] * step + w / 2, Y = area.Y + box[1] * step + h / 2, W = w, H = h, Kind = target.Kind, Look = target.Kind == 0 ? LookOf(target, data, size, box, step) : null });
         }
+    }
+
+    private static bool Beside(int[] box, List<int[]> larger, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int[] one = larger[i];
+            int near = 2 + (one[3] - one[1]) / 8;
+            if (box[4] < one[4] * 0.06 && box[2] >= one[0] - near && box[0] <= one[2] + near && box[3] >= one[1] - near && box[1] <= one[3] + near) return true;
+        }
+        return false;
+    }
+
+    // What is in the box and around it, from the same number of points for near and far things
+    private static Look LookOf(Target target, BitmapData data, Size size, int[] box, int step)
+    {
+        const int Points = 12, Edge = 3;
+        int wide = box[2] - box[0] + 1, high = box[3] - box[1] + 1;
+        var look = new Look { Across = Math.Log((double)wide / high), Size = Math.Log(Math.Sqrt((double)wide * high) * step / size.Height), Full = (double)box[4] / (wide * high) };
+        int around = 0;
+        for (int row = -Edge; row < Points + Edge; row++)
+        {
+            int y = (int)((box[1] + (row + 0.5) * high / Points) * step);
+            if (y < 0 || y >= size.Height) continue;
+            for (int column = -Edge; column < Points + Edge; column++)
+            {
+                int x = (int)((box[0] + (column + 0.5) * wide / Points) * step);
+                if (x < 0 || x >= size.Width) continue;
+                int value = Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4);
+                if (row < 0 || column < 0 || row >= Points || column >= Points) { look.Around[Look.ShadeOf(value)]++; around++; continue; }
+                look.Colors[Look.ShadeOf(value)] += 1f / (Points * Points);
+                if (Fits(target, value)) look.Parts[row * 3 / Points * 3 + column * 3 / Points] += 9f / (Points * Points);
+            }
+        }
+        for (int i = 0; i < Look.Shades && around > 0; i++) look.Around[i] /= around;
+        return look;
     }
 
     private static int RootOf(List<Stretch> all, int at)
