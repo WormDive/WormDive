@@ -15,6 +15,7 @@ const { controlRisk, keyRisk, covers } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
 const { ChatMemory } = require('./chat-memory.cjs');
 const { ByHand } = require('./by-hand.cjs');
+const { Reach } = require('./reach.cjs');
 
 // Names for looks, windows, and marks. The AI writes them out with every input, so they are short. The number never comes twice,
 // and the two characters after it make a mistyped one fail instead of meaning another. The letter keeps them from passing for numbers.
@@ -51,12 +52,20 @@ function tidied(value, name) {
   if (Array.isArray(value)) return value.map((one) => tidied(one));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key, one]) => one !== null && !(one === '' && /^(?:frameId|reply|note|color|background|object)$/.test(key))).map(([key, one]) => [key, tidied(one, key)]));
   if (!/^(?:color|background)$/.test(name) || typeof value !== 'string') return value;
-  const said = value.trim().toLowerCase(), hex = /^#?([\da-f]{3}|[\da-f]{6})(?:ff)?$/.exec(said)?.[1];
-  return hex ? '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex) : NAMED[said] ?? value;
+  const said = value.trim().toLowerCase(), hex = /^#?([\da-f]{3}|[\da-f]{6})(?:ff)?$/.exec(said)?.[1] ?? /(?:#|\b0x)([\da-f]{6})\b/.exec(said)?.[1];
+  if (hex) return '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex);
+  const parts = /^(?:rgba?)?\s*\(?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\b/.exec(said)?.slice(1).map(Number);
+  return parts?.every((part) => part < 256) ? '#' + parts.map((part) => part.toString(16).padStart(2, '0')).join('') : NAMED[said] ?? NAMED[/^(?:bright|pure|solid|plain) (\w+)$/.exec(said)?.[1]] ?? value;
+}
+
+// One target without a list around it, or only its color, is as clear.
+function listed(input) {
+  const whole = (one) => typeof one === 'string' ? { color: one } : one, list = (value) => value === undefined ? value : [value].flat().map(whole);
+  return input && typeof input === 'object' ? Object.fromEntries(Object.entries(input).map(([name, value]) => [name, ['target', 'avoid'].includes(name) ? list(value) : name === 'me' ? whole(value) : value])) : input;
 }
 
 function fitted({ schema, type }, given) {
-  const raw = schema.safeParse(given).success ? given : tidied(given);
+  const raw = schema.safeParse(given).success ? given : tidied(type === 'play' ? listed(given) : given);
   const first = schema.safeParse(raw);
   if (first.success || !type) return { input: schema.parse(raw), changed: [] };
   const input = structuredClone(raw), changed = [];
@@ -456,7 +465,7 @@ class Controller extends EventEmitter {
     if (session.acting) throw new Error('Wait for the current input to finish, then observe again.');
     const { data, width, height, foreground, bounds, active } = this.latest;
     const frameId = shortId('f');
-    session.frame = { foreground, bounds, id: frameId, time: this.latest.started, data };
+    session.lastFrame = session.frame = { foreground, bounds, id: frameId, time: this.latest.started, data };
     // Said once for each window.
     const front = await known, played = front && front.foreground === foreground && !session.toldSetups?.has(foreground) ? this.setups.told(front) : null;
     if (played) (session.toldSetups ??= new Set()).add(foreground);
@@ -593,6 +602,31 @@ class Controller extends EventEmitter {
       throw new Error('The frame is stale. Call observe again.');
     }
     return session.frame;
+  }
+
+  // To play, the last look stays good after an input, while the same window is in front: colors come from the picture that the AI had. Only
+  // the button that begins the round has to look as it did. Without any position, no look is needed at all in a window that this task has worked in.
+  async frameToPlay(session, { frameId, ...input }) {
+    const { frame, lastFrame: last } = session, recent = (one) => !!one && one.id === frameId && Date.now() - one.time <= 180_000;
+    if (recent(frame)) return frame;
+    const now = await this.native.request('state', { display: this.display }).catch(() => null), { first } = input;
+    if (now?.foreground && !now.own && now.here !== false) {
+      if (recent(last) && now.foreground === last.foreground && sameBounds(now.bounds, last.bounds) &&
+        (!first || await this.native.request('samePlace', { display: this.display, x: first.x, y: first.y, ...pictureOf(last) }).catch(() => false))) return last;
+      const places = (value) => value && typeof value === 'object' && Object.entries(value).some(([name, part]) => /^(?:x|\w+X)$/.test(name) && part !== undefined || places(part));
+      if (!places(input) && [last?.foreground, session.focusedWindow].includes(now.foreground)) return { id: frameId, foreground: now.foreground, bounds: now.bounds, time: Date.now() };
+    }
+    return this.validateFrame(session, frameId);
+  }
+
+  // Whether a request is likely to be about a game, although nobody says so: one that was played before is named or in front, or one was
+  // played a moment ago. opens: it begins with opening something.
+  async gameInMind(request, { opens = false } = {}) {
+    if (this.setups?.named(request)) return true;
+    if (opens || /\b(?:files?|folders?|documents?|notepad|spreadsheets?|scripts?|commands?|code)\b/i.test(request)) return false;
+    if (Date.now() - (this.playedAt ?? -Infinity) < 600_000) return true;
+    const front = this.setups || this.learning ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
+    return !!front && !front.own && !!(this.setups?.of(front).length || this.learning?.knows(front));
   }
 
   // What is at a position, as the app describes it.
@@ -872,9 +906,11 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
-  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, first, seconds, idleSeconds, rounds }, signal, before) {
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, first, begin, beat, seconds, idleSeconds, rounds }, signal, before) {
     const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
+    if (begin?.some(({ press, click }) => !press === !click)) throw new Error('Each step of begin needs either press or click. Nothing was performed.');
+    this.playedAt = Date.now();
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
     for (const { kind, ...one } of targets) {
       const what = ['target', 'avoid', 'me'][kind], full = (...fields) => fields.every((field) => one[field] !== undefined);
@@ -891,17 +927,39 @@ class Controller extends EventEmitter {
     // Everything that takes time comes before the round begins.
     const known = targets.filter(({ object }) => object), going = this.playing(session);
     const finish = known.length ? await this.watchObjects(session, frame, known.map((one) => Object.assign(one, area ?? whole)), signal) : null;
-    let play;
+    const steps = begin?.map(({ press, click }) => press ? { do: 'press', keys: press } : { do: 'click', target: click });
+    let play, front = null, window;
+    const see = async () => {
+      front = this.setups ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
+      window = front?.foreground === frame.foreground ? await this.learning?.windowOf(front.foreground).catch(() => null) : null;
+    };
     try {
       if (going) { await going.stop('another goal took over'); session.playing = null; }
-      if (first) {
+      await see();
+      if (steps) {
+        const begun = await this.plan.run(session, steps, signal);
+        this.require(session, signal);
+        if (begun.declined) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
+        if (begun.stopped) throw new Error('The round was not begun, and nothing plays. Done: ' + (begun.completed.join(', ') || 'nothing') + '. ' + begun.stopped);
+      } else if (first) {
         const { action, control } = await this.aim({ type: 'click', button: 'left', count: 1, ...first }, frame);
         // The learner follows it like every other input of the AI.
-        if (!await this.input(session, frame, { ...action, control }, signal, 0)) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
+        const click = () => this.input(session, frame, { ...action, control }, signal, 0);
+        const clicked = await click().catch(async (error) => {
+          // Something was in front for a moment, such as a notification. Nothing was sent, so once more is safe when the game is back.
+          if (!/focused window changed.*Nothing was sent/i.test(error.message)) throw error;
+          await this.returnTo(session, frame, signal);
+          await delay(300, undefined, { signal: session.abort.signal });
+          if ((await this.native.request('state', { display: this.display })).foreground !== frame.foreground) throw error;
+          return click();
+        });
+        if (!clicked) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
       }
-      const front = this.setups ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
-      const learner = front?.foreground === frame.foreground ? await this.learning?.begin(front, goal).catch(() => null) ?? null : null;
+      const learner = front?.foreground === frame.foreground ? await this.learning?.begin(front, goal, window).catch(() => null) ?? null : null;
       if (learner) learner.session = session;
+      // What was used in the middle of a round, or begins with a key, also works in the middle of the next one.
+      const midway = steps && (going || steps[0].do === 'press') ? steps : learner?.saved.midway;
+      if (learner && beat && midway && !rounds) Object.assign(learner, { midway, reach: new Reach(beat, learner.saved.clock) });
       const request = {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
         duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
@@ -914,7 +972,7 @@ class Controller extends EventEmitter {
       play = session.playing = new Playing({ native: this.native, allowed: new Set(), run, goal: { how, fire },
         words: async () => (await this.native.request('view', { window: frame.foreground, read: 'some', keep: null, send: null })).text });
       Object.assign(play, { finish, halt, learner });
-      play.done.then((result) => { if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
+      play.done.then((result) => { this.playedAt = Date.now(); if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
     } catch (error) { await finish?.(); throw error; }
     play.done.then(({ shots, hits, seconds: time = 0 }) => { if (this.session === session) { session.log?.push('played for ' + time + ' s' + (shots ? ', ' + hits + ' hits with ' + shots + ' shots' : '')); this.update(); } });
     const { state, wrong } = await play.proof(session.abort.signal);
@@ -930,10 +988,12 @@ class Controller extends EventEmitter {
   // Round after round, for as long as the user wants. Without learning, or when one round was asked for, it is one.
   async playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal }) {
     const until = seconds ? Date.now() + seconds * 1000 : Infinity;
-    let result, count = 0;
+    let result, count = 0, early = 0, inRow = 0;
     try {
       for (;;) {
         const by = learner?.who(rounds === 1) ?? 'goal';
+        // After three short rounds, one is played to its end. Otherwise a goal that is too high would never let any round finish.
+        if (learner) learner.whole = inRow >= 3;
         play.again();
         if (by === 'learned') {
           result = await learner.play(session, signal, rounds === 1).catch((error) => {
@@ -958,6 +1018,15 @@ class Controller extends EventEmitter {
           await learner?.end(result.over);
         }
         count++;
+        if (!learner?.behind) inRow = 0;
+        if (learner?.behind && !result.over && !play.stopped && !signal.aborted && Date.now() < until) {
+          const begun = await this.plan.run(session, learner.midway.map((step) => ({ ...step })), signal).catch((error) => ({ stopped: error.message }));
+          if (play.stopped || signal.aborted) break;
+          if (!begun.stopped) { learner.saved.midway = learner.midway; early++; inRow++; continue; }
+          delete learner.saved.midway;
+          result.next = 'WormDive ended this round and could not restart it: ' + begun.stopped + ' Restart it with play and begin.';
+          break;
+        }
         if (!learner || play.stopped || signal.aborted || !result.over || rounds && count >= rounds || Date.now() >= until) break;
         learner.teach();
         if (!await this.nextRound({ session, frame, play, learner, first, signal })) {
@@ -967,7 +1036,7 @@ class Controller extends EventEmitter {
       }
     } finally { await learner?.close(); }
     const { over: _, ...rest } = result, told = learner?.told();
-    return { ...rest, ...(play.stopped && { ended: play.stopped }), ...(count > 1 && { rounds: count }), ...(told && { gotBetter: told.text }) };
+    return { ...rest, ...(play.stopped && { ended: play.stopped }), ...(count > 1 && { rounds: count }), ...(early && { restartedEarly: early }), ...(told && { gotBetter: told.text }) };
   }
 
   // Begins the next round by itself. False when the screen does not clearly say that a round is over, or it does not begin.
@@ -991,8 +1060,12 @@ class Controller extends EventEmitter {
       tried.set(JSON.stringify(way), (tried.get(JSON.stringify(way)) ?? 0) + 1);
       const action = way.keys ? { type: 'press', keys: way.keys } : { type: 'click', button: 'left', count: 1, x: Math.round(across(way.click.x)), y: Math.round(down(way.click.y)) };
       if (!await this.input(session, frame, action, signal, 0)) return false;
-      await learner.wait(900);
-      if (!signal.aborted && !isOver(await look())) { if (!said?.menu) saved.restart = way; return true; }
+      // Twice without the words of the end, because they can be gone for a moment between two screens. The round may run already.
+      for (let clear = 0, until = Date.now() + 900 / learner.owner.clock; !signal.aborted; await learner.wait(150)) {
+        clear = isOver(await look()) ? 0 : clear + 1;
+        if (clear > 1) { if (!said?.menu) saved.restart = way; return true; }
+        if (!clear && Date.now() >= until) break;
+      }
     }
     return false;
   }
@@ -1918,7 +1991,7 @@ class Controller extends EventEmitter {
     const steps = tool.type === 'steps' ? input.steps.map(inputStep) : null;
     const target = tool.type === 'focus' ? session.windowTargets?.get(input.windowId) : undefined;
     if (tool.type === 'focus' && !target) throw new Error('Find the target window again before focusing it.');
-    const frame = target || tool.type === 'plan' ? null : this.validateFrame(session, input.frameId);
+    const frame = target || tool.type === 'plan' ? null : name === 'play' ? await this.frameToPlay(session, input) : this.validateFrame(session, input.frameId);
     if (name === 'annotate') {
       if (input.shape === 'stroke' && !input.points) throw new Error('A stroke needs at least two points.');
       if (input.shape === 'note' && !input.text) throw new Error('A note needs text.');

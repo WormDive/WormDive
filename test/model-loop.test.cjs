@@ -277,3 +277,16 @@ test('A model that cannot see still reaches special tools that need no picture',
   assert.ok(more.parameters.properties.tool.enum.includes('use_connection'));
   assert.ok(!more.parameters.properties.tool.enum.some((name) => ['draw', 'react', 'drag', 'learn_object'].includes(name)));
 });
+
+test('what goes on with a game has play in its list, however it is said, and other work does not', async () => {
+  const tools = async (prompt, about = true) => { const asked = [], task = run([done], { prompt, controller: { message() {}, observe: async () => ({ text: { frameId: 'f' }, image: 'i' }), runTool: async () => ({ text: {} }), gameInMind: async (said, { opens }) => { asked.push(said); return about && !opens; } } }); await task.result; return task.requests[0].tools; };
+  const names = (list) => list.map(({ name }) => name), usual = await tools('Open Notepad', false), game = await tools('Play this game and get a high score', false);
+  for (const said of ['Okay, so then do it.', 'Get ready and then do it', 'restart it', 'And don’t start until the timer is gone', 'Listen, they come up right in front of you, so when it says go you have to be ready'])
+    assert.ok(names(await tools(said)).includes('play'), said);
+  for (const said of ['go beat the record', 'I want you to beat the high score', 'go to the next challenge']) assert.ok(names(await tools(said, false)).includes('play'), said);
+  // The same list as in every other request about a game, so it comes from the cache.
+  assert.equal(JSON.stringify(await tools('restart it')), JSON.stringify(game));
+  assert.equal(JSON.stringify(await tools('Open Notepad')), JSON.stringify(usual));
+  assert.ok(!names(await tools('Draw a cat')).includes('play'));
+  for (const said of ['start recording my screen', 'restart my computer', 'round this number up', 'get my medical records', 'read the last round of comments']) assert.ok(!names(await tools(said, false)).includes('play'), said);
+});

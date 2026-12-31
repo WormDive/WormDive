@@ -268,3 +268,24 @@ test('after ten rounds the AI names one change, and that is tried', { skip: !sen
   assert.match(asked[0].text, /strafe = 0 /);
   assert.equal(task.learning.view().items[0].advice.why, 'Harder to hit');
 });
+
+test('a round that cannot beat the wanted score is restarted, once the clock of the game is known', { skip: !sense, timeout: 60_000 }, async (t) => {
+  // A minute for each round. The first ends by itself, and the later ones are too slow for the record.
+  const task = table(t, { clock: 20, lasts: 60_000 }), { request } = task.native, begun = [];
+  let from = 0;
+  task.native.request = async (method, fields) => {
+    if (method === 'playFor') from = performance.now();
+    if (method !== 'view' || task.state.over) return request(method, fields);
+    const at = (performance.now() - from) * task.clock / 1000, list = ['Points ' + Math.round(at * 70), String(Math.max(0, Math.ceil(60 - at)))];
+    return { text: list.join('\n'), inside: { x: 0, y: 0, width: 1001, height: 1001 }, words: list.map((text, i) => ({ text, x: 400, y: 100 + i * 200, width: 200, height: 50 })) };
+  };
+  task.controller.plan.run = async (_session, steps) => { begun.push(steps.map(({ do: what }) => what).join()); return { performed: true, completed: [] }; };
+  await task.play({ begin: [{ press: ['Escape'] }, { click: 'Restart' }], beat: 9000 });
+  // Three in a row are cut short, then one goes to its end, which begins the next by a click.
+  let clicked = 0;
+  for (const until = Date.now() + 45_000; Date.now() < until && begun.length < 5;) { await delay(20); if (begun.length === 4) clicked = Math.max(clicked, task.state.clicks.length); }
+  const result = await task.controller.playing(task.session).stop();
+  assert.deepEqual(begun.slice(0, 3), ['press,click', 'press,click', 'press,click']);
+  assert.ok(result.restartedEarly >= 2 && task.state.clicks.length >= 2 && clicked >= 2, JSON.stringify([result, task.state.clicks.length]));
+  assert.ok(task.learning.items[0].clock && task.learning.items[0].midway.length === 2);
+});

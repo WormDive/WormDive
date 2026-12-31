@@ -71,16 +71,19 @@ const ENOUGH_FOR = {
   talk: new Set(['observe', 'recent_sound', 'recent_screen', 'remember']),
   game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'learn_object', 'find_objects', 'remember']),
 };
+const AROUND_A_GAME = new Set(['games', 'hearing', 'watching', 'diary', 'web']);
 // earlier: what the user said before, newest first. It only counts when the request itself names no kind of work, as in “do it again”.
-// kinds: the groups that this task already has.
-function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false, earlier = [], kinds = [] } = {}) {
+// kinds: the groups that this task already has. inGame: a game is what everything is about right now, also when nobody says so.
+function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false, earlier = [], kinds = [], inGame = false } = {}) {
   const has = (group, list = tools) => group.tools.some((name) => list.some((tool) => tool.name === name));
   // A group whose tools the user has not set up is not mentioned at all.
   const known = Object.entries({ ...special, ...older }).map(([kind, group]) => ({ kind, ...group })).filter((group) => has(group));
   const inGroup = (list, name) => list.some((group) => group.tools.includes(name));
   const large = (group) => !brief.includes(group), naming = (text) => known.filter(({ kind, fits }) => fits?.test(text) || kinds.includes(kind));
   const brief = known.filter((group) => !group.about && JSON.stringify(tools.filter(({ name }) => group.tools.includes(name))).length < SHORT);
-  const own = known.filter((group) => naming(words).includes(group) || group.like && alike(group.like) || guides && group.guides);
+  const named = known.filter((group) => naming(words).includes(group) || group.like && alike(group.like) || guides && group.guides);
+  // “When the timer is gone” and “it says yes” are about the game too. Other work, such as a drawing, is not.
+  const own = inGame && !named.some((group) => large(group) && !AROUND_A_GAME.has(group.kind)) ? known.filter((group) => named.includes(group) || group.kind === 'games') : named;
   const before = own.some(large) ? [] : earlier.map((text) => naming(text).filter(large)).find((groups) => groups.length) ?? [];
   const fitting = [...own, ...before];
   // With a game or a chat, only these of the usual tools, and whole groups for whatever else the request names.
@@ -834,10 +837,11 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const asks = onlyWords(wanted), canChat = asks && !seen.points && !seen.looks && !foreign && !going && !plays && !config.client;
   // Old talk about a drawing or a page would bring those tools into every later call. So the request itself decides.
   const earlier = asks && !going ? [] : [...(context ?? '').matchAll(/^user: (.+)$/gm)].slice(-3).reverse().map(([, text]) => text);
+  const inGame = session.mode === 'control' && !controller.side && !!await controller.gameInMind?.(wanted, { opens: seen.opens });
   const choose = (blind, work = false) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
-    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [] });
+    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [], inGame });
   const { spare, note: about, kinds, ...chosen } = choose(config.blind);
   session.kinds = kinds;
   let { tools } = chosen;
@@ -1024,5 +1028,5 @@ async function converseWith(perform, { config, controller, session, signal, budg
   throw new Error(STUCK);
 }
 
-module.exports = { EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, askOnce, runProvider, ProviderError, accountLimit, retryTime };
+module.exports = { chooseTools, EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, askOnce, runProvider, ProviderError, accountLimit, retryTime };
 

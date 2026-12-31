@@ -49,7 +49,8 @@ class Learner {
 
   // A round begins. It is followed until done, beside the play.
   begin() {
-    Object.assign(this, { live: true, over: false, from: null, rests: null, started: this.tick() });
+    Object.assign(this, { live: true, over: false, behind: false, from: null, rests: null, started: this.tick() });
+    this.reach?.begins(this.started / RATE);
     if (this.goal.how === 'keys' && this.owner.games && !this.game?.model) this.parts ??= [];
     this.reading = this.read().catch(() => {});
     if (this.goal.how === 'keys') this.recording = this.record().catch(() => {});
@@ -68,6 +69,7 @@ class Learner {
           reader ??= new GameReader(this.native, { number: this.number });
           const values = valuesAt(await reader.lines(this.window.handle, reader.numberArea), this.number);
           if (values.length) this.readings.push({ at, values });
+          await this.checkReach(at);
         } else {
           this.looked++;
           const lines = linesOf(await this.native.request('view', { window: this.window.handle, read: this.over ? 'all' : 'some', keep: null, send: null, places: true })), values = this.number ? valuesAt(lines, this.number) : [];
@@ -82,6 +84,19 @@ class Learner {
       // At least two thirds of the time belong to the game.
       await this.wait(Math.max(this.number && !this.needsWords ? 400 : 700, (performance.now() - began) * 2));
     }
+  }
+
+  // Ends a round that cannot reach any more what the user wants, so that no time is lost with it.
+  async checkReach(at) {
+    const { reach, native, window } = this;
+    if (!reach || !this.live || this.whole) return;
+    const lines = reach.place ? await (this.clockReader ??= new GameReader(native, { number: { box: reach.place } })).lines(window.handle, this.clockReader.numberArea)
+      : linesOf(await native.request('view', { window: window.handle, read: 'some', keep: null, send: null, places: true }));
+    reach.look(at / RATE, lines);
+    const read = this.readings.filter(({ at: when, values }) => values && when >= this.started).map(({ at: when, values }) => ({ at: when / RATE, values }));
+    if (!reach.hopeless(at / RATE, read) || !this.live) return;
+    this.behind = true;
+    await native.request('quit', { why: 'this round could not reach ' + reach.beat + ' any more' }).catch(() => {});
   }
 
   points(from, to) {
@@ -209,6 +224,7 @@ class Learner {
   // The round is over. over: the game ended it, and not the user or the AI.
   async end(over) {
     const from = this.from;
+    if (over && this.reach) { this.saved.clock = this.reach.ended(this.tick() / RATE); this.clockReader = null; }
     if (from && over && this.goal.how === 'keys') {
       await this.wait(350);
       const until = this.rests ?? this.tick();
@@ -349,11 +365,20 @@ class PlayLearning {
     opening.steps.push(new Restarts().step(opening.lines, way));
   }
 
+  async windowOf(handle) {
+    const list = await this.native.request('findWindows', { query: '' });
+    return (Array.isArray(list) ? list : list?.matches ?? []).find((window) => window.handle === handle);
+  }
+
+  // Whether this game was played before.
+  knows(front) { const game = gameOf(front); return !!game && this.items.some(({ key }) => key.startsWith(game + '|')); }
+
   // Null when learning is off or the window is gone.
-  async begin(front, goal) {
+  // window: from windowOf, looked up before the round began.
+  async begin(front, goal, window) {
     const game = gameOf(front);
     if (!this.on() || !game) return null;
-    const list = await this.native.request('findWindows', { query: '' }), window = (Array.isArray(list) ? list : list?.matches ?? []).find(({ handle }) => handle === front.foreground);
+    window ??= await this.windowOf(front.foreground);
     if (!window?.area) return null;
     const key = [game, goal.how, goal.how === 'keys' ? Object.keys(goal.keys ?? {}).sort().join() : goal.fire].join('|');
     let saved = this.items.find((one) => one.key === key);

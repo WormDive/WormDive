@@ -65,6 +65,12 @@ class GameSetups {
     return made;
   }
 
+  // Whether a request names one of them, however it is written: Star Miner, starminer.
+  named(said) {
+    const letters = (text) => clean(text).replace(/[^\p{L}\p{N}]+/gu, ''), text = letters(said);
+    return this.items.some(({ name }) => { const own = letters(String(name).split(/_|\s[-–—|:]\s/)[0]); return own.length > 4 && text.includes(own); });
+  }
+
   // The newest first. Some programs run many games, so there can be more than one.
   of(front) { const game = gameOf(front); return game ? this.items.filter((one) => one.game === game).slice(0, SHOWN) : []; }
 

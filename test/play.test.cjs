@@ -9,6 +9,7 @@ const { Controller } = require('../src/controller.cjs');
 const { desktopTools } = require('../src/protocol.cjs');
 const { ShotLearner } = require('../src/shot-learning.cjs');
 const { trouble } = require('../src/playing.cjs');
+const { GameSetups } = require('../src/game-setups.cjs');
 
 const area = { x: 0, y: 0, width: 1001, height: 1001 }, red = { color: '#ff0000' };
 const well = { seconds: 3, looksPerSecond: 60, targetSeenPercent: 90, sinceTargetSeconds: 0, shots: 20, hits: 18, misses: 2, onTargetPercent: 80 };
@@ -136,4 +137,71 @@ test('a color by name or in a short form is understood', async () => {
     await task.controller.playing(task.session).stop();
   }
   await assert.rejects(table().play({ how: 'camera', target: [{ color: 'the shiny one' }] }));
+});
+
+test('colors in other forms, and one target without a list, are understood', async () => {
+  for (const [said, meant] of [['rgb(255, 0, 16)', '#ff0010'], ['0xFF0010', '#ff0010'], ['red (#e03030)', '#e03030'], ['bright red', '#ff0000']]) {
+    const task = table();
+    await task.play({ how: 'camera', target: { color: said } });
+    assert.equal(task.sent('playFor')[0].targets[0].color, meant, said);
+    await task.controller.playing(task.session).stop();
+  }
+  await assert.rejects(table().play({ how: 'camera', target: [{ color: 'like the sky' }] }));
+});
+
+test('an older look is good enough to play in the same window, and never in another one', async () => {
+  const begin = (change = {}) => { const task = table(), old = { id: 'old', time: Date.now() - 9000, foreground: '1', bounds: area, data: 'its picture', ...change }; task.session.lastFrame = old; task.session.frame = null; return Object.assign(task, { go: (input) => task.controller.runTool(task.session, 'play', { frameId: 'old', how: 'camera', target: [red], ...input }) }); };
+  const task = begin();
+  await task.go({ target: [{ colorX: 500, colorY: 400 }], first: { x: 500, y: 400 } });
+  assert.equal(task.sent('playFor')[0].picture, 'its picture', 'The color comes from what the AI saw');
+  assert.equal(task.sent('samePlace').length, 1);
+  await task.controller.playing(task.session).stop();
+  // Without a position it needs no picture.
+  const plain = begin();
+  await plain.go({ frameId: undefined });
+  await plain.controller.playing(plain.session).stop();
+  for (const [change, input] of [[{ foreground: '2' }, {}], [{ time: Date.now() - 200_000 }, { target: [{ colorX: 5, colorY: 5 }] }], [{}, { frameId: 'x', first: { x: 5, y: 5 } }]]) await assert.rejects(begin(change).go(input), /stale/);
+  // The button is not there any more.
+  const gone = begin(), { request } = gone.controller.native;
+  gone.controller.native.request = async (method, fields) => method === 'samePlace' ? false : request(method, fields);
+  await assert.rejects(gone.go({ first: { x: 5, y: 5 } }), /stale/);
+});
+
+test('one call ends the round, restarts it by several steps, and plays when they are done', async () => {
+  const task = table(), order = [];
+  await task.play({ how: 'camera', target: [red] });
+  task.controller.plan.run = async (_session, steps) => { order.push(...steps, task.asked.filter(([name]) => ['quit', 'playFor'].includes(name)).map(([name]) => name).join()); return { performed: true, completed: [] }; };
+  await task.play({ how: 'camera', target: [red], begin: [{ press: ['esc'] }, { click: 'Restart' }] });
+  assert.deepEqual(order, [{ do: 'press', keys: ['Escape'] }, { do: 'click', target: 'Restart' }, 'playFor,quit']);
+  assert.equal(task.sent('playFor').length, 2);
+  await task.controller.playing(task.session).stop();
+  task.controller.plan.run = async () => ({ performed: true, completed: ['pressed Escape'], stopped: 'Step 2 of 2 (click): No control named “Restart”.' });
+  await assert.rejects(task.play({ how: 'camera', target: [red], begin: [{ press: ['esc'] }, { click: 'Restart' }] }), /was not begun, and nothing plays. Done: pressed Escape/);
+  await assert.rejects(task.play({ how: 'camera', target: [red], begin: [{}] }), /either press or click/);
+  assert.equal(task.sent('playFor').length, 2);
+});
+
+test('a notification in front of the start button costs no call of the AI', async () => {
+  const task = table(), { request } = task.controller.native;
+  let tries = 0;
+  task.controller.native.request = async (method, fields) => { if (method === 'action' && !tries++) throw new Error('The focused window changed. Observe again. Nothing was sent.'); return request(method, fields); };
+  await task.play({ how: 'camera', target: [red], first: { x: 500, y: 400 } });
+  assert.equal(tries, 2);
+  await task.controller.playing(task.session).stop();
+});
+
+test('a game is in mind while it is in front, named, or was just played', async () => {
+  const task = table(), { controller } = task, known = { items: [{ name: 'StarMiner_x64' }], named: GameSetups.prototype.named, of: ({ app }) => app === 'game' ? [1] : [] };
+  assert.equal(await controller.gameInMind('do it'), false);
+  controller.setups = known;
+  assert.equal(await controller.gameInMind('do it'), true);
+  assert.equal(await controller.gameInMind('open the settings', { opens: true }), false);
+  assert.equal(await controller.gameInMind('put that into a file'), false);
+  assert.equal(await controller.gameInMind('open Star Miner and wait', { opens: true }), true);
+  known.of = () => [];
+  assert.equal(await controller.gameInMind('do it'), false);
+  controller.playedAt = Date.now() - 60_000;
+  assert.equal(await controller.gameInMind('do it'), true);
+  controller.playedAt = Date.now() - 3_600_000;
+  assert.equal(await controller.gameInMind('do it'), false);
 });
