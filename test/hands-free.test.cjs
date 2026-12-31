@@ -224,3 +224,43 @@ test('the name and "stop" are heard right after another sentence', () => {
   assert.equal(parseWake('I saw it. WormDive is the best.').kind, 'ignore');
   assert.equal(parseFollowUp('Not that one. Stop.', undefined, 'during').kind, 'stop');
 });
+
+// The part of the main process that opens and closes the microphone, with everything around it left out.
+function microphone(settings = { followUps: true }) {
+  const source = readFileSync(join(__dirname, '..', 'src', 'main.cjs'), 'utf8').replaceAll('\r\n', '\n');
+  const part = source.slice(source.indexOf('function listenForFollowUp('), source.indexOf('function understand('));
+  const controller = { session: null, snapshot: () => ({}), message() {}, reportError() {} };
+  const quiet = () => {}, world = { settings, controller, handsFree: null, voiceInput: { phase: 'idle', cancel: quiet }, localSpeech: { prepare: quiet }, renderState: quiet, showReply: quiet, send: quiet,
+    friendly: () => false, meeting: null, bubbleVisible: false, setTimeout: () => 0, clearTimeout: quiet, Date, Math, Infinity, FOLLOW_UP_TIME: 20_000, HANDS_FREE_FOLLOW_UP_TIME: 60_000, OPENING_TIME: 60_000 };
+  runInNewContext(part, world);
+  return { world, controller };
+}
+
+test('a microphone that was turned off during a task stays off', () => {
+  const { world, controller } = microphone();
+  world.switchHandsFree(true);
+  controller.session = { spoken: true };
+  world.listenForFollowUp();
+  assert.ok(world.handsFree);
+  world.switchHandsFree(false);
+  // Each new step or remark, and the end of the task, asks for the microphone again.
+  world.listenForFollowUp();
+  assert.equal(world.handsFree, null, 'During the task');
+  world.holdMessage('Send Dan a message');
+  assert.equal(world.handsFree, null, 'When something is asked');
+  controller.session = null;
+  world.listenForFollowUp();
+  assert.equal(world.handsFree, null, 'After the task');
+  world.switchHandsFree(true);
+  assert.ok(world.handsFree && !world.handsFree.temporary);
+});
+
+test('the microphone that opened by itself for changes can be turned off too', () => {
+  const { world, controller } = microphone();
+  controller.session = { spoken: true };
+  world.listenForFollowUp();
+  assert.equal(world.handsFree?.temporary, true);
+  world.switchHandsFree(false);
+  world.listenForFollowUp();
+  assert.equal(world.handsFree, null);
+});

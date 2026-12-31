@@ -336,7 +336,7 @@ function onBinding({ name, down }) {
     keysHeld = down && /control|alt|shift|win|super|meta/i.test(settings.bindings.talk);
     if (down) showBubble();
     send(hud, 'talk', down);
-  } else if (down && name === 'handsFree') setHandsFree(!handsFree || handsFree.temporary);
+  } else if (down && name === 'handsFree') switchHandsFree(!handsFree);
   else if (down && name === 'bubble') {
     if (hud.isVisible()) hideBubble();
     else showBubble();
@@ -2264,7 +2264,7 @@ async function finishVoice(id, message) {
 // After a spoken request, keep the microphone open so a change needs no button. It closes shortly after the task.
 function listenForFollowUp(until = 0) {
   if (!settings.followUps) return;
-  if (!handsFree && controller.session?.spoken) setHandsFree(true, true);
+  if (!handsFree && !silenced && controller.session?.spoken) setHandsFree(true, true);
   if (!handsFree) return;
   clearTimeout(handsFree.closing);
   // From here on, a remark is about a task. When hands-free was only just turned on, there is nothing to remark on.
@@ -2293,7 +2293,7 @@ function holdMessage(text) {
   showReply();
   renderState(controller.snapshot());
   if (settings.speakReplies) send(hud, 'speak', question);
-  if (!handsFree && settings.followUps) setHandsFree(true, true);
+  if (!handsFree && !silenced && settings.followUps) setHandsFree(true, true);
   listenForFollowUp();
 }
 
@@ -2303,6 +2303,13 @@ function greet() {
   const text = smallTalk.hello({ name: personality.name, wishes: personality.read(), recent: Date.now() - greetedAt < 30 * 60_000 });
   if (text) send(hud, 'speak-note', text);
   greetedAt = Date.now();
+}
+
+// The user turned the microphone off. It stays off, also while a task goes on, until the user turns it on or talks with the button.
+let silenced = false;
+function switchHandsFree(on) {
+  silenced = !on;
+  setHandsFree(on);
 }
 
 function setHandsFree(on, temporary = false) {
@@ -2788,6 +2795,7 @@ function initializeIpc() {
       case 'voice-start': {
         if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
         const capture = voiceInput.begin(id);
+        silenced = false;
         talkBegan = Date.now();
         localSpeech.prepare();
         warmAi();
@@ -2808,7 +2816,7 @@ function initializeIpc() {
         return typeof text === 'string' ? pauseFor(text, asksUser()) : null;
       }
       case 'voice-finish': return finishVoice(id, value);
-      case 'hands-free': return setHandsFree(z.boolean().parse(value));
+      case 'hands-free': return switchHandsFree(z.boolean().parse(value));
       case 'utterance':
         if (id !== hud.webContents.id) throw new Error('Unrecognized voice source.');
         return hear(value);
@@ -3061,7 +3069,7 @@ async function started() {
   voiceInput.on('change', () => controller.setVoicePhase(voiceInput.phase));
   controller.on('mute', () => {
     voiceInput.cancel();
-    setHandsFree(false);
+    switchHandsFree(false);
   });
   // Small or enlarged laptop screens have less room than the usual size.
   const room = screen.getPrimaryDisplay().workAreaSize;
