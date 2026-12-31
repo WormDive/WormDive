@@ -112,5 +112,8 @@ if ($Picture) {
   foreach ($part in $form.Controls) { [void]$part.Handle; $part.DrawToBitmap($image, [System.Drawing.Rectangle]::new($part.Left + 8, $part.Top + 31, $part.Width, $part.Height)) }
   $image.Save($Picture); $image.Dispose(); exit
 }
+# The console of this script is started hidden, and Windows then hides the first window too. Only a second order shows it.
+Add-Type -Namespace Bench -Name Show -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);'
+if (-not $Hidden) { $form.Show(); [void][Bench.Show]::ShowWindow($form.Handle, 5); $form.Activate(); Write-Event 'visible' @{ yes = [Bench.Show]::IsWindowVisible($form.Handle) } }
 $timer.Start()
 if ($Hidden) { [System.Windows.Forms.Application]::Run() } else { [System.Windows.Forms.Application]::Run($form) }

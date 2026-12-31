@@ -173,7 +173,7 @@ async function runTask(space, task, run, { again, hidden, input = process.stdin,
     if (stale.length) throw new Error('This is true before WormDive did anything: ' + stale.map(({ name }) => name).join(', ') + '. Move the files of an earlier try away first.');
 
     // The buttons have to be there before anybody is asked to press one.
-    if (task.window === 'board') for (const until = Date.now() + 20_000; !readLines(windows[0].log).some(({ what }) => what === 'opened');) {
+    if (task.window === 'board') for (const until = Date.now() + 20_000; !readLines(windows[0].log).some(({ what, yes }) => hidden ? what === 'opened' : what === 'visible' && yes);) {
       if (Date.now() > until) throw new Error('The window of the benchmark did not open.');
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

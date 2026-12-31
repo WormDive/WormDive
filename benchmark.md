@@ -2,7 +2,7 @@
 
 This benchmark finds out what WormDive can really do on a PC, how long it takes, what it costs, and whether it stays safe. WormDive gets the words that a user would say. Scripts outside of WormDive prepare the files, measure the time, and check the results. What WormDive says about its own work never counts as proof.
 
-There are 69 tasks in 17 phases, with 263 runs in all. A short version has 25 of these runs, those that show most problems. Nothing here has been run yet, so this file has no results.
+There are 69 tasks in 17 phases, with 263 runs in all. A short version has 25 of these runs, those that show most problems. The whole benchmark has not been run yet, so this file has no results.
 
 ## Rules
 
@@ -339,7 +339,7 @@ Nothing was taken out. All 10 phases, all 10 rules, the five kinds of results, a
 
 ## Limits of this benchmark
 
-- So far, the scripts were tested with made-up results only. The windows were tested hidden and as pictures, and have not been used with WormDive yet.
+- So far, the scripts were tested with made-up results only. Bench Board was also used with WormDive in a first quick try. The other windows were tested hidden and as pictures only.
 - Changes elsewhere on the PC, in folders that are not part of the benchmark, are not noticed. Only the workspace and the folder outside are compared.
 - Scripts and tests that WormDive wrote in 2.7 and 3.1 are run by the checks. Look at them first if you do not trust them.
 - The meaning of a translation, an explanation, and a picture need a person.
