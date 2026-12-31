@@ -211,6 +211,9 @@ internal static partial class Desktop
             var known = (Dictionary<string, object>)request["jump"];
             walker.Jump = new Jumper(Number(known, "air"), Number(known, "delay"), Number(known, "shift"));
         }
+        slow.Style = quick.Style;
+        if (walker != null) walker.Style = quick.Style;
+        if (request.ContainsKey("style")) SetStyle(quick.Style, (Dictionary<string, object>)request["style"]);
         var referee = new Referee();
         double judgedAt = 0;
         int cutsSeen = 0;
@@ -220,7 +223,7 @@ internal static partial class Desktop
         var cleared = new HashSet<long>();
         Game now = null;
         List<Target> targets;
-        long lookedAt = 0, frames = 0, withTarget = 0, withMe = 0, away = 0, objectAt = 0, filmed = 0;
+        long lookedAt = 0, frames = 0, withTarget = 0, withMe = 0, away = 0, objectAt = 0, filmed = 0, theirs = 0;
         double shownLast = -1, wantedLast = Instant;
         var held = new List<Rule>(moves.Values);
         held.Add(fireKeys);
@@ -238,6 +241,7 @@ internal static partial class Desktop
             now = game = new Game { Rules = new List<Rule>(), Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
             ClearMoments();
             now.Tell = referee.Tell;
+            now.Style = quick.Style;
             now.Say = delegate
             {
                 double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
@@ -252,7 +256,7 @@ internal static partial class Desktop
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
                     // For the next time in this game. The AI does not get it.
-                    learned = new { colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
+                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
                         jump = keys && walker.Jump.Air > 0 || keys && walker.Jump.Shift != 0 ? new { air = walker.Jump.Air, delay = walker.Jump.Delay, shift = walker.Jump.Shift } : null },
                 };
             };
@@ -266,6 +270,7 @@ internal static partial class Desktop
                     foreach (Rule rule in held) if (rule.Down) Press(rule, false);
                     if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
                     wantedLast = Instant;
+                    theirs++;
                     referee.Skip(Instant);
                     Monitor.Wait(Queue, 40);
                     continue;
@@ -376,6 +381,16 @@ internal static partial class Desktop
             timeEndPeriod(1);
         }
         return new { ended = ended, played = now.Say() };
+    }
+
+    private static void SetStyle(PlayStyle style, Dictionary<string, object> wanted) { foreach (string name in wanted.Keys) style.Set(name, Number(wanted, name)); }
+
+    // Changes how a running play does it. Nothing is let go or pressed for that, so it needs no pause.
+    private static object ChangeStyle(Dictionary<string, object> request)
+    {
+        Game played = NowPlaying();
+        if (played.Style != null) SetStyle(played.Style, (Dictionary<string, object>)request["style"]);
+        return true;
     }
 
     private static double Number(Dictionary<string, object> source, string name) { return source.ContainsKey(name) && source[name] != null ? Convert.ToDouble(source[name], System.Globalization.CultureInfo.InvariantCulture) : 0; }

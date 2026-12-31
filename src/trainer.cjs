@@ -78,15 +78,15 @@ function looksOver(grid, columns, over) {
 }
 
 // Turns what any game shows into a reward. Losing costs one and points earn one, both only when they happen. Staying
-// alive needs no reward of its own: the longer the loss is put off, the less it weighs. A round is judged by its points,
-// or by the seconds it lasted when nobody counts points.
+// alive needs no reward of its own: the longer the loss is put off, the less it weighs. Winning earns one, too. A round is
+// judged by its points, or by the seconds it lasted when nobody counts points.
 class Signals {
   constructor({ columns, rate, over = null, overReward = -1, counted = false }) { Object.assign(this, { columns, rate, over, overReward, counted }); }
 
   // points: gained since the last grid, from whoever can read them. ended: known from elsewhere, for example a dialog.
-  read(grid, points = 0, ended = false) {
+  read(grid, points = 0, ended = false, won = false) {
     const done = ended || looksOver(grid, this.columns, this.over);
-    return { grid, done, reward: points + (done ? this.overReward : 0), score: this.counted ? points : 1 / this.rate };
+    return { grid, done, reward: points + (done ? won ? 1 : this.overReward : 0), score: this.counted ? points : 1 / this.rate };
   }
 }
 
@@ -120,6 +120,7 @@ function strongest(values) {
 // Everything played, one picture for each tick. The oldest makes room for the newest.
 class Memory {
   constructor(cells, capacity) {
+    // losses: where rounds ended, also those that were won. Little is learned from the other moments.
     Object.assign(this, { cells, capacity, count: 0, losses: [] });
     this.grids = new Uint8Array(cells * capacity);
     this.moves = new Uint8Array(capacity);
@@ -159,6 +160,9 @@ const DEFAULTS = {
   // how often the memories are those of the person or from the last seconds before a loss.
   taught: 3000, updatesTaught: 3, aheadTaught: 12, shownShare: 0.25, lossShare: 0.25, lossTicks: 45, margin: 0.1, exploreTaught: 0.02, versionSteps: 900,
 };
+
+// The margin where the score is known. One tick changes little about what a moment is worth in points, and the usual margin would drown that.
+const SCORED_MARGIN = 0.03;
 
 class Trainer {
   constructor({ columns, rows, frames = 2, rate = 30, moves, hidden = [64, 32], seed = 1, over, settings = {} }) {
@@ -217,6 +221,7 @@ class Trainer {
   }
 
   // samples: as for imitate(), also those that show how a round was lost: { good: false } is not to be copied, { lost: true } is the loss.
+  // { won: true } is a round that was won, and points is the reward for the move, if the score is known.
   remember(samples) {
     const { cells } = this, outputs = this.moves.length, count = samples.length;
     if (count < 100) throw new Error('Record a little more play first. At least 100 moments are needed.');
@@ -228,18 +233,26 @@ class Trainer {
       ages[i] = i === 0 || start ? 0 : ages[i - 1] + 1;
     });
     const shown = new Memory(cells, count + 1), copied = [];
-    samples.forEach(({ good = true, lost = false }, i) => {
+    samples.forEach(({ good = true, lost = false, won = false, points = 0 }, i) => {
       shown.grids.set(grids.subarray(i * cells, (i + 1) * cells), i * cells);
       shown.moves[i] = moves[i];
       shown.ages[i] = ages[i];
       const last = i === count - 1 || ages[i + 1] === 0;
-      shown.ends[i] = lost ? 1 : last ? 2 : 0;
-      shown.rewards[i] = lost ? -1 : 0;
-      if (lost) shown.losses.push(i);
+      shown.ends[i] = lost || won ? 1 : last ? 2 : 0;
+      shown.rewards[i] = points + (lost ? -1 : won ? 1 : 0);
+      if (lost || won) shown.losses.push(i);
       if (good && !last) copied.push(i);
     });
     shown.count = count;
-    this.shown = Object.assign(shown, { good: Uint8Array.from(samples, ({ good = true }) => Number(good)), copied });
+    const good = Uint8Array.from(samples, ({ good = true }) => Number(good));
+    // Where the score is known, only what soon brought points is held up as the best move. A person who plays safe
+    // would otherwise keep the net from ever going for more.
+    const scored = samples.some(({ points }) => points > 0);
+    if (scored) for (let i = count - 1, next = Infinity; i >= 0; i--) {
+      next = samples[i].points > 0 ? 0 : ages[i + 1] ? next + 1 : Infinity;
+      if (next > this.settings.lossTicks) good[i] = 0;
+    }
+    this.shown = Object.assign(shown, { good, copied, scored });
   }
 
   async copy({ epochs, signal, onProgress } = {}) {
@@ -360,9 +373,10 @@ class Trainer {
       wish[move] = Math.max(-1, Math.min(1, values[move] - worth));
       if (memory === shown && shown.good[at]) {
         // What the person did has to look better than everything else, or the net would trust moves that nobody tried.
+        const margin = shown.scored ? Math.min(SCORED_MARGIN, settings.margin) : settings.margin;
         let rival = move, most = values[move];
-        for (let j = 0; j < values.length; j++) if (j !== move && values[j] + settings.margin > most) { most = values[j] + settings.margin; rival = j; }
-        if (rival !== move) { wish[rival] += settings.margin; wish[move] -= settings.margin; }
+        for (let j = 0; j < values.length; j++) if (j !== move && values[j] + margin > most) { most = values[j] + margin; rival = j; }
+        if (rival !== move) { wish[rival] += margin; wish[move] -= margin; }
       }
       this.learner.add(this.input, wish);
     }
@@ -380,24 +394,29 @@ class Trainer {
     const { memory, settings } = this, most = Math.max(1, Math.round(settings.roundSeconds * this.rate));
     const holds = Math.max(1, settings.holdRandom), mean = (holds + 1) / 2;
     const paid = learning ? this.shown ? settings.updatesTaught : settings.updatesPerStep : 0;
-    let score = 0, steps = 0, lost = false;
+    let score = 0, steps = 0, lost = false, victory = false, counted = false;
     if (environment.round) {
       let waiting = true;
       const played = environment.round({ net, base: this.base, explore, hold: holds, steps: most, signal }).finally(() => { waiting = false; });
       played.catch(() => {});
       // While the round runs, what was played before it is learned.
       while (waiting) { this.learnSome(4); await pause(); if (waiting && this.owed < 1) break; }
-      const { grids, moves, over = false, points } = await played, signals = this.signals(points);
+      const { grids, moves, over = false, won = false, points, score: total } = await played, signals = this.signals(points);
       if (!(grids instanceof Uint8Array) || grids.length !== this.cells * (moves.length + 1)) throw new Error('The game returned pictures that do not fit.');
       const at = (i) => grids.subarray(i * this.cells, (i + 1) * this.cells);
       if (moves.length) memory.begin(at(0));
       for (; steps < moves.length; steps++) {
         if (!whole(moves[steps], 0, this.moves.length - 1)) throw new Error('The game returned a move that does not exist.');
-        const seen = signals.read(at(steps + 1), points?.[steps] ?? 0, over && steps === moves.length - 1);
+        const seen = signals.read(at(steps + 1), points?.[steps] ?? 0, over && steps === moves.length - 1, won);
         memory.add(moves[steps], seen.reward, seen.grid, seen.done);
         score += seen.score;
-        if (seen.done) { steps++; lost = true; break; }
+        if (seen.done) { steps++; lost = true; victory = won; break; }
       }
+      counted = Boolean(points);
+      // The rewards are scaled for learning. People want to know the score as the game shows it.
+      if (Number.isFinite(total)) score = total;
+      // To win soon is no worse than to last until the time is up.
+      else if (victory && !counted) score = most / this.rate;
       this.owed += steps * paid;
     } else {
       let grid = await environment.reset(signal), held = 0, move = 0;
@@ -421,7 +440,7 @@ class Trainer {
       }
     }
     if (learning) { this.round++; this.steps += steps; }
-    return { score, steps, full: !lost && steps >= most };
+    return { score, steps, full: !counted && (victory || !lost && steps >= most) };
   }
 
   checkGrid(grid) { if (grid?.length !== this.cells) throw new Error('The game returned a picture that does not fit.'); }
@@ -472,6 +491,7 @@ class Trainer {
         const played = await play(entry.net, explore);
         if (played === null) return false;
         entry.average = (entry.average * entry.rounds + played.score) / (entry.rounds + 1);
+        entry.lasts = ((entry.lasts ?? 0) * entry.rounds + played.steps / this.rate) / (entry.rounds + 1);
         if (!played.full) entry.short++;
         entry.rounds++;
       }
@@ -559,7 +579,7 @@ class Trainer {
       format: TRAINING, version: VERSION, columns: this.columns, rows: this.rows, frames: this.frames, rate: this.rate, moves: this.moves,
       hidden: this.sizes.slice(1, -1), settings: this.settings, over: this.over && { ...this.over, look: encode(this.over.look) }, base: this.base && encode(this.base),
       live: net(this.live), judge: net(this.judge), guide: net(this.guide), guideScored: this.guideScored, taught: this.taught,
-      best: this.best && { net: net(this.best.net), average: this.best.average, rounds: this.best.rounds },
+      best: this.best && { net: net(this.best.net), average: this.best.average, rounds: this.best.rounds, lasts: this.best.lasts },
       round: this.round, steps: this.steps, seconds: this.seconds, chance: this.random.state(),
     };
   }
@@ -582,7 +602,7 @@ class Trainer {
     if (state.base) trainer.base = Uint8Array.from(decode(state.base, trainer.cells));
     if (state.best) {
       if (!Number.isFinite(state.best.average) || !whole(state.best.rounds, 1, 1e6)) throw new Error('The saved training is damaged.');
-      trainer.best = { net: net(state.best.net), average: state.best.average, rounds: state.best.rounds };
+      trainer.best = { net: net(state.best.net), average: state.best.average, rounds: state.best.rounds, lasts: state.best.lasts };
     }
     Object.assign(trainer, { guideScored: state.guideScored === true, taught: state.taught === true, round: state.round, steps: state.steps, seconds: state.seconds, random: randomFrom(state.chance) });
     return trainer;
@@ -629,19 +649,27 @@ function playFields({ columns, rows, frames, rate, moves, base, over, net }) {
 }
 
 // Lets the helper play whole rounds on the real screen for train().
+// reader: a GameReader of game-words.cjs, for a game whose end or score has to be read.
 // fields(): { generation, foreground, display, bounds, protectedWindows, area } as they are now. restart(signal): brings the game to a new round.
-function screenGame(native, trainer, { fields, restart }) {
+function screenGame(native, trainer, { fields, restart, reader }) {
   return {
     async round({ net, base, explore, hold, steps, signal }) {
       await restart(signal);
       signal?.throwIfAborted();
       const shape = { columns: trainer.columns, rows: trainer.rows, frames: trainer.frames, rate: trainer.rate, moves: trainer.moves, over: trainer.over };
-      const result = await native.request('play', {
-        ...playFields({ ...shape, net, base: base ?? new Uint8Array(trainer.columns * trainer.rows) }), ...await fields(),
+      const place = await fields();
+      let done = false;
+      const playing = native.request('play', {
+        ...playFields({ ...shape, net, base: base ?? new Uint8Array(trainer.columns * trainer.rows) }), ...place,
         duration: Math.round(steps * 1000 / trainer.rate), explore, hold, record: true,
-      });
+      }).finally(() => { done = true; });
+      const [result, read] = await Promise.all([playing, reader?.follow(place.foreground, () => done)]);
       if (result.ended === 'stopped' || result.ended === 'window') throw new Error(result.reason);
-      return { grids: new Uint8Array(Buffer.from(result.grids, 'base64')), moves: new Uint8Array(Buffer.from(result.moves, 'base64')), over: result.ended === 'over' };
+      const played = { grids: new Uint8Array(Buffer.from(result.grids, 'base64')), moves: new Uint8Array(Buffer.from(result.moves, 'base64')), over: result.ended === 'over' };
+      if (!reader) return played;
+      // The picture showed the end first. The words still tell whether it was won.
+      const late = played.over && !read.end ? await reader.ended(place.foreground).catch(() => null) : read.end;
+      return reader.finish({ ...played, dropped: result.dropped }, read, trainer.columns * trainer.rows, late);
     },
   };
 }

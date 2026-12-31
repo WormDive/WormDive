@@ -43,6 +43,9 @@ internal sealed class Pilot
     public double OnTarget, Aiming, SeenLast = -1e9, Error;
     public bool Stuck;
 
+    // How it plays, within what is safe. The app tries small changes while it plays and keeps those that do better.
+    public PlayStyle Style = new PlayStyle();
+
     public Pilot(Way way, Fire fire, double width, double cooldown, double gainX = 0, double gainY = 0, double lag = 0)
     {
         this.way = way; this.fire = fire; this.cooldown = cooldown;
@@ -426,7 +429,7 @@ internal sealed class Pilot
         if (track == null) { act.Down = down = false; return way == Way.Camera ? Search(now) : act; }
         Found(track, now);
         // The picture is old by the time it is seen, and the input takes a moment to count.
-        double ahead = Math.Min(260, now - track.At + lag), goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
+        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + Style.Ahead)), goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
         // What the last picture does not show yet of the turn. A long one can end a little beside the target.
         Turned then = TurnedAt(track.At - lag);
         double open = way == Way.Camera ? Math.Abs((sentX - then.X - track.VX * lag) * gainX) + Math.Abs((sentY - then.Y - track.VY * lag) * gainY) : 0;
@@ -444,7 +447,7 @@ internal sealed class Pilot
         }
         else if (way == Way.Cursor) { act.X = goX; act.Y = goY; act.Move = off > 0.7; }
         // On it: the last picture was where it was expected, and either the way of the view is well known or the picture itself shows it in the middle.
-        bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half + 1, on = sure && (seenOn && open < half || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half);
+        bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half * Style.Near + 1, on = sure && (seenOn && open < half * Style.Near || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half * Style.Near);
         // If it does not get there, the measure is wrong, for example because the game zoomed in.
         if (seenOn || lastBad < 0 || now - lastBad > 3000) lastBad = now;
         else if (way == Way.Camera && now - lastBad > 1200 + 4 * lag) { lastBad = -1; trust = 0; gainX = 0; stage = 0; early = null; tracks.Clear(); act.Down = down = false; return act; }
@@ -456,7 +459,7 @@ internal sealed class Pilot
             if (on || down && shownOff < 1.15 * half) lastOn = now;
             act.Down = down = now - lastOn < 50;
         }
-        else if (fire == Fire.Tap && on && now - lastShot >= Math.Min(cooldown, 60))
+        else if (fire == Fire.Tap && on && now - lastShot >= Math.Min(cooldown, 60) + Style.Pause)
         {
             act.Shoot = true;
             track.ShotAt = lastShot = now; track.ShotW = track.W; track.Shots++; Shots++;
@@ -546,6 +549,27 @@ internal sealed class Pilot
     }
 }
 
+// The dials of a play. Each has a range in which nothing can go wrong, whatever is asked for.
+internal sealed class PlayStyle
+{
+    // Ahead: how much further ahead it aims, in milliseconds. Near: how close to the middle is close enough to shoot. Pause: between shots.
+    public double Ahead, Near = 1, Pause;
+    // Room: how far it stays away from what must not touch it, in sizes of the figure. Calm: how slowly it changes its mind. Early: jumps earlier.
+    public double Room = 0.4, Calm = 0.5, Early;
+
+    private static double Within(double value, double least, double most) { return double.IsNaN(value) ? least : Math.Max(least, Math.Min(most, value)); }
+
+    public void Set(string name, double value)
+    {
+        if (name == "ahead") Ahead = Within(value, -60, 120);
+        else if (name == "near") Near = Within(value, 0.4, 1.5);
+        else if (name == "pause") Pause = Within(value, 0, 400);
+        else if (name == "room") Room = Within(value, 0.05, 2);
+        else if (name == "calm") Calm = Within(value, 0.05, 3);
+        else if (name == "early") Early = Within(value, -150, 250);
+    }
+}
+
 // Moves a figure with keys: to what is wanted, away from what is not. It tries out in thought where each key would lead.
 internal sealed class Walker
 {
@@ -554,6 +578,7 @@ internal sealed class Walker
     private readonly bool sideways, upright, acts;
     private double speed;
     public Jumper Jump = new Jumper();
+    public PlayStyle Style = new PlayStyle();
     private Keys held;
     private double heldAt;
 
@@ -621,7 +646,7 @@ internal sealed class Walker
                     double x = Math.Max(left, Math.Min(right, me.X + across * pace * time)), y = Math.Max(top, Math.Min(bottom, me.Y + down * pace * time));
                     foreach (Pilot.Course one in threats)
                     {
-                        double apart = Apart(one.X + one.VX * time - x, one.Y + one.VY * time - y, (one.W + me.W) / 2, (one.H + me.H) / 2), room = Math.Max(me.W, me.H) * 0.4;
+                        double apart = Apart(one.X + one.VX * time - x, one.Y + one.VY * time - y, (one.W + me.W) / 2, (one.H + me.H) / 2), room = Math.Max(me.W, me.H) * Style.Room;
                         // What comes soon counts more than what is far off.
                         if (apart < 0) cost += 4000.0 / (time + 60); else if (apart < room) cost += 900.0 / (time + 60) * (1 - apart / room);
                     }
@@ -637,9 +662,10 @@ internal sealed class Walker
                 else if (threats.Count > 0) cost += (Math.Abs(me.X + across * 60 - (left + right) / 2) / Math.Max(1, right - left) + Math.Abs(me.Y + down * 60 - (top + bottom) / 2) / Math.Max(1, bottom - top)) * (sideways && upright ? 1 : 0);
                 if (across != 0 || down != 0) cost += 0.2;
                 // Changing its mind all the time would make it tremble.
-                if ((across < 0) != held.Left || (across > 0) != held.Right || (down < 0) != held.Up || (down > 0) != held.Down) cost += 0.5;
+                if ((across < 0) != held.Left || (across > 0) != held.Right || (down < 0) != held.Up || (down > 0) != held.Down) cost += Style.Calm;
                 if (cost < bestCost) { bestCost = cost; best = new Keys { Left = across < 0, Right = across > 0, Up = down < 0, Down = down > 0 }; }
             }
+        Jump.Early = Style.Early;
         if (acts) best.Act = Jump.Due(me, threats, now);
         if (best.Left != held.Left || best.Right != held.Right || best.Up != held.Up || best.Down != held.Down) heldAt = now;
         held = best;

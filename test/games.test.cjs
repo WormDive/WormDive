@@ -232,3 +232,51 @@ test('watched play is learned, practice waits for the person, and the best versi
   readShared(again.share('dots').text);
   fs.rmSync(folder, { recursive: true });
 });
+
+test('its own rounds teach a small player, which gets better by playing and is only used once it is better', { timeout: 60_000 }, async () => {
+  const { PlayLearning } = require('../src/play-learning.cjs');
+  const folder = temporary(), world = simulated(), { state } = world, keys = ['Left', 'Right', 'Space', 'Return'];
+  const fake = { ...controller, native: world.native, displays: [{ id: 'one', bounds: { x: 0, y: 0, width: 1000, height: 1000 } }], session: { source: 'Test', generation: 1, abort: new AbortController() }, require() {} };
+  const games = new Games({ folder, controller: fake }), [window] = await world.native.request('findWindows');
+  // It goes for the ball, but reacts too late now and then.
+  const parts = [], ends = [], shape = games.shapeFor(window, fake.session);
+  assert.deepEqual([shape.shape, shape.fields.foreground], [{ columns: 32, rows: 32 }, '7']);
+  let wait = 0;
+  for (let i = 0, late = 0; i < 3200; i++) {
+    let held = [];
+    if (state.over) held = ++wait > 30 ? ['Space'] : [];
+    else { wait = 0; if (state.y === 0) late = i % 5 === 0 ? 12 : 0; const far = state.ball - state.paddle; held = late-- > 0 || !far ? [] : [far > 0 ? 'Right' : 'Left']; }
+    parts.push(moment({ held, start: !i, grid: world.grid() }, keys));
+    const was = state.over;
+    world.tick(held);
+    if (!was && state.over) ends.push(parts.length);
+  }
+  assert.ok(ends.length >= 3);
+  // Rounds that end without any sign cannot be learned, and leave nothing behind.
+  await assert.rejects(games.fromPlay({ window, shape: { columns: 12, rows: 12 }, keys, parts: parts.slice(0, ends[0] - 1), ends: [], words: [] }));
+  assert.equal(games.items.size, 0);
+  const game = await games.fromPlay({ window, shape: { columns: 12, rows: 12 }, keys, parts, ends, words: [], restart: null });
+  assert.deepEqual([game.from, game.restart, game.end, !!game.model], ['self', { keys: ['Space'] }, true, true]);
+  // The learned player has its turns, and gets better without being asked to.
+  const stop = new AbortController(), practice = await games.practicing(game, fake.session, stop.signal);
+  const turn = await practice.turn(6);
+  assert.deepEqual([turn.over, game.score > 0, game.history.length], [true, true, 1]);
+  await practice.close();
+  const learning = new PlayLearning({ file: path.join(folder, 'x', 'learning.json'), native: world.native, games });
+  learning.items = [{ key: 'dots|keys|left,right', id: 1, name: 'Dots', game: game.id, improver: { best: {}, tries: 0 } }];
+  const learner = await learning.begin({ foreground: '7', app: 'Dots', title: 'Dots' }, { how: 'keys', fire: 'none', keys: { left: ['Left'], right: ['Right'] }, avoid: [] });
+  assert.equal(learner.game, game);
+  assert.equal(learner.who(false), 'goal', 'Nobody knows yet how long the goal lasts');
+  learner.mine = [1, 2, 3].map(() => ({ seconds: game.score * 3, points: null }));
+  assert.equal(learner.who(true), 'goal');
+  assert.deepEqual([1, 2, 3, 4].map(() => learner.who(false)), ['goal', 'goal', 'learned', 'goal']);
+  learner.mine = [1, 2, 3].map(() => ({ seconds: game.score / 3, points: null }));
+  assert.equal(learner.who(true), 'learned');
+  assert.match(learner.told().text, /learned player/);
+  // One round only, as well as it can
+  await games.restart(game, fake.session, stop.signal, { columns: 12, rows: 12, over: null }, null);
+  Object.assign(state, { over: false, y: 0 });
+  assert.equal((await learner.play(fake.session, stop.signal, true)).seconds >= 0, true);
+  stop.abort();
+  fs.rmSync(folder, { recursive: true });
+});

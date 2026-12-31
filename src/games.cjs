@@ -5,6 +5,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { z } = require('zod');
 const { authors } = require('./authors.cjs');
 const { TrainingThread, readModel, playFields, screenGame, checkMoves, KEYS } = require('./trainer.cjs');
+const { whatItSays } = require('./round-words.cjs');
+const { GameReader, readAlong, endsFrom, numbersFrom, phrasesFrom, gainsOf, valuesAt, resultOf, pointsAmong } = require('./game-words.cjs');
 
 const RATE = 30, BAD_SECONDS = 1.2, KEPT = 3, MINUTES = 20, SHARED = 'wormdive-game', MOST = 2 * 1024 * 1024;
 // The keys most games use. They are only watched while the game is in front, and only while the person records.
@@ -73,13 +75,13 @@ const keysOf = (mask, keys) => keys.filter((_, i) => mask >>> i & 1);
 
 // What each moment is: 1 is play to copy, -1 the last moments before a loss, and 0 the end of a round itself or the key that
 // starts the next one. Losses show what to avoid. Copying them would ruin everything else that was learned.
-// again: the keys that start a round, as in moment().
-function playParts(all, isEnd, again = 0) {
-  const good = all.map(({ grid }) => isEnd?.(grid) ? 0 : 1);
+// again: the keys that start a round, as in moment(). isWon: whether the end at a place was a win, which is worth copying.
+function playParts(all, isEnd, again = 0, isWon = () => false) {
+  const good = all.map(({ grid }, i) => isEnd?.(grid, i) ? 0 : 1);
   if (!isEnd) return good;
   const ends = good.map((playing) => !playing);
   for (let i = 1; i < all.length; i++) {
-    if (ends[i] && !ends[i - 1]) for (let back = 1; back <= RATE * BAD_SECONDS && i - back >= 0 && !ends[i - back] && !all[i - back + 1].start; back++) if (good[i - back]) good[i - back] = -1;
+    if (ends[i] && !ends[i - 1] && !isWon(i)) for (let back = 1; back <= RATE * BAD_SECONDS && i - back >= 0 && !ends[i - back] && !all[i - back + 1].start; back++) if (good[i - back]) good[i - back] = -1;
     // The next round can begin on the screen before its key is seen, and the key is still down for a moment.
     if (!ends[i] && ends[i - 1]) {
       let last = i - 1;
@@ -116,17 +118,27 @@ function movesFrom(masks, keys, fixed) {
 
 const maskOf = ({ restart, keys }) => (restart?.keys ?? []).reduce((mask, key) => (mask | 1 << keys.indexOf(key)) >>> 0, 0);
 
-// The recorded play as the trainer wants it, with the moves the person used.
-function lessonFrom(all, game, fixed) {
-  const over = game.over && { ...game.over, look: Buffer.from(game.over.look, 'base64') };
-  const parts = playParts(all, over && ((grid) => showsEnd(grid, game.columns, over)), maskOf(game));
+const phrasesOf = (game) => (game.phrases ?? []).filter(({ result }) => result !== 'none');
+
+// The recorded play as the trainer wants it, with the moves the person used. readings: the words that were seen in it.
+function lessonFrom(all, game, fixed, readings = []) {
+  const over = game.over && { ...game.over, look: Buffer.from(game.over.look, 'base64') }, ends = endsFrom(readings, all, phrasesOf(game)), read = new Uint8Array(all.length);
+  for (const { from, to, result } of ends) read.fill(result === 'won' ? 2 : 1, from, to);
+  const shows = over || ends.length ? (grid, i) => read[i] > 0 || !!over && showsEnd(grid, game.columns, over) : null;
+  // The picture can show the end a moment before the words are read.
+  const isWon = (at) => { for (let i = at; i < Math.min(all.length, at + RATE * 2) && shows(all[i].grid, i); i++) if (read[i]) return read[i] === 2; return false; };
+  const parts = playParts(all, shows, maskOf(game), isWon);
+  // Before the first words were read nobody knows the score, and nothing would be wrong.
+  const known = game.counts ? readings[0]?.at ?? all.length : 0, points = game.counts && gainsOf(readings.map(({ at, lines }) => ({ at, values: valuesAt(lines, game.counts) })).filter(({ values }) => values.length), all.length, game.counts).points;
   const { moves } = movesFrom(all.filter((_, i) => parts[i] === 1).map(({ mask }) => mask), game.keys, fixed), { numbers } = movesFrom(all.map(({ mask }) => mask), game.keys, moves);
   const samples = [];
   all.forEach(({ grid, start }, i) => {
-    // The first picture of the end belongs to the round: it shows what the loss led to.
-    const lost = parts[i] === 0 && parts[i - 1] === -1 && !start;
+    if (i < known) return;
+    // The first picture of the end belongs to the round: it shows what the loss or the win led to.
+    const first = i === known, won = !first && parts[i] === 0 && parts[i - 1] === 1 && !start && isWon(i), lost = !first && parts[i] === 0 && parts[i - 1] === -1 && !start;
     if (lost) samples.at(-1).lost = true;
-    if (parts[i] || lost) samples.push({ grid: Uint8Array.from(grid), move: numbers[i], start: start || !lost && !parts[i - 1], good: parts[i] === 1 });
+    if (won) samples.at(-1).won = true;
+    if (parts[i] || lost || won) samples.push({ grid: Uint8Array.from(grid), move: numbers[i], start: first || start || !lost && !won && !parts[i - 1], good: parts[i] === 1, ...(points?.[i] && { points: points[i] }) });
   });
   return { moves, samples };
 }
@@ -186,7 +198,38 @@ function endOf(still, all, columns, rows) {
   return { x, y, width, height, look, tolerance: Math.floor(Math.max(2, Math.min(14, nearest / 2))) };
 }
 
+// What was pressed to go on after the words of an end. The key that did it at most ends, and the one less used in play if several did.
+function restartAfter(all, ends) {
+  const counts = new Map(), used = (mask) => all.reduce((sum, moment) => sum + (moment.mask & mask ? 1 : 0), 0);
+  for (const { from, to } of ends) {
+    const names = new Set();
+    for (let i = from + 9; i < Math.min(to + 2, all.length); i++) {
+      const fresh = (all[i].mask & ~all[i - 1].mask) >>> 0;
+      for (let bit = 0; bit < 32; bit++) if (fresh >>> bit & 1) names.add(JSON.stringify({ mask: 1 << bit >>> 0 }));
+      if (all[i].click && !all[i - 1].click) names.add(JSON.stringify({ click: all[i].click }));
+    }
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const best = [...counts].map(([name, count]) => ({ restart: JSON.parse(name), count })).sort((a, b) => b.count - a.count || used(a.restart.mask ?? 0) - used(b.restart.mask ?? 0))[0];
+  return best?.restart ?? null;
+}
+
+// The picture of an end that was found by its words, if it looks the same each time. The helper sees it at once, and others who get the game need no words.
+function lookOf(all, ends, columns, rows) {
+  const shown = ends.filter(({ result, from, to }) => result === 'lost' && to - from > 6), at = shown.map(({ from, to }) => Math.floor((from + to) / 2));
+  if (!at.length) return null;
+  const inEnd = new Uint8Array(all.length);
+  for (const { from, to } of ends) inEnd.fill(1, Math.max(0, from - 6), to + 6);
+  try {
+    const over = endOf({ grid: all[at[0]].grid, moments: at }, all, columns, rows);
+    if (over.width === columns && over.height === rows) return null;
+    return at.every((i) => showsEnd(all[i].grid, columns, over)) && !all.some(({ grid }, i) => !inEnd[i] && showsEnd(grid, columns, over)) ? over : null;
+  } catch { return null; }
+}
+
 // Games WormDive learned to play, by watching the person and by practice, or that somebody else shared.
+const sameNumber = (a, b) => Math.abs(a.box.y - b.box.y) < 0.05 && a.box.x < b.box.x + b.box.width && a.box.x + a.box.width > b.box.x;
+
 class Games {
   constructor({ folder, controller, store, onChange = () => {} }) {
     Object.assign(this, { folder, controller, store, onChange, running: null });
@@ -222,8 +265,9 @@ class Games {
     const mine = [...this.items.values()];
     return {
       running: this.running && { id: this.running.id, what: this.running.what, note: this.running.note, progress: this.running.progress },
-      games: mine.map(({ id, name, app, authors = [], made = '', from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, model, moves, versions = [], restart }) => ({
-        id, name, app, authors, made, from, score, random, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map((keys) => keys.join('+') || 'nothing'),
+      games: mine.map(({ id, name, app, authors = [], made = '', from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, model, moves, versions = [], restart, phrases = [], numbers = [], counts, unit, lasts }) => ({
+        id, name, app, authors, made, from, score, unit: unit ?? 'seconds', lasts, random,
+        phrases: phrases.map(({ text, times, result }) => ({ text, times, result })), numbers: numbers.map(({ label, values, box, steady, way }) => ({ label, values, box, steady, way })), counts: counts ? { which: numbers.findIndex((number) => sameNumber(number, counts)), better: counts.better, label: counts.label } : null, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map((keys) => keys.join('+') || 'nothing'),
         end, canPractice: !!model && !!end && !!restart, stills: stills.map(({ picture, times, columns, rows }) => ({ picture, times, columns, rows })),
       })),
       shared: this.store?.view(mine) ?? { games: [], error: '' },
@@ -291,6 +335,10 @@ class Games {
   async place(game, session) {
     const window = await this.window(game);
     if (!window || window.minimized) throw new Error('The game “' + game.name + '” is not open.');
+    return this.placeOf(window, session);
+  }
+
+  placeOf(window, session) {
     const { area } = window, middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
     const inside = ({ bounds }) => middle.x >= bounds.x && middle.x < bounds.x + bounds.width && middle.y >= bounds.y && middle.y < bounds.y + bounds.height;
     const display = this.controller.displays.find(inside) ?? this.controller.displays.find(({ id }) => id === this.controller.display), { bounds } = display;
@@ -312,10 +360,14 @@ class Games {
       this.controller.require(session, signal);
       tell('Click the game and play.');
       const parts = [];
+      let resting = 0, playing = false, stopped = false;
+      const words = readAlong(this.native, window.handle, { at: () => playing ? parts.length : null, rests: () => resting > RATE * 0.6, done: () => stopped });
       let away = Date.now() + 15_000, began = null, last = 0, resumed = true, next = performance.now();
       const most = MINUTES * 60 * RATE;
-      while (!signal.aborted && parts.length < most) {
+      try { while (!signal.aborted && parts.length < most) {
         const seen = await this.native.request('glance', { ...fields, ...shape, keys: game.keys, clicks: true });
+        playing = !!seen.held;
+        resting = seen.held?.length === 0 ? resting + 1 : 0;
         if (seen.held) {
           began ??= Date.now();
           away = Date.now() + 5000;
@@ -328,59 +380,190 @@ class Games {
         }
         next = Math.max(next + 1000 / RATE, performance.now());
         await delay(Math.max(1, next - performance.now()), undefined, { signal }).catch(() => {});
-      }
+      } } finally { stopped = true; }
       if (parts.length < RATE * 5) throw new Error('That was too short. Play for a minute or longer, with a few rounds that end.');
-      const before = await fs.promises.readFile(this.file(id, '.play')).catch(() => Buffer.alloc(0)), size1 = HEAD + cells;
-      const all = Buffer.concat([before.length % size1 ? Buffer.alloc(0) : before, ...parts]).subarray(-most * size1);
-      await fs.promises.writeFile(this.file(id, '.play'), all, { mode: 0o600 });
-      const seen = moments(all, cells), stills = stillPictures(seen);
-      Object.assign(game, shape, {
-        title: window.title, recorded: Math.round(seen.length / RATE),
-        stills: stills.map(({ grid, times }) => ({ picture: Buffer.from(grid).toString('base64'), times, ...shape })),
-      });
-      await this.save(game);
-    }).then(() => { const game = this.items.get(id); if (game?.recorded && (game.stills.length < 2 || game.end)) return this.learn(id, game.stills.length ? 0 : null); });
+      await this.keep(game, { parts, words: await words, window, shape });
+    }).then(() => { const game = this.items.get(id); if (game?.recorded && (game.stills.length < 2 || game.end || phrasesOf(game).length)) return this.learn(id, (game.pictured ?? true) && game.over ? 'same' : game.stills.length && !phrasesOf(game).length ? 0 : null); });
   }
 
-  // Copies the way the person played. still: the number of the picture that shows the end of a round, or null.
-  learn(id, still) {
-    return this.job(id, 'learn', '', null, async (game, { signal, tell }) => {
-      if (!game.columns) throw new Error('Let WormDive watch you play first.');
-      tell('Learning from what it saw.');
-      const { columns, rows } = game, all = moments(await fs.promises.readFile(this.file(id, '.play')), columns * rows), stills = stillPictures(all);
-      let over = null;
-      if (still !== null) {
-        const chosen = stills[still];
-        if (!chosen) throw new Error('That picture is gone. Record a little more.');
-        over = endOf(chosen, all, columns, rows);
-        game.over = { ...over, look: Buffer.from(over.look).toString('base64') };
-        const counts = new Map();
-        for (const restart of chosen.restarts.filter(Boolean)) { const name = JSON.stringify(restart.mask ? { keys: keysOf(restart.mask, game.keys).slice(0, 1) } : { click: restart.click }); counts.set(name, (counts.get(name) ?? 0) + 1); }
-        game.restart = counts.size ? JSON.parse([...counts].sort((a, b) => b[1] - a[1])[0][0]) : null;
-        game.end = true;
-      } else Object.assign(game, { over: null, restart: null, end: false });
-      const { moves, samples } = lessonFrom(all, game, game.practiced ? game.moves : null);
-      const thread = new TrainingThread();
-      try {
-        if (game.practiced && game.state) await thread.resume(game.state);
-        else await thread.create({ columns, rows, frames: 2, rate: RATE, moves, over: game.over, seed: 1 + Math.floor(Math.random() * 1e6) });
-        const result = await thread.imitate(samples, {
-          signal, onProgress: ({ epoch, epochs }) => tell('Learning from what it saw.', { share: epoch / epochs }),
-        });
-        const had = game.practiced ? { model: game.model, score: game.score } : null;
-        Object.assign(game, { moves, state: await thread.state(), copied: { right: result.accuracy, guess: result.commonest }, from: 'you' });
-        // A version that practiced is better than a new copy, until practice shows otherwise.
-        game.model = had?.model ?? await thread.model();
-        await this.save(game);
-      } finally { thread.close(); }
+  // Adds what was recorded, and finds what may be the end of a round and the score in it.
+  async keep(game, { parts, words, window, shape }) {
+    const { id } = game, cells = shape.columns * shape.rows, most = MINUTES * 60 * RATE;
+    await fs.promises.mkdir(this.folder, { recursive: true });
+    const before = await fs.promises.readFile(this.file(id, '.play')).catch(() => Buffer.alloc(0)), size1 = HEAD + cells;
+    const older = before.length % size1 ? Buffer.alloc(0) : before, whole = Buffer.concat([older, ...parts]), all = whole.subarray(-most * size1), gone = (whole.length - all.length) / size1, had = older.length / size1;
+    await fs.promises.writeFile(this.file(id, '.play'), all, { mode: 0o600 });
+    const readings = [...had ? await this.readings(id) : [], ...words.map(({ at, lines }) => ({ at: at + had, lines }))].map(({ at, lines }) => ({ at: at - gone, lines })).filter(({ at }) => at >= 0 && at < all.length / size1);
+    await fs.promises.writeFile(this.file(id, '.words'), JSON.stringify(readings), { mode: 0o600 });
+    const seen = moments(all, cells), stills = stillPictures(seen), numbers = numbersFrom(readings), chosen = game.phrases ?? [];
+    // What the person said about words stays, however often they are found again.
+    const phrases = phrasesFrom(readings, seen, { numbers, sense: this.controller.plan?.meaning?.sense }).map(({ at: _, sure, ...phrase }) => ({ ...phrase, result: chosen.find(({ text }) => text === phrase.text)?.result ?? (sure && !game.end ? phrase.result : 'none') }));
+    for (const phrase of chosen) if (phrase.result !== 'none' && !phrases.some(({ text }) => text === phrase.text)) phrases.push(phrase);
+    const same = game.counts && numbers.find((number) => sameNumber(number, game.counts));
+    if (same) game.counts = { ...same, falls: undefined, better: game.counts.better };
+    Object.assign(game, shape, {
+      phrases, numbers: numbers.map(({ falls: _, ...number }) => number),
+      title: window.title, recorded: Math.round(seen.length / RATE),
+      stills: stills.map(({ grid, times }) => ({ picture: Buffer.from(grid).toString('base64'), times, ...shape })),
     });
+    await this.save(game);
+  }
+
+  // The words that were seen in the recording. None in one of an older version.
+  async readings(id) {
+    try { const list = JSON.parse(await fs.promises.readFile(this.file(id, '.words'), 'utf8')); return Array.isArray(list) ? list : []; } catch { return []; }
+  }
+
+  // Which number is the score: the place of it in the list, or null for none. better: 'more' or 'less'.
+  async count(id, which, better = 'more') {
+    if (this.running?.id === id) throw new Error('Stop the game first.');
+    const game = this.get(id), number = which === null ? null : game.numbers?.[which];
+    if (number === undefined) throw new Error('That number is gone. Record a little more.');
+    const before = game.counts ?? null, counts = number && { ...number, better };
+    if (before && counts && before.better === better && sameNumber(before, counts)) return;
+    if (!before && !counts) return;
+    // Points and seconds cannot be compared, so the best version has to show anew how good it is.
+    if (game.score !== undefined) game.versions = [...(game.versions ?? []), { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts }].slice(-KEPT);
+    if (game.state?.best) game.state = { ...game.state, guide: game.state.best.net, guideScored: false, best: null };
+    await this.save(Object.assign(game, { counts, unit: counts ? 'points' : undefined, score: undefined, random: undefined, lasts: undefined, history: [], mastered: false }));
+  }
+
+  // Copies the way the person played. still: the number of the picture that shows the end of a round, 'same' for the one
+  // chosen before, or null. results: 'lost', 'won', or 'none' for each of the words that were found, if the person chose.
+  learn(id, still, results) {
+    return this.job(id, 'learn', '', null, (game, { signal, tell }) => this.teach(game, { still, results, signal, tell }));
+  }
+
+  async teach(game, { still, results, signal, tell = () => {} }) {
+    const { id } = game;
+    if (!game.columns) throw new Error('Let WormDive watch you play first.');
+    tell('Learning from what it saw.');
+    const { columns, rows } = game, all = moments(await fs.promises.readFile(this.file(id, '.play')), columns * rows), stills = stillPictures(all), readings = await this.readings(id);
+    if (results) game.phrases = (game.phrases ?? []).map((phrase, i) => ({ ...phrase, result: results[i] ?? 'none' }));
+    const phrases = phrasesOf(game), ends = endsFrom(readings, all, phrases);
+    let over = null;
+    // Games from before there were words had only pictures.
+    game.pictured = still !== null;
+    if (still === 'same') {
+      const old = { ...game.over, look: Buffer.from(game.over.look, 'base64') };
+      still = Math.max(0, stills.findIndex(({ grid }) => showsEnd(grid, columns, old)));
+    }
+    if (still !== null) {
+      const chosen = stills[still];
+      if (!chosen) throw new Error('That picture is gone. Record a little more.');
+      over = endOf(chosen, all, columns, rows);
+      game.over = { ...over, look: Buffer.from(over.look).toString('base64') };
+      const counts = new Map();
+      for (const restart of chosen.restarts.filter(Boolean)) { const name = JSON.stringify(restart.mask ? { keys: keysOf(restart.mask, game.keys).slice(0, 1) } : { click: restart.click }); counts.set(name, (counts.get(name) ?? 0) + 1); }
+      game.restart = counts.size ? JSON.parse([...counts].sort((a, b) => b[1] - a[1])[0][0]) : null;
+      game.end = true;
+    } else if (phrases.length) {
+      const look = lookOf(all, ends, columns, rows), restart = restartAfter(all, ends);
+      game.over = look && { ...look, look: Buffer.from(look.look).toString('base64') };
+      game.restart = restart?.mask ? { keys: keysOf(restart.mask, game.keys) } : restart ?? game.restart ?? null;
+      game.end = true;
+    } else Object.assign(game, { over: null, restart: null, end: false });
+    const { moves, samples } = lessonFrom(all, game, game.practiced ? game.moves : null, readings);
+    const thread = new TrainingThread();
+    try {
+      if (game.practiced && game.state) await thread.resume({ ...game.state, over: game.over });
+      else await thread.create({ columns, rows, frames: 2, rate: RATE, moves, over: game.over, seed: 1 + Math.floor(Math.random() * 1e6) });
+      const result = await thread.imitate(samples, {
+        signal, onProgress: ({ epoch, epochs }) => tell('Learning from what it saw.', { share: epoch / epochs }),
+      });
+      const had = game.practiced ? { ...game.model, over: game.over } : null;
+      Object.assign(game, { moves, state: await thread.state(), copied: { right: result.accuracy, guess: result.commonest }, from: game.from === 'self' ? 'self' : 'you' });
+      // A version that practiced is better than a new copy, until practice shows otherwise.
+      game.model = had ?? await thread.model();
+      await this.save(game);
+    } finally { thread.close(); }
+  }
+
+  // ---- Learning from its own rounds, without anybody asking for it ----
+
+  shapeFor(window, session) {
+    const { size, fields } = this.placeOf(window, session), shape = gridFor(size);
+    return { shape, fields: { ...fields, ...shape }, moment: (seen, start, keys) => moment({ ...seen, start, grid: Buffer.from(seen.grid, 'base64') }, keys) };
+  }
+
+  // ends: the moments at which a round was over. The rest is found as in a recording of the person, only that nobody has to choose.
+  // Null when it cannot be learned: nothing shows the end, or nobody saw how the next round begins.
+  async fromPlay({ window, shape, keys, parts, ends, words, restart, had }) {
+    let game = had;
+    if (!game) {
+      const name = String(window.title || window.app).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Game', base = plain(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'game';
+      let id = base;
+      for (let n = 2; this.items.has(id); n++) id = base + '-' + n;
+      game = { id, name, app: window.app, title: window.title, from: 'self', keys, added: new Date().toISOString() };
+    }
+    try { return await this.learnFrom(game, { parts, words, window, shape, ends, restart }); }
+    catch (error) { if (!had) await this.remove(game.id).catch(() => {}); throw error; }
+  }
+
+  async learnFrom(game, { parts, words, window, shape, ends, restart }) {
+    await this.keep(game, { parts, words, window, shape });
+    const all = moments(await fs.promises.readFile(this.file(game.id, '.play')), shape.columns * shape.rows), after = ends.map((at) => at + all.length - parts.length), sense = this.controller.plan?.meaning?.sense;
+    // What was on the screen when the play noticed the end. That can be a while after the round was really over.
+    const shown = after.flatMap((at) => [at - 1, at + RATE / 2]).filter((at) => all[at]).map((at) => all[at].grid);
+    const results = game.phrases.map(({ text, result }) => result !== 'none' ? result : whatItSays(text)?.kind === 'over' || /\bdied\b/i.test(text) ? resultOf(text, sense) : 'none');
+    const still = stillPictures(all).findIndex(({ grid }) => shown.filter((seen) => !another(seen, grid)).length > Math.max(2, shown.length * 0.4));
+    if (still < 0 && results.every((result) => result === 'none')) throw new Error('Nothing shows when a round is over.');
+    const number = game.numbers.length ? pointsAmong(game.numbers) : null;
+    if (number) Object.assign(game, { counts: { ...number, better: 'more' }, unit: 'points' });
+    await this.teach(game, { still: still < 0 ? null : still, results });
+    if (restart) game.restart = restart;
+    await this.save(game);
+    return game;
+  }
+
+  // One round with what it learned, as well as it can. The round has begun.
+  async once(game, session, signal) {
+    const model = readModel(game.model), reader = this.readerFor(game, false), { fields } = await this.place(game, session), began = Date.now();
+    let done = false;
+    const stop = () => this.native.request('playNow', { end: true }).catch(() => {});
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const [result] = await Promise.all([
+        this.native.request('play', { ...playFields(model), ...fields, duration: 600_000, explore: 0, hold: 1, record: false }).finally(() => { done = true; }),
+        reader?.follow(fields.foreground, () => done),
+      ]);
+      return { seconds: Math.round((Date.now() - began) / 1000), over: ['over', 'read'].includes(result.ended) && !signal?.aborted, ended: ['over', 'read'].includes(result.ended) ? 'the round was over' : result.reason ?? result.ended };
+    } finally { signal?.removeEventListener('abort', stop); }
+  }
+
+  // Goes on learning by playing, for as long as it is asked to. turn(seconds) plays rounds for about that long.
+  async practicing(game, session, signal) {
+    const thread = new TrainingThread(), stop = () => this.native.request('playNow', { end: true }).catch(() => {});
+    try {
+      await thread.resume({ ...game.state, over: game.over });
+      const samples = await this.samples(game);
+      if (samples) await thread.remember(samples);
+    } catch (error) { thread.close(); throw error; }
+    signal?.addEventListener('abort', stop, { once: true });
+    const environment = this.environment(game, session, signal, () => {});
+    return {
+      turn: async (seconds) => {
+        const began = Date.now(), before = game.state.seconds, old = { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts };
+        let now = null;
+        const result = await thread.train(environment, { seconds, signal, onProgress: (progress) => { now = progress; } }).catch((error) => { if (!signal?.aborted) throw error; return null; });
+        const state = await thread.state(), better = state.best && (old.score === undefined || state.best.average >= old.score);
+        // The best version plays again now and then, so its score is what it really does and can also fall.
+        if (state.best) Object.assign(game, { score: Math.round(state.best.average * 10) / 10, ...(better && { model: await thread.model() }), ...(state.best.lasts && { lasts: Math.round(state.best.lasts * 10) / 10 }) });
+        if (better && old.score !== undefined && game.score > old.score * 1.1) game.versions = [...(game.versions ?? []), old].slice(-KEPT);
+        const practiced = Math.round((game.practiced ?? 0) + Math.max(0, state.seconds - before));
+        if (now) game.history = [...(game.history ?? []), { at: practiced, average: Math.round(now.average * 10) / 10, best: now.best === null ? null : Math.round(now.best * 10) / 10 }].slice(-240);
+        await this.save(Object.assign(game, { state, practiced, mastered: result?.ended === 'mastered' }));
+        return { seconds: Math.round((Date.now() - began) / 1000), over: !signal?.aborted, ended: signal?.aborted ? 'you stopped it' : 'the round was over' };
+      },
+      close: async () => { signal?.removeEventListener('abort', stop); await thread.close(); },
+    };
   }
 
   // What the person showed, for practice to learn from it again. Null when the recording was deleted.
   async samples(game) {
     const data = await fs.promises.readFile(this.file(game.id, '.play')).catch(() => null);
-    if (!data?.length || !game.moves || !game.over) return null;
-    const { samples } = lessonFrom(moments(data, game.columns * game.rows), game, game.moves);
+    if (!data?.length || !game.moves || !game.end) return null;
+    const { samples } = lessonFrom(moments(data, game.columns * game.rows), game, game.moves, await this.readings(game.id));
     return samples.length < 100 ? null : samples;
   }
 
@@ -399,12 +582,23 @@ class Games {
     }
   }
 
-  // Brings the game to a new round.
-  async restart(game, session, signal, over) {
+  // What has to be read while the game is played. scored: also the score. Null when the picture alone tells everything.
+  readerFor(game, scored = true) {
+    const ends = phrasesOf(game), number = scored && game.counts || null;
+    return ends.length || number ? new GameReader(this.native, { ends, number }) : null;
+  }
+
+  // Whether the game shows the end of a round right now, by its picture or by its words.
+  async ended(fields, { columns, rows, over }, reader) {
+    if (over && showsEnd(Buffer.from((await this.native.request('glance', { ...fields, columns, rows })).grid, 'base64'), columns, over)) return true;
+    return !!await reader?.ended(fields.foreground);
+  }
+
+  // Brings the game to a new round. look: { columns, rows, over }.
+  async restart(game, session, signal, look, reader) {
     for (let tries = 0; ; tries++) {
       const { fields } = await this.place(game, session);
-      const { grid } = await this.native.request('glance', { ...fields, columns: game.columns, rows: game.rows });
-      if (!over(Buffer.from(grid, 'base64'))) return;
+      if (!await this.ended(fields, look, reader)) return;
       if (tries === 8 || !game.restart) throw new Error(game.restart ? 'The game did not start again. Start a round yourself, then try once more.' : 'WormDive does not know how a new round starts.');
       const { area } = fields, spot = game.restart.click;
       const action = spot ? { type: 'click', button: 'left', count: 1, x: Math.round(area.x + spot.x * (area.toX - area.x) / 1000), y: Math.round(area.y + spot.y * (area.toY - area.y) / 1000) } : { type: 'press', keys: game.restart.keys };
@@ -412,24 +606,29 @@ class Games {
       // Some games show a menu or fade in first.
       for (let i = 0; i < 6; i++) {
         await delay(150, undefined, { signal });
-        const next = await this.native.request('glance', { ...fields, columns: game.columns, rows: game.rows });
-        if (!over(Buffer.from(next.grid, 'base64'))) return;
+        if (!await this.ended(fields, look, reader)) return;
       }
     }
   }
 
   environment(game, session, signal, tell) {
-    const model = readModel(game.model), over = game.over ? { ...game.over, look: Buffer.from(game.over.look, 'base64') } : model.over;
-    const isOver = (grid) => !!over && showsEnd(grid, model.columns, over);
+    const model = readModel(game.model), over = game.over ? { ...game.over, look: Buffer.from(game.over.look, 'base64') } : model.over, reader = this.readerFor(game);
+    let unread = 0;
     const screen = screenGame(this.native, { ...model, over }, {
       fields: async () => (await this.place(game, session)).fields,
-      restart: () => this.restart({ ...game, columns: model.columns, rows: model.rows }, session, signal, isOver),
+      restart: () => this.restart(game, session, signal, { ...model, over }, reader), reader,
     });
     return {
       round: async (wish) => {
         for (;;) {
           this.controller.require(session, signal);
-          try { return await screen.round({ ...wish, signal }); }
+          try {
+            const played = await screen.round({ ...wish, signal });
+            // Without the score every round would seem to be worth nothing, and what was learned would be spoiled.
+            unread = played.points && played.read < 2 && played.moves.length > RATE * 5 ? unread + 1 : 0;
+            if (unread === 3) throw new Error('WormDive cannot read the score any more. Is the window as large as before? Watch once more, or choose no score.');
+            return played;
+          }
           catch (error) {
             this.controller.require(session, signal);
             // The person took over or looked at something else. That round does not count.
@@ -445,24 +644,24 @@ class Games {
   // Plays round after round and keeps the version that did best.
   practice(id, minutes) {
     return this.job(id, 'practice', 'Practicing ' + this.get(id).name, 'control', async (game, { session, signal, tell }) => {
-      if (!game.model || !game.over) throw new Error('Let WormDive watch you play first, and pick the picture that shows the end of a round.');
+      if (!game.model || !game.end) throw new Error('Let WormDive watch you play first, and choose what shows the end of a round.');
       const samples = await this.samples(game);
       if (!game.state) throw new Error('This game was shared by someone else. Record your own play to train it further.');
       const { window } = await this.place(game, session);
       await this.controller.focusWindow(session, window, signal);
       const thread = new TrainingThread(), already = game.practiced ?? 0;
       let saving = Date.now(), progress;
-      const old = { model: game.model, score: game.score };
+      const old = { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts };
       const keep = async () => {
         const state = await thread.state();
         // The better of the two stays: what was there before, or the best of this practice.
-        if (state.best && (old.score === undefined || state.best.average >= old.score)) Object.assign(game, { model: await thread.model(), score: Math.round(state.best.average * 10) / 10 });
+        if (state.best && (old.score === undefined || state.best.average >= old.score)) Object.assign(game, { model: await thread.model(), score: Math.round(state.best.average * 10) / 10, ...(state.best.lasts && { lasts: Math.round(state.best.lasts * 10) / 10 }) });
         Object.assign(game, { state, practiced: Math.round(already + (progress?.seconds ?? 0) - (began ?? 0)) });
         await this.save(game);
       };
       let began = null;
       try {
-        await thread.resume(game.state);
+        await thread.resume({ ...game.state, over: game.over });
         if (samples) await thread.remember(samples);
         const environment = this.environment(game, session, signal, tell);
         if (game.random === undefined) {
@@ -499,14 +698,19 @@ class Games {
       if (!game.model) throw new Error('WormDive has not learned this game yet.');
       const model = readModel(game.model), place = await this.place(game, session);
       await this.controller.focusWindow(session, place.window, signal);
-      const over = model.over && ((grid) => showsEnd(grid, model.columns, model.over));
+      const reader = this.readerFor(game, false);
       let rounds = 0;
       while (!signal.aborted) {
         tell('Playing. Touch the mouse or the keyboard to take over.', { round: ++rounds });
-        if (over) await this.restart({ ...game, columns: model.columns, rows: model.rows }, session, signal, over);
-        const result = await this.native.request('play', { ...playFields(model), ...(await this.place(game, session)).fields, duration: 600_000, explore: 0, hold: 1, record: false });
+        if (model.over || reader) await this.restart(game, session, signal, model, reader);
+        const { fields } = await this.place(game, session);
+        let done = false;
+        const [result] = await Promise.all([
+          this.native.request('play', { ...playFields(model), ...fields, duration: 600_000, explore: 0, hold: 1, record: false }).finally(() => { done = true; }),
+          reader?.follow(fields.foreground, () => done),
+        ]);
         if (result.ended === 'stopped' || result.ended === 'window') return;
-        if (result.ended === 'over' && !game.restart) return;
+        if (['over', 'read'].includes(result.ended) && !game.restart) return;
       }
     }).catch((error) => { if (!/Paused for user/.test(error.message)) throw error; });
   }
@@ -514,34 +718,38 @@ class Games {
   async back(id) {
     const game = this.get(id), last = game.versions?.pop();
     if (!last) throw new Error('There is no earlier version.');
-    await this.save(Object.assign(game, last));
+    // Points and seconds cannot be compared. It gets a new score in practice.
+    const { model, score, unit, lasts } = last, fits = unit === (game.counts ? 'points' : undefined);
+    await this.save(Object.assign(game, { model, score: fits ? score : undefined, lasts }));
   }
 
   async remove(id) {
     if (this.running?.id === id) throw new Error('Stop the game first.');
     this.get(id);
     this.items.delete(id);
-    await Promise.all([this.file(id), this.file(id, '.play')].map((file) => fs.promises.rm(file, { force: true })));
+    await Promise.all([this.file(id), this.file(id, '.play'), this.file(id, '.words')].map((file) => fs.promises.rm(file, { force: true })));
     this.onChange();
   }
 
   async forgetRecording(id) {
     const game = this.get(id);
-    await fs.promises.rm(this.file(id, '.play'), { force: true });
-    await this.save(Object.assign(game, { recorded: 0, stills: [] }));
+    await Promise.all(['.play', '.words'].map((kind) => fs.promises.rm(this.file(id, kind), { force: true })));
+    await this.save(Object.assign(game, { recorded: 0, stills: [], numbers: [], phrases: phrasesOf(game) }));
   }
 
   // Exactly what a shared file contains, and nothing else. by: who made it. Without it, the names used last.
   share(id, by) {
     const game = this.get(id), made = new Date(), two = (number) => String(number).padStart(2, '0');
-    if (!game.model || !game.score) throw new Error('Let WormDive practice this game first, so that others know how well it plays.');
+    // Other versions of WormDive know only seconds, so a shared file always tells how long rounds last.
+    const score = game.unit === 'points' ? game.lasts : game.score;
+    if (!game.model || !score) throw new Error('Let WormDive practice this game first, so that others know how well it plays.');
     const file = { format: SHARED, version: 1, name: game.name, app: game.app, authors: by ?? game.authors ?? [...this.items.values()].findLast(({ from, authors }) => from !== 'shared' && authors)?.authors ?? [],
-      made: made.getFullYear() + '-' + two(made.getMonth() + 1) + '-' + two(made.getDate()), score: game.score, minutes: Math.round((game.practiced ?? 0) / 60), restart: game.restart ?? null, model: game.model };
+      made: made.getFullYear() + '-' + two(made.getMonth() + 1) + '-' + two(made.getDate()), score, minutes: Math.round((game.practiced ?? 0) / 60), restart: game.restart ?? null, model: game.model };
     const text = JSON.stringify(file, null, 1) + '\n';
     readShared(text);
     const { columns, rows, base, moves, over } = readModel(game.model);
     return { name: game.id + '.json', text, about: { name: file.name, app: file.app, authors: file.authors, made: file.made, score: file.score, minutes: file.minutes, moves: moves.map((keys) => keys.join('+') || 'nothing'), size: text.length,
-      restart: file.restart && (file.restart.keys?.join('+') ?? 'a click'), end: over && { picture: Buffer.from(over.look).toString('base64'), columns: over.width, rows: over.height }, picture: Buffer.from(base).toString('base64'), columns, rows } };
+      restart: file.restart && (file.restart.keys?.join('+') ?? 'a click'), words: !over && phrasesOf(game).length > 0, end: over && { picture: Buffer.from(over.look).toString('base64'), columns: over.width, rows: over.height }, picture: Buffer.from(base).toString('base64'), columns, rows } };
   }
 
   async install(id, text) {

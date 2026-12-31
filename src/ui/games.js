@@ -22,25 +22,29 @@ const gamePage = (() => {
     return canvas;
   }
 
-  // How long rounds last, over the time it practiced.
-  function chart(history, name) {
+  // How well a round went: how long it lasted, or its points where the person chose the score.
+  const amount = (unit, value) => unit === 'points' ? value + (Math.abs(value) === 1 ? ' point' : ' points') : value + ' s';
+
+  // How good rounds are, over the time it practiced.
+  function chart({ history, name, unit }) {
+    const scored = unit === 'points', usual = scored ? 'Average points of the last rounds' : 'Average length of the last rounds';
     const SVG = 'http://www.w3.org/2000/svg', width = 560, height = 110, left = 34, bottom = 18;
     const part = (tag, attributes, text) => { const made = document.createElementNS(SVG, tag); for (const [key, value] of Object.entries(attributes)) made.setAttribute(key, value); if (text) made.textContent = text; return made; };
-    const last = Math.max(1, history.at(-1).at), most = Math.max(1, ...history.map(({ average }) => average));
-    const x = (at) => left + at / last * (width - left - 8), y = (value) => height - bottom - value / most * (height - bottom - 12);
-    const picture = part('svg', { viewBox: '0 0 ' + width + ' ' + height, class: 'game-chart', role: 'img', 'aria-label': name + ': rounds lasted ' + history[0].average + ' s at first and ' + history.at(-1).average + ' s at the end.' });
-    for (const value of [0, most]) picture.append(part('line', { x1: left, x2: width - 8, y1: y(value), y2: y(value), class: 'grid' }), part('text', { x: left - 5, y: y(value) + 4, 'text-anchor': 'end' }, Math.round(value) + ' s'));
+    const last = Math.max(1, history.at(-1).at), most = Math.max(1, ...history.map(({ average }) => average)), least = Math.min(0, ...history.map(({ average }) => average));
+    const x = (at) => left + at / last * (width - left - 8), y = (value) => height - bottom - (value - least) / (most - least) * (height - bottom - 12);
+    const picture = part('svg', { viewBox: '0 0 ' + width + ' ' + height, class: 'game-chart', role: 'img', 'aria-label': name + ': rounds ' + (scored ? 'brought ' : 'lasted ') + amount(unit, history[0].average) + ' at first and ' + amount(unit, history.at(-1).average) + ' at the end.' });
+    for (const value of [least, most]) picture.append(part('line', { x1: left, x2: width - 8, y1: y(value), y2: y(value), class: 'grid' }), part('text', { x: left - 5, y: y(value) + 4, 'text-anchor': 'end' }, Math.round(value) + (scored ? '' : ' s')));
     picture.append(part('text', { x: left, y: height - 3 }, 'Start'), part('text', { x: width - 8, y: height - 3, 'text-anchor': 'end' }, time(last) + ' of practice'));
     picture.append(part('polyline', { points: history.map(({ at, average }) => x(at).toFixed(1) + ',' + y(average).toFixed(1)).join(' ') }));
-    const dot = part('circle', { r: 4, visibility: 'hidden' }), about = make('p', 'Average length of the last rounds', 'hint');
+    const dot = part('circle', { r: 4, visibility: 'hidden' }), about = make('p', usual, 'hint');
     picture.append(dot);
     picture.addEventListener('pointermove', (event) => {
       const box = picture.getBoundingClientRect(), at = ((event.clientX - box.left) / box.width * width - left) / (width - left - 8) * last;
       const near = history.reduce((best, point) => Math.abs(point.at - at) < Math.abs(best.at - at) ? point : best);
       for (const [key, value] of [['cx', x(near.at)], ['cy', y(near.average)], ['visibility', 'visible']]) dot.setAttribute(key, value);
-      about.textContent = 'After ' + time(near.at) + ': rounds of ' + near.average + ' s on average';
+      about.textContent = 'After ' + time(near.at) + ': rounds of ' + amount(unit, near.average) + ' on average';
     });
-    picture.addEventListener('pointerleave', () => { dot.setAttribute('visibility', 'hidden'); about.textContent = 'Average length of the last rounds'; });
+    picture.addEventListener('pointerleave', () => { dot.setAttribute('visibility', 'hidden'); about.textContent = usual; });
     const all = make('div');
     all.append(picture, about);
     return all;
@@ -48,10 +52,11 @@ const gamePage = (() => {
 
   function describe(game) {
     const parts = [];
-    if (game.score) parts.push('Rounds last about ' + game.score + ' s' + (game.random ? '. Random keys last ' + game.random + ' s' : ''));
+    if (game.unit === 'points' && game.score !== undefined) parts.push('Gets about ' + amount('points', game.score) + ' a round' + (game.random === undefined ? '' : '. Random keys get ' + game.random));
+    else if (game.score) parts.push('Rounds last about ' + game.score + ' s' + (game.random ? '. Random keys last ' + game.random + ' s' : ''));
     if (game.mastered) parts.push('In practice every round went on until the longest time WormDive tries, so more practice is not needed');
-    else if (game.ready && !game.score) parts.push('Copies how you play. Practice makes it better');
-    else if (!game.ready && game.stills.length > 1 && !game.end) parts.push('Click the picture that shows the end of a round');
+    else if (game.ready && game.score === undefined) parts.push('Copies how you play. Practice makes it better');
+    else if (!game.ready && game.stills.length + game.phrases.length > 1 && !game.end) parts.push('Choose what shows the end of a round');
     else if (!game.ready) parts.push('Has not learned anything yet');
     if (game.practiced) parts.push('Practiced ' + time(game.practiced));
     if (game.recorded) parts.push('Watched you for ' + time(game.recorded));
@@ -66,10 +71,10 @@ const gamePage = (() => {
     return line;
   }
 
-  function progress(running) {
+  function progress(running, unit) {
     const box = make('div', '', 'group'), now = running.progress, line = make('p', running.note);
     if (now?.seconds) line.textContent += ' ' + time(now.seconds) + ' so far.';
-    if (now?.round && running.what === 'practice') line.textContent += ' Round ' + now.round + ', ' + time(now.left) + ' left.' + (now.best === null ? '' : ' Best version: ' + now.best + ' s.');
+    if (now?.round && running.what === 'practice') line.textContent += ' Round ' + now.round + ', ' + time(now.left) + ' left.' + (now.best === null ? '' : ' Best version: ' + amount(unit, now.best) + '.');
     line.setAttribute('role', 'status');
     box.append(line);
     if (now?.share !== undefined) box.append(Object.assign(document.createElement('progress'), { max: 1, value: now.share, ariaLabel: 'Learning' }));
@@ -77,16 +82,49 @@ const gamePage = (() => {
     return box;
   }
 
+  const chooser = (label, options, value) => {
+    const made = document.createElement('select');
+    made.setAttribute('aria-label', label);
+    for (const [name, text] of options) made.append(new Option(text, name, name === value, name === value));
+    return made;
+  };
+
   function choices(game) {
-    const box = make('div', '', 'group'), row = make('div', '', 'game-pictures');
-    box.append(make('p', game.end ? 'The end of a round can be changed. Click the picture that shows it.' : 'Which picture shows the end of a round?'));
+    const box = make('div', '', 'group'), row = make('div', '', 'game-pictures'), words = game.phrases.map(({ text, result }) => chooser('What “' + text + '” means', [['none', 'Not the end'], ['lost', 'Round lost'], ['won', 'Round won']], result));
+    const results = () => words.map(({ value }) => value);
+    if (words.length) {
+      box.append(make('p', 'Which words show the end of a round?'));
+      game.phrases.forEach(({ text, times }, i) => { const line = make('div', '', 'account-actions game-actions'); line.append(make('span', '“' + text + '”'), make('small', times + '×', 'muted'), words[i]); box.append(line); });
+      box.append(button('Use these words', () => act({ what: 'learn', id: game.id, still: null, results: results() })));
+    }
+    if (game.stills.length) box.append(make('p', words.length ? 'Or click the picture that shows it.' : game.end ? 'The end of a round can be changed. Click the picture that shows it.' : 'Which picture shows the end of a round?'));
     game.stills.forEach((still, index) => {
-      const made = button('', () => act({ what: 'learn', id: game.id, still: index }));
+      const made = button('', () => act({ what: 'learn', id: game.id, still: index, results: results() }));
       made.setAttribute('aria-label', 'Picture ' + (index + 1) + ', seen ' + still.times + (still.times === 1 ? ' time' : ' times'));
       made.append(picture(still), make('small', still.times + '×', 'muted'));
       row.append(made);
     });
-    box.append(row, button('None of these', () => act({ what: 'learn', id: game.id, still: null }), { plain: true }));
+    box.append(row, button('None of these', () => act({ what: 'learn', id: game.id, still: null, results: words.map(() => 'none') }), { plain: true }));
+    return box;
+  }
+
+  // Where a number stands, in words.
+  function place({ x, y, width, height }) {
+    const across = x + width / 2, down = y + height / 2, side = across < 0.35 ? 'left' : across > 0.65 ? 'right' : '', level = down < 0.35 ? 'top' : down > 0.65 ? 'bottom' : '';
+    return level || side ? (level + ' ' + side).trim() : 'middle';
+  }
+
+  // Which number in the picture is the score. Practice then goes for points instead of only lasting long.
+  function scoring(game) {
+    const box = make('div', '', 'group'), row = make('div', '', 'account-actions game-actions'), now = game.counts, gone = now && now.which < 0;
+    const which = chooser('The score of ' + game.name, [['none', 'No score. Rounds should last long'], ...(gone ? [['same', now.label || 'The number chosen before']] : []), ...game.numbers.map(({ label, values, box, steady }, i) => [String(i), (label ? label + ': ' : '') + values.join(', ') + ' (' + place(box) + (steady ? ', runs like a clock' : '') + ')'])], !now ? 'none' : gone ? 'same' : String(now.which));
+    const better = chooser('What is better', [['more', 'More is better'], ['less', 'Less is better']], now?.better ?? 'more');
+    better.disabled = !now || gone;
+    const choose = () => which.value !== 'same' && act({ what: 'count', id: game.id, which: which.value === 'none' ? null : Number(which.value), better: better.value });
+    which.addEventListener('change', choose);
+    better.addEventListener('change', choose);
+    row.append(which, better);
+    box.append(make('p', now ? 'Practice goes for this number.' : 'Is one of these numbers the score? Practice then goes for more points.'), row);
     return box;
   }
 
@@ -94,7 +132,7 @@ const gamePage = (() => {
     const box = make('article', '', 'card'), title = make('div'), busy = !!view.running, name = game.name;
     title.append(make('strong', name), make('span', ' ' + game.app, 'muted'));
     box.append(title, ...(game.from === 'shared' ? [origin(game)] : []), make('p', describe(game), 'muted'));
-    if (view.running?.id === game.id) { box.append(progress(view.running)); if (game.history.length > 2) box.append(chart(game.history, name)); return box; }
+    if (view.running?.id === game.id) { box.append(progress(view.running, game.unit)); if (game.history.length > 2) box.append(chart(game)); return box; }
     const row = make('div', '', 'account-actions game-actions');
     if (game.ready) row.append(button('Play', () => act({ what: 'play', id: game.id }), { name, off: busy }));
     if (view.trains && game.from !== 'shared') {
@@ -105,18 +143,19 @@ const gamePage = (() => {
         for (const count of [2, 5, 15, 30, 60]) minutes.append(new Option(count + ' min', count, count === 5, count === 5));
         row.append(button('Practice', () => act({ what: 'practice', id: game.id, minutes: Number(minutes.value) }), { name, off: busy }), minutes);
       }
-      if (game.score) row.append(button('Share', () => share(game.id), { name, plain: true, off: busy }));
+      if (game.unit === 'points' ? game.lasts : game.score) row.append(button('Share', () => share(game.id), { name, plain: true, off: busy }));
     }
     if (game.versions.length) row.append(button('Use earlier version', () => act({ what: 'back', id: game.id }), { name, plain: true, off: busy }));
     if (game.recorded) row.append(button('Delete recording', () => window.confirm('Delete what WormDive recorded of “' + name + '”? What it learned stays.') && act({ what: 'forget', id: game.id }), { name, remove: true, off: busy }));
     row.append(button('Delete', () => window.confirm('Delete “' + name + '” and everything WormDive learned about it?') && act({ what: 'remove', id: game.id }), { name, remove: true, off: busy }));
     box.append(row);
-    if (view.trains && game.stills.length && !busy) {
+    if (view.trains && game.stills.length + game.phrases.length && !busy) {
       if (!game.end) box.append(choices(game));
       else { const more = make('details'); more.append(make('summary', 'End of a round'), choices(game)); box.append(more); }
       if (game.end && !game.canPractice) box.append(make('p', 'WormDive did not see how a new round starts. Watch once more, and start the next round with a key or a click.', 'hint'));
     }
-    if (game.history.length > 2) box.append(chart(game.history, name));
+    if (view.trains && !busy && game.end && (game.numbers.length || game.counts)) box.append(scoring(game));
+    if (game.history.length > 2) box.append(chart(game));
     if (sharing?.id === game.id) box.append(sharing.box);
     return box;
   }
@@ -125,7 +164,7 @@ const gamePage = (() => {
     const about = await act({ what: 'preview', id }, true);
     if (!about) return;
     const box = make('div', '', 'group'), list = make('ul');
-    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Day: ' + day(about.made), 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
+    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Day: ' + day(about.made), 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), ...(about.words ? ['Not the words that show the end of a round. Others start each new round themselves'] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
     box.append(make('p', 'The file contains this and nothing else. Nothing is sent. You decide where the file goes. The page about trained games on GitHub explains how to add it for everyone.'), list);
     const [first] = about.authors, names = make('div', '', 'two-columns');
     const field = (text, value, most) => { const label = make('label', text), input = Object.assign(document.createElement('input'), { value, maxLength: most, spellcheck: false }); label.append(input); names.append(label); return input; };
@@ -183,11 +222,36 @@ const gamePage = (() => {
   }
   byId('clear-setups').addEventListener('click', () => { if (window.confirm('Delete what worked in all games?')) setups({ remove: true }); });
 
+  // How well it went over time. The first and the last point say the same in words beside it.
+  function line(points, name) {
+    const SVG = 'http://www.w3.org/2000/svg', picture = document.createElementNS(SVG, 'svg'), row = document.createElementNS(SVG, 'polyline'), least = Math.min(0, ...points), most = Math.max(least + 1e-9, ...points);
+    for (const [key, value] of [['viewBox', '0 0 560 60'], ['class', 'game-chart'], ['role', 'img'], ['aria-label', name + ': from ' + points[0] + ' to ' + points.at(-1)]]) picture.setAttribute(key, value);
+    row.setAttribute('points', points.map((value, i) => (4 + i / (points.length - 1) * 552).toFixed(1) + ',' + (56 - (value - least) / (most - least) * 52).toFixed(1)).join(' '));
+    picture.append(row);
+    return picture;
+  }
+
+  async function learning(request = { what: 'list' }) {
+    const { items } = await call('game-learning', request);
+    byId('clear-learning').hidden = !items.length;
+    byId('learning-list').replaceChildren(...items.map(({ id, name, text, rounds, history, unit, versions }) => {
+      const box = make('div', '', 'group'), row = make('div', '', 'tab-head'), about = make('p', name), actions = make('div', '', 'account-actions');
+      about.append(make('small', ' ' + rounds + (rounds === 1 ? ' round, ' : ' rounds, ') + text, 'muted'));
+      if (versions) actions.append(button('Use earlier version', () => learning({ what: 'back', id }), { name, plain: true }));
+      actions.append(button('Start over', () => window.confirm('Forget what WormDive has learned about playing “' + name + '”?') && learning({ what: 'remove', id }), { name, remove: true }));
+      row.append(about, actions);
+      box.append(row);
+      if (history.length > 2) box.append(line(history, name + (unit && ', ' + unit)));
+      return box;
+    }));
+  }
+  byId('clear-learning').addEventListener('click', () => { if (window.confirm('Forget what WormDive has learned about playing in all games?')) learning({ what: 'remove' }); });
+
   // Many changes can come in a row while it practices.
   async function refresh() {
     if (!shown || asking) return;
     asking = true;
-    try { view = await call('games', { what: 'list' }); await setups(); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
+    try { view = await call('games', { what: 'list' }); await setups(); await learning(); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
     setTimeout(() => { asking = false; }, 500);
   }
 
@@ -207,5 +271,5 @@ const gamePage = (() => {
   byId('get-game-training').addEventListener('click', () => { openTab('plugins'); openPart('store'); });
   byId('check-games').addEventListener('click', () => act({ what: 'check' }));
   on('games-changed', refresh);
-  return { load: () => { shown = true; act({ what: 'list' }); setups().catch(() => {}); windows(); objectPage.load(); } };
+  return { load: () => { shown = true; act({ what: 'list' }); setups().catch(() => {}); learning().catch(() => {}); windows(); objectPage.load(); } };
 })();

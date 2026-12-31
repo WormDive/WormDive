@@ -22,6 +22,7 @@ internal static partial class Desktop
         public Func<object> Say;
         // What the words on the screen say it is, or null when it goes on
         public Action<string> Tell;
+        public PlayStyle Style;
         // New duration, idle time, and limit
         public long[] Next;
     }

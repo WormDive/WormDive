@@ -16,7 +16,7 @@
 //   { id, progress }                          train: { round, steps, average, best, seconds }, imitate: { epoch, epochs, accuracy, balanced }
 //   { id, ask: 'reset' }                      wants the first grid of a new round (Uint8Array)
 //   { id, ask: 'step', about: move }          wants { grid, reward, done, score? } after the move
-//   { id, ask: 'round', about: { net, base, explore, hold, steps } }  wants { grids, moves, over, points? } of a whole round,
+//   { id, ask: 'round', about: { net, base, explore, hold, steps } }  wants { grids, moves, over, won?, points?, score? } of a whole round,
 //                                             grids one after another in one Uint8Array, one more than there are moves
 const { parentPort } = require('node:worker_threads');
 const { Trainer } = require('./trainer.cjs');

@@ -525,6 +525,12 @@
           <div id="shared-games"></div>
         </div>
           <p id="game-note" class="hint" role="status"></p>
+          <div class="card group">
+            <div class="tab-head"><h3>Gets better by playing</h3><button type="button" id="clear-learning" class="plain remove" hidden>Start over in all games</button></div>
+            <label class="check"><input id="learn-games" type="checkbox"> Learn while it plays</label>
+            <p class="hint">Tell your AI to play. WormDive scores each round, tries small changes, and keeps those that do better. It begins the next round by itself until you stop it. In games with keys it also trains a small player of its own on this PC and uses that once it plays better. This needs no extra AI calls.</p>
+            <div id="learning-list"></div>
+          </div>
           <div class="card group" id="game-setups" hidden>
             <div class="tab-head"><h3>What worked in your games</h3><button type="button" id="clear-setups" class="plain remove">Delete all</button></div>
             <p class="hint">When your AI has played a round well, WormDive keeps how it was done and begins with that the next time. It stays on this PC.</p>

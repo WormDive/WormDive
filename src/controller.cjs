@@ -2,6 +2,8 @@ const { Playing, beside, inputsOf, FIRST_LOOK, NOTE } = require('./playing.cjs')
 const { EventEmitter } = require('node:events');
 const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { whatItSays, restartIn } = require('./round-words.cjs');
+const { linesOf } = require('./game-words.cjs');
 const { desktopTools, isButton } = require('./protocol.cjs');
 const { hideKeys } = require('./commands.cjs');
 const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
@@ -858,7 +860,7 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
-  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds }, signal, before) {
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds, rounds }, signal, before) {
     const goal = { how, target, avoid, me, fire, fireWith, keys, area };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
@@ -885,15 +887,20 @@ class Controller extends EventEmitter {
         if (!await this.input(session, frame, { ...action, control }, signal, 0)) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
       }
       const front = this.setups ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
-      const run = this.native.request('playFor', {
+      const learner = front?.foreground === frame.foreground ? await this.learning?.begin(front, goal).catch(() => null) ?? null : null;
+      if (learner) learner.session = session;
+      const request = {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
         duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
-      });
-      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run: run.then(({ ended, played }) => ({ ...played, ended })), goal: { how, fire },
+      };
+      const halt = new AbortController(), stops = AbortSignal.any([halt.signal, session.abort.signal]);
+      // The rounds need the play, and the play needs its rounds.
+      const run = Promise.resolve().then(() => this.playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal: stops }));
+      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run, goal: { how, fire },
         words: async () => (await this.native.request('view', { window: frame.foreground, read: 'some', keep: null, send: null })).text });
-      play.finish = finish;
+      Object.assign(play, { finish, halt, learner });
       play.done.then((result) => { if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
     } catch (error) { await finish?.(); throw error; }
     play.done.then(({ shots, hits, seconds: time = 0 }) => { if (this.session === session) { session.log?.push('played for ' + time + ' s' + (shots ? ', ' + hits + ' hits with ' + shots + ' shots' : '')); this.update(); } });
@@ -905,6 +912,60 @@ class Controller extends EventEmitter {
       return { performed: true, ...play.result };
     }
     return { performed: true, playing: true, ...state, ...(wrong && { warning: wrong + ' It still plays. Call play again with what is better.' }) };
+  }
+
+  // Round after round, for as long as the user wants. Without learning, or when one round was asked for, it is one.
+  async playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal }) {
+    const until = seconds ? Date.now() + seconds * 1000 : Infinity;
+    let result, count = 0;
+    try {
+      for (;;) {
+        const by = learner?.who(rounds === 1) ?? 'goal';
+        play.again();
+        if (by === 'learned') {
+          result = await learner.play(session, signal, rounds === 1);
+        } else {
+          learner?.begin();
+          const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: learner.style() }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
+          result = { ...played, ended };
+          // The view and the jumps need not be found out again in the next round.
+          const { view, jump } = played?.learned ?? {};
+          play.known = { ...play.known, ...(view && { view }), ...(jump && { jump }) };
+          result.over = !play.stopped && /^(?:the round stopped|the screen says|nothing to go for)/.test(ended);
+          await learner?.end(result.over);
+        }
+        count++;
+        if (!learner || play.stopped || signal.aborted || !result.over || rounds && count >= rounds || Date.now() >= until) break;
+        learner.teach();
+        if (!await this.nextRound({ session, frame, play, learner, first, signal })) break;
+      }
+    } finally { await learner?.close(); }
+    const { over: _, ...rest } = result, told = learner?.told();
+    return { ...rest, ...(play.stopped && { ended: play.stopped }), ...(count > 1 && { rounds: count }), ...(told && { gotBetter: told.text }) };
+  }
+
+  // Begins the next round by itself. False when the screen does not clearly say that a round is over, or it does not begin.
+  async nextRound({ session, frame, play, learner, first, signal }) {
+    const { window, saved } = learner, { bounds } = frame, { area } = window;
+    const look = async () => linesOf(await this.native.request('view', { window: window.handle, read: 'all', keep: null, send: null, places: true }));
+    const isOver = (lines) => { const said = whatItSays(lines.map(({ text }) => text).join('\n'), play.usual ?? new Set()); return said?.kind === 'over' ? said : null; };
+    const across = (x) => (area.x + x * area.width / 1000 - bounds.x) * 1000 / (bounds.width - 1), down = (y) => (area.y + y * area.height / 1000 - bounds.y) * 1000 / (bounds.height - 1);
+    for (let tries = 0; tries < 4 && !signal.aborted; tries++) {
+      // The end often comes with a small show, and buttons take no clicks until it is over.
+      await learner.wait(tries ? 1500 : 900);
+      if (signal.aborted) return false;
+      const lines = await look(), said = isOver(lines);
+      if (!said) return tries > 0;
+      if (said.menu) return false;
+      const start = first && { x: (first.x * (bounds.width - 1) / 1000 + bounds.x - area.x) * 1000 / area.width, y: (first.y * (bounds.height - 1) / 1000 + bounds.y - area.y) * 1000 / area.height };
+      const way = restartIn(lines) ?? saved.restart ?? (start && { click: { x: Math.round(start.x), y: Math.round(start.y) } });
+      if (!way) return false;
+      const action = way.keys ? { type: 'press', keys: way.keys } : { type: 'click', button: 'left', count: 1, x: Math.round(across(way.click.x)), y: Math.round(down(way.click.y)) };
+      if (!await this.input(session, frame, action, signal, 0)) return false;
+      await learner.wait(900);
+      if (!signal.aborted && !isOver(await look())) { saved.restart = way; return true; }
+    }
+    return false;
   }
 
   // The AI has given its answer, and what it started plays on. Resolves with the result when it is over.

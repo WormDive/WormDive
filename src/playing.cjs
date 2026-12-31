@@ -32,7 +32,7 @@ class Playing {
   // goal: how and fire of play, when it goes by a goal and not by rules.
   // words: reads what stands in the window of the game.
   constructor({ native, allowed, run, goal = null, words = null }) {
-    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: false });
+    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: false, stopped: false });
     this.done = run.then((result) => result, (error) => ({ reactions: [], ended: error.message })).then(async (result) => {
       const sight = await this.finish?.();
       this.result = { ...this.kept(result), ...sight };
@@ -64,7 +64,7 @@ class Playing {
     if (text === null || this.result) return;
     // While there is still something to go for, only words that leave no doubt count. The names in a list of who hit whom do not.
     const found = whatItSays(text, this.usual), said = found?.exact || state.resting || state.sinceTargetSeconds > 1 ? found : null, wait = said?.kind === 'wait' ? 'the screen says “' + said.words + '”' : '';
-    if (said?.kind === 'over') return void this.stop('the screen says “' + said.words + '”, so the round is over or a menu is open');
+    if (said?.kind === 'over') return void this.finished('the screen says “' + said.words + '”, so the round is over or a menu is open');
     if (wait === this.told) return;
     this.told = wait;
     await this.native.request('tellPlay', wait ? { what: wait } : {}).catch(() => {});
@@ -118,7 +118,14 @@ class Playing {
     }
   }
 
-  stop(why = 'you stopped it') { return this.native.request('quit', { why }).catch(() => {}).then(() => this.done); }
+  // The round is over. Another one may follow.
+  finished(why) { return this.native.request('quit', { why }).catch(() => {}); }
+
+  // The next round begins with new counts.
+  again() { Object.assign(this, { scenes: 0, told: '', readAt: 0 }); }
+
+  // Ends everything, also the rounds that would follow.
+  stop(why = 'you stopped it') { this.stopped = why; this.halt?.abort(); return this.native.request('quit', { why }).catch(() => {}).then(() => this.done); }
 }
 
 const inputsOf = (rules) => rules.map((rule) => ['press', 'hold'].includes(rule.do) ? 'keys ' + rule.keys.join('+') : rule.do);

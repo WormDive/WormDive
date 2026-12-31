@@ -84,6 +84,9 @@ internal sealed class Referee
         return Hold != null && now - holdAt > Most ? Hold : null;
     }
 
+    // How long nothing has gone on, in milliseconds
+    public double Rested(double now) { return Hold == null ? 0 : now - (Hold.StartsWith("the picture") ? movedAt : holdAt); }
+
     // Whether the hands may still try to turn the view: only that shows when it follows again.
     public bool MayTurn { get { return Hold == null || Hold.StartsWith("the view"); } }
 }
@@ -92,13 +95,13 @@ internal sealed class Referee
 internal sealed class Jumper
 {
     private double ground = double.NaN, liftedAt = -1, collidedAt = -1e9, lostAt = -1e9, missingAt = -1;
-    public double ActedAt = -1e9, Air, Delay, Shift;
+    public double ActedAt = -1e9, Air, Delay, Shift, Early;
     public int Jumps, Losses;
 
     public Jumper(double air = 0, double delay = 0, double shift = 0) { Air = air; Delay = delay; Shift = shift; }
 
     // How long before something arrives. The middle of the jump belongs over the middle of it. pass: how long it takes to go by.
-    public double Lead(double pass) { return Math.Max(50, Math.Min(700, (Air > 0 ? Delay + Air / 2 - Math.Min(pass, Air * 0.8) / 2 : 190) + Shift)); }
+    public double Lead(double pass) { return Math.Max(50, Math.Min(700, (Air > 0 ? Delay + Air / 2 - Math.Min(pass, Air * 0.8) / 2 : 190) + Shift + Early)); }
 
     public bool Due(Pilot.Course me, List<Pilot.Course> threats, double now)
     {

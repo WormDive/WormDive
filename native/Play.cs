@@ -278,7 +278,12 @@ internal static partial class Desktop
                 lastEye = new Eye(area, columns, rows);
                 lastEyePlace = place;
             }
-            return new { grid = Convert.ToBase64String(lastEye.Look()), foreground = foreground, held = held, click = click, at = Clock.ElapsedMilliseconds };
+            byte[] grid;
+            // Words are read beside a recording. That takes much more of the processor and may wait.
+            ThreadPriority usual = Thread.CurrentThread.Priority;
+            try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; grid = lastEye.Look(); }
+            finally { Thread.CurrentThread.Priority = usual; }
+            return new { grid = Convert.ToBase64String(grid), foreground = foreground, held = held, click = click, at = Clock.ElapsedMilliseconds };
         }
     }
 
@@ -320,6 +325,21 @@ internal static partial class Desktop
         // Noted first: if Windows takes only a part of it, everything is let go in the end.
         down.AddRange(added);
         Send(inputs.ToArray());
+    }
+
+    // Which tick a running round is at, and whether it is to end because the words of its end were read beside it.
+    private static readonly object PlayLock = new object();
+    private static bool playing, playEnds;
+    private static long playTick;
+
+    // Answered beside a running round. It can only end one, so it needs no permission of its own.
+    private static object PlayNow(Dictionary<string, object> request)
+    {
+        lock (PlayLock)
+        {
+            if (playing && request.ContainsKey("end") && (bool)request["end"]) playEnds = true;
+            return new { playing = playing, tick = playTick };
+        }
     }
 
     private static object Play(Dictionary<string, object> request)
@@ -371,10 +391,14 @@ internal static partial class Desktop
         var down = new List<ushort>();
         var clock = new Stopwatch();
         timeBeginPeriod(1);
+        ThreadPriority usual = Thread.CurrentThread.Priority;
         try
         {
+            // Reading words beside the round takes much more of the processor and may wait.
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             using (var eye = new Eye(area, columns, rows))
             {
+                lock (PlayLock) { playing = true; playEnds = false; playTick = 0; }
                 clock.Start();
                 while (true)
                 {
@@ -386,6 +410,12 @@ internal static partial class Desktop
                         Thread.Sleep(Math.Min(8, rest));
                     }
                     if (ended != "time" || !StillPlaying(version, window, ref ended, ref reason)) break;
+                    lock (PlayLock)
+                    {
+                        playTick = ticks;
+                        if (playEnds) { ended = "read"; reason = "The words of the end were read."; }
+                    }
+                    if (ended == "read") break;
                     double began = clock.Elapsed.TotalMilliseconds;
                     if (began - due > 1000.0 / rate) late++;
                     byte[] grid = eye.Look();
@@ -412,6 +442,8 @@ internal static partial class Desktop
         }
         finally
         {
+            lock (PlayLock) playing = false;
+            Thread.CurrentThread.Priority = usual;
             timeEndPeriod(1);
             // One at a time, so that a key Windows refuses does not keep the others down.
             for (int i = down.Count - 1; i >= 0; i--)

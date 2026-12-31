@@ -253,11 +253,11 @@ When the AI finishes a task, WormDive keeps the steps, with blanks for the names
 
 ### Games
 
-WormDive can learn to play a game on this PC, without an AI account. The plugin **Game training** adds this to **Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
+WormDive gets better at a game by playing it, as described below. It can also learn a game on this PC without an AI account. The plugin **Game training** adds this to **Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. If the game shows a score, choose it under **Games**, and it practices for points. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
 
 Say “play” and the name of the game, and it plays until you take over. That works without the plugin. **Games shared by others** lists trained games from the [games](games) folder of this repository to download. **Share** shows everything that your file would contain and saves it. WormDive never sends it anywhere.
 
-Game training is for games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Games played with the mouse or seen through the eyes of their figure cannot be learned yet. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
+Game training is for games that are played with the keyboard, have a fairly steady picture, and have rounds that end. Games played with the mouse or seen through the eyes of their figure cannot be learned this way yet, only fine-tuned as described below. Recordings stay on this PC, are small gray pictures with the game keys you held, and can be deleted.
 
 **Objects**, also under **Games**, lets WormDive recognize things in a game, such as coins, doors, or enemies, at other angles, sizes, and distances. **Download** fetches the vision model for it once (89 MB). Then open the game, take a picture, draw a box around one of them, and give it a name. Or leave that to your AI: “This is a barrel. Find the others.” After that, ask for what you want, such as “collect the coins” or “turn toward the nearest enemy”. Your AI sets the rules, and WormDive looks many times a second and reacts by itself. It plays on while your AI thinks and improves the rules, so nothing is missed in between. Two or three examples from different sides make it much surer. If it mixes something up, say so, such as “that is a rock, not a coin”.
 
@@ -269,7 +269,17 @@ While it plays by such a goal, WormDive looks after the round by itself:
 - In games with jumps it learns how long a jump takes and when to begin it.
 - When a round went well, it keeps how it was done and begins with that the next time in this game. **Games > What worked in your games** lists this. You can delete each one there. It stays in **game-setups.json** in the WormDive data folder.
 
-To tell a menu from a round, it reads the words in the window of the game on this PC, and only when something looks different.
+It also gets better by playing, with nothing to press and nobody to watch first:
+
+- It scores what it does: by the points on the screen if it can read them, and otherwise by hits, by how well it aims, or by how long a round lasts.
+- It tries small changes, such as aiming further ahead, shooting sooner, keeping more distance, or jumping earlier. It takes turns between the best way so far and the changed one, and keeps a change only when it does better by more than luck.
+- When a round is over and the screen shows how to go on, such as “Play again”, it begins the next one by itself until you stop it. Say “play one round” if you want just one. It never leaves a pause or a menu by itself.
+- In games that are played with keys, it also trains a small player of its own from these rounds, and from yours when you take over. It has a turn now and then, and takes over once it plays better.
+- The next time it begins with the best way so far.
+
+This happens on this PC and costs no AI calls. It gets better over many rounds, not at once, and some rounds go worse because it tries something. In games seen through the eyes of their figure it only improves how it aims, shoots, and finds its targets, and not what it plans. **Games > Gets better by playing** shows how it goes, returns to an earlier version, starts over, or turns this off. It is kept in **game-learning.json** and the **games** folder in the WormDive data folder.
+
+To tell a menu from a round and to read the points, it reads words in the window of the game on this PC. For the points that is one small place, about twice a second. Otherwise it reads when something looks different, and in the first rounds.
 
 The recognizing happens on this PC, quickly on a graphics card and about once a second without a fast one. Things that are very small, far away, or mostly hidden are missed. What it learned stays in the **objects** folder of the WormDive data folder until you remove it under **Games**.
 

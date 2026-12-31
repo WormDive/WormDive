@@ -12,8 +12,12 @@ internal static class World
     private static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
     private const double Wide = 1600, High = 900, Focal = 800;
 
+    private static readonly List<string[]> dials = new List<string[]>();
+
     private static void Main(string[] args)
     {
+        // name=value: one dial of how it plays
+        foreach (string arg in args) if (arg.Contains("=")) dials.Add(arg.Split('='));
         bool old = args.Length > 0 && args[0] == "old";
         string[] kinds = { "grid", "track", "flick", "sight", "cursor" };
         foreach (string kind in kinds)
@@ -32,6 +36,7 @@ internal static class World
         int count = kind == "grid" ? 3 : 1;
         for (int i = 0; i < (kind == "cursor" ? 3 : count); i++) things.Add(New(kind, random, things, 0));
         var pilot = new Pilot(camera ? Pilot.Way.Camera : Pilot.Way.Cursor, hold ? Pilot.Fire.Hold : Pilot.Fire.Tap, Wide, 90);
+        foreach (string[] dial in dials) pilot.Style.Set(dial[0], double.Parse(dial[1], Plain));
         var screen = new Queue<Shown>();
         var inputs = new Queue<Tuple<double, double, double, int>>();
         double tick = 0, step = 1000 / fps, until = 20000, on = 0, fired = 0, firedOn = 0, nextOld = 0, nextClick = 0;

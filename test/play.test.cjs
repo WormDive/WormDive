@@ -91,14 +91,19 @@ test('the PC hits what moves and stays on what turns around', { skip: process.pl
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(__dirname, 'fixtures', 'pilot-world.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout);
-  const games = spawnSync(program, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse);
-  const mean = (kind, value) => { const list = games.filter((one) => one.kind === kind); return list.reduce((sum, one) => sum + value(one), 0) / list.length; };
+  const play = (...dials) => spawnSync(program, dials, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse), games = play();
+  const mean = (kind, value, from = games) => { const list = from.filter((one) => one.kind === kind); return list.reduce((sum, one) => sum + value(one), 0) / list.length; };
   for (const kind of ['grid', 'cursor']) {
     assert.ok(mean(kind, ({ hits }) => hits / 20) > 7, kind + ' hits a second: ' + mean(kind, ({ hits }) => hits / 20));
     assert.ok(mean(kind, ({ hits }) => hits) / mean(kind, ({ shots }) => shots) > 0.85, kind + ' is accurate');
   }
   // The sight has the color of the target there.
   for (const kind of ['track', 'sight']) assert.ok(mean(kind, ({ on }) => on) > 0.8, kind + ': ' + mean(kind, ({ on }) => on));
+  // Each dial does what it says, and too much of one is held back.
+  const shots = ({ shots: count }) => count, hits = ({ hits: count }) => count, slow = play('pause=300'), mad = play('pause=99999', 'ahead=99999', 'near=0'), late = play('ahead=-60');
+  assert.ok(mean('grid', shots, slow) < mean('grid', shots) * 0.6 && mean('grid', shots, slow) > 0, 'pause');
+  assert.ok(mean('grid', hits, mad) > 0, 'too much');
+  assert.ok(mean('track', ({ on }) => on, late) < mean('track', ({ on }) => on) - 0.02, 'ahead');
 });
 
 test('stopping needs nothing, and is no mistake when nothing plays', async () => {

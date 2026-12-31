@@ -62,6 +62,7 @@ const { Remarks } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
 const { ENDED } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
+const { PlayLearning } = require('./play-learning.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
@@ -140,6 +141,7 @@ const settingInput = z.strictObject({
   useMemory: z.boolean().optional(),
   useRecipes: z.boolean().optional(),
   useCommands: z.boolean().optional(),
+  learnGames: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   recentSound: z.boolean().optional(),
@@ -175,7 +177,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -198,7 +200,7 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -2031,20 +2033,22 @@ async function manageObjects(raw) {
 }
 
 async function manageGames(raw) {
-  const { what, id, name, handle, still, minutes, by } = z.strictObject({
+  const { what, id, name, handle, still, minutes, by, results, which, better } = z.strictObject({
+    results: z.array(z.enum(['lost', 'won', 'none'])).max(20).optional(), which: z.number().int().min(0).max(9).nullable().optional(), better: z.enum(['more', 'less']).optional(),
     by: authors.optional(),
-    what: z.enum(['list', 'windows', 'add', 'record', 'learn', 'practice', 'play', 'stop', 'back', 'remove', 'forget', 'preview', 'share', 'get', 'check']),
+    what: z.enum(['list', 'windows', 'add', 'record', 'learn', 'practice', 'play', 'stop', 'back', 'remove', 'forget', 'preview', 'share', 'get', 'check', 'count']),
     id: z.string().max(60).optional(), name: z.string().max(60).optional(), handle: z.string().max(30).optional(), still: z.number().int().min(0).max(9).nullable().optional(), minutes: z.number().int().min(1).max(240).optional(),
   }).parse(raw);
   const trains = (await abilities.plugins.features()).includes('games');
-  if (['add', 'record', 'learn', 'practice'].includes(what) && !trains) throw new Error('Turn on the plugin Game training first.');
+  if (['add', 'record', 'learn', 'practice', 'count'].includes(what) && !trains) throw new Error('Turn on the plugin Game training first.');
   if (what === 'windows') return games.windows();
   if (what === 'list') gameStore.check(games);
   if (what === 'check') await gameStore.check(games, true);
   if (what === 'add') return (await games.add({ handle, name })).id;
   if (what === 'stop') games.stop();
   if (what === 'record') await games.record(id);
-  if (what === 'learn') await games.learn(id, still ?? null);
+  if (what === 'learn') await games.learn(id, still ?? null, results);
+  if (what === 'count') await games.count(id, which ?? null, better);
   if (what === 'practice') await games.practice(id, minutes ?? 5);
   if (what === 'play') await games.play(id);
   if (what === 'back') await games.back(id);
@@ -2739,6 +2743,12 @@ function initializeIpc() {
       case 'game-setups':
         if (value?.remove) controller.setups.remove(value.id === undefined ? undefined : z.number().int().parse(value.id));
         return controller.setups.list();
+      case 'game-learning': {
+        const { what, id } = z.strictObject({ what: z.enum(['list', 'back', 'remove']), id: z.number().int().optional() }).parse(value ?? { what: 'list' });
+        if (what === 'back') controller.learning.back(id);
+        if (what === 'remove') controller.learning.remove(id);
+        return controller.learning.view();
+      }
       case 'objects-done':
         if (value.id === 0) objectPage.ready(); else objects.answer(value);
         return;
@@ -3288,6 +3298,7 @@ async function started() {
   const gamesChanged = () => send(panel, 'games-changed', null);
   gameStore = new GameStore({ source: process.env.WORMDIVE_HOME ? process.env.WORMDIVE_GAME_LIST : require('../package.json').games, onChange: gamesChanged });
   games = new Games({ folder: path.join(home, 'games'), controller, store: gameStore, onChange: gamesChanged });
+  controller.learning = new PlayLearning({ file: path.join(home, 'game-learning.json'), native, games, on: () => settings.learnGames !== false, onChange: gamesChanged });
   objects = controller.objects = new Objects({ folder: path.join(home, 'objects'), model: path.join(home, 'object-model'), native, page: openObjectPage, onChange: () => send(panel, 'objects', objects.view()) });
   await objects.load();
   await abilities.refresh().catch((error) => { bootError ||= error.message; });
