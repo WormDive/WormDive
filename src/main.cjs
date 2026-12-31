@@ -49,6 +49,7 @@ const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { useSense } = require('./nearest.cjs');
+const { ABILITIES, Self, asks } = require('./self.cjs');
 const { Games, GameStore } = require('./games.cjs');
 const { Objects } = require('./objects.cjs');
 const { Icons } = require('./icons.cjs');
@@ -1284,6 +1285,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       }
       const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || usesScreen(job, controller.plan.installed?.map(({ name }) => name), browserLink.connected);
       if (running || !screen) {
+        if (!steps && !running && !aiReady()) { onAccepted(); return onDone({ answer: await withoutAi(job, said, spoken) }); }
         if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
         controller.message(later ? 'event' : 'user', later ? 'As you wanted: ' + said : said);
         const task = side.add({ text: job, spoken, source: providerPool(settings.provider).label, pictures: given, screen });
@@ -1314,7 +1316,11 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     throw new Error('Guide mode only shows you how. Choose Control to let WormDive do it.');
   if (!existing && !local) {
     const problems = pool.accounts.map((account) => { try { pool.resolve(account); } catch (error) { return error; } });
-    if (problems.every(Boolean)) throw problems[0];
+    if (problems.every(Boolean)) {
+      if (given || later) throw problems[0];
+      onAccepted();
+      return onDone({ answer: await withoutAi(text, said, spoken) });
+    }
   }
   if (given) {
     if (isMcp) throw new Error('Another program is using WormDive. Send the picture when it is done.');
@@ -1580,7 +1586,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       controller.end(session, 'Needs attention', true);
       controller.reportError(session.failure);
       const using = attempt.provider ?? settings.provider;
-      if (providers[using].client && session.source !== 'MCP client' && /not (?:logged|signed) in|\/login/i.test(error.message)) guideSetup(using).catch(() => {});
+      if (providers[using].client && session.source !== 'MCP client' && /not (?:logged|signed) in|\/login|was not found on this PC/i.test(error.message)) guideSetup(using).catch(() => {});
       showReply();
       renderState(controller.snapshot());
     } finally {
@@ -2084,10 +2090,18 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       return { accepted: true };
     }
     // “/login” is a command of Claude Code, and it does nothing here. What is meant is this.
-    if (!prompt.pictures && !controller.session && wantsSetup(prompt.text)) {
+    if (!prompt.pictures && !controller.session && wantsSetup(prompt.text, !!lacksAi())) {
       settle(true);
       await closeComposer();
       await guideSetup(namedProgram(prompt.text) ?? (providers[settings.provider].client && prompt.text.startsWith('/') ? settings.provider : undefined));
+      return { accepted: true };
+    }
+    const own = !prompt.pictures && !controller.session && !controller.waiting ? answerAboutItself(prompt.text) : null;
+    if (own) {
+      answerHere(own.text, prompt.text, spokenDirectly || (!!draft && !draft.edited));
+      settle(true);
+      await closeComposer();
+      if (own.place) await showPlace(own.place);
       return { accepted: true };
     }
     controller.reportError('');
@@ -2467,7 +2481,7 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
     return settings.needName ? missed() : undefined;
   }
   // Without an AI there is nobody to tell whether it was meant.
-  if (heard.unsure && !controller.session && !aiReady()) return settings.needName ? missed() : undefined;
+  if (heard.unsure && !controller.session && !aiReady() && !wantsSetup(heard.text, true) && !answerAboutItself(heard.text)) return settings.needName ? missed() : undefined;
   clearTimeout(listening.timer);
   listening.awakeUntil = 0;
   if (heard.kind === 'wake') {
@@ -2836,7 +2850,58 @@ function lacksAi() {
 let setup;
 const clientFile = (id) => activeAccount(id, settings.profiles).base || undefined;
 const openedApp = async (name) => (await controller.plan.apps().catch(() => [])).find((app) => app.name.toLowerCase() === name?.toLowerCase());
-async function guideSetup(id) { await showPanel(); send(panel, 'setup', { start: true, provider: id }); }
+// What WormDive knows about itself, from its own guide and window.
+let itself;
+const self = () => itself ??= new Self({ guide: readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8'), window: readFileSync(path.join(__dirname, 'ui', 'index.html'), 'utf8') });
+// Right after the start, the page may still be loading and would miss what it is told.
+async function openPanel() {
+  await showPanel();
+  if (panel.webContents.isLoadingMainFrame()) await new Promise((done) => panel.webContents.once('did-finish-load', done));
+}
+async function showPlace({ tab, part, id }) { await openPanel(); send(panel, 'setup', { go: { tab, part, id } }); }
+
+// How it is set right now, so that “which AI do you use?” gets a true answer.
+function howItIs() {
+  const { label, method } = providers[settings.provider];
+  return 'Right now: version ' + app.getVersion() + ' on Windows. Your AI is ' + label + ' (' + method + '), and simple commands run without it. ' +
+    'Approvals: ' + ({ always: 'always ask', never: 'full access' }[settings.approvals] ?? 'ask when it matters') + '. Hands-free is ' + (handsFree ? 'on' : 'off') + ', ' + (settings.needName ? 'and you listen for the name “' + settings.wakeWord + '”' : 'and no name is needed') + '. ' +
+    'Spoken replies are ' + (settings.speakReplies ? 'on' : 'off') + '. Memory is ' + (settings.useMemory ? 'on' : 'off') + '. The browser extension is ' + (browserLink?.connected ? 'connected' : 'not connected') + '.';
+}
+const aboutItself = {
+  note(text) {
+    const known = self().note(text);
+    return known && 'This may be a question about WormDive, which is you. From your own guide and window:\n' + known + '\n' + howItIs() +
+      '\nIf it is a question about what you can do or how you work, answer it from this in one to three sentences: whether you can, how to ask for it or where to turn it on. Do not look at the screen for that. If this does not say it, use what your tools can do, and otherwise say that you are not sure. If it is a request to do something now, do it instead.';
+  },
+  async show(text) {
+    const [best] = self().find(text).places;
+    if (!best) throw new Error('There is no such place in the window.');
+    await showPlace(best.entry);
+    return { opened: best.entry.path.join(' > '), marked: best.entry.name };
+  },
+};
+
+// Questions about WormDive that need no AI. sure: false: only what it can say when no AI is there to answer.
+function answerAboutItself(text, sure = true) {
+  const kind = asks(text);
+  if (!kind) return null;
+  if (kind === 'overview') return { text: ABILITIES + (lacksAi() ? ' For most of it you need to connect an AI first. Say “log in” and I’ll show you how.' : '') };
+  const found = self().find(text), place = kind === 'where' ? self().place(text, found) : null;
+  if (place) return { text: 'Here it is, under ' + place.path.join(', then ') + '.', place };
+  const answer = sure ? null : self().answer(text, found);
+  return answer && { text: answer };
+}
+
+// Somebody asked for something that only an AI can do, and there is none. Gives what was said.
+async function withoutAi(text, request, spoken) {
+  const own = answerAboutItself(text, false), said = own?.text ?? 'I need an AI for that, and none is connected yet. I’m opening the setup, and I’ll take you through it.';
+  answerHere(said, request, spoken);
+  await closeComposer();
+  if (own?.place) await showPlace(own.place); else if (!own) await guideSetup();
+  return said;
+}
+
+async function guideSetup(id) { await openPanel(); send(panel, 'setup', { start: true, provider: id }); }
 
 async function setUpAi(raw) {
   const { what, step, provider: id, free, quiet } = z.strictObject({
@@ -3174,7 +3239,7 @@ async function started() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refresh);
   await refresh();
   abilities = new Abilities({
-    controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'), lessonFile: path.join(home, 'lessons.json'), wordFile: path.join(home, 'words.json'),
+    self: aboutItself, controller, personality, memory: () => settings.useMemory ? memory : null, folder: path.join(home, 'plugins'), macroFile: path.join(home, 'macros.json'), lessonFile: path.join(home, 'lessons.json'), wordFile: path.join(home, 'words.json'),
     guide: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'), 'plugins', 'README.md'),
     // A test profile can use a list of its own.
     store: { source: process.env.WORMDIVE_HOME && process.env.WORMDIVE_PLUGIN_LIST || require('../package.json').plugins, version: app.getVersion() },
@@ -3207,8 +3272,8 @@ async function started() {
     known: (text) => { problems.note('app', text, { source: 'This PC' }); }, onChange: (view) => send(panel, 'needs', view),
   });
   await needs.check();
-  // Somebody new sees where to choose an AI, and not only the bar.
-  if ((needs.stopped || firstStart && lacksAi()) && !process.env.WORMDIVE_QUIET) showPanel();
+  // The first thing to do is to connect an AI, so somebody new gets the guide for it, and not only the bar.
+  if (!process.env.WORMDIVE_QUIET) { if (needs.stopped) showPanel(); else if (firstStart && lacksAi()) guideSetup().catch(() => {}); }
 }
 
 let voiceMode = 'control';

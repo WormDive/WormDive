@@ -151,7 +151,7 @@ These checks depend on what an app reports about its controls, so watch sensitiv
 ### Keys, voice, and the bar
 
 - **Controls** sets the keys for the text box, talking, hands-free, clips, and showing or hiding the bar, and where the bar sits. Side mouse buttons work too.
-- **Voice** sets the microphone and speakers, with a test for each, the activation term, whether hands-free starts with WormDive, and the reply voice. An answer is read aloud while the AI is still writing it, if the AI service sends it piece by piece. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free. Speech recognition frees its memory after 5 minutes without use, unless hands-free is on, and loads again when you talk.
+- **Voice** sets the microphone and speakers, with a test for each, its name (the activation term), whether hands-free starts with WormDive, and the reply voice. An answer is read aloud while the AI is still writing it, if the AI service sends it piece by piece. If the chosen microphone or speakers are unplugged, WormDive uses the Windows default until they are back. Voices run on this PC and are free. Speech recognition frees its memory after 5 minutes without use, unless hands-free is on, and loads again when you talk.
 - If Windows blocks the microphone, no speakers are found, or the sound is off, a notification says so, at most once a week for each reason. Click it to open the right page of Windows Settings, or turn these notifications off under **Voice**.
 - Replies appear in a reply bubble and leave by themselves. Hiding the bar keeps WormDive in the tray. To exit, right-click the tray icon and choose Quit.
 
@@ -314,6 +314,15 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
 - The file **app-maps.json** in your WormDive data folder holds the names of buttons that WormDive saw in your apps and how to get to them. **app-icons.json** holds the names of buttons that show only an icon, each with a tiny gray picture of 16 × 16 points to know it again. Neither is encrypted, and only the names that a task needs go to the AI. **Delete all** next to **Steps and wordings** empties both.
 - History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, but no replies about what you copied or what was said on this PC. It stores the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **History** turns it off.
+
+## Common questions
+
+- **What can you do?** Ask WormDive itself: “what can you do?”, “can you translate a meeting?”, or “where do I change your voice?”. It knows this guide and its own window, tells you how something works, and opens the right page. This also works before an AI is connected.
+- **Are you free, or do you cost money?** WormDive itself is free for personal use. The AI that you connect can cost money, such as a plan or an API key. There are free models too, under **AI > Compare models**.
+- **Do you run on a Mac, Linux, or a phone?** Not yet. WormDive runs on Windows 10 and 11 with a 64-bit processor, and there is no version for Mac, Linux, or phones.
+- **Do you work offline, without the internet?** Partly. Simple commands, voice recognition, and an AI that runs on this PC work without the internet. Any other AI needs it.
+- **Do you store my conversations and requests?** On this PC only. History keeps your last tasks in the data folder until you clear it, and you can turn it off under **History**. The AI that you chose receives your request and what it needs to see for it.
+- **How do I log in or connect an AI?** Say “log in”, or open **AI** and choose **Set it up step by step**. WormDive shows each step and marks where to click.
 
 ## Limits
 

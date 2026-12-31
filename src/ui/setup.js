@@ -90,7 +90,23 @@
   byId('provider').addEventListener('change', (event) => { if (event.isTrusted) chosen(); });
   byId('key').addEventListener('change', () => { if (step === 'key' && byId('key').value.trim()) show('test'); });
   document.addEventListener('tested', ({ detail }) => { if (['key', 'test', 'failed'].includes(step)) finish(detail); });
-  on('setup', async ({ provider: id, state, start }) => {
+  // Opens the page that was asked for and marks the place on it for a while.
+  let marked;
+  async function go({ tab, part, id }) {
+    await openTab(tab);
+    if (part) openPart(part);
+    if (step) return;
+    const box = id && byId(id), place = box ? box.closest('label') ?? box : null;
+    if (!place?.checkVisibility()) return;
+    clearTimeout(marked);
+    for (const old of document.querySelectorAll('.ringed')) old.classList.remove('ringed');
+    place.classList.add('ringed');
+    place.scrollIntoView({ block: 'center' });
+    marked = setTimeout(() => place.classList.remove('ringed'), 12_000);
+  }
+
+  on('setup', async ({ provider: id, state, start, go: place }) => {
+    if (place) return go(place);
     // Nothing was installed for a long time: look again instead of asking for a sign-in.
     if (!start) return void (step && provider() === id && (state === 'late' && step === 'missing' ? begin(id) : follow(state)));
     await openTab('ai');

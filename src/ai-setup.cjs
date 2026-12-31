@@ -27,7 +27,12 @@ const WANTS = [
   new RegExp('^' + HELP + String.raw`(?:set|hook)(?:ting|ing)? ` + AI + ' up$', 'i'),
   new RegExp('^' + HELP + String.raw`(?:the |your )?ai setup$`, 'i'),
 ];
-const wantsSetup = (text) => { const said = String(text).trim().replace(/[’‘]/g, "'").replace(/[.!?\s]+$/, '').replace(/^(?:(?:okay|ok|hey|so|um+|uh+|alright|all right)[\s,]+)+/i, ''); return said.length < 90 && WANTS.some((form) => form.test(said)); };
+// With no AI connected, there is hardly anything else to log in to, so fewer words are enough.
+const FIRST = new RegExp('^' + HELP + String.raw`(?:(?:(?:let|get|have) (?:me|us|this|it|you) )?(?:(?:log|sign)(?:ged|ging|ing)?(?: me| you)?[\s-]?(?:in(?:to)?|on|up)|authenticate|get(?:ting)? (?:started|going|set up|connected)|connect(?: you| it| this)?|set(?:ting)?(?: (?:you|this|it|everything|things|wormdive))?[\s-]?up(?: (?:you|this|wormdive|everything|my account))?|(?:start|begin|do|run|open)(?: the)? (?:setup|set-up|login|log-in|sign-in|onboarding))|(?:login|setup|sign-in|onboarding))(?: (?:now|please|here|first|again|to (?:you|wormdive|my account|an? account)|my account|with (?:my|an?) account|my account))*$`, 'i');
+const HAVE = new RegExp(String.raw`^(?:(?:i (?:have|.ve got|got|pay for|use)|i.ve got|use|with|here.s|let.s use|can (?:i|you) use|(?:how|where) do i (?:put|add|enter|use|connect|log in to|sign in to)) )` + AI.replace('ai|', '') + String.raw`(?: (?:subscription|login|plus|pro|max|key))?$`, 'i');
+const WHY = /^(?:why (?:aren.t|are|isn.t|is|don.t|won.t|can.t) (?:you|it|this)(?: not)? (?:work(?:ing)?|connect(?:ed|ing)?|logged in|signed in|answer(?:ing)?|do(?:ing)? anything)|(?:it|this) (?:says|said) (?:i.m |i am |you.re |it.s )?not (?:logged|signed) in|(?:i.m|i am|you.re) not (?:logged|signed) in|what (?:do i do|now|should i do)(?: (?:first|now|next))?|where do i (?:log|sign) in|which ai (?:do i need|should i use))$/i;
+// none: no AI is connected yet.
+const wantsSetup = (text, none = false) => { const said = String(text).trim().replace(/[’‘]/g, "'").replace(/[.!?\s]+$/, '').replace(/^(?:(?:okay|ok|hey|hi|well|so|now|then|um+|uh+|alright|all right)[\s,]+)+/i, ''); return said.length < 90 && [...WANTS, ...(none ? [FIRST, HAVE, WHY] : [])].some((form) => form.test(said)); };
 // The program that the words name, or null.
 const named = (text) => /claude/i.test(text) ? 'claude' : /chat ?gpt|codex/i.test(text) ? 'codex' : null;
 
