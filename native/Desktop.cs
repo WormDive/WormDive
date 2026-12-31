@@ -190,6 +190,7 @@ internal static partial class Desktop
             case "tune": return Tune(request);
             case "playFor": return PlayFor(request);
             case "playing": return HowItGoes(NowPlaying());
+            case "tellPlay": { Game played = NowPlaying(); if (played.Tell != null) played.Tell(request.ContainsKey("what") ? (string)request["what"] : null); return true; }
             case "quit": NowPlaying().Quit = (string)request["why"]; return true;
             case "moments": return Recent(request);
             case "samePlace": return SamePlace(request);

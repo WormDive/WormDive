@@ -171,11 +171,23 @@ const gamePage = (() => {
     }
   }
 
+  async function setups(request) {
+    const list = await call('game-setups', request);
+    byId('game-setups').hidden = !list.length;
+    byId('setup-list').replaceChildren(...list.map(({ id, name, asked, result, when }) => {
+      const row = make('div', '', 'tab-head'), about = make('p', name);
+      about.append(make('small', ' ' + [asked && '“' + asked + '”', result, day(when)].filter(Boolean).join(', '), 'muted'));
+      row.append(about, button('Remove', () => setups({ remove: true, id }), { name, remove: true }));
+      return row;
+    }));
+  }
+  byId('clear-setups').addEventListener('click', () => { if (window.confirm('Delete what worked in all games?')) setups({ remove: true }); });
+
   // Many changes can come in a row while it practices.
   async function refresh() {
     if (!shown || asking) return;
     asking = true;
-    try { view = await call('games', { what: 'list' }); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
+    try { view = await call('games', { what: 'list' }); await setups(); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
     setTimeout(() => { asking = false; }, 500);
   }
 
@@ -195,5 +207,5 @@ const gamePage = (() => {
   byId('get-game-training').addEventListener('click', () => { openTab('plugins'); openPart('store'); });
   byId('check-games').addEventListener('click', () => act({ what: 'check' }));
   on('games-changed', refresh);
-  return { load: () => { shown = true; act({ what: 'list' }); windows(); objectPage.load(); } };
+  return { load: () => { shown = true; act({ what: 'list' }); setups().catch(() => {}); windows(); objectPage.load(); } };
 })();

@@ -1,6 +1,7 @@
 // What reacts to the screen goes on while the AI thinks, so a game never stands still. The AI looks on, changes the rules without a
 // break, and does single inputs in between. All of that is in this file. native/Game.cs does the reacting.
 const { setTimeout: delay } = require('node:timers/promises');
+const { whatItSays, linesOf } = require('./round-words.cjs');
 
 // So short a try is waited for. Everything longer goes on beside the AI.
 const TRY = 15, FIRST_LOOK = 1500;
@@ -14,11 +15,13 @@ const PROOF = 3500, GLANCE = 500, PATIENCE = 8;
 
 // What is wrong, in words that say what to change, or null. now: how it goes. since: seconds since it began.
 function trouble(now, { how, fire = 'tap' }) {
-  if (!now) return null;
+  // A replay or a menu is no mistake. The PC waits, and ends it by itself if that takes long.
+  if (!now || now.resting) return null;
   const { seconds, targetSeenPercent: seen, sinceTargetSeconds: gone, shots = 0, hits = 0 } = now;
   if (now.viewStuck) return 'The view does not turn when the mouse moves. The round may not have begun yet, a menu may be open, or this game turns the view with keys.';
   if (how === 'keys' && seconds > 2 && now.ownFigureSeenPercent < 20) return 'The own figure is hardly ever found. Give me by another color, by a learned object, or by atX,atY.';
-  if (seconds > 2 && (seen < 5 || gone > 5)) return 'Nothing that fits target was seen ' + (seen < 5 ? 'yet' : 'for ' + Math.round(gone) + ' seconds') + '. Take its color again from a picture that shows it, or teach it with learn_object. The round may also be over.';
+  if (seconds > 2 && (seen < 5 || gone > (now.lookingAround ? 9 : 5))) return 'Nothing that fits target was seen ' + (seen < 5 ? 'yet' : 'for ' + Math.round(gone) + ' seconds') + '. Take its color again from a picture that shows it, or teach it with learn_object. The round may also be over.';
+  if (now.onlyBars && fire === 'hold' && now.onTargetPercent < 15) return 'Only the bars over the figures have this color. Take a color of the figures themselves.';
   if (fire === 'tap' && shots >= 12 && hits < shots * 0.25) return 'Most shots change nothing. What is aimed at may not be a target, or it takes several hits, and then fire hold is right.';
   if (how === 'camera' && seconds > 3 && now.onTargetPercent !== null && now.onTargetPercent < 15) return 'The aim hardly ever reaches the target. Something else on the screen may have the same color. Limit area, or take another color.';
   return null;
@@ -27,13 +30,44 @@ function trouble(now, { how, fire = 'tap' }) {
 class Playing {
   // run: the reacting itself, until it ends. native: the helper.
   // goal: how and fire of play, when it goes by a goal and not by rules.
-  constructor({ native, allowed, run, goal = null }) {
-    Object.assign(this, { native, allowed, goal, began: Date.now(), looked: Date.now(), result: null, finish: null });
+  // words: reads what stands in the window of the game.
+  constructor({ native, allowed, run, goal = null, words = null }) {
+    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: false });
     this.done = run.then((result) => result, (error) => ({ reactions: [], ended: error.message })).then(async (result) => {
       const sight = await this.finish?.();
-      this.result = { ...result, ...sight };
+      this.result = { ...this.kept(result), ...sight };
       return this.result;
     });
+  }
+
+  // What was found out about the game is for the next time and not for the AI.
+  kept({ learned, ...state }) { if (learned) this.learned = learned; return state; }
+
+  async state() { const state = await this.native.request('playing').catch(() => null); return state && this.kept(state); }
+
+  // Reads the screen only when something looks different: the hands rest, another scene came, or there is nothing to go for.
+  async signs(state) {
+    if (!this.words || !state || this.result) return;
+    const plays = !state.resting && state.targetSeenPercent > 30 && state.sinceTargetSeconds < 0.5;
+    if (!this.usual) {
+      if (!plays || state.seconds <= 1 || this.reading) return;
+      this.reading = true;
+      this.usual = new Set(linesOf(await this.words().catch(() => '')));
+      this.reading = false;
+      return;
+    }
+    const doubt = state.resting || state.scenes > this.scenes || state.sinceTargetSeconds > 2;
+    if (!doubt && !this.told || Date.now() - this.readAt < 1400) return;
+    this.readAt = Date.now();
+    this.scenes = state.scenes ?? 0;
+    const text = await this.words().catch(() => null);
+    if (text === null || this.result) return;
+    // While there is still something to go for, only words that leave no doubt count. The names in a list of who hit whom do not.
+    const found = whatItSays(text, this.usual), said = found?.exact || state.resting || state.sinceTargetSeconds > 1 ? found : null, wait = said?.kind === 'wait' ? 'the screen says “' + said.words + '”' : '';
+    if (said?.kind === 'over') return void this.stop('the screen says “' + said.words + '”, so the round is over or a menu is open');
+    if (wait === this.told) return;
+    this.told = wait;
+    await this.native.request('tellPlay', wait ? { what: wait } : {}).catch(() => {});
   }
 
   // The rules may use the same kinds of inputs as those that the user has agreed to.
@@ -53,7 +87,7 @@ class Playing {
     this.looked = now;
     if (this.result) return { text: { over: true, ...this.result } };
     const [state, recent] = await Promise.all([
-      this.native.request('playing').catch(() => null),
+      this.state(),
       since > 700 ? this.native.request('moments', { since }).catch(() => null) : null,
     ]);
     if (!state) return this.result ? { text: { over: true, ...this.result } } : {};
@@ -65,7 +99,9 @@ class Playing {
     let state = null, wrong = null;
     for (const until = Date.now() + PROOF; Date.now() < until && !this.result;) {
       if (await this.wait(GLANCE, signal)) break;
-      state = await this.native.request('playing').catch(() => state);
+      state = await this.state() ?? state;
+      // Read beside, so that the first seconds take no longer.
+      this.signs(state).catch(() => {});
       wrong = trouble(state, this.goal);
     }
     return { state, wrong };
@@ -75,7 +111,8 @@ class Playing {
   async guard(signal) {
     for (let bad = 0; !this.result && this.goal;) {
       if (await this.wait(1000, signal)) return;
-      const wrong = trouble(await this.native.request('playing').catch(() => null), this.goal);
+      const state = await this.state(), wrong = trouble(state, this.goal);
+      await this.signs(state);
       bad = wrong ? bad + 1 : 0;
       if (bad >= PATIENCE) return void this.stop(wrong);
     }

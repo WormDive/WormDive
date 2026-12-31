@@ -261,6 +261,16 @@ Game training is for games that are played with the keyboard, have a fairly stea
 
 **Objects**, also under **Games**, lets WormDive recognize things in a game, such as coins, doors, or enemies, at other angles, sizes, and distances. **Download** fetches the vision model for it once (89 MB). Then open the game, take a picture, draw a box around one of them, and give it a name. Or leave that to your AI: “This is a barrel. Find the others.” After that, ask for what you want, such as “collect the coins” or “turn toward the nearest enemy”. Your AI sets the rules, and WormDive looks many times a second and reacts by itself. It plays on while your AI thinks and improves the rules, so nothing is missed in between. Two or three examples from different sides make it much surer. If it mixes something up, say so, such as “that is a rock, not a coin”.
 
+While it plays by such a goal, WormDive looks after the round by itself:
+
+- In a replay, a loading screen, or a menu it presses nothing. It goes on when the game does, and ends when the round is over or the wait takes longer than about ten seconds.
+- When the view ends up at the sky, at the floor, or turned away, it looks around until it finds something to go for again.
+- It leaves out the bars that show the health of a figure, and things that belong to the screen and not to the game.
+- In games with jumps it learns how long a jump takes and when to begin it.
+- When a round went well, it keeps how it was done and begins with that the next time in this game. **Games > What worked in your games** lists this. You can delete each one there. It stays in **game-setups.json** in the WormDive data folder.
+
+To tell a menu from a round, it reads the words in the window of the game on this PC, and only when something looks different.
+
 The recognizing happens on this PC, quickly on a graphics card and about once a second without a fast one. Things that are very small, far away, or mostly hidden are missed. What it learned stays in the **objects** folder of the WormDive data folder until you remove it under **Games**.
 
 ### Plugins and macros

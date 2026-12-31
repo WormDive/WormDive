@@ -20,6 +20,8 @@ internal static partial class Desktop
         public string Quit;
         // How a game played by a goal goes. Rules have their own counts.
         public Func<object> Say;
+        // What the words on the screen say it is, or null when it goes on
+        public Action<string> Tell;
         // New duration, idle time, and limit
         public long[] Next;
     }

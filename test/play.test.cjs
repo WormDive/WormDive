@@ -89,7 +89,7 @@ test('buttons of the mouse are understood in many words', () => {
 test('the PC hits what moves and stays on what turns around', { skip: process.platform !== 'win32' }, (t) => {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'wormdive-pilot-')), program = path.join(folder, 'world.exe'), root = path.resolve(__dirname, '..');
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(__dirname, 'fixtures', 'pilot-world.cs')], { encoding: 'utf8' });
+  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(__dirname, 'fixtures', 'pilot-world.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout);
   const games = spawnSync(program, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse);
   const mean = (kind, value) => { const list = games.filter((one) => one.kind === kind); return list.reduce((sum, one) => sum + value(one), 0) / list.length; };

@@ -61,6 +61,7 @@ const { Feed } = require('./ui-feed.cjs');
 const { Remarks } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
 const { ENDED } = require('./playing.cjs');
+const { GameSetups } = require('./game-setups.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
@@ -2735,6 +2736,9 @@ function initializeIpc() {
       case 'browser-link': return manageBrowserLink(value);
       case 'games': return manageGames(value);
       case 'objects': return manageObjects(value);
+      case 'game-setups':
+        if (value?.remove) controller.setups.remove(value.id === undefined ? undefined : z.number().int().parse(value.id));
+        return controller.setups.list();
       case 'objects-done':
         if (value.id === 0) objectPage.ready(); else objects.answer(value);
         return;
@@ -3103,6 +3107,7 @@ async function started() {
     home: app.getPath('home'), places: Object.fromEntries(PLACES.map((name) => [name, app.getPath(name)])),
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
+  controller.setups = new GameSetups(path.join(home, 'game-setups.json'));
   controller.commands = new Commands({ home: app.getPath('home'), resolve: (folder) => controller.files.resolve(folder) });
   controller.connections = new Connections({
     file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),

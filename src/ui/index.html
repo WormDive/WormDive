@@ -525,6 +525,11 @@
           <div id="shared-games"></div>
         </div>
           <p id="game-note" class="hint" role="status"></p>
+          <div class="card group" id="game-setups" hidden>
+            <div class="tab-head"><h3>What worked in your games</h3><button type="button" id="clear-setups" class="plain remove">Delete all</button></div>
+            <p class="hint">When your AI has played a round well, WormDive keeps how it was done and begins with that the next time. It stays on this PC.</p>
+            <div id="setup-list"></div>
+          </div>
           <div class="card group" id="game-objects">
             <div class="tab-head"><h3>Objects</h3><div class="account-actions"><button type="button" id="objects-remove" class="plain remove" hidden>Remove</button><button type="button" id="objects-act">Download</button></div></div>
             <p class="hint">WormDive can recognize things in a game, such as coins, doors, or enemies, also when they turn or are far away. Show it one, and it finds the others. Then ask for what you want, such as “collect the coins”. The recognizing happens on this PC. What to do with it is up to your AI.</p>

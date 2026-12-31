@@ -139,7 +139,7 @@ internal static partial class Desktop
         return at;
     }
 
-    private static List<Pilot.Seen> LookFor(List<Target> targets, Bitmap image, Rectangle area)
+    private static List<Pilot.Seen> LookFor(List<Target> targets, Bitmap image, Rectangle area, double high)
     {
         var found = new List<Pilot.Seen>();
         BitmapData data = null;
@@ -150,7 +150,10 @@ internal static partial class Desktop
                 if (target.Object != null || target.Picture != null) continue;
                 if (target.IsStill) { found.Add(target.Still); continue; }
                 if (data == null) data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                int from = found.Count;
                 Patches(target, data, area.Size, area, found);
+                // A figure that is moved, such as a paddle, can look like a bar itself.
+                if (target.Kind != 2) Pilot.WithoutBars(found, from, high);
             }
         }
         finally { if (data != null) image.UnlockBits(data); }
@@ -201,9 +204,17 @@ internal static partial class Desktop
         Pilot.Fire kind = fire == "tap" ? Pilot.Fire.Tap : fire == "hold" ? Pilot.Fire.Hold : Pilot.Fire.None;
         Pilot.Way way = camera ? Pilot.Way.Camera : cursor ? Pilot.Way.Cursor : Pilot.Way.Keys;
         // Learned objects are seen less often than colors and pictures, so each has a clock of its own.
-        Pilot quick = new Pilot(way, kind, inner.right, cooldown), slow = new Pilot(way, kind, inner.right, cooldown);
+        Pilot quick = PilotOf(request, way, kind, inner, cooldown), slow = PilotOf(request, way, kind, inner, cooldown);
         Walker walker = keys ? new Walker(moves["left"].Keys.Count + moves["right"].Keys.Count > 0, moves["up"].Keys.Count + moves["down"].Keys.Count > 0, moves["act"].Keys.Count > 0, area.Width) : null;
-        bool weaponDown = false;
+        if (keys && request.ContainsKey("jump"))
+        {
+            var known = (Dictionary<string, object>)request["jump"];
+            walker.Jump = new Jumper(Number(known, "air"), Number(known, "delay"), Number(known, "shift"));
+        }
+        var referee = new Referee();
+        double judgedAt = 0;
+        int cutsSeen = 0;
+        bool standing = false, weaponDown = false, seenNow = false;
         int inputs = 0, acts = 0;
         string ended = "time";
         var cleared = new HashSet<long>();
@@ -222,8 +233,11 @@ internal static partial class Desktop
             bool objects = false, others = false, wantsObject = false;
             foreach (Target target in targets) { if (target.Object != null) { objects = true; if (target.Kind == 0) wantsObject = true; } else others = true; }
             Pilot pilot = wantsObject ? slow : quick;
+            var taken = new List<string>();
+            foreach (Target target in targets) { taken.Add(target.Object == null && target.Picture == null && !target.IsStill ? ColorTranslator.ToHtml(target.Wanted) : null); if (target.Kind == 2 && target.IsStill) standing = true; }
             now = game = new Game { Rules = new List<Rule>(), Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
             ClearMoments();
+            now.Tell = referee.Tell;
             now.Say = delegate
             {
                 double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
@@ -235,6 +249,11 @@ internal static partial class Desktop
                     onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
                     viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
                     keyChanges = keys ? (int?)inputs : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
+                    resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
+                    onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
+                    // For the next time in this game. The AI does not get it.
+                    learned = new { colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
+                        jump = keys && walker.Jump.Air > 0 || keys && walker.Jump.Shift != 0 ? new { air = walker.Jump.Air, delay = walker.Jump.Delay, shift = walker.Jump.Shift } : null },
                 };
             };
             long until = duration > 0 ? Clock.ElapsedMilliseconds + duration : long.MaxValue;
@@ -247,6 +266,7 @@ internal static partial class Desktop
                     foreach (Rule rule in held) if (rule.Down) Press(rule, false);
                     if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
                     wantedLast = Instant;
+                    referee.Skip(Instant);
                     Monitor.Wait(Queue, 40);
                     continue;
                 }
@@ -254,7 +274,7 @@ internal static partial class Desktop
                 {
                     CheckControl(version);
                     if (GetForegroundWindow() != window) { ended = "another window came forward"; break; }
-                    if (idle > 0 && Instant - wantedLast > idle) { ended = "nothing to go for was seen for " + idle / 1000 + " seconds"; break; }
+                    if (referee.Hold == null && idle > 0 && Instant - wantedLast > idle) { ended = "nothing to go for was seen for " + idle / 1000 + " seconds"; break; }
                     double time = Instant, shown;
                     List<Pilot.Seen> things = null, known = null;
                     // Only a new picture is read. That keeps the load on the game low.
@@ -263,9 +283,10 @@ internal static partial class Desktop
                         lookedAt = (long)time;
                         Grab(reader, image, area.Location, area.Size);
                         shownLast = shown;
-                        things = Placed(LookFor(targets, image, area), camera, middle);
+                        things = Placed(LookFor(targets, image, area, inner.bottom), camera, middle);
                         quick.Look(things, shown);
                         if (Clock.ElapsedMilliseconds - filmed > 500) { filmed = Clock.ElapsedMilliseconds; Remember(image, filmed); }
+                        if (time - judgedAt > 240) { judgedAt = time; referee.See(Points(image), pilot.TurnedX, pilot.TurnedY, time); }
                     }
                     Sight seen = sight;
                     if (objects && seen != null && seen.At > objectAt)
@@ -273,7 +294,7 @@ internal static partial class Desktop
                         objectAt = seen.At;
                         known = Placed(Recognized(targets, seen, area), camera, middle);
                         slow.Look(known, seen.At);
-                        if (!others && Clock.ElapsedMilliseconds - filmed > 500) { filmed = Clock.ElapsedMilliseconds; Grab(reader, image, area.Location, area.Size); Remember(image, filmed); }
+                        if (!others && Clock.ElapsedMilliseconds - filmed > 500) { filmed = Clock.ElapsedMilliseconds; Grab(reader, image, area.Location, area.Size); Remember(image, filmed); referee.See(Points(image), pilot.TurnedX, pilot.TurnedY, time); }
                     }
                     List<Pilot.Seen> main = wantsObject ? known : things;
                     if (main != null || keys && (things ?? known) != null)
@@ -284,14 +305,30 @@ internal static partial class Desktop
                         foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else wanted = true; }
                         if (wanted) { withTarget++; wantedLast = Instant; }
                         if (me) withMe++;
+                        seenNow = wanted;
                     }
                     time = Instant;
+                    // A replay or a menu: nothing is pressed, and it goes on when the game does.
+                    string over = referee.Judge(time, camera ? (bool?)CursorShown() : null, seenNow, pilot.Shots, camera && pilot.Unsure && seenNow);
+                    if (over != null) { ended = "the round stopped: " + over; break; }
+                    if (referee.Hold != null)
+                    {
+                        foreach (Rule rule in held) if (rule.Down) Press(rule, false);
+                        if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
+                        wantedLast = time;
+                        if (!camera || !referee.MayTurn) { Monitor.Wait(Queue, 15); continue; }
+                    }
                     if (keys)
                     {
                         var goals = quick.Courses(0, time); goals.AddRange(slow.Courses(0, time));
                         var threats = quick.Courses(1, time); threats.AddRange(slow.Courses(1, time));
                         var own = quick.Courses(2, time); own.AddRange(slow.Courses(2, time));
                         var next = new Walker.Keys();
+                        if (things != null || known != null)
+                        {
+                            walker.Jump.Watch(own.Count > 0 ? (Pilot.Course?)own[0] : null, threats, standing, referee.Cuts > cutsSeen, time);
+                            cutsSeen = referee.Cuts;
+                        }
                         if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
                         inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
                         Rule act = moves["act"];
@@ -315,6 +352,7 @@ internal static partial class Desktop
                             }
                             else act.Shoot = act.Down = false;
                         }
+                        if (referee.Hold != null) { act.Shoot = act.Down = false; }
                         if (act.Shoot) { if (byKey) { Press(fireKeys, true); fireKeys.Release = Clock.ElapsedMilliseconds + 40; } else Send(Mouse(0, 0, 0, button), Mouse(0, 0, 0, button << 1)); }
                         else if (byKey && kind == Pilot.Fire.Tap && fireKeys.Down && Clock.ElapsedMilliseconds >= fireKeys.Release) Press(fireKeys, false);
                         if (kind == Pilot.Fire.Hold && act.Down != (byKey ? fireKeys.Down : weaponDown))
@@ -338,6 +376,48 @@ internal static partial class Desktop
             timeEndPeriod(1);
         }
         return new { ended = ended, played = now.Say() };
+    }
+
+    private static double Number(Dictionary<string, object> source, string name) { return source.ContainsKey(name) && source[name] != null ? Convert.ToDouble(source[name], System.Globalization.CultureInfo.InvariantCulture) : 0; }
+
+    // What was found out about the view of this game the last time saves measuring it again.
+    private static Pilot PilotOf(Dictionary<string, object> request, Pilot.Way way, Pilot.Fire kind, Rect inner, int cooldown)
+    {
+        var view = request.ContainsKey("view") ? (Dictionary<string, object>)request["view"] : new Dictionary<string, object>();
+        return new Pilot(way, kind, inner.right, cooldown, Number(view, "x"), Number(view, "y"), Number(view, "lag")) { High = inner.bottom };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorState { public int Size, Flags; public IntPtr Handle; public Point At; }
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CursorState state);
+    private static bool CursorShown()
+    {
+        var state = new CursorState { Size = Marshal.SizeOf(typeof(CursorState)) };
+        return GetCursorInfo(ref state) && (state.Flags & 1) != 0;
+    }
+
+    // The picture as 32 by 18 gray points, each from four places
+    private static byte[] Points(Bitmap image)
+    {
+        const int Columns = 32, Rows = 18;
+        var points = new byte[Columns * Rows];
+        BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            for (int i = 0; i < points.Length; i++)
+            {
+                int sum = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    int x = Math.Min(image.Width - 1, (int)((i % Columns + (k % 2 == 0 ? 0.3 : 0.7)) * image.Width / Columns)), y = Math.Min(image.Height - 1, (int)((i / Columns + (k < 2 ? 0.3 : 0.7)) * image.Height / Rows));
+                    int value = Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4);
+                    sum += (value >> 16 & 255) * 77 + (value >> 8 & 255) * 151 + (value & 255) * 28;
+                }
+                points[i] = (byte)(sum >> 10);
+            }
+        }
+        finally { image.UnlockBits(data); }
+        return points;
     }
 
     private static List<ushort> KeysOf(Dictionary<string, object> request, string name)

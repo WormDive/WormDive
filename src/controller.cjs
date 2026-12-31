@@ -438,6 +438,7 @@ class Controller extends EventEmitter {
       session.observeAfter = Date.now();
       this.pump();
     }
+    const known = this.setups?.items.length && session.mode === 'control' && !this.playing(session) ? this.native.request('state', { display: this.display }).catch(() => null) : null;
     this.see(session);
     // Only a picture from after this call counts, because an older one can show the time before an input.
     const asked = Date.now(), until = asked + 5000;
@@ -452,8 +453,12 @@ class Controller extends EventEmitter {
     const { data, width, height, foreground, bounds, active } = this.latest;
     const frameId = shortId('f');
     session.frame = { foreground, bounds, id: frameId, time: this.latest.started, data };
+    // Said once for each window.
+    const front = await known, played = front && front.foreground === foreground && !session.toldSetups?.has(foreground) ? this.setups.told(front) : null;
+    if (played) (session.toldSetups ??= new Set()).add(foreground);
     return {
       text: {
+        ...(played && { playedBefore: played }),
         frameId, width, height, mode: session.mode,
         ...(session.focusedWindow ? { targetWindowFocused: foreground === session.focusedWindow } : {}),
         ...(this.displays.length > 1 && { displays: this.displays.map(({ id, position, bounds: { width, height } }) => ({
@@ -845,7 +850,16 @@ class Controller extends EventEmitter {
   }
 
   // The AI says once what to go for. From then on native/Skills.cs plays, and the AI is asked again only when it ends or goes wrong.
-  async playFor(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds }, signal) {
+  async playFor(session, frame, { asBefore, ...given }, signal) {
+    if (asBefore === undefined) return this.playNow(session, frame, given, signal);
+    const before = this.setups?.get(asBefore);
+    if (!before) throw new Error('Nothing is known under that number. Say what to go for. Nothing was performed.');
+    // What is given now counts more than what worked then.
+    return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
+  }
+
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds }, signal, before) {
+    const goal = { how, target, avoid, me, fire, fireWith, keys, area };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
     for (const { kind, ...one } of targets) {
@@ -870,14 +884,17 @@ class Controller extends EventEmitter {
         const { action, control } = await this.aim({ type: 'click', button: 'left', count: 1, ...first }, frame);
         if (!await this.input(session, frame, { ...action, control }, signal, 0)) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
       }
+      const front = this.setups ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
       const run = this.native.request('playFor', {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
-        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...moves, ...(quick && { act: quick }),
+        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
       });
-      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run: run.then(({ ended, played }) => ({ ...played, ended })), goal: { how, fire } });
+      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run: run.then(({ ended, played }) => ({ ...played, ended })), goal: { how, fire },
+        words: async () => (await this.native.request('view', { window: frame.foreground, read: 'some', keep: null, send: null })).text });
       play.finish = finish;
+      play.done.then((result) => { if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
     } catch (error) { await finish?.(); throw error; }
     play.done.then(({ shots, hits, seconds: time = 0 }) => { if (this.session === session) { session.log?.push('played for ' + time + ' s' + (shots ? ', ' + hits + ' hits with ' + shots + ' shots' : '')); this.update(); } });
     const { state, wrong } = await play.proof(session.abort.signal);
