@@ -7,6 +7,7 @@ const test = require('node:test');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/controller.cjs');
 const { desktopTools } = require('../src/protocol.cjs');
+const { ShotLearner } = require('../src/shot-learning.cjs');
 const { trouble } = require('../src/playing.cjs');
 
 const area = { x: 0, y: 0, width: 1001, height: 1001 }, red = { color: '#ff0000' };
@@ -89,9 +90,9 @@ test('buttons of the mouse are understood in many words', () => {
 test('the PC hits what moves and stays on what turns around', { skip: process.platform !== 'win32' }, (t) => {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'wormdive-pilot-')), program = path.join(folder, 'world.exe'), root = path.resolve(__dirname, '..');
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(__dirname, 'fixtures', 'pilot-world.cs')], { encoding: 'utf8' });
+  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(root, 'native', 'Tactics.cs'), path.join(__dirname, 'fixtures', 'pilot-world.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout);
-  const play = (...dials) => spawnSync(program, dials, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse), games = play();
+  const play = (...dials) => spawnSync(program, dials, { encoding: 'utf8', maxBuffer: 1e8 }).stdout.trim().split('\n').map(JSON.parse), games = play();
   const mean = (kind, value, from = games) => { const list = from.filter((one) => one.kind === kind); return list.reduce((sum, one) => sum + value(one), 0) / list.length; };
   for (const kind of ['grid', 'cursor']) {
     assert.ok(mean(kind, ({ hits }) => hits / 20) > 7, kind + ' hits a second: ' + mean(kind, ({ hits }) => hits / 20));
@@ -103,6 +104,10 @@ test('the PC hits what moves and stays on what turns around', { skip: process.pl
   const shots = ({ shots: count }) => count, hits = ({ hits: count }) => count, slow = play('pause=300'), mad = play('pause=99999', 'ahead=99999', 'near=0'), late = play('ahead=-60');
   assert.ok(mean('grid', shots, slow) < mean('grid', shots) * 0.6 && mean('grid', shots, slow) > 0, 'pause');
   assert.ok(mean('grid', hits, mad) > 0, 'too much');
+  // Shots that take time to arrive miss at first. What the single shots tell puts that right.
+  const learner = new ShotLearner({ fire: 'tap' }), best = { ahead: 0, near: 1 }, cursor = (one) => one.kind === 'cursor', before = play('fly=60', 'vary=40'), said = learner.tell({ shots: before.filter(cursor).slice(0, 2).flatMap(({ log }) => log) }, best);
+  assert.ok(said?.ahead > 20, JSON.stringify(said));
+  assert.ok(mean('cursor', hits, play('fly=60', 'ahead=' + said.ahead)) > mean('cursor', hits, play('fly=60')) * 1.3, 'learned from shots');
   assert.ok(mean('track', ({ on }) => on, late) < mean('track', ({ on }) => on) - 0.02, 'ahead');
 });
 

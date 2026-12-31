@@ -234,13 +234,14 @@ const gamePage = (() => {
   async function learning(request = { what: 'list' }) {
     const { items } = await call('game-learning', request);
     byId('clear-learning').hidden = !items.length;
-    byId('learning-list').replaceChildren(...items.map(({ id, name, text, rounds, history, unit, versions }) => {
+    byId('learning-list').replaceChildren(...items.map(({ id, name, text, rounds, history, unit, versions, advice }) => {
       const box = make('div', '', 'group'), row = make('div', '', 'tab-head'), about = make('p', name), actions = make('div', '', 'account-actions');
       about.append(make('small', ' ' + rounds + (rounds === 1 ? ' round, ' : ' rounds, ') + text, 'muted'));
       if (versions) actions.append(button('Use earlier version', () => learning({ what: 'back', id }), { name, plain: true }));
       actions.append(button('Start over', () => window.confirm('Forget what WormDive has learned about playing “' + name + '”?') && learning({ what: 'remove', id }), { name, remove: true }));
       row.append(about, actions);
       box.append(row);
+      if (advice) box.append(make('p', 'Your AI suggested: ' + advice.why + (advice.better === null ? ' (not tried yet)' : advice.better ? ' (played better, kept)' : ' (played no better, dropped)'), 'hint'));
       if (history.length > 2) box.append(line(history, name + (unit && ', ' + unit)));
       return box;
     }));

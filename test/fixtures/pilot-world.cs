@@ -12,12 +12,15 @@ internal static class World
     private static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
     private const double Wide = 1600, High = 900, Focal = 800;
 
+    // How long a shot is on its way
+    private static double fly;
     private static readonly List<string[]> dials = new List<string[]>();
 
     private static void Main(string[] args)
     {
         // name=value: one dial of how it plays
         foreach (string arg in args) if (arg.Contains("=")) dials.Add(arg.Split('='));
+        foreach (string[] dial in dials) if (dial[0] == "fly") fly = double.Parse(dial[1], Plain);
         bool old = args.Length > 0 && args[0] == "old";
         string[] kinds = { "grid", "track", "flick", "sight", "cursor" };
         foreach (string kind in kinds)
@@ -39,6 +42,8 @@ internal static class World
         foreach (string[] dial in dials) pilot.Style.Set(dial[0], double.Parse(dial[1], Plain));
         var screen = new Queue<Shown>();
         var inputs = new Queue<Tuple<double, double, double, int>>();
+        // Where a shot goes is decided when it is fired, and it hits what is there when it arrives.
+        var flying = new Queue<double[]>();
         double tick = 0, step = 1000 / fps, until = 20000, on = 0, fired = 0, firedOn = 0, nextOld = 0, nextClick = 0;
         int shots = 0, hits = 0, gone = 0;
         bool down = false;
@@ -54,13 +59,14 @@ internal static class World
                     var input = inputs.Dequeue();
                     if (camera) { viewX += input.Item2 * speed; viewY = Math.Max(-1.5, Math.Min(1.5, viewY - upside * input.Item3 * speed)); }
                     else if (input.Item4 != 2 && input.Item4 != 3 && input.Item4 != 1 || input.Item4 == 1) { if (!double.IsNaN(input.Item2)) { cursorX = input.Item2; cursorY = input.Item3; } }
-                    if (input.Item4 == 1)
-                    {
-                        shots++;
-                        for (int i = 0; i < things.Count; i++) if (Hit(things[i], camera, viewX, viewY, cursorX, cursorY)) { hits++; things[i] = New(kind, random, things, time); break; }
-                    }
+                    if (input.Item4 == 1) { shots++; flying.Enqueue(new[] { time + fly, viewX, viewY, cursorX, cursorY }); }
                     if (input.Item4 == 2) down = true;
                     if (input.Item4 == 3) down = false;
+                }
+                while (flying.Count > 0 && flying.Peek()[0] <= time)
+                {
+                    double[] shot = flying.Dequeue();
+                    for (int i = 0; i < things.Count; i++) if (Hit(things[i], camera, shot[1], shot[2], shot[3], shot[4])) { hits++; things[i] = New(kind, random, things, time); break; }
                 }
                 for (int i = 0; i < things.Count; i++)
                 {
@@ -106,8 +112,10 @@ internal static class World
             if (act.Shoot) inputs.Enqueue(Tuple.Create(time + 1.2, camera ? 0 : double.NaN, 0.0, 1));
             if (act.Down != down && hold) inputs.Enqueue(Tuple.Create(time + 1.2, camera ? 0 : double.NaN, 0.0, act.Down ? 2 : 3));
         }
-        Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"fps\":{1},\"delay\":{2},\"speed\":{3},\"seed\":{4},\"shots\":{5},\"hits\":{6},\"missed\":{7},\"on\":{8:0.000},\"clean\":{9:0.000},\"gain\":{10:0.000},\"lag\":{11:0},\"said\":[{12},{13},{14}]}}",
-            kind, fps, delay, speed, seed, shots, hits, gone, on / (until - 1500), fired > 0 ? firedOn / fired : 0, pilot.GainX / (Focal * speed), pilot.Lag, pilot.Shots, pilot.Hits, pilot.Misses));
+        var log = new List<string>();
+        if (fly > 0) foreach (Pilot.Shot one in pilot.Log) log.Add(string.Format(Plain, "[{0:0.0},{1:0.00},{2:0.00},{3}]", one.Lead, one.Off, one.Pace, one.Hit ? 1 : 0));
+        Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"fps\":{1},\"delay\":{2},\"speed\":{3},\"seed\":{4},\"shots\":{5},\"hits\":{6},\"missed\":{7},\"on\":{8:0.000},\"clean\":{9:0.000},\"gain\":{10:0.000},\"lag\":{11:0},\"said\":[{12},{13},{14}],\"log\":[{15}]}}",
+            kind, fps, delay, speed, seed, shots, hits, gone, on / (until - 1500), fired > 0 ? firedOn / fired : 0, pilot.GainX / (Focal * speed), pilot.Lag, pilot.Shots, pilot.Hits, pilot.Misses, string.Join(",", log)));
     }
 
     private static Thing New(string kind, Random random, List<Thing> others, double time)

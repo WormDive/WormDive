@@ -19,7 +19,7 @@ const folderFor = (t) => { const folder = mkdtempSync(path.join(os.tmpdir(), 'wo
 
 test('the PC finds the view again, leaves bars alone, jumps in time, and rests in a replay or a menu', { skip: process.platform !== 'win32' }, (t) => {
   const program = path.join(folderFor(t), 'rounds.exe');
-  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(__dirname, 'fixtures', 'rounds-world.cs')], { encoding: 'utf8' });
+  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(root, 'native', 'Tactics.cs'), path.join(__dirname, 'fixtures', 'rounds-world.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout);
   const rounds = spawnSync(program, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse), of = (kind) => rounds.filter((one) => one.kind === kind);
   for (const kind of ['sky', 'behind', 'floor']) for (const one of of(kind)) assert.ok(one.lost === 4 && one.back < 4000, JSON.stringify(one));

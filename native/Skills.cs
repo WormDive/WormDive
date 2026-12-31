@@ -199,7 +199,7 @@ internal static partial class Desktop
         var fireKeys = new Rule { Keys = KeysOf(request, "fireKeys") };
         bool byKey = fireKeys.Keys.Count > 0;
         var moves = new Dictionary<string, Rule>();
-        foreach (string name in new[] { "left", "right", "up", "down", "act" }) moves[name] = new Rule { Keys = KeysOf(request, name) };
+        foreach (string name in new[] { "left", "right", "up", "down", "act", "reload" }) moves[name] = new Rule { Keys = KeysOf(request, name) };
         int cooldown = Int(request, "cooldownMs"), duration = Int(request, "duration"), idle = Int(request, "idle");
         Pilot.Fire kind = fire == "tap" ? Pilot.Fire.Tap : fire == "hold" ? Pilot.Fire.Hold : Pilot.Fire.None;
         Pilot.Way way = camera ? Pilot.Way.Camera : cursor ? Pilot.Way.Cursor : Pilot.Way.Keys;
@@ -215,6 +215,19 @@ internal static partial class Desktop
         if (walker != null) walker.Style = quick.Style;
         if (request.ContainsKey("style")) SetStyle(quick.Style, (Dictionary<string, object>)request["style"]);
         var referee = new Referee();
+        // The mouse aims and the keys walk.
+        bool walks = !keys && moves["left"].Keys.Count + moves["right"].Keys.Count + moves["up"].Keys.Count + moves["down"].Keys.Count > 0, reloads = !keys && moves["reload"].Keys.Count > 0;
+        var feet = new Feet(quick.Style, Environment.TickCount);
+        var health = new Bar();
+        Rectangle bar = Rectangle.Empty;
+        if (request.ContainsKey("health"))
+        {
+            var place = (Dictionary<string, object>)request["health"];
+            Point first = PointAt(bounds, place, "x", "y"), last = PointAt(bounds, place, "toX", "toY");
+            bar = Rectangle.Intersect(whole, Rectangle.FromLTRB(Math.Min(first.X, last.X), (first.Y + last.Y) / 2, Math.Max(first.X, last.X) + 1, (first.Y + last.Y) / 2 + 1));
+            if (bar.Width < 8 || bar.Height < 1) throw new InvalidOperationException("The health bar is too small or not in the window of the game.");
+        }
+        double barAt = -1e9;
         double judgedAt = 0;
         int cutsSeen = 0;
         bool standing = false, weaponDown = false, seenNow = false;
@@ -242,6 +255,7 @@ internal static partial class Desktop
             ClearMoments();
             now.Tell = referee.Tell;
             now.Style = quick.Style;
+            if (!keys) { now.Aims = pilot; now.Whole = new Rectangle(0, 0, inner.right, inner.bottom); now.Way = way; now.Fire = kind; }
             now.Say = delegate
             {
                 double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
@@ -253,10 +267,11 @@ internal static partial class Desktop
                     onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
                     viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
                     keyChanges = keys ? (int?)inputs : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
+                    health = health.Share >= 0 ? (int?)Math.Round(health.Share * 100) : null, backedOff = feet.Backed > 0 ? (int?)feet.Backed : null, reloaded = feet.Reloads > 0 ? (int?)feet.Reloads : null,
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
                     // For the next time in this game. The AI does not get it.
-                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
+                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
                         jump = keys && walker.Jump.Air > 0 || keys && walker.Jump.Shift != 0 ? new { air = walker.Jump.Air, delay = walker.Jump.Delay, shift = walker.Jump.Shift } : null },
                 };
             };
@@ -358,6 +373,24 @@ internal static partial class Desktop
                             else act.Shoot = act.Down = false;
                         }
                         if (referee.Hold != null) { act.Shoot = act.Down = false; }
+                        if (!bar.IsEmpty && time - barAt > 120) { barAt = time; health.See(RowOf(bar)); }
+                        if (walks || reloads)
+                        {
+                            double aimX, aimY, aimW, aimH, awayX = 0, awayY = 0;
+                            bool aims = pilot.Aim(time, out aimX, out aimY, out aimW, out aimH), may = referee.Hold == null && !(camera && pilot.GainX == 0);
+                            if (cursor && aims)
+                            {
+                                var own = quick.Courses(2, time); own.AddRange(slow.Courses(2, time));
+                                if (own.Count > 0) { awayX = own[0].X - aimX; awayY = own[0].Y - aimY; }
+                            }
+                            // From above, near is what is near the own figure and not what is large.
+                            double size = camera ? aimH / Math.Max(1, inner.bottom) : awayX == 0 && awayY == 0 ? 0 : Math.Max(0.01, 1 - Math.Sqrt(awayX * awayX + awayY * awayY) / Math.Max(1, inner.bottom));
+                            var next = may && walks ? feet.Decide(aims, size, cursor, awayX, awayY, health.Share, time) : new Walker.Keys();
+                            inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
+                            Rule reload = moves["reload"];
+                            if (reload.Down && Clock.ElapsedMilliseconds >= reload.Release) Press(reload, false);
+                            if (reloads && may && feet.Reload(aims, act.Shoot || act.Down, time) && !reload.Down) { Press(reload, true); reload.Release = Clock.ElapsedMilliseconds + 70; }
+                        }
                         if (act.Shoot) { if (byKey) { Press(fireKeys, true); fireKeys.Release = Clock.ElapsedMilliseconds + 40; } else Send(Mouse(0, 0, 0, button), Mouse(0, 0, 0, button << 1)); }
                         else if (byKey && kind == Pilot.Fire.Tap && fireKeys.Down && Clock.ElapsedMilliseconds >= fireKeys.Release) Press(fireKeys, false);
                         if (kind == Pilot.Fire.Hold && act.Down != (byKey ? fireKeys.Down : weaponDown))
@@ -391,6 +424,61 @@ internal static partial class Desktop
         Game played = NowPlaying();
         if (played.Style != null) SetStyle(played.Style, (Dictionary<string, object>)request["style"]);
         return true;
+    }
+
+    private static int[] RowOf(Rectangle bar)
+    {
+        using (var image = new Bitmap(bar.Width, 1, PixelFormat.Format32bppRgb))
+        {
+            using (Graphics reader = Graphics.FromImage(image)) Grab(reader, image, bar.Location, bar.Size);
+            var row = new int[bar.Width];
+            BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try { Marshal.Copy(data.Scan0, row, 0, row.Length); } finally { image.UnlockBits(data); }
+            return row;
+        }
+    }
+
+    // The shots since the last time this was asked, and how far ahead the targets would have been in the middle.
+    private static object ShotsOf()
+    {
+        Game played = NowPlaying();
+        if (played.Aims == null) return null;
+        var shots = new List<double[]>();
+        foreach (Pilot.Shot shot in played.Aims.Log) shots.Add(new[] { Math.Round(shot.Lead, 1), Math.Round(shot.Off, 2), Math.Round(shot.Pace, 2), shot.Hit ? 1.0 : 0 });
+        var leads = new List<double>();
+        foreach (double lead in played.Aims.Leads) leads.Add(Math.Round(lead, 1));
+        played.Aims.Log.Clear(); played.Aims.Leads.Clear();
+        return new { shots = shots, leads = leads };
+    }
+
+    // How well each of these ways would have done on what moved in the running play. Null when too little moved yet.
+    private static object Rehearse(Dictionary<string, object> request)
+    {
+        List<Rehearsal.Step> film;
+        double lag;
+        Game played;
+        lock (Queue)
+        {
+            played = NowPlaying();
+            if (played.Aims == null || played.Aims.Film.Count < 600) return null;
+            film = new List<Rehearsal.Step>(played.Aims.Film); lag = played.Aims.Lag;
+        }
+        ThreadPriority usual = Thread.CurrentThread.Priority;
+        var scores = new List<double>();
+        try
+        {
+            // The game and the play go first.
+            Thread.CurrentThread.Priority = ThreadPriority.Lowest;
+            foreach (object one in (System.Collections.IEnumerable)request["styles"])
+            {
+                var style = new PlayStyle();
+                SetStyle(style, (Dictionary<string, object>)one);
+                scores.Add(Math.Round(Rehearsal.Try(film, played.Way, played.Fire, played.Whole.Width, played.Whole.Height, lag, 90, Number(request, "lead"), style), 2));
+                if (played.Quit != null) return null;
+            }
+        }
+        finally { Thread.CurrentThread.Priority = usual; }
+        return scores;
     }
 
     private static double Number(Dictionary<string, object> source, string name) { return source.ContainsKey(name) && source[name] != null ? Convert.ToDouble(source[name], System.Globalization.CultureInfo.InvariantCulture) : 0; }

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { existsSync, mkdtempSync, rmSync } = require('node:fs');
 const os = require('node:os');
@@ -9,6 +10,9 @@ const { Controller } = require('../src/controller.cjs');
 const { GameSetups } = require('../src/game-setups.cjs');
 const { Improver } = require('../src/improve.cjs');
 const { PlayLearning, DIALS, dialsFor } = require('../src/play-learning.cjs');
+const { ShotLearner, nearFrom } = require('../src/shot-learning.cjs');
+const { Restarts } = require('../src/restarts.cjs');
+const { adviceIn, questionFor } = require('../src/game-coach.cjs');
 const { pointsAmong } = require('../src/game-words.cjs');
 const { restartIn, whatItSays } = require('../src/round-words.cjs');
 const { WordSense } = require('../src/word-sense.cjs');
@@ -47,8 +51,13 @@ test('another way of counting begins the comparison again', () => {
 });
 
 test('only what matters in a game is tried', () => {
-  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'tap' })), ['ahead', 'near', 'pause']);
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'tap' })), ['ahead', 'near', 'big', 'pause']);
   assert.deepEqual(Object.keys(dialsFor({ how: 'cursor', fire: 'none' })), ['ahead']);
+  // Tactics need what the game has for them.
+  const walk = { left: ['A'], right: ['D'], up: ['W'], down: ['S'] };
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: walk })), ['ahead', 'strafe', 'near', 'big', 'close']);
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: { ...walk, reload: ['R'] }, health: {} })), ['ahead', 'strafe', 'near', 'big', 'close', 'retreat', 'reload']);
+  assert.ok(!('close' in dialsFor({ how: 'cursor', fire: 'tap', keys: walk })));
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { quick: ['Space'] }, avoid: [{}] })), ['early']);
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { left: ['A'], right: ['D'] }, avoid: [{}] })), ['room', 'calm']);
 });
@@ -73,8 +82,85 @@ test('the next round begins only where the screen says how', { skip: !sense }, (
   assert.equal(whatItSays('Game over\nMain menu').menu, undefined);
 });
 
+test('a very bad try is dropped at once, advice comes first, and what is known is not tried', () => {
+  const dials = { ahead: DIALS.ahead, strafe: DIALS.strafe }, improver = new Improver(dials, { noise: 0.05 });
+  improver.next(); improver.tell(1, 'hits');
+  improver.next(); improver.tell(100, 'hits');
+  improver.next();
+  assert.ok(improver.hopeless(40) && !improver.hopeless(95));
+  assert.equal(improver.tell(40, 'hits'), 'worse');
+  assert.ok(improver.suggest({ strafe: 0.6 }, 'coach') && !improver.suggest({}, 'coach'));
+  improver.next();
+  assert.deepEqual([improver.trial.way.strafe, improver.trial.from], [0.6, 'coach']);
+  // A better aim in between begins the comparison again, and the advice is not lost.
+  assert.ok(improver.set({ ahead: 35 }));
+  improver.next();
+  assert.deepEqual([improver.best.ahead, improver.trial.way], [35, { ahead: 35, strafe: 0.6 }]);
+  const settled = new Improver(dials, null, { skip: (name) => name === 'ahead' });
+  assert.equal(settled.next() && settled.trial.name, 'strafe');
+  assert.equal(new Improver(dials, null, { skip: () => true }).next().ahead, 0);
+  const similar = new Improver(dials, null, { hint: { strafe: 0.4 } });
+  similar.next();
+  assert.deepEqual([similar.best.strafe, similar.trial.way.strafe], [0, 0.4]);
+});
+
+test('single shots show how far ahead to aim', () => {
+  const random = chance(5), shoot = (right, learner, best, count) => {
+    for (let i = 0; i < count; i += 4) {
+      const shots = Array.from({ length: 4 }, (_, k) => { const lead = best.ahead + [0, 1, -1, 0, -1, 1][(i + k) % 6] * learner.vary, pace = 0.5 + random() * 5; return [lead, random(), pace, Math.abs(lead - right) * pace / 100 < 1 && random() < 0.95 ? 1 : 0]; });
+      Object.assign(best, learner.tell({ shots }, best));
+    }
+    return best.ahead;
+  };
+  for (const right of [-30, 40, 75]) { const learner = new ShotLearner({ fire: 'tap' }), found = shoot(right, learner, { ahead: 0 }, 160); assert.ok(Math.abs(found - right) < 12, right + ': ' + found); assert.ok(learner.settles('ahead')); }
+  assert.ok(Math.abs(shoot(0, new ShotLearner({ fire: 'tap' }), { ahead: 0 }, 160)) < 10);
+  // Misses for other reasons, and targets that stand still, move nothing.
+  assert.equal(new ShotLearner({ fire: 'tap' }).tell({ shots: Array.from({ length: 100 }, (_, i) => [i % 30 - 15, 0.2, 3, i * 7 % 10 < 5 ? 1 : 0]) }, { ahead: 0 })?.ahead, undefined);
+  assert.equal(new ShotLearner({ fire: 'tap' }).tell({ shots: Array.from({ length: 100 }, () => [0, 0.2, 0.1, 1]) }, { ahead: 0 })?.ahead, undefined);
+  // With a button held down, the picture shows it.
+  assert.equal(new ShotLearner({ fire: 'hold' }).tell({ leads: Array.from({ length: 600 }, (_, i) => 30 + i % 11 - 5) }, { ahead: 0 }).ahead, 30);
+  assert.equal(nearFrom(Array.from({ length: 90 }, (_, i) => [0, i / 90, 1, i < 60 ? 1 : 0])), -1);
+  assert.equal(nearFrom(Array.from({ length: 90 }, (_, i) => [0, i / 90, 1, 1])), 1);
+});
+
+test('feet, health, and recorded movement', { skip: process.platform !== 'win32' }, (t) => {
+  const root = path.resolve(__dirname, '..'), program = path.join(folderFor(t), 'tactics.exe');
+  const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, ...['native/Pilot.cs', 'native/Referee.cs', 'native/Tactics.cs', 'test/fixtures/tactics-world.cs'].map((file) => path.join(root, file))], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stdout);
+  const of = Object.fromEntries(spawnSync(program, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse).map((one) => [one.kind, one])), feet = ({ left, right, up, down }) => [left, right, up, down];
+  for (const kind of ['still', 'nobody', 'strong']) assert.deepEqual(feet(of[kind]), [0, 0, 0, 0], kind);
+  assert.ok(Math.abs(of.strafe.left - of.strafe.right) < 0.15 && of.strafe.left > 0.3);
+  assert.deepEqual([of.closer.up, of.further.down, of.above.right], [1, 1, 1]);
+  assert.ok(of.weak.down > 0.4 && of.weak.left > 0.1);
+  assert.ok(of.reload.at >= 5000 && of.reload.at < 5400 && of.reload.more === 0);
+  const [full, most, half, little, none, again] = of.bar.shares;
+  assert.ok(full > 0.95 && Math.abs(most - 0.8) < 0.06 && Math.abs(half - 0.5) < 0.06 && Math.abs(little - 0.2) < 0.06 && none === 0 && again > 0.95, of.bar.shares.join());
+  // On the recording it shows that nothing further ahead is right, unless shots take longer.
+  for (const way of ['camera', 'cursor', 'hold']) assert.ok(of['ahead=0'][way] > of['ahead=60'][way] + 5, way);
+  assert.ok(of['ahead=60'].late > of['ahead=0'].late);
+});
+
+test('how a round begins is learned once, and never from a pause or a shop', { skip: !sense }, () => {
+  const lines = (...all) => all.map((text, i) => ({ text, box: { x: 0.4, y: i / 10, width: 0.2, height: 0.05 } })), known = new Restarts();
+  known.learn([known.step(lines('Results', 'Rank 4', 'Okay'), { click: { x: 500, y: 225 } }), known.step(lines('Lobby', 'Fight'), { keys: ['F'] })]);
+  assert.deepEqual(known.for(lines('Results', 'Rank 9', 'A new friend', 'Okay')), { click: { x: 500, y: 325 } }, 'The button is where its word is now');
+  assert.deepEqual(new Restarts(JSON.parse(JSON.stringify(known.steps))).for(lines('Lobby', 'Fight')), { keys: ['F'] });
+  assert.equal(known.for(lines('Settings', 'Sound')), null);
+  assert.equal(known.for(lines('Paused', 'Results', 'Okay')), null);
+  assert.equal(known.step(lines('Paused', 'Resume'), { click: { x: 500, y: 125 } }), null);
+  for (const word of ['Buy 100 coins', 'Quit', 'Watch ad', 'Shop']) assert.equal(known.step(lines('Results', word), { click: { x: 500, y: 125 } }), null, word);
+});
+
+test('advice of the AI is one known setting, or nothing', () => {
+  const dials = { strafe: DIALS.strafe, ahead: DIALS.ahead };
+  assert.deepEqual(adviceIn('Sure!\n```json\n{"setting":"strafe","value":0.6,"why":"Harder to hit"}\n```', dials), { change: { strafe: 0.6 }, why: 'Harder to hit' });
+  for (const text of ['', 'no idea', '{"setting":null}', '{"setting":"constructor","value":1}', '{"setting":"strafe","value":"much"}', '{"setting":"strafe","value":null}', '{"setting":"retreat","value":0.4}', '{broken}']) assert.equal(adviceIn(text, dials), null, text);
+  const text = questionFor({ name: 'Arena', how: 'camera', dials, best: { strafe: 0, ahead: 12 }, unit: 'hits a minute', scores: [10, 12], tried: [{ name: 'strafe', value: 0.4, better: false }], facts: { shots: 5 } });
+  for (const part of ['Arena', 'strafe = 0 (0 to 1)', 'ahead = 12', '10, 12', 'strafe 0.4 was no better']) assert.ok(text.includes(part), part);
+});
+
 // A pretend helper with a game in it: how well it is played depends on the dials, and a round ends after a while.
-function world({ best = 60, words = 'Game over\nPlay again', lasts = 40_000, clock = 60 } = {}) {
+function world({ best = 60, words = 'Game over\nPlay again', lasts = 40_000, clock = 60, begins = null, moments = null } = {}) {
   const random = chance(11), area = { x: 0, y: 0, width: 1001, height: 1001 }, front = { foreground: '1', process: 10, own: false, title: 'Shooter', app: 'shooter', here: true, bounds: area };
   const state = { style: {}, styles: [], over: false, rounds: 0, clicks: [], hits: 0, shots: 0 };
   let end = null, at = 0, began = 0;
@@ -92,7 +178,9 @@ function world({ best = 60, words = 'Game over\nPlay again', lasts = 40_000, clo
     if (method === 'playStyle') { run(); state.style = { ...fields.style }; state.styles.push(fields.style.ahead); return true; }
     if (method === 'playing') { if (!end) throw new Error('Nothing is being played.'); return run(); }
     if (method === 'quit') { if (!end) throw new Error('Nothing is being played.'); finish(fields.why); return true; }
-    if (method === 'action') { state.clicks.push(fields.action); state.over = false; return true; }
+    if (method === 'action') { state.clicks.push(fields.action); if (!begins || begins(fields.action)) state.over = false; return true; }
+    if (method === 'moments') return moments;
+    if (method === 'playShots' || method === 'rehearse') return null;
     if (method === 'findWindows') return [{ handle: '1', title: 'Shooter', app: 'shooter', area }];
     if (method === 'view') { const list = (state.over ? words : 'Welcome').split('\n'); return { text: list.join('\n'), inside: area, words: list.map((text, i) => ({ text, x: 400, y: i * 100, width: 200, height: 50 })) }; }
     return method === 'state' ? front : method === 'idle' ? 60_000 : true;
@@ -101,7 +189,7 @@ function world({ best = 60, words = 'Game over\nPlay again', lasts = 40_000, clo
 }
 
 function table(t, options) {
-  const made = world(options), folder = folderFor(t), learning = new PlayLearning({ file: path.join(folder, 'learning.json'), native: made.native, clock: made.clock, on: () => made.on !== false });
+  const made = world(options), folder = folderFor(t), learning = new PlayLearning({ file: path.join(folder, 'learning.json'), native: made.native, clock: made.clock, on: () => made.on !== false, ask: options?.ask });
   const controller = Object.assign(new Controller(made.native, { speed: 'fast', approvals: 'important' }), { display: 'D', pump: async () => {}, setups: new GameSetups(path.join(folder, 'setups.json')), learning }), session = controller.start('Test', 'Play the shooter', 'control');
   const play = (input) => { session.frame = { id: 'f', time: Date.now(), foreground: '1', bounds: { x: 0, y: 0, width: 1001, height: 1001 }, data: 'x' }; return controller.runTool(session, 'play', { frameId: 'f', how: 'camera', target: [{ color: '#ff0000' }], ...input }).then(({ text }) => text); };
   return Object.assign(made, { controller, session, play, learning, folder });
@@ -135,4 +223,46 @@ test('a menu, one wanted round, and learning turned off all end after a round', 
     assert.deepEqual([task.state.rounds, task.state.clicks.length], [1, 0]);
     assert.equal(!!task.state.sent.style, on);
   }));
+});
+
+test('where nothing says how the next round begins, the AI shows it once', { skip: !sense, timeout: 60_000 }, async (t) => {
+  // Only a click at the lower left begins it.
+  const task = table(t, { words: 'Match over\nHero of the day', clock: 10, lasts: 38_000, begins: ({ x, y }) => Math.abs(x - 200) < 5 && Math.abs(y - 800) < 5 });
+  await task.play({});
+  const first = await task.controller.playing(task.session).done;
+  assert.deepEqual([task.state.rounds, task.state.clicks.length], [1, 0]);
+  assert.match(first.next, /begin it once/);
+  // The AI begins it with its next play. After that nobody is asked.
+  await task.play({ first: { x: 200, y: 800 } });
+  for (const until = Date.now() + 20_000; Date.now() < until && task.state.rounds < 4;) await delay(100);
+  await task.controller.playing(task.session).stop();
+  assert.ok(task.state.rounds >= 4);
+  assert.equal(task.learning.items[0].restarts.length, 1);
+  // Also in another play that was not told.
+  Object.assign(task.state, { rounds: 0, clicks: [], over: false });
+  await task.play({});
+  for (const until = Date.now() + 20_000; Date.now() < until && task.state.rounds < 2;) await delay(100);
+  await task.controller.playing(task.session).stop();
+  assert.ok(task.state.rounds >= 2 && Math.abs(task.state.clicks[0].x - 200) < 3);
+});
+
+test('a round that begins by itself is waited for', { skip: !sense, timeout: 60_000 }, async (t) => {
+  const task = table(t, { words: 'Match over\nHero of the day', clock: 10, lasts: 38_000 });
+  await task.play({});
+  for (const until = Date.now() + 20_000; Date.now() < until && !task.state.over;) await delay(5);
+  setTimeout(() => { task.state.over = false; }, 60);
+  for (const until = Date.now() + 20_000; Date.now() < until && task.state.rounds < 2;) await delay(20);
+  await task.controller.playing(task.session)?.stop();
+  assert.deepEqual([task.state.rounds >= 2, task.state.clicks.length], [true, 0]);
+});
+
+test('after ten rounds the AI names one change, and that is tried', { skip: !sense, timeout: 60_000 }, async (t) => {
+  const asked = [], task = table(t, { lasts: 25_000, moments: 'cGljdHVyZQ==', ask: async (question) => { asked.push(question); return '{"setting":"strafe","value":0.7,"why":"Harder to hit"}'; } });
+  await task.play({ keys: { left: ['A'], right: ['D'] } });
+  for (const until = Date.now() + 40_000; Date.now() < until && !(task.learning.items[0]?.advice?.better !== null && task.learning.items[0]?.advice);) await delay(100);
+  await task.controller.playing(task.session).stop();
+  assert.ok(asked.length >= 1 && asked.length <= task.state.rounds / 10, asked.length + ' questions in ' + task.state.rounds + ' rounds');
+  assert.equal(asked[0].image, 'cGljdHVyZQ==');
+  assert.match(asked[0].text, /strafe = 0 /);
+  assert.equal(task.learning.view().items[0].advice.why, 'Harder to hit');
 });

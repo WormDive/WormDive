@@ -109,7 +109,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -191,6 +191,8 @@ internal static partial class Desktop
             case "playFor": return PlayFor(request);
             case "playing": return HowItGoes(NowPlaying());
             case "playStyle": return ChangeStyle(request);
+            case "playShots": return ShotsOf();
+            case "rehearse": return Rehearse(request);
             case "tellPlay": { Game played = NowPlaying(); if (played.Tell != null) played.Tell(request.ContainsKey("what") ? (string)request["what"] : null); return true; }
             case "quit": NowPlaying().Quit = (string)request["why"]; return true;
             case "moments": return Recent(request);

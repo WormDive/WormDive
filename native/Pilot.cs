@@ -18,7 +18,7 @@ internal sealed class Pilot
     {
         public int Id, Kind, Seen, Shots;
         // Position and speed where it does not matter how the view is turned. With a camera that is in steps of the mouse.
-        public double X, Y, VX, VY, W, H, At, RawX, RawY, Off, ShotAt = -1e9, ShotW;
+        public double X, Y, VX, VY, W, H, At, RawX, RawY, Off, ShotAt = -1e9, ShotW, ShotLead, ShotOff, ShotPace;
         // Shots in a row that changed nothing
         public int Wasted;
     }
@@ -45,6 +45,28 @@ internal sealed class Pilot
 
     // How it plays, within what is safe. The app tries small changes while it plays and keeps those that do better.
     public PlayStyle Style = new PlayStyle();
+
+    // Each shot with what it was like, so that the best way to aim shows after many of them. Lead: how much further ahead it aimed, in
+    // milliseconds. Off: how far beside the middle, in halves of the target. Pace: how many halves of itself the target goes in 100 milliseconds.
+    public struct Shot { public double Lead, Off, Pace; public bool Hit; }
+    public readonly List<Shot> Log = new List<Shot>();
+    // How much further ahead the middle of a moving target would have been, by what the screen showed afterwards
+    public readonly List<double> Leads = new List<double>();
+    // How everything moved, to try other ways on it later
+    public readonly List<Rehearsal.Step> Film = new List<Rehearsal.Step>();
+    private double varied, usedLead;
+    private int turnOf;
+    private static readonly double[] Varies = { 0, 1, -1, 0, -1, 1 };
+
+    // What it goes for right now
+    public bool Aim(double now, out double x, out double y, out double w, out double h)
+    {
+        x = y = w = h = 0;
+        foreach (Track track in tracks) if (track.Id == current && now - track.At < 160) { x = track.RawX; y = track.RawY; w = track.W; h = track.H; return true; }
+        return false;
+    }
+
+    private static void Keep<T>(List<T> list, T one, int most) { if (list.Count >= most) list.RemoveRange(0, most / 4); list.Add(one); }
 
     public Pilot(Way way, Fire fire, double width, double cooldown, double gainX = 0, double gainY = 0, double lag = 0)
     {
@@ -336,6 +358,14 @@ internal sealed class Pilot
             if (way != Way.Camera || turned < 30) { track.VX += pull * offX / passed; track.VY += pull * offY / passed; }
             track.W += 0.4 * (thing.W - track.W); track.H += 0.4 * (thing.H - track.H);
             track.At = shown; track.Seen++; track.RawX = thing.X; track.RawY = thing.Y;
+            if (way != Way.Keys && track.Kind == 0) Keep(Film, new Rehearsal.Step { Id = track.Id, At = shown, X = x * gainX, Y = y * gainY, W = thing.W, H = thing.H }, 24000);
+            if (way == Way.Camera && track.Id == current && track.Seen > 6)
+            {
+                // Beside the middle in the direction in which it goes: it was aimed too far behind, or too far ahead.
+                double vx = track.VX * gainX, vy = track.VY * gainY, pace = vx * vx + vy * vy, small = Math.Min(track.W, track.H) / 2;
+                double late = pace > 0 ? (thing.X * vx + thing.Y * vy) / pace : 0;
+                if (Math.Sqrt(pace) * 100 > 0.3 * small && Math.Sqrt(thing.X * thing.X + thing.Y * thing.Y) < 2.5 * small && Math.Abs(late) < 150) Keep(Leads, usedLead + late, 2000);
+            }
         }
         for (int i = 0; i < things.Count; i++)
         {
@@ -375,6 +405,7 @@ internal sealed class Pilot
             Misses++; track.Wasted++;
             if (BarsOnly && ++wastedBars >= 3) { wastedBars = 0; under = (under + 1) % Under.Length; }
         }
+        if (track.Shots == 1) Keep(Log, new Shot { Lead = track.ShotLead, Off = track.ShotOff, Pace = track.ShotPace, Hit = hit }, 800);
         track.Shots = 0;
     }
 
@@ -398,11 +429,16 @@ internal sealed class Pilot
             double far = Math.Sqrt(x * x + y * y);
             // It stays with one until that is gone, instead of jumping between two that are equally near.
             if (track.Id == current) far = far * 0.4 - 20;
+            // The large ones are the close ones.
+            far -= Style.Big * focal * Math.Min(1, Math.Max(track.W, track.H) / focal);
             // What does not react to shots comes last. It may only have the color of a target.
             if (track.Wasted >= 4) far += 1e6;
             if (far < least) { least = far; best = track; }
         }
+        int was = current;
         current = best == null ? 0 : best.Id;
+        // A little more or less for each target. Which of them are hit shows where the best place is.
+        if (current != was && current != 0) varied = Varies[turnOf++ % Varies.Length];
         return best;
     }
 
@@ -429,7 +465,7 @@ internal sealed class Pilot
         if (track == null) { act.Down = down = false; return way == Way.Camera ? Search(now) : act; }
         Found(track, now);
         // The picture is old by the time it is seen, and the input takes a moment to count.
-        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + Style.Ahead)), goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
+        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + (usedLead = Style.Ahead + varied * Style.Vary))), goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
         // What the last picture does not show yet of the turn. A long one can end a little beside the target.
         Turned then = TurnedAt(track.At - lag);
         double open = way == Way.Camera ? Math.Abs((sentX - then.X - track.VX * lag) * gainX) + Math.Abs((sentY - then.Y - track.VY * lag) * gainY) : 0;
@@ -463,6 +499,7 @@ internal sealed class Pilot
         {
             act.Shoot = true;
             track.ShotAt = lastShot = now; track.ShotW = track.W; track.Shots++; Shots++;
+            track.ShotLead = usedLead; track.ShotOff = shownOff / half; track.ShotPace = Math.Sqrt(Math.Pow(track.VX * gainX, 2) + Math.Pow(track.VY * gainY, 2)) * 100 / half;
         }
         return act;
     }
@@ -556,6 +593,11 @@ internal sealed class PlayStyle
     public double Ahead, Near = 1, Pause;
     // Room: how far it stays away from what must not touch it, in sizes of the figure. Calm: how slowly it changes its mind. Early: jumps earlier.
     public double Room = 0.4, Calm = 0.5, Early;
+    // Vary: how much the aim changes from target to target, to learn from it. Big: takes the large targets first, or the small ones below 0.
+    public double Vary, Big;
+    // Strafe: how much of the time it steps sideways. Close: how high the target should stand in the picture, 0 for anyhow. Retreat: the health
+    // below which it backs off. Reload: how long nobody has to be there before it reloads, in milliseconds.
+    public double Strafe, Close, Retreat, Reload = 1200;
 
     private static double Within(double value, double least, double most) { return double.IsNaN(value) ? least : Math.Max(least, Math.Min(most, value)); }
 
@@ -567,6 +609,12 @@ internal sealed class PlayStyle
         else if (name == "room") Room = Within(value, 0.05, 2);
         else if (name == "calm") Calm = Within(value, 0.05, 3);
         else if (name == "early") Early = Within(value, -150, 250);
+        else if (name == "vary") Vary = Within(value, 0, 40);
+        else if (name == "big") Big = Within(value, -1, 1);
+        else if (name == "strafe") Strafe = Within(value, 0, 1);
+        else if (name == "close") Close = Within(value, 0, 0.7);
+        else if (name == "retreat") Retreat = Within(value, 0, 0.9);
+        else if (name == "reload") Reload = Within(value, 200, 5000);
     }
 }
 

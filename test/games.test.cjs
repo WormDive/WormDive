@@ -273,6 +273,11 @@ test('its own rounds teach a small player, which gets better by playing and is o
   learner.mine = [1, 2, 3].map(() => ({ seconds: game.score / 3, points: null }));
   assert.equal(learner.who(true), 'learned');
   assert.match(learner.told().text, /learned player/);
+  // Two turns that failed are enough. The other way to play goes on.
+  learner.failed(new Error('It did not start.'));
+  assert.equal(learner.who(true), 'learned');
+  learner.failed(new Error('It did not start.'));
+  assert.equal(learner.who(true), 'goal');
   // One round only, as well as it can
   await games.restart(game, fake.session, stop.signal, { columns: 12, rows: 12, over: null }, null);
   Object.assign(state, { over: false, y: 0 });

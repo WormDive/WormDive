@@ -4,6 +4,8 @@ const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { whatItSays, restartIn } = require('./round-words.cjs');
 const { linesOf } = require('./game-words.cjs');
+const { KEYS } = require('./trainer.cjs');
+const { moves: isMoving, paused, wordsIn } = require('./restarts.cjs');
 const { desktopTools, isButton } = require('./protocol.cjs');
 const { hideKeys } = require('./commands.cjs');
 const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
@@ -676,6 +678,7 @@ class Controller extends EventEmitter {
     // While it plays on, the picture that the AI had may be old. A named control is found again wherever it is.
     if (this.playing(session) && action.type === 'click' && !control?.name && !await this.native.request('samePlace', { display: this.display, x: action.x, y: action.y, ...pictureOf(frame) }).catch(() => true))
       throw new Error('Nothing was clicked, because this place has changed since your picture. If the thing keeps moving, use a react rule that clicks it.');
+    if (this.learning?.opening && !this.playing(session)) await this.followed(frame, action).catch(() => {});
     const restorePath = this.clearPath?.(action, frame.bounds);
     const ended = this.activity?.begin({ action, bounds: frame.bounds, control, app: frame.app, task: session.request });
     let worked = false;
@@ -693,6 +696,15 @@ class Controller extends EventEmitter {
     await delay(settle, undefined, { signal: session.abort.signal });
     this.require(session, signal);
     return true;
+  }
+
+  // After a round that nobody knew how to follow, what the AI does shows how the next one begins.
+  async followed(frame, { type, keys, x, y, count = 1 }) {
+    const { area, handle } = this.learning.opening.window, { bounds } = frame;
+    if (type === 'press' && keys?.length === 1) return this.learning.acted(frame.foreground, { keys });
+    if (type !== 'click' || count > 1) return;
+    const place = { x: Math.round((x * (bounds.width - 1) / 1000 + bounds.x - area.x) * 1000 / area.width), y: Math.round((y * (bounds.height - 1) / 1000 + bounds.y - area.y) * 1000 / area.height) };
+    if (handle === frame.foreground && place.x >= 0 && place.x <= 1000 && place.y >= 0 && place.y <= 1000) await this.learning.acted(handle, { click: place });
   }
 
   // Before the AI gets its next picture: the window in front has answered to the input and stands still, or the time is up.
@@ -860,8 +872,8 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
-  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, area, first, seconds, idleSeconds, rounds }, signal, before) {
-    const goal = { how, target, avoid, me, fire, fireWith, keys, area };
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, first, seconds, idleSeconds, rounds }, signal, before) {
+    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
     for (const { kind, ...one } of targets) {
@@ -884,6 +896,7 @@ class Controller extends EventEmitter {
       if (going) { await going.stop('another goal took over'); session.playing = null; }
       if (first) {
         const { action, control } = await this.aim({ type: 'click', button: 'left', count: 1, ...first }, frame);
+        // The learner follows it like every other input of the AI.
         if (!await this.input(session, frame, { ...action, control }, signal, 0)) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
       }
       const front = this.setups ? await this.native.request('state', { display: this.display }).catch(() => null) : null;
@@ -891,7 +904,7 @@ class Controller extends EventEmitter {
       if (learner) learner.session = session;
       const request = {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
-        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
+        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
       };
@@ -923,7 +936,17 @@ class Controller extends EventEmitter {
         const by = learner?.who(rounds === 1) ?? 'goal';
         play.again();
         if (by === 'learned') {
-          result = await learner.play(session, signal, rounds === 1);
+          result = await learner.play(session, signal, rounds === 1).catch((error) => {
+            if (play.stopped || signal.aborted || session.abort.signal.aborted) throw error;
+            // It cannot find its way for some reason, such as another size of the window. The other way to play goes on.
+            learner.failed(error);
+            return null;
+          });
+          if (!result) {
+            result = { seconds: 0, over: true, ended: 'the round was over' };
+            if (await learner.goesOn() || await this.nextRound({ session, frame, play, learner, first, signal })) continue;
+            break;
+          }
         } else {
           learner?.begin();
           const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: learner.style() }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
@@ -937,7 +960,10 @@ class Controller extends EventEmitter {
         count++;
         if (!learner || play.stopped || signal.aborted || !result.over || rounds && count >= rounds || Date.now() >= until) break;
         learner.teach();
-        if (!await this.nextRound({ session, frame, play, learner, first, signal })) break;
+        if (!await this.nextRound({ session, frame, play, learner, first, signal })) {
+          if (!play.stopped && !signal.aborted && learner.lost) result.next = 'WormDive does not know how the next round begins here. Unless a pause is on, begin it once, and call play again right away. It remembers how, and does it alone from then on.';
+          break;
+        }
       }
     } finally { await learner?.close(); }
     const { over: _, ...rest } = result, told = learner?.told();
@@ -950,21 +976,59 @@ class Controller extends EventEmitter {
     const look = async () => linesOf(await this.native.request('view', { window: window.handle, read: 'all', keep: null, send: null, places: true }));
     const isOver = (lines) => { const said = whatItSays(lines.map(({ text }) => text).join('\n'), play.usual ?? new Set()); return said?.kind === 'over' ? said : null; };
     const across = (x) => (area.x + x * area.width / 1000 - bounds.x) * 1000 / (bounds.width - 1), down = (y) => (area.y + y * area.height / 1000 - bounds.y) * 1000 / (bounds.height - 1);
-    for (let tries = 0; tries < 4 && !signal.aborted; tries++) {
+    const tried = new Map();
+    for (let tries = 0; tries < 8 && !signal.aborted; tries++) {
       // The end often comes with a small show, and buttons take no clicks until it is over.
       await learner.wait(tries ? 1500 : 900);
       if (signal.aborted) return false;
       const lines = await look(), said = isOver(lines);
-      if (!said) return tries > 0;
-      if (said.menu) return false;
-      const start = first && { x: (first.x * (bounds.width - 1) / 1000 + bounds.x - area.x) * 1000 / area.width, y: (first.y * (bounds.height - 1) / 1000 + bounds.y - area.y) * 1000 / area.height };
-      const way = restartIn(lines) ?? saved.restart ?? (start && { click: { x: Math.round(start.x), y: Math.round(start.y) } });
-      if (!way) return false;
+      if (!said && tries) return true;
+      const start = first && { x: Math.round((first.x * (bounds.width - 1) / 1000 + bounds.x - area.x) * 1000 / area.width), y: Math.round((first.y * (bounds.height - 1) / 1000 + bounds.y - area.y) * 1000 / area.height) };
+      // Where the screen itself does not say how, somebody may have shown it before.
+      const ways = [learner.restarts.for(lines), ...(said && !said.menu ? [restartIn(lines), saved.restart, start && { click: start }] : [])].filter(Boolean);
+      const way = ways.find((one) => (tried.get(JSON.stringify(one)) ?? 0) < 2);
+      if (!way) return this.shownRound({ session, learner, look, isOver, signal });
+      tried.set(JSON.stringify(way), (tried.get(JSON.stringify(way)) ?? 0) + 1);
       const action = way.keys ? { type: 'press', keys: way.keys } : { type: 'click', button: 'left', count: 1, x: Math.round(across(way.click.x)), y: Math.round(down(way.click.y)) };
       if (!await this.input(session, frame, action, signal, 0)) return false;
       await learner.wait(900);
-      if (!signal.aborted && !isOver(await look())) { saved.restart = way; return true; }
+      if (!signal.aborted && !isOver(await look())) { if (!said?.menu) saved.restart = way; return true; }
     }
+    return false;
+  }
+
+  // Nobody knows how the next round begins. Many games do it by themselves after a while, and the user may begin it. Both are waited for, and what
+  // the user presses is remembered. False when nothing happens, and then the AI is asked.
+  async shownRound({ session, learner, look, isOver, signal }) {
+    const { window, owner } = learner, view = owner.games?.shapeFor(window, session), keys = [...new Set([...learner.keyNames(), 'E', 'F', 'R', 'Escape'])].filter((key) => KEYS.has(key)).slice(0, 32), steps = [];
+    let lines = await look(), held = [], clicked = false, before = null, moved = 0, since = 0, until = Date.now() + 8000 / owner.clock;
+    const most = Date.now() + 60_000 / owner.clock;
+    for (let turn = 1; !signal.aborted && Date.now() < Math.min(most, until); turn++) {
+      const seen = view && await this.native.request('glance', { ...view.fields, keys, clicks: true }).catch(() => null);
+      if (seen) {
+        const grid = Buffer.from(seen.grid, 'base64'), fresh = (seen.held ?? []).filter((key) => !held.includes(key));
+        if (isMoving(before, grid)) moved++;
+        before = grid;
+        for (const way of [...fresh.map((key) => ({ keys: [key] })), ...(seen.click && !clicked ? [{ click: seen.click }] : [])]) {
+          if (since < 2) steps.push(learner.restarts.step(lines, way));
+          // Somebody is at it, so there is more time.
+          until = Date.now() + 15_000 / owner.clock;
+        }
+        held = seen.held ?? []; clicked = !!seen.click;
+      }
+      if (turn % 10 === 0) {
+        const now = await look();
+        // Twice without words of an end, and something moves: it goes on.
+        since = !isOver(now) && !paused(wordsIn(now)) && (!view || moved >= 3) ? since + 1 : 0;
+        moved = 0;
+        if (since >= 2) { learner.restarts.learn(steps.slice(-4)); learner.saved.restarts = learner.restarts.steps; owner.save(); return true; }
+        if (!since) lines = now;
+      }
+      await learner.wait(80);
+    }
+    if (signal.aborted || paused(wordsIn(lines))) return false;
+    learner.lost = true;
+    owner.open(learner, lines);
     return false;
   }
 

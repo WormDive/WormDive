@@ -142,6 +142,7 @@ const settingInput = z.strictObject({
   useRecipes: z.boolean().optional(),
   useCommands: z.boolean().optional(),
   learnGames: z.boolean().optional(),
+  coachGames: z.boolean().optional(),
   checkUpdates: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   recentSound: z.boolean().optional(),
@@ -177,7 +178,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, coachGames: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -200,7 +201,7 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
@@ -855,6 +856,13 @@ async function judge({ image, what }) {
   return /^\W*yes\b/i.test(used);
 }
 let looked = { calls: 0, input: 0, output: 0, cached: 0 };
+
+// One idea for a game that WormDive plays, from the AI of the user. A model that cannot see gets the words alone.
+async function coachAsk({ image, mime, ...question }) {
+  const pool = providerPool(settings.provider), ask = (whole) => router.ask({ pool, question: whole, signal: AbortSignal.timeout(90_000) });
+  if (!image) return ask(question);
+  return ask({ ...question, image, mime }).catch((error) => { if (!/see pictures|image/i.test(error.message)) throw error; return ask(question); });
+}
 
 // What a watch may do without the AI. The rest is worked out by it, like any request.
 const LATER = new Set(['lock', 'sleep', 'shutdown', 'restart', 'play', 'pause', 'mute', 'volume']);
@@ -3298,7 +3306,7 @@ async function started() {
   const gamesChanged = () => send(panel, 'games-changed', null);
   gameStore = new GameStore({ source: process.env.WORMDIVE_HOME ? process.env.WORMDIVE_GAME_LIST : require('../package.json').games, onChange: gamesChanged });
   games = new Games({ folder: path.join(home, 'games'), controller, store: gameStore, onChange: gamesChanged });
-  controller.learning = new PlayLearning({ file: path.join(home, 'game-learning.json'), native, games, on: () => settings.learnGames !== false, onChange: gamesChanged });
+  controller.learning = new PlayLearning({ file: path.join(home, 'game-learning.json'), native, games, on: () => settings.learnGames !== false, coaches: () => settings.coachGames !== false, ask: coachAsk, onChange: gamesChanged });
   objects = controller.objects = new Objects({ folder: path.join(home, 'objects'), model: path.join(home, 'object-model'), native, page: openObjectPage, onChange: () => send(panel, 'objects', objects.view()) });
   await objects.load();
   await abilities.refresh().catch((error) => { bootError ||= error.message; });
