@@ -1,16 +1,17 @@
 const { layout, largest, told, known, shapeEdit } = require('./shapes.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
-const { rank, compact, keyLabel } = require('./match.cjs');
+const { rank, score, compact, keyLabel } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
 const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 const pictureWords = require('./picture-words.cjs');
-const { sees } = require('./watcher.cjs');
+const appMap = require('./app-map.cjs');
+const { sees, BROWSERS } = require('./watcher.cjs');
 const { controlRisk } = require('./risk.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
-const ASKS_ITSELF = new Set(['hand', 'click', 'drag', 'press', 'wait', 'send']);
+const ASKS_ITSELF = new Set(['hand', 'use', 'click', 'drag', 'press', 'wait', 'send']);
 // Search boxes that search the web, and pages of search engines.
 const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
@@ -216,7 +217,77 @@ class DesktopPlan {
     // A page or window that is still being built can fail to answer once.
     const read = () => ask().catch(() => delay(300).then(ask));
     const seen = await read();
-    return follow && await this.controller.followDisplay(this.controller.session, seen.display) ? read() : seen;
+    const now = follow && await this.controller.followDisplay(this.controller.session, seen.display) ? await read() : seen;
+    this.maps?.see(now, { web: this.isWeb(now) || !!this.controller.watcher?.hidden?.(now) });
+    return now;
+  }
+
+  // Every page of a browser is another place, so nothing about them is kept.
+  // Browsers that are installed here count too, also ones that nobody has heard of.
+  isWeb({ app = '' }) {
+    this.webApps ??= this.native.request('browsers').then((list) => { this.webApps = Array.isArray(list) ? list.map(({ command }) => /([^\\/"]+)\.exe/i.exec(command)?.[1].toLowerCase()) : []; }, () => { this.webApps = []; });
+    return BROWSERS.test(app) || Array.isArray(this.webApps) && this.webApps.includes(app.toLowerCase());
+  }
+
+  // What a request means in the window in front, without the AI: { wanted, found, seen }, or null.
+  async meantHere(request) {
+    const wanted = appMap.understand(request);
+    if (!wanted) return null;
+    const seen = await this.controls(false, false);
+    if (seen.own) return null;
+    const every = [...visible(seen.controls), ...(seen.rest ?? [])], sense = this.meaning?.sense;
+    const found = appMap.pick(wanted, every, sense) ?? this.maps?.find(wanted, { ...seen, controls: every }, sense) ?? null;
+    return found && { wanted, found, seen };
+  }
+
+  // The steps for a request about a control of the app in front, or of one that it names. Null: the AI decides.
+  // understood: what the plain words were taken for. false: they were taken for something else than what is meant.
+  // fresh: that app was opened while the user was still speaking, so it may not show everything yet.
+  async stepsFor(request, understood, fresh = false) {
+    const [only] = understood ?? [], single = understood?.length === 1, clicks = single && only.do === 'click' && !only.near && !only.which && !(only.count > 1) && only.button !== 'right';
+    const installed = this.installed ?? [], named = (name, least = 88) => installed.some((app) => score(name, app.name) >= least);
+    if (understood && !clicks && !(single && only.do === 'open_app' && !named(only.target))) return null;
+    const within = appMap.appIn(request, (name) => named(name));
+    if (within) {
+      const wanted = appMap.understand(within.rest);
+      if (!wanted) return null;
+      const now = await this.state(), here = !now.own && Math.max(score(within.app, now.app), score(within.app, now.title)) >= 72;
+      if (here && fresh && appMap.common(wanted)) return [{ do: 'use', request: within.rest, seconds: 3 }];
+      if (here) return await this.meantHere(within.rest).then((found) => this.isClear(found)) ? [{ do: 'use', request: within.rest, seconds: 1 }] : null;
+      return appMap.common(wanted) ? [{ do: 'open_app', target: within.app }, { do: 'use', request: within.rest, seconds: 3 }] : null;
+    }
+    if (understood && !clicks) return null;
+    const wanted = appMap.understand(request);
+    if (!wanted) return null;
+    // “Open a Paint” is about the app, whatever the one in front has a button for.
+    if (wanted.asks && !wanted.clicks && !wanted.where && !wanted.near && named(wanted.words)) return null;
+    if (this.isClear(await this.meantHere(request))) return [{ do: 'use', request, seconds: 1 }];
+    // “Click the thing at the bottom left” is more than a click on “thing”.
+    return clicks && (wanted.where || wanted.near) ? false : null;
+  }
+
+  isClear(here) { return !!here && !here.found.several && !here.found.off; }
+
+  // Does what a request means in this window. Several clicks when the way to it is known.
+  async use(session, { request, seconds = 0 }, signal) {
+    const done = [];
+    for (const until = Date.now() + seconds * 1000; ;) {
+      this.controller.require(session, signal);
+      const here = await this.meantHere(request), found = here?.found;
+      if (found?.off) throw new Error(quote(appMap.nameOf(found.control)) + ' is grayed out right now.');
+      if (found?.already) return [...done, quote(appMap.nameOf(found.control)) + ' was already ' + (found.control.on ? 'on' : 'off')].join(', then ');
+      if (found?.control) return [...done, await this.clickOn(session, { do: 'click' }, { control: { ...found.control, name: appMap.nameOf(found.control) || 'a button without a name' }, seen: here.seen }, signal)].join(', then ');
+      if (found?.path && done.length < 5) {
+        const step = visible(here.seen.controls).find(({ name }) => name === found.path[0]);
+        done.push(await this.clickOn(session, { do: 'click' }, { control: step, seen: here.seen }, signal));
+        await this.news(session, signal, 350);
+        seconds = 0;
+        if (done.length > 1 && done.at(-1) === done.at(-2)) throw new Error('The way to it has changed. Done so far: ' + done.join(', ') + '.');
+        continue;
+      }
+      if (Date.now() >= until && !done.length || done.length && Date.now() >= until + 2500) throw new Error((done.length ? 'Done so far: ' + done.join(', ') + '. ' : '') + (found?.several ? 'Several controls could be meant: ' + listNames(found.several, 6) + '.' : 'No control for this is in view.'));
+      await this.news(session, signal, 250);
+    }
   }
 
   async follow(session, frame) {
@@ -285,7 +356,12 @@ class DesktopPlan {
   async goInside(session, step, signal) {
     let spot;
     try { spot = await this.find(session, step.target, { sure: 82, seconds: step.inside ? 2 : 0, picture: null }, signal); }
-    catch { this.controller.require(session, signal); return null; }
+    catch {
+      this.controller.require(session, signal);
+      // Under another name, or behind other controls whose way is known.
+      const other = await this.meantHere('open ' + step.target).catch(() => null);
+      return other && (other.found.control && !other.found.off || other.found.path) ? this.use(session, { request: 'open ' + step.target }, signal) : null;
+    }
     return this.clickOn(session, step, spot, signal);
   }
 
@@ -313,6 +389,7 @@ class DesktopPlan {
 
   async clickOn(session, step, { control, seen }, signal) {
     await this.uncover(session, { control, seen }, signal);
+    this.maps?.click(seen, control);
     await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
     await this.settled(session, signal);
     return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
@@ -662,6 +739,11 @@ class DesktopPlan {
       // “Note field” is the field called Note, unless something really has the longer name.
       const short = target.replace(/^the\s+|\s+(?:(?:text|input|search|check) ?)?(?:field|box|button|link|tab|checkbox|option|dropdown|menu)$/gi, '');
       if (short && short !== target && !(found[0]?.score >= least)) found = rank(short, shown);
+      // A gear is the settings and a mic can be called Mute, in any app.
+      if (!fields && !kind && !near && !which && !(found[0]?.score >= 50)) {
+        const wanted = appMap.understand('click ' + target), meant = wanted && appMap.pick(wanted, shown, this.meaning?.sense);
+        if (meant?.control) found = [{ item: meant.control, score: 100 }];
+      }
       // "Garbage" can be called Trash here. Only when nothing has the name, after it had time to appear, and one thing clearly means the same.
       const alike = !fields && !(found[0]?.score >= 50) && Date.now() - began > 700 && this.meaning?.alike(short || target, [...new Set(shown.map(({ name }) => name).filter(Boolean))]);
       if (alike) found = shown.filter(({ name }) => name === alike).map((item) => ({ item, score: 100 }));
@@ -850,6 +932,8 @@ class DesktopPlan {
         if (this.controller.unseen) this.doubt = 'typed the text, but could not see it in the field. Look for it before you tell the user that it is there, and do not type it again if it is';
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
       }
+      // Only WormDive itself uses this.
+      case 'use': return this.use(session, step, signal);
       case 'hand': return this.controller.byHand.again(this, session, step, signal);
       case 'send': {
         need('text');
@@ -1420,7 +1504,8 @@ class DesktopPlan {
   }
 
   // A text description costs a small fraction of a screenshot.
-  async read({ query, includeText, offset = 0, find, links }) {
+  // brief: only the beginning of long lists.
+  async read({ query, includeText, offset = 0, find, links, brief }) {
     const wantText = !!includeText || !!find || offset > 0;
     const seen = await this.controls(wantText, true, !!links);
     const window = { window: seen.title, app: seen.app };
@@ -1429,12 +1514,9 @@ class DesktopPlan {
       const chosen = query ? rank(query, all).map(({ item }) => item) : all;
       return { ...window, links: chosen.slice(offset, offset + 100).map(({ name, link }) => name.slice(0, 120) + ' ' + link.slice(0, 500)), ...(chosen.length > offset + 100 && { nextOffset: offset + 100 }) };
     }
-    let shown = visible(seen.controls).filter((control) => control.kind !== 'image' && (control.name || control.value));
+    let shown = [...visible(seen.controls), ...(seen.rest ?? [])].filter((control) => control.kind !== 'image' && (control.name || control.value || !query && control.kind !== 'document'));
     if (query) shown = rank(query, shown).map(({ item }) => item);
-    const listControls = () => shown.map((control) => {
-      const { x, y } = at(control, seen.bounds);
-      return control.kind + ' ' + quote(control.name.slice(0, 80)) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '');
-    });
+    const listed = appMap.listed(shown, { at, bounds: seen.bounds, most: brief ? 70 : 120, whole: !!query, brief }), listControls = () => listed.lines, places = query ? [] : this.maps?.hidden(seen) ?? [];
     const picture = await this.picture(seen, wantText).catch(() => null), read = picture ? pictureWords.listed(picture.words) : [];
     if (read.length) {
       const note = 'This app gives no text, so these words were read from its picture and can have wrong letters. run_plan can click them and wait for them by name.';
@@ -1452,8 +1534,9 @@ class DesktopPlan {
     if (offset) return { ...window, ...textPart(seen.text, offset) };
     return {
       ...window,
-      controls: listControls().slice(0, 120),
-      ...(shown.length > 120 && { more: shown.length - 120 }),
+      controls: listed.lines,
+      ...(places.length && { notInView: places }),
+      ...(listed.more && { more: listed.more }),
       ...(includeText && textPart(seen.text, 0)),
     };
   }

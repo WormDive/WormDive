@@ -69,6 +69,7 @@ const { VoicePrints } = require('./speakers.cjs');
 const { Personality, parsePersonality } = require('./personality.cjs');
 const { openClient, findClient, warmClient, closeClients } = require('./ai-clients.cjs');
 const { describe, explain } = require('./reply-text.cjs');
+const { AppMaps } = require('./app-map.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
 const { Hearing } = require('./hearing.cjs');
 const { Connections } = require('./connections.cjs');
@@ -1295,11 +1296,13 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   const recipe = later || given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
   const meant = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
-  const local = !existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null;
+  // The app in front is a map: what is a place on it needs no AI.
+  const placed = simple && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early).catch(() => null), delay(1500, null)]) : null;
+  const local = placed === false ? null : placed ?? (!existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null);
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
   // Text must not go into a window that was open before.
-  if (early && local && (early.fresh || local[0].new === false || local[1]?.do !== 'type' || local[1].target)) local.shift();
+  if (early && local && local[0]?.do === early.step.do && (early.fresh || local[0].new === false || local[1]?.do !== 'type' || local[1].target)) local.shift();
   if (!existing && mode === 'guide' && settings.localFirst && understood)
     throw new Error('Guide mode only shows you how. Choose Control to let WormDive do it.');
   if (!existing && !local) {
@@ -1918,7 +1921,7 @@ async function manageRecipes(raw) {
   if (what === 'remove' && say) meaning?.drop(say);
   else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); }
+  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); }
   if (what !== 'list') await skills.save();
   return [...recipes.list(), ...meaning?.list() ?? []];
 }
@@ -2871,6 +2874,8 @@ async function started() {
   anyLanguage = new AnyLanguage(localSpeech, more);
   try { meaning = new Meaning(path.join(resources, 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); useSense(meaning.sense); }
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
+  controller.plan.maps = new AppMaps(path.join(app.getPath('userData'), 'app-maps.json'), { on: () => settings.useRecipes });
+  controller.plan.maps.load();
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
   replyVoice = new ReplyVoice(path.join(resources, 'reply-voice'));
   voiceInput = new VoiceInput((audio, signal) => localSpeech.transcribe(audio, signal));

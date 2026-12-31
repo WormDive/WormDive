@@ -306,7 +306,7 @@ internal static partial class Desktop
         { ControlType.MenuItem, "menu item" }, { ControlType.TabItem, "tab" }, { ControlType.CheckBox, "checkbox" },
         { ControlType.RadioButton, "option" }, { ControlType.ListItem, "item" }, { ControlType.TreeItem, "item" },
         { ControlType.DataItem, "item" }, { ControlType.Edit, "field" }, { ControlType.ComboBox, "dropdown" },
-        { ControlType.Slider, "slider" }, { ControlType.Document, "document" }, { ControlType.Image, "image" },
+        { ControlType.HeaderItem, "button" }, { ControlType.Slider, "slider" }, { ControlType.Document, "document" }, { ControlType.Image, "image" },
     };
 
     // Accessibility calls run inside the other app. A frozen app must not freeze WormDive.
@@ -403,12 +403,14 @@ internal static partial class Desktop
         return roots;
     }
 
-    private static AndCondition Usable(bool includeText)
+    private static Condition Usable(bool includeText)
     {
         var types = new List<Condition>();
         foreach (ControlType type in Kinds.Keys) types.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, type));
         if (includeText) types.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
-        return new AndCondition(new PropertyCondition(AutomationElement.IsEnabledProperty, true), new OrCondition(types.ToArray()));
+        // Apps with controls of their own kind still say that these can be pressed.
+        types.Add(new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom), new PropertyCondition(AutomationElement.IsInvokePatternAvailableProperty, true)));
+        return new OrCondition(types.ToArray());
     }
 
     private static object Controls(Dictionary<string, object> request)
@@ -418,14 +420,16 @@ internal static partial class Desktop
         string shown = (string)request["display"];
         Rectangle screen = Display(shown).Bounds;
         List<DisplayArea> displays = DisplayAreas();
+        // rest: controls without a name, and those that are grayed out. They are only described.
         var found = new List<object>();
+        var rest = new List<object>();
         var words = new StringBuilder();
         bool wantLinks = request.ContainsKey("links") && (bool)request["links"];
         // The text of a whole page or document comes from one place, also what is not in view. Labels are for windows without one.
         string page = wantText ? DocumentText(window, ControlType.Document, 300000) : "";
         var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
         foreach (AutomationProperty property in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty,
-            AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HelpTextProperty,
+            AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HelpTextProperty, AutomationElement.IsEnabledProperty,
             AutomationElement.AutomationIdProperty, AutomationElement.IsPasswordProperty, ValuePattern.ValueProperty, TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty })
             cache.Add(property);
         foreach (IntPtr root in WithPopups(window))
@@ -459,12 +463,20 @@ internal static partial class Desktop
                         Rectangle part = Rectangle.Intersect(display.Bounds, whole);
                         if (display.Id != shown && part.Width >= 3 && part.Height >= 3) { elsewhere = display.Id; break; }
                     }
-                string kind = Kinds[info.ControlType];
+                string kind;
+                if (!Kinds.TryGetValue(info.ControlType, out kind)) kind = "button";
                 bool field = kind == "field" || kind == "document" || kind == "dropdown";
                 // An icon often has its name only in its tooltip.
                 string tip = (info.HelpText ?? "").Trim();
                 if (tip.Length > 0 && !Array.Exists(name.ToCharArray(), char.IsLetterOrDigit)) name = tip;
-                if (name.Length == 0 && !field) continue;
+                bool away = info.IsOffscreen || visible.Width < 3 || visible.Height < 3;
+                if (!info.IsEnabled || name.Length == 0 && !field)
+                {
+                    if (!away && rest.Count < 150 && kind != "image" && kind != "document" && kind != "item" && kind != "link" && (name.Length > 0 || visible.Width < 200 && visible.Height < 120))
+                        rest.Add(new { name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId, off = !info.IsEnabled,
+                            x = visible.X, y = visible.Y, width = visible.Width, height = visible.Height, hidden = false });
+                    continue;
+                }
                 object value = (field || wantLinks && kind == "link") && !info.IsPassword ? element.GetCachedPropertyValue(ValuePattern.ValueProperty, true) : null;
                 string text = value as string;
                 // Whether a button such as Bold is on. Null when the app does not say.
@@ -472,7 +484,7 @@ internal static partial class Desktop
                 object on = toggled is ToggleState ? (ToggleState)toggled == ToggleState.On : selected is bool ? selected : null;
                 found.Add(new { on = on, name = name.Length > 160 ? name.Substring(0, 160) : name, kind = kind, id = info.AutomationId,
                     x = visible.X, y = visible.Y, width = visible.Width, height = visible.Height,
-                    hidden = info.IsOffscreen || visible.Width < 3 || visible.Height < 3, elsewhere = elsewhere,
+                    hidden = away, elsewhere = elsewhere,
                     link = kind == "link" ? text : null, value = text == null || kind == "link" ? null : text.Length > 100 ? text.Substring(0, 100) : text });
             }
         }
@@ -480,7 +492,7 @@ internal static partial class Desktop
         uint process;
         GetWindowThreadProcessId(window, out process);
         return new { foreground = window.ToInt64().ToString(), display = DisplayOf(window), title = Title(window), app = AppName(process),
-            bounds = Bounds(screen), controls = found, text = page.Length > 0 ? page : words.ToString() };
+            bounds = Bounds(screen), controls = found, rest = rest, text = page.Length > 0 ? page : words.ToString() };
     }
 
     // Editors keep their text in a document control instead of separate labels.

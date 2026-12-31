@@ -754,4 +754,4 @@ class Watcher {
   close() { this.closed = true; clearTimeout(this.timer); this.refreshCovered().catch(() => {}); this.forget(); }
 }
 
-module.exports = { Watcher, KEPT, sees, hears, moved };
+module.exports = { Watcher, KEPT, sees, hears, moved, BROWSERS };
