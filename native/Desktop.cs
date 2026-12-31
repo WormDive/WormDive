@@ -109,7 +109,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "moments" || method == "windowPicture" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -153,6 +153,8 @@ internal static partial class Desktop
             case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
             case "peek": return Timed(delegate { return Peek(request); }, 5000, false);
             case "view": return Timed(delegate { return View(request); }, 12000, false);
+            case "icons": return Timed(delegate { return Icons(request); }, 6000, false);
+            case "tip": return Timed(delegate { return Tip(request); }, 1500, false);
             case "windowPicture": return Timed(delegate { return WindowPicture(request); }, 8000, false);
             case "viewEnd": return EndView(request);
             case "keepAwake": return KeepAwake((bool)request["on"]);

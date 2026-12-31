@@ -51,6 +51,8 @@ const { Meaning } = require('./meaning.cjs');
 const { useSense } = require('./nearest.cjs');
 const { Games, GameStore } = require('./games.cjs');
 const { Objects } = require('./objects.cjs');
+const { Icons } = require('./icons.cjs');
+const { IconSense } = require('./icon-sense.cjs');
 const { authors, authorPage } = require('./authors.cjs');
 const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
@@ -1921,7 +1923,7 @@ async function manageRecipes(raw) {
   if (what === 'remove' && say) meaning?.drop(say);
   else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); }
+  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.icons?.clear(); }
   if (what !== 'list') await skills.save();
   return [...recipes.list(), ...meaning?.list() ?? []];
 }
@@ -2876,6 +2878,8 @@ async function started() {
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
   controller.plan.maps = new AppMaps(path.join(app.getPath('userData'), 'app-maps.json'), { on: () => settings.useRecipes });
   controller.plan.maps.load();
+  try { controller.plan.icons = new Icons({ native, sense: new IconSense(), file: path.join(app.getPath('userData'), 'app-icons.json'), on: () => settings.useRecipes }); }
+  catch (error) { problems.note('app', 'Recognizing icons is off: ' + error.message); }
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });
   replyVoice = new ReplyVoice(path.join(resources, 'reply-voice'));
   voiceInput = new VoiceInput((audio, signal) => localSpeech.transcribe(audio, signal));

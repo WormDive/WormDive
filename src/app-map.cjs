@@ -18,7 +18,7 @@ const THINGS = [
   'profile account avatar', 'eraser rubber', 'fill bucket', 'close cross dismiss', 'members people participants users member',
   'sidebar sidepanel navigation', 'screen display monitor', 'share sharing', 'record recording', 'refresh reload', 'enlarge bigger larger increase grow',
   'shrink smaller decrease reduce', 'color colour colors colours', 'picture image photo pictures images photos', 'call phone handset', 'download downloads',
-  'upload uploads', 'print printer', 'help support', 'undo revert', 'fullscreen', 'calendar', 'chat chats', 'message messages', 'reply respond', 'next forward', 'back previous',
+  'upload uploads', 'eye visibility visible', 'expand unfold', 'collapse fold', 'pointer cursor', 'selection marquee', 'eyedropper pipette', 'palette swatches', 'pin thumbtack pushpin', 'shield protection', 'trophy cup', 'gamepad joystick', 'gift present', 'globe planet', 'print printer', 'help support', 'undo revert', 'fullscreen', 'calendar', 'chat chats', 'message messages', 'reply respond', 'next forward', 'back previous',
 ];
 const THING = new Map(THINGS.flatMap((line) => { const list = line.split(' '); return list.map((word) => [word, list[0]]); }));
 // Names of two words, and words that say what is on or off without naming it.
@@ -27,6 +27,7 @@ const PHRASES = [
   [/\bun-?deafen(?:ed)?\b/g, ' turn on sound '], [/\bdeafen(?:ed)?\b/g, ' turn off sound '],
   [/\bmagnifying glass\b/g, ' search '], [/\b(?:three|3) (?:little |small )?(?:dots|points)\b/g, ' more '], [/\b(?:three|3) (?:little |small )?(?:lines|bars|stripes)\b/g, ' menu '],
   [/\bpaper (?:air)?plane\b/g, ' send '], [/\b(?:trash|garbage|waste|recycle) (?:can|bin|basket)\b/g, ' delete '], [/\bfloppy disk\b/g, ' save '],
+  [/\b(?:left arrow|arrow (?:to the |pointing )?left)\b/g, ' back '], [/\b(?:right arrow|arrow (?:to the |pointing )?right)\b/g, ' next '], [/\bhang(?:ing)? up\b/g, ' end call '],
   [/\bfull[ -]screen\b/g, ' fullscreen '], [/\bside[ -](?:bar|panel)\b/g, ' sidebar '], [/\b(?:navigation|nav) (?:pane|bar|panel)\b/g, ' sidebar '],
   [/\b(?:thumbs? up)\b/g, ' like '], [/\bpaint bucket\b/g, ' fill '],
 ];
@@ -158,7 +159,9 @@ function alike(sense, a, b) {
 }
 
 const touches = (a, b) => Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width) <= 3 && Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height) <= 3;
-const nameOf = (control) => control.name || fromId(control.id);
+// An app that gives no name can still give its button a telling id. Without one, it is what it was called before, or what its icon shows.
+const telling = (id) => { const name = fromId(id); return name && gistOf(name).topics.some((topic) => THING.has(topic)) ? name : ''; };
+const nameOf = (control) => control.name || control.called || telling(control.id) || control.looks || fromId(control.id);
 const usable = (controls) => controls.filter((control) => !control.hidden && !LISTED.has(control.kind) && control.width > 0);
 
 // { control, already } when one control is clearly meant, { several } when a few could be, or null.
@@ -198,6 +201,8 @@ function pick(wanted, controls, sense) {
   if (best.length > 1) return { several: best.slice(0, 6).map(({ control }) => control) };
   const [{ control, name, rest }] = best, own = gistOf(name).sign;
   if (control.off) return { control, off: true };
+  // “The call” is no reason to end it.
+  if (!wanted.clicks && !wanted.sign && own === -1 && typeof control.on !== 'boolean') return null;
   if (wanted.clicks || !wanted.sign || rest === 0 && typeof control.on !== 'boolean') return { control };
   if (typeof control.on === 'boolean') {
     const now = control.on ? own || 1 : -(own || 1);
@@ -218,7 +223,7 @@ function appIn(raw, known) {
 
 // What the AI is told: every control once, those that do something first, and long lists only by their beginning.
 function listed(controls, { at, bounds, most = 120, whole = false, brief = false }) {
-  const shown = controls.filter((control) => control.kind !== 'image' && (nameOf(control) || control.value || !LISTED.has(control.kind)));
+  const shown = controls.filter((control) => control.kind !== 'image' && (nameOf(control) || control.maybe || control.value || !LISTED.has(control.kind)));
   const runs = new Map(), kept = [], short = [];
   for (const control of shown) {
     if (!whole && LISTED.has(control.kind)) {
@@ -232,8 +237,8 @@ function listed(controls, { at, bounds, most = 120, whole = false, brief = false
   // The rest of the long lists comes after everything else, as long as there is room.
   const all = brief ? order : [...order, ...short], state = ({ kind, on, off }) => off ? ' grayed out' : typeof on !== 'boolean' ? '' : ['button', 'checkbox'].includes(kind) ? on ? ' on' : ' off' : on ? ' chosen' : '';
   const line = (control) => {
-    const { x, y } = at(control, bounds), id = control.name ? '' : fromId(control.id);
-    return control.kind + ' ' + (control.name ? '“' + control.name.slice(0, 80) + '”' : id ? 'without a name (' + id + ')' : 'without a name') + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '') + state(control);
+    const { x, y } = at(control, bounds), id = control.name || control.called ? '' : fromId(control.id);
+    return control.kind + ' ' + (control.name || control.called ? '“' + (control.name || control.called).slice(0, 80) + '”' : 'without a name' + (id ? ' (' + id + ')' : '') + (control.looks || control.maybe ? ', ' + (control.looks ? 'looks like ' : 'maybe ') + (control.looks || control.maybe) : '')) + ' ' + x + ',' + y + (control.value ? ' = ' + control.value : '') + state(control);
   };
   return { lines: all.slice(0, most).map(line), more: order.length + short.length - Math.min(most, all.length) };
 }
@@ -295,7 +300,7 @@ class AppMaps {
   find(wanted, seen, sense) {
     const places = this.on() && this.apps.get(seen?.app?.toLowerCase());
     if (!places || wanted.where || wanted.near) return null;
-    const inView = new Set(usable(seen.controls).map(({ name }) => name));
+    const inView = new Set(usable(seen.controls).map(nameOf));
     const found = pick(wanted, [...places].filter(([name]) => !inView.has(name)).map(([name, { kind }], i) => ({ name, kind, x: 0, y: i * 40, width: 20, height: 20 })), sense);
     const path = found?.control && this.way(seen.app, found.control.name, inView);
     return path ? { name: found.control.name, path } : null;
@@ -333,4 +338,4 @@ class AppMaps {
 // Words that name a common kind of control, so that it is worth opening an app and looking for it there.
 const common = (wanted) => !!wanted?.topics.length && wanted.topics.every((topic) => THING.has(topic));
 
-module.exports = { understand, pick, appIn, listed, common, AppMaps, gistOf, fromId, nameOf };
+module.exports = { isAt, understand, pick, appIn, listed, common, AppMaps, gistOf, fromId, nameOf };

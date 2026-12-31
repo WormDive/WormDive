@@ -1,0 +1,20 @@
+const LOG=process.cwd()+'/train.log';const _l=console.log;console.log=(...a)=>{require('fs').appendFileSync(LOG,a.join(' ')+'\n');_l(...a);};const fs=require('fs');const dir=process.cwd()+'/';const EPOCHS=+(process.env.EPOCHS||12),B=512;
+(async()=>{try{
+await tf.setBackend('webgpu');await tf.ready();console.log('backend',tf.getBackend());
+const read=(tag)=>{const p=fs.readdirSync(dir).filter(f=>f.startsWith(tag+'.')&&f.endsWith('.x')).sort();const x=Buffer.concat(p.map(f=>fs.readFileSync(dir+f)));const y=p.map(f=>{const b=fs.readFileSync(dir+f.replace(/x$/,'y'));return new Uint16Array(b.buffer.slice(b.byteOffset,b.byteOffset+b.length));});const Y=new Uint16Array(y.reduce((a,b)=>a+b.length,0));let o=0;for(const k of y){Y.set(k,o);o+=k.length;}return{x,Y};};
+const tr=read('train'),he=read('held'),labels=JSON.parse(fs.readFileSync(dir+'labels.json')),K=labels.length;console.log('train',tr.Y.length,'held',he.Y.length,'labels',K);
+const L=tf.layers,m=tf.sequential();const conv=(f,s,first)=>{m.add(L.conv2d({filters:f,kernelSize:3,strides:s,padding:'same',useBias:false,kernelInitializer:'heNormal',...(first&&{inputShape:[32,32,1]})}));m.add(L.batchNormalization({momentum:.9}));m.add(L.reLU());};
+conv(12,1,true);conv(24,2);conv(32,1);conv(64,2);conv(64,1);conv(128,2);conv(128,1);m.add(L.globalAveragePooling2d({}));m.add(L.dropout({rate:.15}));m.add(L.dense({units:K}));
+const n=tr.Y.length,order=Uint32Array.from({length:n},(_,i)=>i),steps=Math.floor(n/B),total=steps*EPOCHS;const opt=tf.train.adam(.002);let step=0;
+const batch=(d,ids)=>{const X=new Float32Array(ids.length*1024),Y=new Int32Array(ids.length);ids.forEach((i,k)=>{Y[k]=d.Y[i];const o=i*1024;for(let j=0;j<1024;j++)X[k*1024+j]=d.x[o+j]/255;});return[tf.tensor4d(X,[ids.length,32,32,1]),tf.tensor1d(Y,'int32')];};
+const test=async()=>{let right=0,all=0;const conf=[];for(let i=0;i<he.Y.length;i+=1024){const ids=[];for(let j=i;j<Math.min(i+1024,he.Y.length);j++)ids.push(j);const[X,Y]=batch(he,ids);const p=tf.tidy(()=>tf.softmax(m.predict(X)));const{values,indices}=tf.topk(p,1);const v=await values.data(),q=await indices.data();ids.forEach((id,k)=>conf.push([he.Y[id],q[k],v[k]]));tf.dispose([X,Y,p,values,indices]);}
+ const icons=conf.filter(c=>c[0]);const acc=icons.filter(c=>c[0]===c[1]).length/icons.length;const line=[.5,.7,.8,.9,.95].map(t=>{const s=conf.filter(c=>c[1]&&c[2]>=t);return `${t}: right ${(100*s.filter(c=>c[0]===c[1]).length/s.length).toFixed(1)} found ${(100*s.filter(c=>c[0]===c[1]).length/icons.length).toFixed(1)}`;}).join(' | ');return{acc,line,conf};};
+let t0=Date.now();
+for(let e=0;e<EPOCHS;e++){for(let i=n-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}let sum=0;
+ for(let b=0;b<steps;b++,step++){opt.learningRate=.002*Math.min(1,(step+1)/300)*(.5+.5*Math.cos(Math.PI*step/total))+1e-6;const[X,Y]=batch(tr,Array.from(order.subarray(b*B,b*B+B)));
+  const c=opt.minimize(()=>{const z=m.apply(X,{training:true});const hot=tf.oneHot(Y,K).mul(.95).add(.05/K);return tf.neg(tf.sum(tf.mul(hot,tf.logSoftmax(z)),-1)).mean();},b%50===0,m.trainableWeights.map(w=>w.val));if(c){const q=(await c.data())[0];sum+=q;c.dispose();if(b%100===0)console.log('step',step,q.toFixed(3),((Date.now()-t0)/1000).toFixed(0)+'s');}tf.dispose([X,Y]);}
+ const r=await test();console.log(`epoch ${e+1} ${((Date.now()-t0)/1000).toFixed(0)}s loss ${(sum/Math.ceil(steps/50)).toFixed(3)} unseen ${(r.acc*100).toFixed(1)} | ${r.line}`);
+ {const out={};for(const w of m.weights){out[w.originalName??w.name]={name:w.originalName??w.name,shape:w.shape,data:Array.from(await w.read().data())};}fs.writeFileSync(dir+'weights.json',JSON.stringify(Object.values(out)));}
+ if(e===EPOCHS-1){const miss={};for(const[a,b,v]of r.conf)if(a!==b&&v>.7){const k=labels[a]+' → '+labels[b];miss[k]=(miss[k]??0)+1;}console.log(Object.entries(miss).sort((a,b)=>b[1]-a[1]).slice(0,45).map(([k,v])=>k+' '+v).join('; '));}}
+console.log('saved');
+}catch(e){console.log('ERR',e.stack);}require('electron').ipcRenderer.send('done');})();

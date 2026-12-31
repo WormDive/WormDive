@@ -623,7 +623,7 @@ class Controller extends EventEmitter {
         // Null means that it was asked already and has no name.
         if (control === undefined) control = await this.under(action, frame);
         // What answers a question about unsaved work can be called anything, such as “No”.
-        risk = action.control?.discards ? { kind: 'delete', text: 'throw away unsaved work', name: control.name } : controlRisk(control);
+        risk = action.control?.discards ? { kind: 'delete', text: 'throw away unsaved work', name: control.name } : controlRisk(control?.icon && !control.name ? { kind: 'button', name: control.icon } : control);
       } else if (action.type === 'press' && action.keys.some((key) => ['Return', 'Space', 'Delete'].includes(key))) {
         risk = keyRisk(action.keys, focused = await this.native.request('focused'));
       } else if (action.type === 'type' && /[\r\n]/.test(action.text)) {
@@ -1870,14 +1870,19 @@ class Controller extends EventEmitter {
         try {
           const { action, control, moved } = await this.aim(planned, frame);
           this.require(session, signal);
-          const hit = action.type === 'click' ? control?.name?.slice(0, 80) : '';
+          const left = action.type === 'click' && (action.button ?? 'left') === 'left' && this.plan?.icons && !this.playing(session);
+          // What a button without a name shows, for the check whether it is risky, and to know it by the name that the AI has for it.
+          const icon = left && !control?.name ? await this.plan.iconAt(frame, action, control).catch(() => null) : null;
+          this.require(session, signal);
+          const hit = action.type === 'click' ? (control?.name || icon?.called || icon?.looks)?.slice(0, 80) : '';
           if (action.type === 'click') clicked.push((hit ? '“' + hit + '”' : 'something without a name') + (moved ? ', where it really is and not at your position' : ''));
           const written = action.type === 'move' ? undefined : await this.byHand.before(frame, name, { ...action, control });
           // The AI looks right after the last one, and that look waits for the app. Other programs may go on at once.
           const last = index === actions.length - 1 && session.source !== 'MCP client';
           if (last) session.putIn = true;
-          if (!await this.input(session, frame, { ...action, control }, signal, last ? 0 : undefined))
+          if (!await this.input(session, frame, { ...action, control: icon?.called || icon?.looks ? { ...control, icon: icon.called || icon.looks } : control }, signal, last ? 0 : undefined))
             return { text: { performed: index > 0, declined: true, reason: 'User declined' + (steps ? ' step ' + (index + 1) : '') + '. Do not retry the same action.' } };
+          if (icon && planned.name) this.plan.icons.learn(icon.app, icon, planned.name);
           if (written) session.done?.push({ step: written, kind: action.type === 'click' ? control?.kind : null });
           else if (written === null) session.byHand = true;
           session.log?.push({

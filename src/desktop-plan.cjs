@@ -5,6 +5,7 @@ const { start, choose } = require('./browsers.cjs');
 const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 const pictureWords = require('./picture-words.cjs');
 const appMap = require('./app-map.cjs');
+const { likely } = require('./icons.cjs');
 const { sees, BROWSERS } = require('./watcher.cjs');
 const { controlRisk } = require('./risk.cjs');
 
@@ -43,6 +44,15 @@ function visible(controls) {
   const kept = [];
   for (const control of controls) if (!control.hidden && !kept.some((other) => same(control, other))) kept.push(control);
   return kept;
+}
+
+// The color that “select dark red” is about, or null.
+const colorMeant = ({ words }) => hexOf(words.replace(/\b(?:the|a|colou?rs?|paint|swatch|square|one)\b/g, ' ').trim());
+function nearestColor(hex, palette, name) {
+  const goal = [0, 2, 4].map((from) => parseInt(hex.slice(from, from + 2), 16)), far = ({ color: [r, g, b] }) => 2 * (r - goal[0]) ** 2 + 4 * (g - goal[1]) ** 2 + 3 * (b - goal[2]) ** 2;
+  const [best] = palette.map((control) => ({ control, off: far(control) })).sort((a, b) => a.off - b.off);
+  // About 50 of 255 steps away in each of the three is another color.
+  return best && best.off < 22_000 ? { control: { ...best.control, kind: 'button', name, hidden: false } } : null;
 }
 
 // Long pages are read in parts, so that a look at one does not fill the whole request.
@@ -235,9 +245,58 @@ class DesktopPlan {
     if (!wanted) return null;
     const seen = await this.controls(false, false);
     if (seen.own) return null;
-    const every = [...visible(seen.controls), ...(seen.rest ?? [])], sense = this.meaning?.sense;
-    const found = appMap.pick(wanted, every, sense) ?? this.maps?.find(wanted, { ...seen, controls: every }, sense) ?? null;
+    const found = await this.place(wanted, seen);
     return found && { wanted, found, seen };
+  }
+
+  // Where that is: by its name, by the look of its icon, by the way that led to it before, and last in the picture of the window.
+  async place(wanted, seen, probe = true) {
+    const every = [...visible(seen.controls), ...(seen.rest ?? [])], sense = this.meaning?.sense, web = this.isWeb(seen);
+    const clear = (found) => found && !found.several && !found.off;
+    let found = appMap.pick(wanted, every, sense);
+    if (clear(found) || !this.icons || !wanted.topics.length || this.controller.watcher?.hidden?.(seen)) return found ?? this.maps?.find(wanted, { ...seen, controls: every }, sense) ?? null;
+    if (!found) {
+      await this.icons.name(seen, every).catch(() => {});
+      found = appMap.pick(wanted, every, sense) ?? appMap.pick(wanted, likely(every, 0.6), sense);
+    }
+    found ??= this.maps?.find(wanted, { ...seen, controls: every }, sense) ?? null;
+    if (found) return found;
+    const color = colorMeant(wanted);
+    if (color && (wanted.asks || wanted.clicks)) return nearestColor(color, await this.icons.colors(seen).catch(() => []), wanted.words);
+    // A page shows pictures of all kinds, so there somebody has to ask for a click. Elsewhere it has to be something that apps have buttons for.
+    if (!wanted.clicks && (web || !appMap.common(wanted))) return null;
+    const drawn = await this.icons.drawn(seen, every).catch(() => []), seenThere = appMap.pick(wanted, drawn, sense) ?? appMap.pick(wanted, likely(drawn, 0.75), sense);
+    if (seenThere) return seenThere;
+    // A few buttons that nobody knows yet. Their tips say what they are.
+    const unknown = probe && !web ? every.filter((control) => !control.name && this.icons.fresh(seen.app, control) && (!wanted.where || appMap.isAt(control, wanted.where, seen.bounds))) : [];
+    return unknown.length && unknown.length <= 3 ? { probe: unknown } : null;
+  }
+
+  // What the button at a position of the picture shows. A browser gets no names, because its pages change.
+  async iconAt(frame, { x, y }, control) {
+    const now = await this.state(), { bounds } = frame;
+    if (now.own || now.foreground !== frame.foreground || this.controller.watcher?.hidden?.(now)) return null;
+    const seen = await this.icons.at(now, [bounds.x + (bounds.width - 1) * x / 1000, bounds.y + (bounds.height - 1) * y / 1000], control);
+    return seen && { ...seen, app: now.app, ...(this.isWeb(now) && { print: null }) };
+  }
+
+  // Rests the pointer on buttons without a name and reads what the app says about them. The one that is meant, or null.
+  async probe(session, wanted, unknown, seen, signal) {
+    let match = null;
+    for (const control of unknown) {
+      this.icons.tried(seen.app, control);
+      await this.press(session, seen, { type: 'move', ...at(control, seen.bounds) }, signal, 0);
+      let tip = null;
+      for (const until = Date.now() + 1100; !tip && Date.now() < until;) {
+        await this.pause(session, signal, 120);
+        tip = await this.native.request('tip').catch(() => null);
+      }
+      if (typeof tip !== 'string' || !tip) continue;
+      this.icons.learn(seen.app, control, tip.split('\n')[0]);
+      const named = { ...control, name: tip.split('\n')[0].trim() };
+      if (!match && appMap.pick({ ...wanted, where: null }, [named], this.meaning?.sense)?.control) { match = named; break; }
+    }
+    return match;
   }
 
   // The steps for a request about a control of the app in front, or of one that it names. Null: the AI decides.
@@ -274,12 +333,17 @@ class DesktopPlan {
     for (const until = Date.now() + seconds * 1000; ;) {
       this.controller.require(session, signal);
       const here = await this.meantHere(request), found = here?.found;
+      if (found?.probe) {
+        const control = await this.probe(session, here.wanted, found.probe, here.seen, signal);
+        if (control) return [...done, await this.clickOn(session, { do: 'click' }, { control, seen: here.seen }, signal)].join(', then ');
+        continue;
+      }
       if (found?.off) throw new Error(quote(appMap.nameOf(found.control)) + ' is grayed out right now.');
       if (found?.already) return [...done, quote(appMap.nameOf(found.control)) + ' was already ' + (found.control.on ? 'on' : 'off')].join(', then ');
       if (found?.control) return [...done, await this.clickOn(session, { do: 'click' }, { control: { ...found.control, name: appMap.nameOf(found.control) || 'a button without a name' }, seen: here.seen }, signal)].join(', then ');
       if (found?.path && done.length < 5) {
-        const step = visible(here.seen.controls).find(({ name }) => name === found.path[0]);
-        done.push(await this.clickOn(session, { do: 'click' }, { control: step, seen: here.seen }, signal));
+        const step = [...visible(here.seen.controls), ...(here.seen.rest ?? [])].find((control) => appMap.nameOf(control) === found.path[0]);
+        done.push(await this.clickOn(session, { do: 'click' }, { control: { ...step, name: found.path[0] }, seen: here.seen }, signal));
         await this.news(session, signal, 350);
         seconds = 0;
         if (done.length > 1 && done.at(-1) === done.at(-2)) throw new Error('The way to it has changed. Done so far: ' + done.join(', ') + '.');
@@ -743,6 +807,12 @@ class DesktopPlan {
       if (!fields && !kind && !near && !which && !(found[0]?.score >= 50)) {
         const wanted = appMap.understand('click ' + target), meant = wanted && appMap.pick(wanted, shown, this.meaning?.sense);
         if (meant?.control) found = [{ item: meant.control, score: 100 }];
+        // Nor does every app say what its icons are. A name that is still to come gets a moment first.
+        else if (wanted && picture && this.icons && this.isStill(seen, began)) {
+          const place = await this.place(wanted, seen, false).catch(() => null);
+          this.controller.require(session, signal);
+          if (place?.control && !place.off) { this.hit = 'button'; return { control: { ...place.control, kind: 'button', name: appMap.nameOf(place.control) || target }, seen }; }
+        }
       }
       // "Garbage" can be called Trash here. Only when nothing has the name, after it had time to appear, and one thing clearly means the same.
       const alike = !fields && !(found[0]?.score >= 50) && Date.now() - began > 700 && this.meaning?.alike(short || target, [...new Set(shown.map(({ name }) => name).filter(Boolean))]);
@@ -1514,10 +1584,17 @@ class DesktopPlan {
       const chosen = query ? rank(query, all).map(({ item }) => item) : all;
       return { ...window, links: chosen.slice(offset, offset + 100).map(({ name, link }) => name.slice(0, 120) + ' ' + link.slice(0, 500)), ...(chosen.length > offset + 100 && { nextOffset: offset + 100 }) };
     }
-    let shown = [...visible(seen.controls), ...(seen.rest ?? [])].filter((control) => control.kind !== 'image' && (control.name || control.value || !query && control.kind !== 'document'));
+    const hidden = !this.icons || !!this.controller.watcher?.hidden?.(seen);
+    if (!hidden && !find && !offset) await this.icons.name(seen, seen.rest ?? []).catch(() => {});
+    let shown = [...visible(seen.controls), ...(seen.rest ?? [])].map((control) => query && !control.name ? { ...control, name: appMap.nameOf(control) } : control).filter((control) => control.kind !== 'image' && (control.name || control.value || !query && control.kind !== 'document'));
     if (query) shown = rank(query, shown).map(({ item }) => item);
     const listed = appMap.listed(shown, { at, bounds: seen.bounds, most: brief ? 70 : 120, whole: !!query, brief }), listControls = () => listed.lines, places = query ? [] : this.maps?.hidden(seen) ?? [];
     const picture = await this.picture(seen, wantText).catch(() => null), read = picture ? pictureWords.listed(picture.words) : [];
+    // An app that says nothing about itself can still show icons that everybody knows.
+    if (picture && !hidden && !find && !offset && !query) {
+      const drawn = await this.icons.drawn(seen, seen.controls).catch(() => []);
+      listed.lines.push(...appMap.listed(drawn, { at, bounds: seen.bounds, most: 40 }).lines);
+    }
     if (read.length) {
       const note = 'This app gives no text, so these words were read from its picture and can have wrong letters. run_plan can click them and wait for them by name.';
       if (find) {
