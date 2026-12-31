@@ -22,7 +22,9 @@ test('the PC finds the view again, leaves bars alone, jumps in time, and rests i
   const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649', '/out:' + program, path.join(root, 'native', 'Pilot.cs'), path.join(root, 'native', 'Referee.cs'), path.join(root, 'native', 'Tactics.cs'), path.join(__dirname, 'fixtures', 'rounds-world.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout);
   const rounds = spawnSync(program, { encoding: 'utf8' }).stdout.trim().split('\n').map(JSON.parse), of = (kind) => rounds.filter((one) => one.kind === kind);
-  for (const kind of ['sky', 'behind', 'floor']) for (const one of of(kind)) assert.ok(one.lost === 4 && one.back < 4000, JSON.stringify(one));
+  for (const kind of ['sky', 'behind', 'floor']) for (const one of of(kind)) assert.ok(one.lost === 4 && one.back < 4000 && one.hits > 230, JSON.stringify(one));
+  // It looks around in one even turn, without jumps and stops.
+  for (const kind of ['sky', 'behind', 'floor']) for (const one of of(kind)) assert.ok(one.jump > 0 && one.jump < 0.06 && one.rests < 0.05, JSON.stringify(one));
   for (const kind of ['plain', 'bars', 'onlybars', 'health']) for (const one of of(kind)) assert.ok(one.hits > 300 && one.hits / one.shots > 0.85, JSON.stringify(one));
   // What is wider than a jump is long cannot be crossed by anybody.
   const runs = of('run').filter(({ air, pace, wide }) => air * 0.8 > (wide + 40) / pace);

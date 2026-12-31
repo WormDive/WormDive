@@ -26,7 +26,7 @@ internal static class Rounds
         var pilot = new Pilot(Pilot.Way.Camera, Pilot.Fire.Tap, Wide, 90) { High = High };
         var screen = new Queue<Tuple<double, List<Pilot.Seen>>>();
         int hits = 0, shots = 0, lost = 0;
-        double nextLost = 4000, lostAt = -1;
+        double nextLost = 4000, lostAt = -1, jump = 0, turning = 0, rests = 0;
         for (double time = 0; time < 40000; time += 8)
         {
             if (kind != "plain" && !kind.Contains("bars") && kind != "health" && time > nextLost)
@@ -54,6 +54,8 @@ internal static class Rounds
             while (screen.Count > 0 && screen.Peek().Item1 <= time) { at = screen.Peek().Item1; now = screen.Dequeue().Item2; }
             if (now != null) pilot.Look(now, at);
             Pilot.Act act = pilot.Decide(now, time);
+            // While it looks around: the largest turn at once, and how much of the time the view stands still.
+            if (pilot.Searching) { turning++; jump = Math.Max(jump, Math.Max(Math.Abs(act.Dx), Math.Abs(act.Dy)) * speed); if (act.Dx == 0 && act.Dy == 0) rests++; }
             viewX += act.Dx * speed; viewY = Math.Max(-1.55, Math.Min(1.55, viewY - upside * act.Dy * speed));
             if (!act.Shoot) continue;
             shots++;
@@ -65,7 +67,7 @@ internal static class Rounds
                     break;
                 }
         }
-        Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"speed\":{1},\"upside\":{2},\"shots\":{3},\"hits\":{4},\"lost\":{5},\"back\":{6:0}}}", kind, speed, upside, shots, hits, lost, lost == 0 ? 0 : lostAt > 0 ? 99999 : sum / lost));
+        Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"speed\":{1},\"upside\":{2},\"shots\":{3},\"hits\":{4},\"lost\":{5},\"back\":{6:0},\"jump\":{7:0.000},\"rests\":{8:0.00}}}", kind, speed, upside, shots, hits, lost, lost == 0 ? 0 : lostAt > 0 ? 99999 : sum / lost, jump, turning == 0 ? 0 : rests / turning));
     }
 
     private static Pilot.Seen Box(double x, double y, double w, double h) { return new Pilot.Seen { X = Math.Round(x / 2) * 2, Y = Math.Round(y / 2) * 2, W = Math.Round(w / 2) * 2, H = Math.Round(h / 2) * 2 }; }

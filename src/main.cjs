@@ -172,8 +172,8 @@ const preferencesFile = path.join(home, 'preferences.json');
 const guide = new ModelGuide({ file: path.join(home, 'model-guide.json') });
 const router = new ProviderRouter();
 const updater = new Updater({
-  version: app.getVersion(), source: require('../package.json').updates, program: process.execPath, packaged: app.isPackaged,
-  onChange: (view) => { send(panel, 'update', view); if (controller) renderState(controller.snapshot()); },
+  version: app.getVersion(), source: process.env.WORMDIVE_HOME && process.env.WORMDIVE_UPDATES || require('../package.json').updates, program: process.execPath, packaged: app.isPackaged,
+  onChange: (view) => { send(panel, 'update', view); send(updateWindow, 'update', view); if (controller) renderState(controller.snapshot()); },
 });
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
@@ -226,7 +226,7 @@ let replyVoice, soundAccess, balloonPage = '', reminders, ringing, copies, choic
 let chosen = null;
 let maker;
 let theirMouse;
-let meetings, meeting, meetingWindow, moreLanguages, recorder, moments, watcher;
+let updateWindow, meetings, meeting, meetingWindow, moreLanguages, recorder, moments, watcher;
 // The PC is locked or asleep, and nobody's moments are kept.
 const away = new Set();
 let reply, replyHeight = 80, replySpot = 'top';
@@ -578,7 +578,7 @@ function windowFor(file, options) {
 }
 
 function ownHandles() {
-  return [panel, hud, reply, overlay, card, meetingWindow].filter(Boolean).map((window) => {
+  return [panel, hud, reply, overlay, card, meetingWindow, updateWindow].filter(Boolean).map((window) => {
     const handle = window.getNativeWindowHandle();
     return handle.length >= 8 ? handle.readBigUInt64LE().toString() : String(handle.readUInt32LE());
   });
@@ -2591,14 +2591,27 @@ async function restartForUpdate() {
   app.quit();
 }
 
-// Looks for a new version shortly after WormDive starts and then a few times a day. Installing is always the user's choice.
+// Looks for a new version when WormDive starts and then a few times a day. Installing is always the user's choice.
 async function watchForUpdates() {
   const result = await updater.finish().catch(() => null);
   if (result?.ok) { controller.message('model', 'WormDive is now version ' + app.getVersion() + '.'); showReply(); }
   else if (result) controller.reportError('The update could not be put in place, so WormDive is still version ' + app.getVersion() + '. ' + result.error);
   const look = () => { if (settings.checkUpdates && !quitting) { updater.check(); abilities.store.check(); } };
-  setTimeout(look, 5000);
   setInterval(look, 6 * 60 * 60_000);
+  if (!settings.checkUpdates) return;
+  setTimeout(() => abilities.store.check(), 5000);
+  const { available, packaged, latest } = await updater.check();
+  if (available && packaged && latest.ready && !quitting) offerUpdate();
+}
+
+// Asks once, right after the start. Later it is under About, Updates.
+function offerUpdate() {
+  if (updateWindow || process.env.WORMDIVE_QUIET) return;
+  const room = screen.getPrimaryDisplay().workAreaSize;
+  updateWindow = windowFor('update.html', { title: 'WormDive update', width: Math.min(480, room.width - 20), height: Math.min(430, room.height - 20), resizable: false, minimizable: false, maximizable: false });
+  updateWindow.once('ready-to-show', () => { updateWindow?.show(); updateWindow?.focus(); });
+  updateWindow.once('closed', () => { updateWindow = undefined; });
+  noteProblems('Update', updateWindow);
 }
 
 function initializeIpc() {
@@ -2606,10 +2619,11 @@ function initializeIpc() {
     const id = event.sender.id;
     const sees = !!objectPage && !objectPage.window.isDestroyed() && objectPage.window.webContents.id === id;
     if (sees !== (action === 'objects-done')) throw new Error('Object request denied.');
-    if (!sees && ![panel, hud, reply, overlay, card, meetingWindow].some((window) => window?.webContents.id === id) ||
+    if (!sees && ![panel, hud, reply, overlay, card, meetingWindow, updateWindow].some((window) => window?.webContents.id === id) ||
         event.senderFrame !== event.sender.mainFrame) throw new Error('Unrecognized window.');
     if (id === reply.webContents.id && !['dismiss-reply', 'reply-size'].includes(action)) throw new Error('Reply request denied.');
     if (id === meetingWindow?.webContents.id && !['meeting', 'meeting-languages'].includes(action)) throw new Error('Meeting request denied.');
+    if (id === updateWindow?.webContents.id && !(action === 'update' && ['view', 'install'].includes(value))) throw new Error('Update request denied.');
     if (id === card.webContents.id && !['review', 'card-size'].includes(action)) throw new Error('Card request denied.');
     if (id === overlay.webContents.id && action !== 'marks') throw new Error('Overlay request denied.');
     if (id === hud.webContents.id && ![

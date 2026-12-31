@@ -302,7 +302,7 @@ Talking to WormDive never pauses it, and moving the mouse only pauses a task tha
 
 ### Updates
 
-WormDive asks GitHub for the newest release when it starts and every six hours. When there is one, a **!** appears on the gear and on **About**. **About > Updates** shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off. It also covers plugins.
+WormDive asks GitHub for the newest release when it starts and every six hours. If there is one when it starts, a small window shows what is new: **Download** installs it, and **Cancel** leaves everything as it is. A **!** also appears on the gear and on **About**. **About > Updates** shows both version numbers and what is new. **Download and install** checks the download, replaces the program, and starts it again. Settings, keys, and history stay. If anything goes wrong, the old version is put back. You can turn the automatic check off. It also covers plugins.
 
 ### History and errors
 

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'">
+  <title>WormDive update</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="update.js" defer></script>
+</head>
+<body class="update-window">
+  <main class="app" aria-labelledby="title">
+    <header><img class="logo" src="logo.png" alt=""><div><h1 id="title">A new version is available</h1><p id="versions" class="muted"></p></div></header>
+    <p id="notes" class="notes" tabindex="0" aria-label="What is new"></p>
+    <progress id="progress" max="100" value="0" aria-label="Download" hidden></progress>
+    <p id="note" class="muted" role="status"></p>
+    <div class="buttons"><button type="button" id="later">Cancel</button><button type="button" id="install" class="primary">Download</button></div>
+  </main>
+</body>
+</html>

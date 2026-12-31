@@ -506,7 +506,7 @@ internal sealed class Pilot
 
     // When nothing is in view any more, for example because the view ended up at the sky or the floor: first back to where something was
     // seen last, then once around, then level again and around at other heights.
-    private double emptyAt = -1, knownX, knownY, foundAt = -1, homeX, homeY, seekUntil, restX, restY;
+    private double emptyAt = -1, knownX, knownY, foundAt = -1, homeX, homeY, soughtAt = -1e9, restX, restY, paceX, paceY;
     private int seek, away = 1;
     public bool Known { get { return knownX != 0; } }
     public bool Unsure { get { return knownX != 0 && gainX == 0; } }
@@ -518,7 +518,9 @@ internal sealed class Pilot
     private void Found(Track track, double now)
     {
         if (seek > 1) Refound++;
-        seek = 0; restX = restY = 0; foundAt = now;
+        // The time spent looking around does not count as aiming that never arrives.
+        if (seek > 0) lastBad = now;
+        seek = 0; restX = restY = paceX = paceY = 0; foundAt = now;
         homeX = track.X; homeY = track.Y;
         // It is looked for first on the side to which it went.
         double goes = track.VX * gainX * 300 + track.RawX;
@@ -529,32 +531,41 @@ internal sealed class Pilot
     {
         var act = new Act();
         if (foundAt < 0) return act;
-        if (restX != 0 || restY != 0)
+        double passed = now - soughtAt, quarter = focal * Math.PI / 2;
+        soughtAt = now;
+        if (passed > 100) passed = paceX = paceY = 0;
+        if (now - foundAt < 600) return act;
+        if (restX == 0 && restY == 0 && seek <= Turns.Count)
         {
-            // A long turn goes in parts, because some games ignore a very large one.
-            act.Dx = (int)Math.Max(-1500, Math.Min(1500, restX)); act.Dy = (int)Math.Max(-1500, Math.Min(1500, restY));
-            restX -= act.Dx; restY -= act.Dy;
-            if (Math.Abs(restX) < 1) restX = 0;
-            if (Math.Abs(restY) < 1) restY = 0;
-            act.Move = act.Dx != 0 || act.Dy != 0;
-            Turn(act.Dx, act.Dy, now);
-            seekUntil = now + 2 * lag + 110;
-            return act;
+            if (seek == 0)
+            {
+                restX = homeX - sentX; restY = homeY - sentY;
+                if (Math.Abs(restX * gainX) + Math.Abs(restY * gainY) < 30) restX = restY = 0;
+            }
+            else { double[] turn = Turns[seek - 1]; restX = away * turn[0] * quarter / gainX; restY = turn[1] * quarter / Math.Abs(gainY); }
+            seek++;
         }
-        if (now - foundAt < 600 || now < seekUntil) return act;
         // Something may just have come into view. The next picture says more.
-        foreach (Track track in tracks) if (track.Kind == 0 && now - track.At < 120) return act;
-        if (seek > Turns.Count) return act;
-        double quarter = focal * Math.PI / 2;
-        if (seek == 0)
-        {
-            restX = homeX - sentX; restY = homeY - sentY;
-            if (Math.Abs(restX * gainX) + Math.Abs(restY * gainY) < 30) restX = restY = 0;
-        }
-        else { double[] turn = Turns[seek - 1]; restX = away * turn[0] * quarter / gainX; restY = turn[1] * quarter / Math.Abs(gainY); }
-        seek++;
-        restX = Math.Round(restX); restY = Math.Round(restY);
+        bool seen = tracks.Exists(delegate(Track track) { return track.Kind == 0 && now - track.At < 120; });
+        act.Dx = Part(ref restX, ref paceX, quarter / Math.Abs(gainX), passed, seen);
+        act.Dy = Part(ref restY, ref paceY, quarter / Math.Abs(gainY), passed, seen);
+        act.Move = act.Dx != 0 || act.Dy != 0;
+        Turn(act.Dx, act.Dy, now);
         return act;
+    }
+
+    // It turns the way a hand would: evenly, a little with every call, and slower at both ends. A jump looks choppy, and what is in
+    // between is never seen. quarter: the steps of the mouse for a quarter of a circle. slow: comes to rest.
+    private const double QuarterTime = 300, SpeedUp = 100;
+    private static int Part(ref double rest, ref double pace, double quarter, double passed, bool slow)
+    {
+        double full = quarter / QuarterTime, gain = full / SpeedUp, left = Math.Abs(rest);
+        if (left < 1) { rest = pace = 0; return 0; }
+        double wanted = slow ? 0 : Math.Min(full, Math.Sqrt(2 * gain * left));
+        pace = pace < wanted ? Math.Min(wanted, pace + gain * passed) : Math.Max(wanted, pace - 3 * gain * passed);
+        double before = Math.Truncate(rest);
+        rest -= Math.Sign(rest) * Math.Min(left, pace * passed);
+        return (int)(before - Math.Truncate(rest));
     }
 
     // Each turn sideways and up or down, in quarters of a circle. At the end of the way up or down every game stops, so from there the
@@ -566,7 +577,7 @@ internal sealed class Pilot
         foreach (double[] height in new[] { null, new[] { -2.3, 1 }, new[] { 0.3 }, new[] { -0.6 } })
         {
             if (height != null) foreach (double part in height) all.Add(new[] { 0, part });
-            for (int i = 0; i < 6; i++) all.Add(new[] { 0.7, 0.0 });
+            all.Add(new[] { 4.2, 0.0 });
         }
         return all;
     }
