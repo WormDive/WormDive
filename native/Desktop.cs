@@ -2004,6 +2004,8 @@ internal static partial class Desktop
     {
         string foreground = (string)request["foreground"];
         uint down = action.ContainsKey("button") && (string)action["button"] == "right" ? 8u : 2u;
+        // Points of the screen in a millisecond. A paint program joins the places of the mouse with straight lines, so there a long line may go faster.
+        double pace = action.ContainsKey("pace") ? Math.Max(1, Math.Min(40, Convert.ToDouble(action["pace"]))) : 3;
         timeBeginPeriod(1);
         try
         {
@@ -2021,23 +2023,24 @@ internal static partial class Desktop
                 if (Protected(request, GetAncestor(WindowFromPoint(points[0]), 2)))
                     throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
                 if (action.ContainsKey("named")) MustBeClear(points[0]);
-                Move(points[0], 24, version);
+                Move(points[0], pace > 3 ? 8 : 24, version);
                 Send(Mouse(0, 0, 0, down));
                 try
                 {
-                    Thread.Sleep(16);
+                    Thread.Sleep(pace > 3 ? 6 : 16);
                     Point last = points[0];
                     foreach (Point next in points)
                     {
                         double far = Math.Sqrt(Math.Pow(next.X - last.X, 2) + Math.Pow(next.Y - last.Y, 2));
-                        Move(next, (int)Math.Min(240, far / 3), version, true);
-                        Thread.Sleep(6);
+                        Move(next, (int)Math.Min(240, far / pace), version, true);
+                        // Where a fast line ends, the app has to see the corner before the next one begins.
+                        Thread.Sleep(pace > 3 && far > 24 ? 10 : 6);
                         last = next;
                     }
-                    Thread.Sleep(12);
+                    Thread.Sleep(pace > 3 ? 6 : 12);
                 }
                 finally { Send(Mouse(0, 0, 0, down << 1)); }
-                Thread.Sleep(16);
+                Thread.Sleep(pace > 3 ? 6 : 16);
             }
         }
         finally { timeEndPeriod(1); }

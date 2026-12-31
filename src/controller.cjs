@@ -1332,7 +1332,7 @@ class Controller extends EventEmitter {
     const stroke = async (lines) => {
       const strokes = lines.map((line) => line.map(place));
       // Short calls keep Stop and "hold on" quick.
-      for (let index = 0; index < strokes.length; index += 12) await act({ type: 'draw', strokes: strokes.slice(index, index + 12), ...strokes[index][0] });
+      for (let index = 0; index < strokes.length; index += 12) await act({ type: 'draw', pace: 9, strokes: strokes.slice(index, index + 12), ...strokes[index][0] });
     };
     // What the area looked like before, so the whole picture can be taken back.
     const grid = Array.from({ length: 6000 }, (_, index) => ({ x: Math.round(room.x + room.width * (index % 100 + 0.5) / 100), y: Math.round(room.y + room.height * (Math.floor(index / 100) + 0.5) / 60) }));
