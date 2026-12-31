@@ -872,8 +872,8 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
-  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, first, seconds, idleSeconds, rounds }, signal, before) {
-    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area };
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, first, seconds, idleSeconds, rounds }, signal, before) {
+    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
     for (const { kind, ...one } of targets) {
@@ -904,7 +904,7 @@ class Controller extends EventEmitter {
       if (learner) learner.session = session;
       const request = {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
-        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
+        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
       };

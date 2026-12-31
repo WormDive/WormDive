@@ -415,26 +415,35 @@ internal sealed class Pilot
         foreach (Track track in tracks) { track.X = then.X + (track.X - then.X) / by; track.Y = then.Y + (track.Y - then.Y) / by; track.VX /= by; track.VY /= by; }
     }
 
+    // Whether targets only ever come up in front. Then it goes back to where the last one was and waits there, instead of looking around.
+    public bool Ahead;
+    private double insideAt = -1e9;
+
     private Track Choose(double now, double atX, double atY)
     {
-        Track best = null;
-        double least = 1e18;
+        Track best = null, outside = null;
+        double least = 1e18, leastOut = 1e18, ring = Style.Field >= 1 ? 1e18 : Style.Field * focal;
         double rest = Math.Max(cooldown, 2 * lag + 60);
         foreach (Track track in tracks)
         {
             if (track.Kind != 0 || track.Seen < 2 || now - track.At > 120 + lag) continue;
             // It may be hit already, and the screen does not show that yet.
-            if (fire == Fire.Tap && now - track.ShotAt < rest) continue;
+            if (fire == Fire.Tap && (now - track.ShotAt < rest || track.At - track.ShotAt < lag + 30)) continue;
             double x = (track.X + track.VX * (now - track.At) - atX) * gainX, y = (track.Y + track.VY * (now - track.At) - atY) * gainY;
             double far = Math.Sqrt(x * x + y * y);
+            bool beyond = far > ring && track.Id != current;
             // It stays with one until that is gone, instead of jumping between two that are equally near.
             if (track.Id == current) far = far * 0.4 - 20;
             // The large ones are the close ones.
             far -= Style.Big * focal * Math.Min(1, Math.Max(track.W, track.H) / focal);
             // What does not react to shots comes last. It may only have the color of a target.
             if (track.Wasted >= 4) far += 1e6;
-            if (far < least) { least = far; best = track; }
+            if (beyond) { if (far < leastOut) { leastOut = far; outside = track; } }
+            else if (far < least) { least = far; best = track; }
         }
+        // Something far away can be a sign or the sky in the same color. It only counts when nothing was near the aim for a while.
+        if (best != null) insideAt = now;
+        else if (outside != null && now - insideAt >= Style.Patience / 2) best = outside;
         int was = current;
         current = best == null ? 0 : best.Id;
         // A little more or less for each target. Which of them are hit shows where the best place is.
@@ -462,28 +471,40 @@ internal sealed class Pilot
         if (lastDecided > 0 && now - lastDecided < 100) { if (track != null) Aiming += now - lastDecided; }
         double step = lastDecided > 0 ? Math.Min(100, now - lastDecided) : 0;
         lastDecided = now;
-        if (track == null) { act.Down = down = false; return way == Way.Camera ? Search(now) : act; }
+        if (track == null) { act.Down = down = false; carryX = carryY = 0; lastBad = now; return way == Way.Camera ? Search(now) : act; }
         Found(track, now);
         // The picture is old by the time it is seen, and the input takes a moment to count.
-        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + (usedLead = Style.Ahead + varied * Style.Vary))), goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
+        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + (usedLead = Style.Ahead + varied * Style.Vary))), behind = 0, part = 1, goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
         // What the last picture does not show yet of the turn. A long one can end a little beside the target.
         Turned then = TurnedAt(track.At - lag);
         double open = way == Way.Camera ? Math.Abs((sentX - then.X - track.VX * lag) * gainX) + Math.Abs((sentY - then.Y - track.VY * lag) * gainY) : 0;
         double half = Math.Max(2, Math.Min(track.W, track.H) / 2), shownOff = Math.Sqrt(Math.Pow(track.RawX - (way == Way.Camera ? 0 : cursorX), 2) + Math.Pow(track.RawY - (way == Way.Camera ? 0 : cursorY), 2));
+        double leftX = goX, leftY = goY;
+        if (Style.Smooth > 0)
+        {
+            // A part of the way each time. It goes for a place a little further ahead, or it would always trail behind what moves.
+            behind = Style.Smooth; part = 1 - Math.Exp(-(step > 0 ? step : 8) / behind);
+            goX += track.VX * behind; goY += track.VY * behind;
+            goX = atX + (goX - atX) * part + carryX; goY = atY + (goY - atY) * part + carryY;
+            // What is less than one step of the mouse waits for the next time.
+            carryX = way == Way.Camera ? goX - atX - Math.Round(goX - atX) : 0; carryY = way == Way.Camera ? goY - atY - Math.Round(goY - atY) : 0;
+        }
         double offX = goX - atX, offY = goY - atY, off = Math.Sqrt(Math.Pow(offX * gainX, 2) + Math.Pow(offY * gainY, 2));
         if (way == Way.Camera)
         {
             // Less than one point is not worth a movement and only trembles.
-            if (off > 0.7)
+            if (off > (part < 1 ? 0 : 0.7))
             {
                 act.Dx = (int)Math.Max(-3000, Math.Min(3000, Math.Round(offX))); act.Dy = (int)Math.Max(-3000, Math.Min(3000, Math.Round(offY)));
                 act.Move = act.Dx != 0 || act.Dy != 0;
                 Turn(act.Dx, act.Dy, now);
             }
         }
-        else if (way == Way.Cursor) { act.X = goX; act.Y = goY; act.Move = off > 0.7; }
+        else if (way == Way.Cursor) { act.X = goX; act.Y = goY; act.Move = off > (part < 1 ? 0.2 : 0.7); }
+        // How far it still is from where it should be after this move
+        double left = part < 1 ? Math.Sqrt(Math.Pow((leftX - goX) * gainX, 2) + Math.Pow((leftY - goY) * gainY, 2)) : 0;
         // On it: the last picture was where it was expected, and either the way of the view is well known or the picture itself shows it in the middle.
-        bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half * Style.Near + 1, on = sure && (seenOn && open < half * Style.Near || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half * Style.Near);
+        bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half * Style.Near + 1, on = sure && left < 0.6 * half * Style.Near && (seenOn && open < half * Style.Near || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half * Style.Near);
         // If it does not get there, the measure is wrong, for example because the game zoomed in.
         if (seenOn || lastBad < 0 || now - lastBad > 3000) lastBad = now;
         else if (way == Way.Camera && now - lastBad > 1200 + 4 * lag) { lastBad = -1; trust = 0; gainX = 0; stage = 0; early = null; tracks.Clear(); act.Down = down = false; return act; }
@@ -506,7 +527,7 @@ internal sealed class Pilot
 
     // When nothing is in view any more, for example because the view ended up at the sky or the floor: first back to where something was
     // seen last, then once around, then level again and around at other heights.
-    private double emptyAt = -1, knownX, knownY, foundAt = -1, homeX, homeY, soughtAt = -1e9, restX, restY, paceX, paceY;
+    private double emptyAt = -1, knownX, knownY, foundAt = -1, homeX, homeY, soughtAt = -1e9, stayUntil, restX, restY, paceX, paceY;
     private int seek, away = 1;
     public bool Known { get { return knownX != 0; } }
     public bool Unsure { get { return knownX != 0 && gainX == 0; } }
@@ -518,6 +539,12 @@ internal sealed class Pilot
     private void Found(Track track, double now)
     {
         if (seek > 1) Refound++;
+        if (track.Id != placed)
+        {
+            placed = track.Id;
+            // The third number is how long nothing was there before. What was only found by looking around says nothing about that.
+            Keep(places, new[] { track.X, track.Y, seek > 1 ? 0 : Math.Min(5000, now - foundAt) }, 12);
+        }
         // The time spent looking around does not count as aiming that never arrives.
         if (seek > 0) lastBad = now;
         seek = 0; restX = restY = paceX = paceY = 0; foundAt = now;
@@ -527,6 +554,21 @@ internal sealed class Pilot
         away = goes * gainX >= 0 ? 1 : -1;
     }
 
+    // Where the last targets came up. If that was always in one part of the world, as at a shooting range, the next one will most likely
+    // come up there too, so it goes back to the middle of them and waits a little longer than it took before. If they were all around,
+    // it does not wait.
+    private readonly List<double[]> places = new List<double[]>();
+    private int placed;
+    private double FromHere()
+    {
+        if (places.Count < 2) return 0;
+        double x = 0, y = 0, gap = 0;
+        foreach (double[] place in places) { x += place[0] / places.Count; y += place[1] / places.Count; gap = Math.Max(gap, place[2]); }
+        foreach (double[] place in places) if (Math.Abs((place[0] - x) * gainX) > focal * 0.75 || Math.Abs((place[1] - y) * gainY) > focal * 0.5) return 0;
+        homeX = x; homeY = y;
+        return Math.Max(400, 1.5 * gap + 150 - Style.Patience);
+    }
+
     private Act Search(double now)
     {
         var act = new Act();
@@ -534,11 +576,14 @@ internal sealed class Pilot
         double passed = now - soughtAt, quarter = focal * Math.PI / 2;
         soughtAt = now;
         if (passed > 100) passed = paceX = paceY = 0;
-        if (now - foundAt < 600) return act;
-        if (restX == 0 && restY == 0 && seek <= Turns.Count)
+        if (now - foundAt < Style.Patience || seek == 1 && restX == 0 && restY == 0 && (Ahead || now < stayUntil)) return act;
+        // Once all around without anything: back to where they were, and again from there.
+        if (seek > Turns.Count && restX == 0 && restY == 0) seek = 0;
+        if (restX == 0 && restY == 0)
         {
             if (seek == 0)
             {
+                stayUntil = now + FromHere();
                 restX = homeX - sentX; restY = homeY - sentY;
                 if (Math.Abs(restX * gainX) + Math.Abs(restY * gainY) < 30) restX = restY = 0;
             }
@@ -581,6 +626,7 @@ internal sealed class Pilot
         }
         return all;
     }
+    private double carryX, carryY;
     private double lastBad = -1, lastDecided, lastOn = -1e9, lastShot = -1e9;
 
     // Where things of one kind are now and will be. For moving a figure with keys.
@@ -606,6 +652,9 @@ internal sealed class PlayStyle
     public double Room = 0.4, Calm = 0.5, Early;
     // Vary: how much the aim changes from target to target, to learn from it. Big: takes the large targets first, or the small ones below 0.
     public double Vary, Big;
+    // Field: the circle around the aim in which it takes targets, as a part of half the width of the picture. 1 is all of it. Smooth: how
+    // long the aim takes to get there, in milliseconds. Patience: how long nothing has to be there before it looks elsewhere.
+    public double Field = 1, Smooth, Patience = 600;
     // Strafe: how much of the time it steps sideways. Close: how high the target should stand in the picture, 0 for anyhow. Retreat: the health
     // below which it backs off. Reload: how long nobody has to be there before it reloads, in milliseconds.
     public double Strafe, Close, Retreat, Reload = 1200;
@@ -622,6 +671,9 @@ internal sealed class PlayStyle
         else if (name == "early") Early = Within(value, -150, 250);
         else if (name == "vary") Vary = Within(value, 0, 40);
         else if (name == "big") Big = Within(value, -1, 1);
+        else if (name == "field") Field = Within(value, 0.1, 1);
+        else if (name == "smooth") Smooth = Within(value, 0, 120);
+        else if (name == "patience") Patience = Within(value, 300, 8000);
         else if (name == "strafe") Strafe = Within(value, 0, 1);
         else if (name == "close") Close = Within(value, 0, 0.7);
         else if (name == "retreat") Retreat = Within(value, 0, 0.9);

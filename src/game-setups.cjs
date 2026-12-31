@@ -23,7 +23,7 @@ function worked({ how, fire }, { seconds = 0, targetSeenPercent: seen = 0, shots
 }
 
 // A picture of a target and a place in one frame mean nothing later. A color that was taken from a place is kept as that color.
-function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area }, colors = []) {
+function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area, targetsFrom }, colors = []) {
   let at = 0;
   const lasting = (one) => {
     const color = colors[at++], { object, atX, atY, tolerance } = one;
@@ -34,7 +34,7 @@ function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, heal
   };
   const kept = { how, target: target.map(lasting), avoid: avoid.map(lasting), me: me && lasting(me) };
   if ([...kept.target, ...kept.avoid, me ? kept.me : {}].includes(null)) return null;
-  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
+  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area, targetsFrom }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
 }
 
 const wentHow = ({ seconds, shots, hits, onTargetPercent: on }) => Math.round(seconds) + ' s' + (shots ? ', ' + hits + ' of ' + shots + ' shots hit' : typeof on === 'number' ? ', ' + on + '% on target' : '');

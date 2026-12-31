@@ -100,13 +100,21 @@ test('the PC hits what moves and stays on what turns around', { skip: process.pl
   }
   // The sight has the color of the target there.
   for (const kind of ['track', 'sight']) assert.ok(mean(kind, ({ on }) => on) > 0.8, kind + ': ' + mean(kind, ({ on }) => on));
+  // Targets that come up one after the other in the same part of the world: it goes back there instead of turning away.
+  assert.ok(mean('flick', ({ hits }) => hits / 20) > 2.2, 'flick: ' + mean('flick', ({ hits }) => hits / 20));
+  // A softer hand stays on what it follows better, and a small circle takes fewer targets, but not worse ones.
+  const soft = play('smooth=20'), narrow = play('field=0.3');
+  assert.ok(mean('track', ({ on }) => on, soft) > mean('track', ({ on }) => on), 'smooth');
+  assert.ok(mean('grid', ({ hits }) => hits, narrow) < mean('grid', ({ hits }) => hits) && mean('grid', ({ hits }) => hits, narrow) / mean('grid', ({ shots }) => shots, narrow) > 0.9, 'field');
   // Each dial does what it says, and too much of one is held back.
   const shots = ({ shots: count }) => count, hits = ({ hits: count }) => count, slow = play('pause=300'), mad = play('pause=99999', 'ahead=99999', 'near=0'), late = play('ahead=-60');
   assert.ok(mean('grid', shots, slow) < mean('grid', shots) * 0.6 && mean('grid', shots, slow) > 0, 'pause');
   assert.ok(mean('grid', hits, mad) > 0, 'too much');
   // Shots that take time to arrive miss at first. What the single shots tell puts that right.
-  const learner = new ShotLearner({ fire: 'tap' }), best = { ahead: 0, near: 1 }, cursor = (one) => one.kind === 'cursor', before = play('fly=60', 'vary=40'), said = learner.tell({ shots: before.filter(cursor).slice(0, 2).flatMap(({ log }) => log) }, best);
-  assert.ok(said?.ahead > 20, JSON.stringify(said));
+  const best = { ahead: 0, near: 1 }, before = play('fly=60', 'vary=40').filter(({ kind }) => kind === 'cursor'), learned = [];
+  for (let i = 0; i < before.length; i += 2) learned.push(new ShotLearner({ fire: 'tap' }).tell({ shots: before.slice(i, i + 2).flatMap(({ log }) => log) }, best)?.ahead ?? 0);
+  const said = { ahead: learned.sort((a, b) => a - b)[learned.length >> 1] };
+  assert.ok(said.ahead > 20 && learned[0] > 0, JSON.stringify(learned));
   assert.ok(mean('cursor', hits, play('fly=60', 'ahead=' + said.ahead)) > mean('cursor', hits, play('fly=60')) * 1.3, 'learned from shots');
   assert.ok(mean('track', ({ on }) => on, late) < mean('track', ({ on }) => on) - 0.02, 'ahead');
 });

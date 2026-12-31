@@ -277,6 +277,7 @@ const desktopTools = {
     fireWith: fireKey.optional().describe('LeftMouse by default, or RightMouse, or a key'),
     keys: z.strictObject({ left: gameKeys(2).optional(), right: gameKeys(2).optional(), up: gameKeys(2).optional(), down: gameKeys(2).optional(), quick: gameKeys(2).optional().describe('Pressed just before something to avoid arrives, such as jump'), reload: gameKeys(2).optional().describe('With camera or cursor') }).optional().describe('Only those that the game has. With camera or cursor, give the keys that walk if the figure can walk, so that it can step aside, keep a distance, and back off while the mouse aims'),
     health: z.strictObject(box).optional().describe('With camera or cursor: a tight box around the bar that shows the own health, if there is one'),
+    targetsFrom: z.enum(['around', 'ahead']).optional().describe('With camera. ahead: targets only ever come up in front, as in an aim trainer or at a shooting range, so it waits there and never turns away, also during a countdown. around, the default: they can be anywhere'),
     area: z.strictObject(box).optional().describe('Only when parts of the window have to be left out, such as a list in the same color'),
     first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button'),
     rounds: z.number().int().min(1).max(1000).optional().describe('Only when the user wants a number of rounds, 1 for a single one. Otherwise it begins the next round by itself and gets better with each, until the user stops it'),

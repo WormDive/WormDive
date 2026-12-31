@@ -5,6 +5,8 @@ const TACTICS = {
   big: 'which target goes first: above 0 the large and close ones, below 0 the small and far ones, 0 the one nearest to the aim',
   strafe: 'part of the time in which it steps sideways while it aims', close: 'the distance it keeps, as the height of a target in the picture from 0 to 1. 0 is no distance of its own, and more is closer',
   retreat: 'the own health from 0 to 1 below which it backs off, 0 for never', reload: 'milliseconds without a target before it reloads',
+  field: 'the circle around the aim in which it takes targets, as part of half the picture width. 1 is everything, less ignores what is far away', smooth: 'milliseconds that the aim takes to reach a target. 0 is at once, more overshoots less but is slower',
+  patience: 'milliseconds without a target before it turns to look elsewhere',
   room: 'how far it stays away from what must not touch it, in sizes of the own figure', calm: 'how slowly it changes direction', early: 'how many milliseconds earlier it jumps',
 };
 

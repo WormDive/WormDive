@@ -487,7 +487,7 @@ internal static partial class Desktop
     private static Pilot PilotOf(Dictionary<string, object> request, Pilot.Way way, Pilot.Fire kind, Rect inner, int cooldown)
     {
         var view = request.ContainsKey("view") ? (Dictionary<string, object>)request["view"] : new Dictionary<string, object>();
-        return new Pilot(way, kind, inner.right, cooldown, Number(view, "x"), Number(view, "y"), Number(view, "lag")) { High = inner.bottom };
+        return new Pilot(way, kind, inner.right, cooldown, Number(view, "x"), Number(view, "y"), Number(view, "lag")) { High = inner.bottom, Ahead = request.ContainsKey("targetsFrom") && (string)request["targetsFrom"] == "ahead" };
     }
 
     [StructLayout(LayoutKind.Sequential)]

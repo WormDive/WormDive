@@ -51,12 +51,14 @@ test('another way of counting begins the comparison again', () => {
 });
 
 test('only what matters in a game is tried', () => {
-  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'tap' })), ['ahead', 'near', 'big', 'pause']);
-  assert.deepEqual(Object.keys(dialsFor({ how: 'cursor', fire: 'none' })), ['ahead']);
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'tap' })), ['ahead', 'near', 'big', 'pause', 'field', 'smooth', 'patience']);
+  // Where targets only come up in front, it never looks elsewhere, so there is nothing to try.
+  assert.ok(!('patience' in dialsFor({ how: 'camera', fire: 'tap', targetsFrom: 'ahead' })));
+  assert.deepEqual(Object.keys(dialsFor({ how: 'cursor', fire: 'none' })), ['ahead', 'field', 'smooth']);
   // Tactics need what the game has for them.
   const walk = { left: ['A'], right: ['D'], up: ['W'], down: ['S'] };
-  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: walk })), ['ahead', 'strafe', 'near', 'big', 'close']);
-  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: { ...walk, reload: ['R'] }, health: {} })), ['ahead', 'strafe', 'near', 'big', 'close', 'retreat', 'reload']);
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: walk })), ['ahead', 'strafe', 'near', 'big', 'close', 'field', 'smooth', 'patience']);
+  assert.deepEqual(Object.keys(dialsFor({ how: 'camera', fire: 'hold', keys: { ...walk, reload: ['R'] }, health: {} })), ['ahead', 'strafe', 'near', 'big', 'close', 'retreat', 'reload', 'field', 'smooth', 'patience']);
   assert.ok(!('close' in dialsFor({ how: 'cursor', fire: 'tap', keys: walk })));
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { quick: ['Space'] }, avoid: [{}] })), ['early']);
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { left: ['A'], right: ['D'] }, avoid: [{}] })), ['room', 'calm']);

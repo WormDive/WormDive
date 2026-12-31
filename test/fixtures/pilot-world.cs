@@ -135,7 +135,7 @@ internal static class World
     private static bool Hit(Thing thing, bool camera, double viewX, double viewY, double cursorX, double cursorY)
     {
         double x = camera ? viewX : cursorX, y = camera ? viewY : cursorY;
-        return Math.Sqrt(Math.Pow(thing.X - x, 2) + Math.Pow(thing.Y - y, 2)) < thing.R;
+        return Math.Sqrt(Math.Pow(camera ? Math.IEEERemainder(thing.X - x, 2 * Math.PI) : thing.X - x, 2) + Math.Pow(thing.Y - y, 2)) < thing.R;
     }
 
     // What a search for the color finds: boxes, a few points rough.
@@ -147,7 +147,7 @@ internal static class World
             double x = thing.X, y = thing.Y, w = thing.R * 2, h = w;
             if (camera)
             {
-                double side = thing.X - viewX, up = thing.Y - viewY;
+                double side = Math.IEEERemainder(thing.X - viewX, 2 * Math.PI), up = thing.Y - viewY;
                 if (Math.Abs(side) > 0.78 || Math.Abs(up) > 0.5) continue;
                 x = Focal * Math.Tan(side); y = -Focal * Math.Tan(up) / Math.Cos(side); w = 2 * thing.R * Focal / Math.Pow(Math.Cos(side), 2); h = 2 * thing.R * Focal / Math.Cos(side);
             }
