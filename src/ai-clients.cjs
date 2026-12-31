@@ -261,6 +261,9 @@ const codex = {
       config['features.' + feature] = on.includes(feature);
     // Helpers of its own would use up the plan, and none of this is about the user's desktop.
     Object.assign(config, { 'agents.enabled': false, include_environment_context: false, 'skills.include_instructions': false, 'features.default_mode_request_user_input': false });
+    // Codex would tell the model that files can only be read. That is true for its own tools, which are off, but the model
+    // took it for WormDive's tools too and refused to save anything. WormDive asks the user itself where that is needed.
+    config.include_permissions_instructions = false;
     for (const name of Object.keys(own)) if (/^[\w-]+$/.test(name)) config['mcp_servers.' + name + '.enabled'] = false;
     return config;
   },

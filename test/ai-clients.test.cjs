@@ -37,6 +37,8 @@ for (const kind of ['codex', 'claude']) {
       const { thread, turn } = answer.input;
       assert.equal(answer.refused, true);
       assert.equal(thread.sandbox, 'read-only');
+      // Otherwise the model believes that WormDive cannot save files either.
+      assert.equal(thread.config.include_permissions_instructions, false);
       assert.equal(thread.config['features.shell_tool'], false);
       assert.equal(thread.config['mcp_servers.personal.enabled'], false);
       assert.equal(turn.effort, 'low');
