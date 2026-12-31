@@ -16,7 +16,7 @@ const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 const clients = {
   codex: {
-    name: 'Codex', program: 'codex', signIn: 'Open Codex and sign in with your ChatGPT account.',
+    name: 'Codex', program: 'codex', signIn: 'Open Codex and sign in with your ChatGPT account.', signInArgs: ['login'], statusArgs: ['login', 'status'],
     places: () => [
       path.join(env('LOCALAPPDATA'), 'OpenAI', 'Codex', 'bin', '*', 'codex.exe'),
       path.join(env('LOCALAPPDATA'), 'Packages', 'OpenAI.Codex_*', 'LocalCache', 'Local', 'OpenAI', 'Codex', 'bin', '*', 'codex.exe'),
@@ -27,7 +27,7 @@ const clients = {
     hidden: /^(?:OPENAI_API_KEY|CODEX_API_KEY)$/,
   },
   claude: {
-    name: 'Claude Code', program: 'claude', signIn: 'Run “claude” in a terminal once and sign in there.',
+    name: 'Claude Code', program: 'claude', signIn: 'Being signed in to the Claude app is not enough. Choose “Set it up step by step” under AI.', signInArgs: ['auth', 'login'], statusArgs: ['auth', 'status'],
     places: () => [
       path.join(env('USERPROFILE'), '.local', 'bin', 'claude.exe'),
       path.join(env('LOCALAPPDATA'), 'Claude-Data', '*', 'claude-code', '**', 'claude.exe'),
@@ -504,9 +504,22 @@ const claude = {
 };
 
 // The program shows its own sign-in in its own window. WormDive has no part in it.
+// Opens it in a window of its own. The programs have a command that goes straight to the sign-in in the browser.
 function openClient(kind, chosen) {
-  const start = findClient(kind, chosen), { command } = start, args = [...start.args, ...(clients[kind].signInArgs ?? [])];
-  spawn('cmd.exe', ['/d', '/c', 'start', '""', '"' + command + '"', ...args.map((arg) => '"' + arg + '"')], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: env('USERPROFILE') || undefined }).unref();
+  const { command, args, env: given } = startOf(kind, chosen, clients[kind].signInArgs ?? [], {});
+  spawn('cmd.exe', ['/d', '/c', 'start', '"Sign in to ' + clients[kind].name + '"', '"' + command + '"', ...args.map((arg) => '"' + arg + '"')], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: env('USERPROFILE') || undefined, env: given }).unref();
+}
+
+// 'missing', 'signed-out', or 'ready'. The program itself says so, and the saved sign-in is never opened here.
+function clientState(kind, chosen) {
+  let start;
+  try { start = startOf(kind, chosen, clients[kind].statusArgs ?? [], {}); } catch { return Promise.resolve('missing'); }
+  if (!clients[kind].statusArgs) return Promise.resolve('ready');
+  return new Promise((resolve) => {
+    const child = spawn(start.command, start.args, { windowsHide: true, stdio: 'ignore', timeout: 15_000, env: start.env });
+    child.once('error', () => resolve('missing'));
+    child.once('close', (code) => resolve(code === 0 ? 'ready' : 'signed-out'));
+  });
 }
 
 const drivers = { codex, claude };
@@ -520,4 +533,4 @@ function warmClient(kind, options) { try { drivers[kind].warm?.(options); } catc
 const drawWithClient = (options, task) => codex.draw(options, task);
 function hasClient(kind, chosen) { try { return !!findClient(kind, chosen); } catch { return false; } }
 
-module.exports = { clients, findClient, openClient, throughShim, inspectClient, runClient, warmClient, closeClients, drawWithClient, hasClient, acpDriver, Link };
+module.exports = { clients, findClient, openClient, clientState, throughShim, inspectClient, runClient, warmClient, closeClients, drawWithClient, hasClient, acpDriver, Link };

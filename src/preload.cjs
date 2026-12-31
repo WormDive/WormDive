@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const eventChannels = new Set(['state', 'marks', 'cursor', 'frame', 'voice-level', 'speak', 'speak-note', 'speak-part', 'speak-ready', 'talk', 'microphone', 'hidden', 'plugins-changed', 'add-connection', 'games-changed', 'update', 'meeting', 'listen', 'recent-sound', 'watching', 'record', 'moments', 'fill', 'languages', 'meeting-translated', 'problems', 'activity', 'needs', 'objects', 'browser-link']);
+const eventChannels = new Set(['state', 'marks', 'cursor', 'frame', 'voice-level', 'speak', 'speak-note', 'speak-part', 'speak-ready', 'talk', 'microphone', 'hidden', 'plugins-changed', 'add-connection', 'games-changed', 'update', 'meeting', 'listen', 'recent-sound', 'watching', 'record', 'moments', 'fill', 'languages', 'meeting-translated', 'problems', 'activity', 'needs', 'setup', 'objects', 'browser-link']);
 // The state comes in parts, and only with what has changed. Messages are not kept, because the page shows them already.
 const listeners = [];
 let state = {};

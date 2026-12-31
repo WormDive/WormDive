@@ -300,7 +300,7 @@ function renderAccount() {
   for (const id of ['account-field', 'account-actions', 'name-field', 'key-field', 'remove-key-field', 'fallback-field']) byId(id).hidden = !!group.client;
   byId('client-field').hidden = !group.client;
   // The one in use is signed in already.
-  byId('open-client').textContent = provider === preferences.provider && preferences.ready ? 'Open it' : 'Open it to sign in';
+  byId('open-client').textContent = provider === preferences.provider && preferences.ready ? 'Sign in to another account' : 'Open it to sign in';
   byId('accounts').hidden = !!group.client;
   byId('remove-key-field').hidden = !account?.savedKey;
   for (const option of byId('backup').options) option.disabled = option.value === provider;
@@ -398,6 +398,7 @@ async function openTab(name) {
   showSaveBar();
   loadPage();
   await refreshSettings();
+  if (name === 'ai') offerSetup();
 }
 
 // Settings can also change by voice. What was changed here and is not saved yet stays.
@@ -422,6 +423,7 @@ async function save(test) {
     wrong.reportValidity();
     return;
   }
+  let well = false;
   const provider = byId('provider').value;
   const result = byId('settings-result');
   const testButton = byId('test-provider');
@@ -442,6 +444,7 @@ async function save(test) {
     });
     renderPrefs(next);
     result.textContent = test ? await api.call('test', provider) : 'Saved.';
+    well = true;
   } catch (error) {
     result.textContent = errorText(error);
   } finally {
@@ -450,6 +453,7 @@ async function save(test) {
     clearTimeout(savedNote);
     if (result.textContent === 'Saved.') savedNote = setTimeout(() => { if (result.textContent === 'Saved.') { result.textContent = ''; showSaveBar(); } }, 2500);
   }
+  return well;
 }
 
 function answer(approved, choice) {
@@ -541,7 +545,7 @@ document.addEventListener('keydown', ({ key }) => { if (key === 'Escape') for (c
 for (const example of document.querySelectorAll('[data-example]')) example.addEventListener('click', () => call('compose', example.textContent));
 window.addEventListener('focus', refreshSettings);
 form.addEventListener('submit', (event) => { event.preventDefault(); save(false); });
-byId('test-provider').addEventListener('click', () => save(true));
+byId('test-provider').addEventListener('click', async () => { const well = await save(true); document.dispatchEvent(new CustomEvent('tested', { detail: !!well })); });
 byId('copy-mcp').addEventListener('click', async () => {
   try {
     await api.call('mcp');
@@ -559,7 +563,7 @@ byId('model').addEventListener('change', () => {
 });
 byId('open-client').addEventListener('click', async () => {
   await call('open-client', { provider: byId('provider').value, base: byId('base').value });
-  byId('model-note').textContent = 'Sign in in the window that opened. Then choose “Save and test”.';
+  byId('model-note').textContent = 'Sign in in the browser. Then choose “Save and test”.';
 });
 byId('choose-client').addEventListener('click', async () => {
   const file = await call('choose-client');

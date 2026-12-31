@@ -28,6 +28,7 @@
   <script src="developer.js" defer></script>
   <script src="panel.js" defer></script>
   <script src="needs.js" defer></script>
+  <script src="setup.js" defer></script>
 </head>
 <body class="app">
   <header class="top">
@@ -132,11 +133,17 @@
         <section class="tab" id="tab-ai" role="tabpanel" aria-labelledby="open-ai" hidden>
           <div class="segmented parts" role="group" aria-label="AI page"><button type="button" data-part="ai" aria-pressed="true">Your AI</button><button type="button" data-part="backup" aria-pressed="false">Backup</button><button type="button" data-part="compare" aria-pressed="false">Compare models</button></div>
           <div class="part" id="part-ai">
+          <div id="setup" class="card group setup" role="region" aria-labelledby="setup-title" hidden>
+            <div class="tab-head"><h3 id="setup-title"></h3><button type="button" id="setup-close" class="plain">Close the guide</button></div>
+            <p id="setup-text" role="status"></p>
+            <div id="setup-buttons" class="buttons"></div>
+          </div>
           <div class="card group">
             <div class="two-columns">
               <label>AI <select id="family"></select></label>
               <label>Connect with <select id="provider"></select></label>
             </div>
+            <div class="account-actions"><button type="button" id="setup-open">Set it up step by step</button></div>
             <div id="client-field" class="account-actions" hidden>
               <button type="button" id="open-client">Open it to sign in</button>
               <button type="button" id="choose-client" class="plain">Choose its program file</button>

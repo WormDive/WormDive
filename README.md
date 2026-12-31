@@ -20,7 +20,7 @@ More buttons appear while something is on, such as an eye while WormDive [watche
 
 To set it up:
 
-1. Open the WormDive window with the gear. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter.
+1. Open the WormDive window with the gear. Under **AI**, choose a company and how to connect. If Codex or Claude Code is already installed and signed in, WormDive finds it and there is nothing to enter. **Set it up step by step** takes you through it: it asks what you have, rings the place to click, and notices when you have signed in. Typing or saying “/login” or “help me set up my AI” opens it too. Being signed in to the Claude app is not enough for a Claude plan, because the app keeps its sign-in to itself.
 2. Pick a model and a reasoning level. Both lists come from your own account, with free and best value models first. **Save and test** checks that the model can see and use tools.
 3. Click the microphone and say “WormDive, …”, or type in the bar.
 

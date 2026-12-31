@@ -32,7 +32,7 @@ function explain(message, provider = 'your AI provider') {
     const reset = /\b(?:resets?|try again) (?:at |in )?[^.·\n]{2,40}/i.exec(message)?.[0];
     return 'Your ' + provider + ' plan is used up for now' + (reset ? ' (' + reset.trim() + ')' : '') + '. Simple commands still work. In the WormDive window, under AI, you can choose what I use when that happens.';
   }
-  if (/not (?:logged|signed) in|run \/login/i.test(message)) return provider + ' is not signed in on this PC yet. Open the WormDive window, choose AI, then “Open it to sign in”, and sign in there.';
+  if (/not (?:logged|signed) in|run \/login/i.test(message)) return provider + ' is not signed in on this PC yet. Open the WormDive window, choose AI, then “Set it up step by step”. Being signed in to its own app may not be enough.';
   if (/quota|credit balance|insufficient|billing|payment required/i.test(message)) return 'Your ' + provider + ' account is out of credit, so I can’t use the AI right now. Simple commands still work. Add credit, or switch accounts in the WormDive window, under AI.';
   if (/\b429\b|rate limit/i.test(message)) return provider + ' is asking me to slow down. Try again in a minute.';
   if (/\b401\b|invalid.*api key|incorrect api key/i.test(message)) return provider + ' did not accept your API key. Check it in the WormDive window, under AI.';

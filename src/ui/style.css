@@ -497,3 +497,7 @@ th[aria-sort=ascending] button::after { transform: rotate(180deg); }
 .needs li { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .needs p { margin: 2px 0 0; font-size: 13px; }
 .needs li > button { flex: none; }
+/* The place that a step of the setup is about, in the yellow of the marks on the screen */
+.app .ringed { outline: 3px solid #ffd84a; outline-offset: 3px; border-radius: 9px; }
+.setup .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.app .setup { border-color: #ffd84a88; }

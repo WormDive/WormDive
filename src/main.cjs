@@ -69,7 +69,8 @@ const { Meetings } = require('./meeting.cjs');
 const { MeetingListener } = require('./meeting-listener.cjs');
 const { VoicePrints } = require('./speakers.cjs');
 const { Personality, parsePersonality } = require('./personality.cjs');
-const { openClient, findClient, warmClient, closeClients } = require('./ai-clients.cjs');
+const { openClient, findClient, clientState, warmClient, closeClients } = require('./ai-clients.cjs');
+const { AiSetup, KEY_PAGES, PROGRAMS, wantsSetup, named: namedProgram, words: setupWords } = require('./ai-setup.cjs');
 const { describe, explain } = require('./reply-text.cjs');
 const { AppMaps } = require('./app-map.cjs');
 const { UserFiles, PLACES, safeName, runs } = require('./files.cjs');
@@ -1578,6 +1579,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       session.failure = [attempt.stuck, error.message].filter(Boolean).map((message) => explain(message, providers[attempt.provider ?? settings.provider].label)).join(' ');
       controller.end(session, 'Needs attention', true);
       controller.reportError(session.failure);
+      const using = attempt.provider ?? settings.provider;
+      if (providers[using].client && session.source !== 'MCP client' && /not (?:logged|signed) in|\/login/i.test(error.message)) guideSetup(using).catch(() => {});
       showReply();
       renderState(controller.snapshot());
     } finally {
@@ -2078,6 +2081,13 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       settle(true);
       // An open text box would take the next press of its shortcut as a wish to close it, and the words after it would go into another app.
       await closeComposer();
+      return { accepted: true };
+    }
+    // “/login” is a command of Claude Code, and it does nothing here. What is meant is this.
+    if (!prompt.pictures && !controller.session && wantsSetup(prompt.text)) {
+      settle(true);
+      await closeComposer();
+      await guideSetup(namedProgram(prompt.text) ?? (providers[settings.provider].client && prompt.text.startsWith('/') ? settings.provider : undefined));
       return { accepted: true };
     }
     controller.reportError('');
@@ -2777,6 +2787,7 @@ function initializeIpc() {
       case 'update': return updateApp(z.enum(['view', 'check', 'install', 'page']).parse(value));
       case 'compare': return guide.load();
       case 'plugins': return managePlugins(value);
+      case 'setup': return setUpAi(value);
       case 'open-client': return openClient(providers[providerId.parse(value.provider)].client, z.string().max(400).parse(value.base));
       case 'choose-client': {
         const { canceled, filePaths } = await dialog.showOpenDialog(panel, { title: 'Choose the client program', properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe', 'cmd'] }] });
@@ -2819,6 +2830,49 @@ function lacksAi() {
   const { client, label } = providers[settings.provider];
   try { if (client) findClient(client, activeAccount(settings.provider, settings.profiles).base || undefined); return null; }
   catch (error) { return { title: label + ' is not ready', text: error.message }; }
+}
+
+// The guide that connects an AI. Its window shows the steps, and this does what they need outside of it.
+let setup;
+const clientFile = (id) => activeAccount(id, settings.profiles).base || undefined;
+const openedApp = async (name) => (await controller.plan.apps().catch(() => [])).find((app) => app.name.toLowerCase() === name?.toLowerCase());
+async function guideSetup(id) { await showPanel(); send(panel, 'setup', { start: true, provider: id }); }
+
+async function setUpAi(raw) {
+  const { what, step, provider: id, free, quiet } = z.strictObject({
+    what: z.enum(['step', 'look', 'sign-in', 'open-app', 'download', 'key-page', 'stop']), step: z.string().max(20).optional(), provider: providerId.optional(), free: z.boolean().optional(), quiet: z.boolean().optional(),
+  }).parse(raw);
+  setup ??= new AiSetup({
+    state: (program) => clientState(program, clientFile(program)), locate: (text) => controller.plan.locate({ text }),
+    front: async () => { if (controller.session) return null; const now = await controller.plan.state(); return { ...now, web: controller.plan.isWeb(now) }; },
+    mark(place) {
+      const marks = controller.markings.filter((mark) => mark.id !== 'setup');
+      if (!place && marks.length === controller.markings.length) return;
+      controller.markings = place ? [...marks, { id: 'setup', ...place }] : marks;
+      controller.emit('marks');
+    },
+    async changed(program, state) { if (state !== 'missing') await showPanel(); send(panel, 'setup', { provider: program, state }); },
+  });
+  const { client: program, label, family } = providers[id] ?? {}, { app: name, page } = PROGRAMS[program] ?? {};
+  if (what === 'stop') return setup.stop();
+  if (what === 'look') {
+    const state = await clientState(program, clientFile(id));
+    if (state === 'missing') setup.watch(program, state); else setup.stop();
+    return state;
+  }
+  if (what === 'sign-in') { openClient(program, clientFile(id)); setup.watch(program, 'signed-out'); return; }
+  if (what === 'open-app') {
+    const found = await openedApp(name);
+    if (!found) throw new Error('The ' + name + ' app was not found.');
+    spawn('explorer.exe', ['shell:AppsFolder\\' + found.id], { detached: true, stdio: 'ignore' }).unref();
+    return;
+  }
+  if (what === 'download') return shell.openExternal(page);
+  if (what === 'key-page') return shell.openExternal(KEY_PAGES[id]);
+  if (['choose', 'company', 'key', 'test'].includes(step)) setup.stop();
+  const said = setupWords(step, { program, label: family ?? label, canOpen: step === 'missing' && !!await openedApp(name), keyPage: !!KEY_PAGES[id], free });
+  if (!quiet && settings.speakReplies && !process.env.WORMDIVE_QUIET) send(hud, 'speak-note', said.text);
+  return said;
 }
 
 async function thisPc({ what, id }) {
