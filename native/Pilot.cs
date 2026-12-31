@@ -403,7 +403,7 @@ internal sealed class Pilot
             if (used[i]) continue;
             Seen thing = things[i];
             if (tracks.Count >= 48) break;
-            tracks.Add(new Track { Id = next++, Kind = thing.Kind, X = AngleX(thing.X) / gainX + then.X, Y = AngleY(thing.X, thing.Y) / gainY + then.Y, W = thing.W, H = thing.H, At = shown, Born = shown, First = way == Way.Camera ? Math.Sqrt(thing.X * thing.X + thing.Y * thing.Y) : 1e9, Seen = 1, RawX = thing.X, RawY = thing.Y, Off = 1e9, FirstX = thing.X, FirstY = thing.Y, Look = thing.Look == null ? null : thing.Look.Copy() });
+            tracks.Add(new Track { Id = next++, Kind = thing.Kind, X = AngleX(thing.X) / gainX + then.X, Y = AngleY(thing.X, thing.Y) / gainY + then.Y, W = thing.W, H = thing.H, At = shown, Born = shown, First = Joined(thing, tracks, then) ? 0 : way == Way.Camera ? Math.Sqrt(thing.X * thing.X + thing.Y * thing.Y) : 1e9, Seen = 1, RawX = thing.X, RawY = thing.Y, Off = 1e9, FirstX = thing.X, FirstY = thing.Y, Look = thing.Look == null ? null : thing.Look.Copy() });
         }
         // When everything changes at once, that was the light of the shot.
         if (reacted != null && !reacted.Reacted && changed * 2 <= Math.Max(2, met.Count)) { reacted.Reacted = true; Praise(reacted, 0.5); }
@@ -424,7 +424,7 @@ internal sealed class Pilot
             if (Vanished(track, things, then, gone)) Praise(track, 1);
             Settle(track, true);
             tracks.RemoveAt(i);
-            if (track.Kind == 0) Doubt(track, then, shown);
+            if (track.Kind == 0 && !Joined(track, things)) Doubt(track, then, shown);
         }
         foreach (Track track in tracks) if (track.At == shown && track.ShotAt > 0 && shown - track.ShotAt > 2 * lag + 120) Settle(track, false);
         foreach (Track track in tracks) if (track.At == shown && track.Look != null && track.Kind == 0) { track.Look.Pace = PaceOf(track); track.Worth = memory.Worth(track.Look); }
@@ -523,6 +523,14 @@ internal sealed class Pilot
     // Something that is gone again at once, in the middle of the view and without a shot, was no target. How many of them there are in a
     // second, and how long they stay at most, says how long something far away has to be there before it counts.
     private bool InView(Track track, Turned view) { return way != Way.Camera || Math.Abs((track.X - view.X) * gainX) < focal * 0.7 && Math.Abs((track.Y - view.Y) * gainY) < focal * 0.42; }
+    // Two things that touch are seen as one. That one comes and goes with them, and is no flicker.
+    private static bool Touch(double x, double y, double w, double h) { return Math.Abs(x) < w / 2 + 6 && Math.Abs(y) < h / 2 + 6; }
+    private static bool Joined(Track track, List<Seen> things) { return things.Exists(delegate(Seen one) { return one.Kind == track.Kind && Touch(one.X - track.RawX, one.Y - track.RawY, one.W + track.W, one.H + track.H); }); }
+    private bool Joined(Seen thing, List<Track> all, Turned then)
+    {
+        double x = AngleX(thing.X), y = AngleY(thing.X, thing.Y);
+        return all.Exists(delegate(Track one) { return one.Kind == thing.Kind && Touch(x - (one.X - then.X) * gainX, y - (one.Y - then.Y) * gainY, one.W + thing.W, one.H + thing.H); });
+    }
     private double flickers, brief = 60, flickeredAt = -1e9;
     private void Doubt(Track track, Turned then, double now)
     {
