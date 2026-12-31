@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const { LATER } = require('./meaning.cjs');
 const { SECRET } = require('./memory.cjs');
-const { words, score, compact } = require('./match.cjs');
+const { words, score, compact, withoutOpening } = require('./match.cjs');
 const { likeness } = require('./word-sense.cjs');
 
 // An app is a map, and its controls are the places on it. A request about the app in front is matched with these places on this PC, by
@@ -23,7 +23,7 @@ const THINGS = [
 const THING = new Map(THINGS.flatMap((line) => { const list = line.split(' '); return list.map((word) => [word, list[0]]); }));
 // Names of two words, and words that say what is on or off without naming it.
 const PHRASES = [
-  [/\bun-?mut(?:e|ed|ing)\b/g, ' turn on microphone '], [/\bmut(?:e|ed|ing)\b/g, ' turn off microphone '],
+  [/\bun-?mut(?:e|ed|ing)?\b/g, ' turn on microphone '], [/\bmut(?:e|ed|ing)\b/g, ' turn off microphone '],
   [/\bun-?deafen(?:ed)?\b/g, ' turn on sound '], [/\bdeafen(?:ed)?\b/g, ' turn off sound '],
   [/\bmagnifying glass\b/g, ' search '], [/\b(?:three|3) (?:little |small )?(?:dots|points)\b/g, ' more '], [/\b(?:three|3) (?:little |small )?(?:lines|bars|stripes)\b/g, ' menu '],
   [/\bpaper (?:air)?plane\b/g, ' send '], [/\b(?:trash|garbage|waste|recycle) (?:can|bin|basket)\b/g, ' delete '], [/\bfloppy disk\b/g, ' save '],
@@ -90,7 +90,7 @@ function gistOf(name) {
 function understand(raw) {
   // Somebody who has not finished the sentence may still say something else.
   if (/(?:\.\.|…|[,:-])\s*$/.test(String(raw ?? ''))) return null;
-  let text = plain(raw).replace(LEAD, '').replace(/[.!?\s]+$/, '');
+  let text = plain(withoutOpening(raw)).replace(LEAD, '').replace(/[.!?\s]+$/, '');
   for (let before = ''; before !== text;) { before = text; text = text.replace(ASKED, '').replace(LEAD, '').replace(TAIL, ''); }
   if (!text || /["“”\n;]|[.!?] /.test(text) || ASKS.test(text) || LATER.test(text) || words(text).length > 14 || /\b(?:and|then|or|but|unless|except|because|until)\b/.test(text)) return null;
   // “Make it bold” is about what is selected.
@@ -214,11 +214,20 @@ function pick(wanted, controls, sense) {
 
 // “… in Discord” and “open Discord and …”: { app, rest }, or null. known: whether a name is an app here.
 function appIn(raw, known) {
-  const text = String(raw).trim().replace(/[.!?\s]+$/, '').replace(/[\s,]+(?:please|thanks|thank you|for me)$/i, '');
+  const text = withoutOpening(raw).replace(/[.!?\s]+$/, '').replace(/[\s,]+(?:please|thanks|thank you|for me)$/i, '');
   const first = /^(?:(?:um+|uh+|hey|okay|ok|so|please|can you|could you|would you)[\s,]+)*(?:open(?: up)?|launch|start|go to|switch to|bring up|pull up|in|on)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and|then|and then)\s+)(.+)$/i.exec(text);
   if (first && known(first[1])) return { app: first[1], rest: first[2] };
   const last = /^(.+?)\s+(?:on|in|inside|inside of|within|for|from|of|using)\s+(?:the\s+|my\s+)?((?:[\p{L}\p{N}.+#-]+\s?){1,4}?)(?:\s+(?:app|window))?$/iu.exec(text);
   return last && known(last[2]) ? { app: last[2], rest: last[1] } : null;
+}
+
+// “No, I meant on Discord” after “unmute me” is “unmute me on Discord”. Null when it corrects no place.
+const CORRECTS = /^(?:(?:no|nah|nope|wait|sorry|oh|actually|not (?:that|there|here|windows|the pc))[\s,.]+)*(?:i (?:meant|mean|said|was talking about)[\s,]+)?(?:(?:um+|uh+|like|to do (?:it|that)|do (?:it|that)|the one)[\s,]+)*(?:on|in|inside|for)\s+(?:the\s+|my\s+)?(.{2,40}?)(?:\s+app)?[.!\s]*$/i;
+function corrected(raw, before, known) {
+  const app = CORRECTS.exec(String(raw).trim())?.[1];
+  if (!app || !before || !known(app)) return null;
+  const request = appIn(before, known)?.rest ?? before.trim().replace(/[.!?\s]+$/, '');
+  return common(understand(request)) ? request + ' on ' + app : null;
 }
 
 // What the AI is told: every control once, those that do something first, and long lists only by their beginning.
@@ -338,4 +347,4 @@ class AppMaps {
 // Words that name a common kind of control, so that it is worth opening an app and looking for it there.
 const common = (wanted) => !!wanted?.topics.length && wanted.topics.every((topic) => THING.has(topic));
 
-module.exports = { isAt, understand, pick, appIn, listed, common, AppMaps, gistOf, fromId, nameOf };
+module.exports = { corrected, isAt, understand, pick, appIn, listed, common, AppMaps, gistOf, fromId, nameOf };

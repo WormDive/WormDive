@@ -1,4 +1,4 @@
-const { words, score } = require('./match.cjs');
+const { words, score, withoutOpening } = require('./match.cjs');
 const { everyday } = require('./everyday.cjs');
 const { textOf, pcWords, reminder, fact } = require('./pc-words.cjs');
 
@@ -245,7 +245,7 @@ const NOISE = /^(?:(?:um+|uh+|and|then|also|so|okay|ok|well|yeah|hey|hello|hi)[\
 const CALLED = new RegExp(String.raw`^(?:(?:hey|hi|hello|ok|okay|yo|um+|uh+|so)[\s,.]+)*(?:[a-z]{3,8}[\s-]?dive|computer|assistant|jarvis|alexa|siri|cortana|buddy|bro|dude|man)[\s,.:!]+(?=${LEAD}${VERB}\b)`, 'i');
 // "Yo, what's up? Draw a heart." The words before the request are only friendly.
 const SMALL_TALK = new RegExp(String.raw`^(?:(?:yo|hey|hi|hello|so|okay|ok|well|alright|man|bro|dude|buddy|computer|assistant|[a-z]{3,8}[\s-]?dive)[\s,.!?]+)*(?:what.?s (?:up|good|going on|new|happening)|how(?:.s| is) it going|how (?:are |)(?:you|ya)(?: doing)?|good (?:morning|afternoon|evening)|(?:nice|good) to (?:see|meet) you|long time no see|sup|wassup)(?: today)?(?:,? (?:man|bro|dude|buddy|my (?:man|friend)))?(?:[\s,]*[,.!?]+\s*|\s+(?=${LEAD}${VERB}\b))(?=\S)`, 'i');
-const begin = (raw) => String(raw).trim().replace(CALLED, '').replace(SMALL_TALK, '').replace(CALLED, '').replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
+const begin = (raw) => withoutOpening(String(raw).trim().replace(CALLED, '')).replace(SMALL_TALK, '').replace(CALLED, '').replace(/^(?:hello|hi|hey)[\s,.]+(?=(?:why|can|could|open|go)\b)/i, '').replace(FILLER, '').replace(GO_AND, '$1');
 
 // "Open Discord and go to settings" means the settings in Discord, when there are any.
 function inside(before, step, part) {

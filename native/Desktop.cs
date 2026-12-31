@@ -150,7 +150,7 @@ internal static partial class Desktop
                 // An app that is about to open needs the right too, and its process does not exist yet.
                 return AllowSetForegroundWindow(request.ContainsKey("any") ? 0xFFFFFFFF : appProcess);
             case "state": return ForegroundState((string)request["display"]);
-            case "controls": return Timed(delegate { return Controls(request); }, 6000, false);
+            case "controls": return ControlsInTime(request);
             case "peek": return Timed(delegate { return Peek(request); }, 5000, false);
             case "view": return Timed(delegate { return View(request); }, 12000, false);
             case "icons": return Timed(delegate { return Icons(request); }, 6000, false);
@@ -166,7 +166,8 @@ internal static partial class Desktop
             case "selected": return Timed(delegate { return (object)HasSelection(); }, 1500, false);
             case "written": return Timed(delegate { return Written(AutomationElement.FocusedElement); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
-            case "locate": return Timed(delegate { return Locate(request); }, 5000, false);
+            case "locate": if (IsSlow(ReadableWindow())) return new { foreground = ReadableWindow().ToInt64().ToString(), areas = new object[0], index = 0 };
+                return Timed(delegate { return Locate(request); }, 5000, false);
             case "reveal": return Timed(delegate { return Reveal(request); }, 4000, false);
             case "apps": return Timed(delegate { return Apps(); }, 10000, true);
             case "launch":
@@ -415,6 +416,55 @@ internal static partial class Desktop
         return new OrCondition(types.ToArray());
     }
 
+    // Some apps take several milliseconds for each control they describe, and have thousands, so a whole look never ends.
+    // Such a window counts as one that describes nothing for a while, and what is in its picture has to do. Asking again and again would only slow it down.
+    private sealed class Slow { public uint Process; public long Until; public int Times; public Thread Asking; }
+    private static readonly Dictionary<IntPtr, Slow> SlowWindows = new Dictionary<IntPtr, Slow>();
+
+    private static bool IsSlow(IntPtr window)
+    {
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        lock (SlowWindows)
+        {
+            Slow known;
+            return SlowWindows.TryGetValue(window, out known) && known.Process == process && (known.Asking.IsAlive || Clock.ElapsedMilliseconds < known.Until);
+        }
+    }
+
+    private static object ControlsInTime(Dictionary<string, object> request)
+    {
+        IntPtr window = ReadableWindow();
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        if (!IsSlow(window))
+        {
+            object result = null;
+            Exception problem = null;
+            bool text = request.ContainsKey("text") && (bool)request["text"];
+            var thread = new Thread(delegate() { try { result = Controls(request); } catch (Exception error) { problem = error; } }) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.MTA);
+            thread.Start();
+            // A long text takes its time in any app.
+            if (thread.Join(text ? 6000 : 2500))
+            {
+                if (problem != null) throw new InvalidOperationException(problem.Message);
+                lock (SlowWindows) SlowWindows.Remove(window);
+                return result;
+            }
+            lock (SlowWindows)
+            {
+                Slow known;
+                int times = SlowWindows.TryGetValue(window, out known) && known.Process == process ? known.Times + 1 : 0;
+                if (SlowWindows.Count > 50) SlowWindows.Clear();
+                SlowWindows[window] = new Slow { Process = process, Times = times, Asking = thread, Until = Clock.ElapsedMilliseconds + Math.Min(600000, 30000L << Math.Min(times, 5)) };
+            }
+        }
+        Rectangle screen = Display((string)request["display"]).Bounds;
+        return new { foreground = window.ToInt64().ToString(), display = DisplayOf(window), title = Title(window), app = AppName(process), bounds = Bounds(screen),
+            controls = new object[0], rest = new object[0], text = "", slow = true };
+    }
+
     private static object Controls(Dictionary<string, object> request)
     {
         IntPtr window = ReadableWindow();
@@ -585,6 +635,7 @@ internal static partial class Desktop
 
     private static object Reveal(Dictionary<string, object> request)
     {
+        if (IsSlow(ReadableWindow())) return false;
         string name = (string)request["name"];
         foreach (IntPtr root in WithPopups(ReadableWindow()))
             foreach (AutomationElement element in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants,
@@ -741,6 +792,7 @@ internal static partial class Desktop
 
     private static object SetValue(Dictionary<string, object> request)
     {
+        if (IsSlow(ReadableWindow())) return false;
         string name = (string)request["name"];
         double percent = Convert.ToDouble(request["percent"]);
         foreach (IntPtr root in WithPopups(ReadableWindow()))

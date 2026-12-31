@@ -6,7 +6,7 @@ const test = require('node:test');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/controller.cjs');
 const { WordSense } = require('../src/word-sense.cjs');
-const { understand, pick, appIn, listed, AppMaps } = require('../src/app-map.cjs');
+const { understand, pick, appIn, listed, corrected, AppMaps } = require('../src/app-map.cjs');
 const { at } = require('../src/desktop-plan.cjs');
 
 let sense = null;
@@ -27,7 +27,7 @@ const say = (app, text) => {
 test('what somebody wants from the app in front is found on its map, in many words', { skip: !sense }, () => {
   for (const [app, text, control] of [
     ['chat', 'mute me', 'Mute'], ['chat', 'Hey, could you mute my mic please?', 'Mute'], ['chat', 'turn my microphone off', 'Mute'], ['chat', 'switch off the mic', 'Mute'], ['chat', 'click the microphone icon', 'Mute'],
-    ['chat', 'unmute me', 'already Mute'], ['chat', 'deafen me', 'Deafen'], ['chat', 'hit the cogwheel', 'User Settings'], ['chat', 'open my settings', 'User Settings'], ['chat', 'bring up the preferences', 'User Settings'],
+    ['chat', 'unmute me', 'already Mute'], ['chat', 'Unmut me', 'already Mute'], ['chat', 'deafen me', 'Deafen'], ['chat', 'hit the cogwheel', 'User Settings'], ['chat', 'open my settings', 'User Settings'], ['chat', 'bring up the preferences', 'User Settings'],
     ['chat', 'press the gear at the bottom left', 'User Settings'], ['chat', 'show the member list', 'Show Member List'], ['chat', 'click on the smiley', 'Open emoji picker'], ['chat', 'start a video call', 'Start Video Call'],
     ['music', 'turn off shuffle', 'Shuffle'], ['music', 'turn shuffle on', 'already Shuffle'], ['music', 'enable repeat', 'Repeat'], ['music', 'show me the lyrics', 'Lyrics'], ['music', 'tap the bell', 'Notifications'], ['music', 'click fullscreen', 'Full screen'], ['music', 'make a new playlist', null], ['music', 'create a playlist', 'Create playlist'],
     ['editor', 'make it bold', 'Bold (Ctrl+B)'], ['editor', 'turn off italic', 'Italic (Ctrl+I)'], ['editor', 'make the font bigger', 'Increase font size'], ['editor', 'use the rubber', 'Eraser'], ['editor', 'grab the paint bucket', 'Fill with color'],
@@ -52,6 +52,14 @@ test('an app that is named is told apart from the rest', () => {
   for (const [text, app, rest] of [['mute me on Discord', 'Discord', 'mute me'], ['open Discord and mute me', 'Discord', 'mute me'], ['in Spotify, turn on shuffle', 'Spotify', 'turn on shuffle'], ['open the settings of Discord please', 'Discord', 'open the settings'], ['go to Visual Studio Code and open the settings', 'Visual Studio Code', 'open the settings']])
     assert.deepEqual(appIn(text, known), { app, rest }, text);
   for (const text of ['turn on the light', 'mute me', 'write to Sam on Monday']) assert.equal(appIn(text, known), null, text);
+});
+
+test('words that only correct the place belong to the request before', () => {
+  const known = (name) => ['discord', 'zoom', 'slack'].includes(name.toLowerCase());
+  for (const [text, before, meant] of [
+    ['No, I meant um on Discord.', 'Unmut me', 'Unmut me on Discord'], ['no on discord', 'unmute me', 'unmute me on discord'], ['not there, in Slack', 'mute my mic', 'mute my mic on Slack'],
+    ['I meant in the Discord app', 'Unmute me on Zoom', 'Unmute me on Discord'], ['on Discord', 'write a poem', null], ['No, for Rome', 'mute me', null], ['put it on Discord', 'mute me', null], ['on Discord', '', null],
+  ]) assert.equal(corrected(text, before, known), meant, text);
 });
 
 test('the AI gets every button, its state, and only the beginning of long lists', () => {
@@ -116,7 +124,7 @@ function desktop({ app = 'Chat', front = app } = {}) {
   controller.plan.meaning = { sense, alike: () => null };
   controller.plan.installed = [{ name: 'Chat' }, { name: 'Mail' }];
   const session = controller.start('Test', 'Test', 'control');
-  return { controller, session, clicks, state, steps: (text, understood) => controller.plan.stepsFor(text, understood), run: (list) => controller.runTool(session, 'run_plan', { steps: list }, undefined, true).then(({ text }) => text) };
+  return { controller, session, clicks, state, steps: (text, understood, before) => controller.plan.stepsFor(text, understood, false, before), run: (list) => controller.runTool(session, 'run_plan', { steps: list }, undefined, true).then(({ text }) => text) };
 }
 
 test('a clear request is done on this PC, and an unclear one is not touched', { skip: !sense }, async () => {
@@ -153,6 +161,20 @@ test('another app is only opened first for something that apps have', { skip: !s
   const task = desktop({ front: 'Mail' });
   assert.deepEqual((await task.steps('open Chat and mute me')).map((step) => step.do), ['open_app', 'use']);
   assert.equal(await task.steps('open Chat and congratulate Sam'), null);
+  // A moment later the same thing without the app's name is still about that app, and only the same thing.
+  assert.deepEqual(await task.steps('unmute me'), [{ do: 'open_app', target: 'Chat' }, { do: 'use', request: 'unmute me', seconds: 3 }]);
+  assert.equal(await task.steps('open the settings'), null);
+  assert.equal(await desktop({ front: 'Mail' }).steps('unmute me'), null);
+  assert.deepEqual((await desktop({ front: 'Mail' }).steps('No, I meant on Chat', undefined, 'unmute me')).map((step) => step.target ?? step.request), ['Chat', 'unmute me']);
   // The app is meant, also when there is a button with that name.
   assert.equal(await desktop({ app: 'Mute' }).steps('open a chat'), null);
+});
+
+test('words heard without the name are plain when they name an app that is here', { skip: !sense }, async () => {
+  const { plan } = desktop().controller;
+  assert.equal(await plan.isPlain('open Chat', [{ do: 'open_app', target: 'Chat' }]), true);
+  assert.equal(await plan.isPlain('open the door', [{ do: 'open_app', target: 'the door' }]), false);
+  assert.equal(await plan.isPlain('scroll down', [{ do: 'scroll' }]), false);
+  assert.equal(await plan.isPlain('mute me', null), true);
+  assert.equal(await plan.isPlain('did you see that?', null), false);
 });

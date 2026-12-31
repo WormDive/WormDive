@@ -302,14 +302,18 @@ class DesktopPlan {
   // The steps for a request about a control of the app in front, or of one that it names. Null: the AI decides.
   // understood: what the plain words were taken for. false: they were taken for something else than what is meant.
   // fresh: that app was opened while the user was still speaking, so it may not show everything yet.
-  async stepsFor(request, understood, fresh = false) {
+  // before: the request right before this one, which this one may correct.
+  async stepsFor(request, understood, fresh = false, before = null) {
     const [only] = understood ?? [], single = understood?.length === 1, clicks = single && only.do === 'click' && !only.near && !only.which && !(only.count > 1) && only.button !== 'right';
-    const installed = this.installed ?? [], named = (name, least = 88) => installed.some((app) => score(name, app.name) >= least);
+    const installed = await this.apps().catch(() => []), named = (name, least = 88) => installed.some((app) => score(name, app.name) >= least);
+    const instead = before && appMap.corrected(request, before, named);
+    if (instead) return this.stepsFor(instead, null);
     if (understood && !clicks && !(single && only.do === 'open_app' && !named(only.target))) return null;
     const within = appMap.appIn(request, (name) => named(name));
     if (within) {
       const wanted = appMap.understand(within.rest);
       if (!wanted) return null;
+      if (appMap.common(wanted)) this.lastPlace = { app: within.app, topics: wanted.topics, at: Date.now() };
       const now = await this.state(), here = !now.own && Math.max(score(within.app, now.app), score(within.app, now.title)) >= 72;
       if (here && fresh && appMap.common(wanted)) return [{ do: 'use', request: within.rest, seconds: 3 }];
       if (here) return await this.meantHere(within.rest).then((found) => this.isClear(found)) ? [{ do: 'use', request: within.rest, seconds: 1 }] : null;
@@ -321,8 +325,20 @@ class DesktopPlan {
     // “Open a Paint” is about the app, whatever the one in front has a button for.
     if (wanted.asks && !wanted.clicks && !wanted.where && !wanted.near && named(wanted.words)) return null;
     if (this.isClear(await this.meantHere(request))) return [{ do: 'use', request, seconds: 1 }];
+    // “Unmute me” a moment after “mute me on Discord” is about Discord, also with another app in front.
+    const last = this.lastPlace;
+    if (last && Date.now() - last.at < 180_000 && appMap.common(wanted) && wanted.topics.every((topic) => last.topics.includes(topic))) return [{ do: 'open_app', target: last.app }, { do: 'use', request, seconds: 3 }];
     // “Click the thing at the bottom left” is more than a click on “thing”.
     return clicks && (wanted.where || wanted.near) ? false : null;
+  }
+
+  // Whether words that were heard without the name plainly ask this PC for something: they name an app that is here, or a button that is in view.
+  async isPlain(text, steps, before = null) {
+    if (steps) {
+      const installed = await this.apps().catch(() => []);
+      return steps.length > 0 && steps.every((step) => step.do === 'open_app' && step.target && installed.some((app) => score(step.target, app.name) >= 88));
+    }
+    return Array.isArray(await this.stepsFor(text, undefined, false, before));
   }
 
   isClear(here) { return !!here && !here.found.several && !here.found.off; }
@@ -770,7 +786,7 @@ class DesktopPlan {
   }
 
   // Whether it is time to look at the picture of a window that began to be looked at then.
-  isStill(seen, began) { return this.pictured === seen.foreground || Date.now() - began > SETTLED; }
+  isStill(seen, began) { return seen.slow || this.pictured === seen.foreground || Date.now() - began > SETTLED; }
 
   // The one place that reads like the target, as a control. It is read once more right before it is used, because pictures move.
   async spot(target, picture, seen, { near, which } = {}) {

@@ -54,4 +54,8 @@ function rank(query, items, nameOf = (item) => item.name) {
 const KEY_NAMES = { ControlKey: 'Ctrl', ShiftKey: 'Shift', Menu: 'Alt', LWin: 'Windows', Return: 'Enter', Back: 'Backspace', Oemplus: '+', OemMinus: '-', PageUp: 'Page Up', PageDown: 'Page Down', VolumeUp: 'Volume up', VolumeDown: 'Volume down', VolumeMute: 'Mute', MediaPlayPause: 'Play/Pause', MediaNextTrack: 'Next track', MediaPreviousTrack: 'Previous track' };
 const keyLabel = (keys = []) => keys.map((key) => KEY_NAMES[key] ?? key.replace(/^D(\d)$/, '$1')).join('+');
 
-module.exports = { distance, keyLabel, words, compact, score, rank };
+// “Alright, perfect. Now what I want you to do is open Steam” begins with “open Steam”.
+const OPENING = /^(?:(?:(?:alright|all right|okay|ok|perfect|great|nice|cool|awesome|sweet|good|excellent|thanks|thank you|yes|yeah|yep)(?:[\s,]+(?:there|then|great|cool|perfect|good|nice|awesome|man|bro|dude))*(?:\s*[,.!]+\s*|\s+(?=(?:so|now|then|and|can|could|would|will|please|what i)\b)))+(?=\S))?(?:(?:so|now|then|and|okay|ok)[\s,]+)*(?:what (?:i|i.?d) (?:want|need|would like|like)(?: for)?(?: you)?(?: to do)?(?: now| next)? is(?: for you)?(?: to)?[\s,]+)?/i;
+const withoutOpening = (text) => String(text ?? '').trim().replace(OPENING, '') || String(text ?? '').trim();
+
+module.exports = { withoutOpening, distance, keyLabel, words, compact, score, rank };

@@ -30,7 +30,7 @@ internal static partial class Desktop
                 // Browsers made from Chromium say here, and not in the title, that a window is private.
                 AutomationElement inner = source.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "BrowserRootView"));
                 full = inner == null ? "" : inner.Current.Name ?? "";
-                if ((bool)request["text"])
+                if ((bool)request["text"] && !IsSlow(window))
                 {
                     string page = DocumentText(window, ControlType.Document, 60000);
                     whole = page.Length > 0;

@@ -40,6 +40,8 @@ Windows are named by their number, as text. Places are in pixels of the screen, 
 | see | display, foreground, generation, area, width, height | data (blue, green, and red of each point, one byte each), at (when it was taken), area (the part that lies on the display) | Has to be fast. It fails when the task was stopped or another window is in front |
 | seen | at from see, and things with name, x, y, left, top, right, bottom | true | react uses them for a second and a half, and only if the picture is newer than its last input |
 
+An app can take many seconds to describe its controls. controls gives such a window up after 2.5 seconds and answers with empty lists and slow: true, at once, for the next half minute or longer.
+
 capture, calm, peek, view, viewEnd, notices, see, and seen run beside other messages, so that a slow look does not hold up an input.
 
 When a helper stops by itself, WormDive starts it again with `again` as its second argument. It then lets go of keys and buttons that are still down.

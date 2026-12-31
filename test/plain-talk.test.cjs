@@ -47,3 +47,12 @@ test('only what words can answer counts as a chat', () => {
   for (const text of ['Open Notepad', 'Hmm, okay. So can you do me a favor then? Can you open up Notepad?', 'Um, what is the m yeah, why don’t we go ahead and head on to the next one? You pick.', 'The volume should be lower', 'What time is it? Then open the calendar.', 'What about the next one?', 'Hey, open Chrome', 'how about we close that', 'Thanks, now close it', 'it needs to be louder', 'You need to enable that', 'Okay, let’s continue.', 'okay', '', 'should we close chrome?', 'Is it done? If so, save it.'])
     assert.equal(onlyWords(text), false, text);
 });
+
+test('a word of praise or a long way of asking comes before the request, and is not part of it', () => {
+  const { withoutOpening } = require('../src/match.cjs');
+  for (const [text, ...apps] of [
+    ['Alright, perfect. Now what I want you to do is open Steam and I want you to run Aimlabs.', 'Steam', 'Aimlabs'], ['Alright there, now I need you to open up Aim Labs.', 'Aim Labs'],
+    ['Perfect. Now open Steam', 'Steam'], ['Cool, now open Notepad', 'Notepad'], ['Okay great, now can you open Steam', 'Steam'], ['So what I’d like is for you to open Discord', 'Discord'],
+  ]) assert.deepEqual(parseCommand(text)?.map(({ target }) => target), apps, text);
+  for (const text of ['Good morning', 'Great song, play it', 'Perfect', 'Okay', 'Nice Notepad']) assert.equal(withoutOpening(text), text);
+});

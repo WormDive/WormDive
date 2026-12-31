@@ -1215,6 +1215,10 @@ async function chat(session, request, after, signal) {
 
 // unsure: heard without the name, and it may have been said to someone else.
 async function turn({ text: said, mode, spoken, early, unsure, pictures: given, place, later, done = [] }, { onAccepted, onDone }) {
+  const before = lastTask && Date.now() - lastTask.ended < 120_000 ? lastTask.request : null;
+  // With the name turned off, the AI decides what was meant for WormDive. A plain request for an app that is here needs no such check.
+  if (unsure && !settings.needName && settings.localFirst && settings.approvals !== 'always' && mode === 'control' && !given && !later && !controller.session && !controller.waiting &&
+    await Promise.race([controller.plan.isPlain(said, parseCommand(said), before).catch(() => false), delay(800, false)])) unsure = false;
   const dictionary = abilities?.dictionary, simple = settings.localFirst && !unsure && !given && !later, taught = !unsure && !given && !later && dictionary?.taught(said);
   if (taught && !controller.waiting) {
     const { say, means } = dictionary.add(taught), answer = 'Got it. “' + say + '” means “' + means + '” from now on.';
@@ -1299,7 +1303,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   // Other words for something that WormDive can do by itself
   const meant = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
   // The app in front is a map: what is a place on it needs no AI.
-  const placed = simple && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early).catch(() => null), delay(1500, null)]) : null;
+  const placed = simple && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early, before).catch(() => null), delay(1500, null)]) : null;
   const local = placed === false ? null : placed ?? (!existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null);
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
