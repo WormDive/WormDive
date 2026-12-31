@@ -200,7 +200,9 @@ function parseFollowUp(raw, name, after = '', free = false) {
     if (!left) return { kind: 'ignore' };
     // One word can be a greeting, a question, or the answer to one.
     if (GREETING.test(text) || ASKED.test(plain || text) || parseAnswer(text) !== null) return { kind: 'command', text, unsure: true };
-    return PRAISE.test(plain) || left < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
+    // "Restart" and "jump" are whole requests while something runs.
+    const single = after === 'during' && /^\W*\p{L}{4,}\W*$/u.test(text);
+    return PRAISE.test(plain) || left < 2 && !single ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };
   }
   const other = PRAISE.test(plain) || CONTACT.test(plain) || AWAY.test(plain);
   return other || words(text) < 2 ? { kind: 'ignore' } : { kind: 'command', text, unsure: true };

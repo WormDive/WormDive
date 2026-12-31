@@ -28,6 +28,8 @@ const LATER = new RegExp([
 ].join('|'), 'i');
 // The same for a request to be told later, where “as soon as” is no second request.
 const SECOND = /\b(?:and|then|or|unless|until|till|except|but|every|each|after that)\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
+// "Remember to look at the timer" is advice for the work that goes on, not a wish to see the timers.
+const ADVICE = /^(?:(?:always|also|and) )?(?:remember|(?:don.?t|do not|never) forget|keep in mind|keep an eye|watch out|look out|be careful|mind)\b/i;
 const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|all right|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
 const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
 
@@ -117,7 +119,7 @@ class Meaning {
     // Only some deeds wait for something by themselves. Nothing else that is to happen later is done at once.
     const later = LATER.test(text);
     // "All right" is no word for the right side.
-    if (!text || nods(raw) || (later ? SECOND : MORE).test(text) || words(text).length > 18) return null;
+    if (!text || nods(raw) || ADVICE.test(text) || (later ? SECOND : MORE).test(text) || words(text).length > 18) return null;
     let best = null;
     const readings = this.readings(text, apps);
     for (const reading of readings) {

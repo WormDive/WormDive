@@ -315,6 +315,14 @@ const ACTS = ['screenshot', 'clip', 'lock', 'sleep', 'restart', 'shutdown', 'sig
 const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'screenshot']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
+// A game or another app can have a timer, an alarm, or a recording too. "The timer" is ours only when one is set here, or when the words
+// say whose it is. kinds: what is set here. The others: whether WormDive records or watches something now.
+const WHOSE = /\b(?:my|mine|do i|i have|have i|i set|all|reminders?)\b|^(?!.*\bthe (?:timers|alarms)\b).*\b(?:timers|alarms)\b/i;
+const elsewhere = (steps, text, { kinds = [], recording = false, watching = false } = {}) => !!steps?.some((step) => step.do === 'pc' && (
+  ['reminders', 'cancel'].includes(step.target) ? /\b(?:timer|alarm|countdown|clock)/i.test(text) && !WHOSE.test(text) && !kinds.includes(/\balarm/i.test(text) ? 'alarm' : 'timer')
+    : step.target === 'record' ? step.act === 'stop' && !recording
+      : step.target === 'diary' && ['list', 'stop'].includes(step.act) && !watching));
+
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.
 const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch', 'screenshot'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth']);
 const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_ONLY.has(step.target));
@@ -322,4 +330,4 @@ const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_O
 // What is on the clipboard can be a password, so no AI gets to read it.
 const secret = (steps) => !!steps?.some(({ target }) => target === 'clipboard' || target === 'copies');
 
-module.exports = { pastOf, textOf, secret, needsName, pcWords, reminder, fact, quiet, ACTS };
+module.exports = { pastOf, textOf, secret, needsName, pcWords, reminder, fact, quiet, elsewhere, WHOSE, ACTS };

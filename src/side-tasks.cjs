@@ -8,12 +8,18 @@ const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'e
 const MOST = 8;
 const BUSY = String.raw`(?:you|that|this|it)(?:.?re|.?s| are| is)? (?:still )?(?:do(?:ing)?|work(?:ing)?|busy|run(?:ning)?|at|on|going|draw(?:ing)?|writ(?:e|ing)|finish(?:ing)?)(?: (?:on )?(?:that|this|it))?`;
 const BESIDE = new RegExp(String.raw`\b(?:(?:and |also )*(?:in the )?mean(?:while|time)|at the same time|in (?:the )?background|in parallel|on the side|separately|simultaneously|as (?:a|another) (?:separate|new|different|second) (?:task|job|thing)|(?:a|another) (?:separate|new|different|second|side) (?:task|job|thing)|unrelated(?: to (?:that|this))?|while ${BUSY})\b`, 'i');
-const AFTER = new RegExp(String.raw`\b(?:(?:when|once|after|as soon as) (?:you|that|this|it)(?:.?re|.?s| are| is| have|.?ve)? (?:all |been )?(?:done|finished|ready|through|over|free|complete)(?: with (?:that|this|it))?|after (?:that|this|it)|when you (?:finish|get a chance|have time)|afterwards?|next up)\b`, 'i');
+const AFTER = new RegExp(String.raw`\b(?:(?:when|once|after|as soon as) (?:you|that|this|it)(?:.?re|.?s| are| is| have|.?ve)? (?:all |been )?(?:done|finished|ready|through|over|free|complete)(?! (?:\w+ing|(?:with )?(?:the|this|that|your|a) \p{L}+)\b)(?: with (?:that|this|it))?|after (?:that|this|it)(?! [\p{L}]+(?: [\p{L}]+)?,)|when you (?:finish|get a chance|have time)|afterwards?|next up)\b`, 'iu');
 const AROUND = /^[\s,.:;-]*(?:(?:and|also|then|oh|please|hey|ok(?:ay)?|so|plus|can you|could you)[\s,.]+)*|[\s,.:;-]+$/gi;
 // These words point at the work that is running.
 const POINTS = /\b(?:it|its|them|they|same|there|above|below|underneath|another one|(?:the|this|that) (?:one|last|first|second|other))\b|\b(?:this|that|these|those)\b(?=\s*(?:$|[,.!?]|(?:to|in|on|with|and|from|as|by|for|into|instead|again)\b))/i;
 const CORRECTS = /^\W*(?:no|nope|not|wait|stop|don.?t|do not|actually|instead|rather|i (?:meant|said)|only|just|but|oh|yes|yeah|ok|okay|good|great|nice|more|less|too)\b|\binstead\b/i;
 const ABOUT_YOU = /\b(?:you|your|we|left|yet|done|long|going|here|screen|now|so far)\b/i;
+// When or how something in the work at hand is to be done: "check the map before you move", "tell me when you see it"
+const WITHIN = /\b(?:before|until|till|unless|if|when(?:ever)?|once|after|as soon as|(?:every|each) (?:time|\w+)) (?:you|it|they|there|the|that|this|an?|your|all)\b|\b(?:first|(?:every|each) (?:time|round|turn))\W*$/i;
+// Only what is open now has a button to press, unless an app is named.
+const CONTROLS = /^(?:please |just |you can |then )*(?:click|press|hit|tap|hold|push|pick|choose|select|restart|retry|try again|start (?:again|over))\b(?!.* (?:in|on) (?-i:\p{Lu}))/iu;
+// "What does the timer say?" is about what is in view, and only the task on the screen sees it.
+const IN_VIEW = /^(?:what|which|how|where|is|are|does|do)\b.*\bthe (?!(?:weather|news|time|date)\b)(?-i:\p{Ll})\p{L}+(?! of\b)/iu;
 // Work that is complete in itself and needs no window
 const APART = /^(?:please |can you |could you )?(?:look up|find out|search (?:for|the web)|google|check (?:my|the|if|whether|what)|convert|compress|zip|back ?up|download|e-?mail|send (?:an?|the|my)|summari[sz]e|translate|research|compare|tell me|remind me|count|list|rename|sort|organi[sz]e|write (?:me )?(?:a|an) (?:file|e-?mail|report|summary|note))\b/i;
 const SCREEN = /\b(?:open|launch|click|press|type|scroll|drag|draw|paint|sketch|play|watch|windows?|screen|tab|button|browser|log ?in(?:to)?|sign ?in|on (?:the |that |this )?(?:web ?site|page)|(?:on|in) (?:youtube|google docs|discord|spotify|paint|word|excel|powerpoint|photoshop|notepad))\b/i;
@@ -36,8 +42,8 @@ function placeOf(text, running, near = () => false) {
   // "After that, save it" goes on with the same work.
   if (POINTS.test(rest)) return { where: 'change' };
   if (during) return { where: 'beside', text: rest };
-  if (later) return { where: shared(rest, running) ? 'change' : 'after', text: rest };
-  if (CORRECTS.test(rest) || shared(rest, running) || rest.split(/\s+/).length < 4) return { where: 'change' };
+  if (later) return { where: shared(rest, running) || CONTROLS.test(rest) ? 'change' : 'after', text: rest };
+  if (CORRECTS.test(rest) || shared(rest, running) || WITHIN.test(rest) || IN_VIEW.test(rest) || rest.split(/\s+/).length < 4) return { where: 'change' };
   if (kindOf(rest) === 'question' && !ABOUT_YOU.test(rest) && !SCREEN.test(rest)) return { where: 'beside', text: rest };
   const apart = near(rest, SEPARATE), same = near(rest, CHANGES);
   if (apart && !same) return { where: 'beside', text: rest };
@@ -63,6 +69,8 @@ function parseTaskTalk(raw, tasks = []) {
   const found = place ? tasks.filter(({ state }) => (state === 'held' ? 'waiting' : state) === place).slice(0, 1)
     : tasks.map((task) => ({ task, hits: shared(said, task.text) })).filter(({ hits }) => hits && (noun || hits === wordsOf(said).size)).sort((a, b) => b.hits - a.hits)
       .filter(({ hits }, _, all) => hits === all[0].hits).map(({ task }) => task);
+  // "Skip the round" and "drop the flag" are moves in the task on the screen, whatever words it began with.
+  if (!noun && found[0]?.state === 'screen' && /^(?:end|kill|drop|forget|remove|skip)\b/i.test(text)) return null;
   // Without the word "task", the words must fit exactly one of them.
   return found.length && (noun || found.length === 1) ? { what: 'stop', tasks: found, sure: !!noun } : null;
 }

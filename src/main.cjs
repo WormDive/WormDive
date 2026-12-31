@@ -19,7 +19,7 @@ const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-in
 const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
-const { pastOf, quiet, secret } = require('./pc-words.cjs');
+const { pastOf, quiet, secret, elsewhere, WHOSE } = require('./pc-words.cjs');
 const { compact } = require('./match.cjs');
 const { Activity } = require('./activity.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
@@ -37,6 +37,7 @@ const { Reminders } = require('./reminders.cjs');
 const smallTalk = require('./small-talk.cjs');
 const { corrects } = require('./wake-phrase.cjs');
 const { heardOver, withoutNods } = require('./echo.cjs');
+const { aside } = require('./aside.cjs');
 const { SpokenAnswer } = require('./answer-stream.cjs');
 const { checkBindings } = require('./bindings.cjs');
 const { ReplyVoice, VOICES } = require('./reply-voice.cjs');
@@ -206,8 +207,10 @@ const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
 // What the AI answers when words were not meant for it.
-const NOT_FOR_ME = 'NOT_FOR_ME';
+const NOT_FOR_ME = 'NOT_FOR_ME', NOT_MINE = 'Not for you', TAKEN_BACK = 60_000;
 const OPENING_TIME = 60_000;
+// What was said last during a task, or began it without the name, in case it was meant for somebody else.
+let taken = null;
 // What the last task was about, for a change that comes later.
 let lastTask = null, talkEarly = null, talkBegan = 0, cardHeight = 110;
 let replyTimer;
@@ -1254,12 +1257,42 @@ async function chat(session, request, after, signal) {
   } catch { /* The task is over. */ }
 }
 
+// What is set or runs here now, so that "the timer" can be told from the one in a game.
+const ownThings = () => ({ kinds: [...(reminders?.items ?? []).map(({ kind }) => kind), ringing?.kind], recording: !!recorder?.since, watching: !!watcher?.active });
+
+// The user says that the words just before were for somebody else. They are dropped, and the task goes on as it was.
+function takeBack(goesOn) {
+  const { session } = controller, last = taken;
+  taken = null;
+  // A longer task was hardly begun by mistake, and "continue" says that it was not.
+  if (last && Date.now() - last.at < (last.began ? goesOn ? 0 : TAKEN_BACK / 2 : TAKEN_BACK) && (last.task ? side.tasks.includes(last.task) : session && last.session === session)) {
+    const heard = controller.messages.findLast((entry) => entry.role === 'user' && entry.text === last.said);
+    controller.messages = controller.messages.filter((entry) => entry !== heard);
+    controller.chat.remove(last.said);
+    if (last.task) side.stop([last.task]);
+    else if (last.began) controller.stop('Ready');
+    else {
+      session.approval = null;
+      renewControl(session);
+      session.request = last.request;
+      session.standing = last.standing;
+      run.prompts = run.prompts.filter((prompt) => prompt !== last.instruction);
+      session.remarks?.add({ text: 'What was said just before, “' + last.said + '”, was meant for someone else. Forget it, go on with the task as it was, and do not mention this.' });
+    }
+    controller.message('event', 'Not meant for me: ' + last.said);
+  }
+  renderState(controller.snapshot());
+}
+
 // unsure: heard without the name, and it may have been said to someone else.
 async function turn({ text: said, mode, spoken, early, unsure, pictures: given, place, later, done = [] }, { onAccepted, onDone }) {
+  if (spoken) taken = null;
   const before = lastTask && Date.now() - lastTask.ended < 120_000 ? lastTask.request : null;
   // With the name turned off, the AI decides what was meant for WormDive. A plain request for an app that is here needs no such check.
   if (unsure && !settings.needName && settings.localFirst && settings.approvals !== 'always' && mode === 'control' && !given && !later && !controller.session && !controller.waiting &&
     await Promise.race([controller.plan.isPlain(said, parseCommand(said), before).catch(() => false), delay(800, false)])) unsure = false;
+  // Nobody else in the room is asked "what timers do I have".
+  if (unsure && !given && !later && parseCommand(said)?.every((step) => step.do === 'pc' && step.target === 'reminders') && WHOSE.test(said)) unsure = false;
   const dictionary = abilities?.dictionary, simple = settings.localFirst && !unsure && !given && !later, taught = !unsure && !given && !later && dictionary?.taught(said);
   if (taught && !controller.waiting) {
     const { say, means } = dictionary.add(taught), answer = 'Got it. “' + say + '” means “' + means + '” from now on.';
@@ -1293,7 +1326,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
   // "Make it bigger" is about the shapes that were just drawn, and else about a window.
   const changed = simple && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
-  const understood = later ? later.steps : changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : simple ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null, known = quiet(understood);
+  const plain = later ? later.steps : changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : simple ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null;
+  // The timer of the game that is being played is none of ours.
+  const understood = existing && !later && elsewhere(plain, text, ownThings()) ? null : plain, known = quiet(understood);
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
@@ -1318,7 +1353,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     if (running ? where !== 'change' : where === 'beside' && job !== text) {
       if (where === 'ask') {
         onAccepted();
-        controller.askReview(running, 'Is “' + short(text) + '” part of what I’m doing, or a separate task?', undefined, { choices: ['Part of it', 'Separate task'] }).then((answer) =>
+        controller.askReview(running, 'Is “' + short(text) + '” part of what I’m doing, or a separate task?', undefined, { choices: ['Part of it', 'Separate task', NOT_MINE] }).then((answer) => answer === NOT_MINE ? onDone({}) :
           turn({ text: said, mode, spoken, unsure, pictures: given, place: answer === 'Separate task' ? 'beside' : 'change' }, { onAccepted() {}, onDone })).catch((error) => { if (controller.session === running) controller.reportError(error.message); });
         return;
       }
@@ -1328,6 +1363,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
         if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
         controller.message(later ? 'event' : 'user', later ? 'As you wanted: ' + said : said);
         const task = side.add({ text: job, spoken, source: providerPool(settings.provider).label, pictures: given, screen });
+        if (spoken) taken = { said, at: Date.now(), task };
         onAccepted();
         await closeComposer();
         tell(screen ? 'Okay, right after this.' : task.desk ? 'Okay, I’m doing that on the side.' : 'Okay, as soon as another task is done.', spoken);
@@ -1343,7 +1379,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   replayed = null;
   const recipe = later || given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
-  const meant = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
+  const likely = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
+  const meant = likely && !elsewhere(parseCommand(likely.say), text, ownThings()) ? likely : null;
   // The app in front is a map: what is a place on it needs no AI.
   const placed = simple && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early, before).catch(() => null), delay(1500, null)]) : null;
   const local = placed === false ? null : placed ?? (!existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null);
@@ -1383,6 +1420,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     ...(unsure ? ['It was heard without your name, so it may have been said to someone else. ' + (existing
       ? 'If it could be about this task, such as a correction of a name, a place, or what you understood, follow it. If it is plainly about something else, carry on with the task as if it was not said, and do not mention it.'
       : 'If it could be a request, or a correction of what you just did, follow it. If it is plainly part of a talk with someone else, use no tool and answer only ' + NOT_FOR_ME + '.')] : []),
+    // Also for words that sound like a request: they can be for somebody in the room, or about the game and not about the PC.
+    ...(existing && !unsure && !settings.needName ? ['The microphone is always open, so if this is plainly part of a talk with someone else, carry on with the task as if it was not said, and do not mention it.'] : []),
+    ...(existing ? ['It can be advice on how to do the task you are working on: then keep it in mind and go on that way. Words such as timer, score, map, level, record, restart, or settings mean what is in the app or game you are working in, unless the user names the PC. If it says that something before was not meant for you, forget that as well and go on.'] : []),
     text,
   ].join('\n') : text;
   if (isMcp) {
@@ -1431,6 +1471,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     return;
   }
   // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
+  if (spoken) taken = existing ? { said, at: Date.now(), session, instruction, request: session.request, standing: session.standing } : unsure ? { said, at: Date.now(), session, began: true } : null;
   if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given })) {
     session.approval = null;
     session.standing = standing.heldBy(text, session.standing);
@@ -2496,6 +2537,23 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
     renderState(controller.snapshot());
     send(hud, 'speak', question);
     return;
+  }
+  // "Not you": nothing of it is a request, and what was just taken for one is dropped. While a message is dictated it can be part of that.
+  const others = controller.review?.message || began < (controller.session?.dictatedUntil ?? 0) ? null : aside(heard.text ?? text, settings.wakeWord);
+  if (others) {
+    if (controller.review?.choices?.includes(NOT_MINE) && began >= controller.review.asked) answerReview(NOT_MINE);
+    send(hud, 'speak', '');
+    // The words that it is about may still be on their way.
+    await before;
+    if (handsFree !== listening || controller.stops !== stops) return;
+    const goesOn = signalOf(others.rest) === 'resume';
+    takeBack(goesOn);
+    if (goesOn) controller.resumeTask();
+    if (!others.rest || goesOn) return;
+    ({ stops } = controller);
+    text = others.rest;
+    heard = understand(text, began, listening);
+    if (heard.kind === 'command' && !named) heard.unsure = true;
   }
   const missed = () => {
     listening.missedUntil = Date.now() + 6000;

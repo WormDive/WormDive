@@ -1,6 +1,7 @@
 const { corrects, parseWake, parseFollowUp, parseSignal } = require('./wake-phrase.cjs');
 const { distance } = require('./match.cjs');
 const { parseCommand } = require('./local-commands.cjs');
+const { aside } = require('./aside.cjs');
 
 // The microphone can pick up WormDive's own voice from the speakers. What it was saying is known, so those words are left out.
 const split = (text) => [...text.matchAll(/[\p{L}\p{N}'’]+/gu)].map((match) => ({
@@ -73,7 +74,7 @@ function heardOver(text, over, name) {
   const signal = parseSignal(own);
   const named = parseWake(own, false, name).kind !== 'ignore';
   const correction = split(own).length > 2 && corrects(own);
-  const ends = named || correction || signal === 'quiet' || signal === 'pause' || parseFollowUp(own, name).kind === 'stop';
+  const ends = named || correction || !!aside(own, name) || signal === 'quiet' || signal === 'pause' || parseFollowUp(own, name).kind === 'stop';
   // Next to an echo, a leftover may just be misheard. Only what is clearly meant for WormDive, or clearly too much for an echo, counts.
   return ends || signal || !echo || more || parseCommand(own) ? { text: own, ends } : null;
 }
