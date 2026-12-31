@@ -91,12 +91,14 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   const kept = ({ name }) => !enough || enough.has(name) || fitting.some((group) => group.kind !== 'games' && large(group) && group.tools.includes(name));
   const always = (tool) => !passing.includes(tool.name) && kept(tool) && (!inGroup(known, tool.name) || inGroup(brief, tool.name));
   const spare = tools.filter((tool) => !passing.includes(tool.name) && !always(tool) && (inGroup(known, tool.name) || !kept(tool))), groups = known.filter((group) => has(group, spare));
-  const rest = spare.filter(({ name }) => !inGroup(known, name)).map(({ name }) => name).join(', ');
-  const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : tool.name).join(', ')).concat(rest ? ['To control apps and the PC, and for files: ' + rest] : []).join('. ');
+  // Asking how a tool works costs a whole call. A small one can be used right away when its fields are known.
+  const small = (tool) => JSON.stringify(tool).length < SHORT ? inputOf(tool) : tool.name;
+  const rest = spare.filter(({ name }) => !inGroup(known, name)).map(small);
+  const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : small(tool)).join(', ')).concat(rest.length ? ['To control apps and the PC, and for files: ' + rest.join(', ')] : []).join('. ');
   return {
     spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: fitting.map(({ note }) => note).join(' '),
     tools: [...tools.filter(always), ...(spare.length ? [{
-      name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Give only tool to read how it works. Then call this again with its input.',
+      name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Where its fields are in brackets, call it at once with input. Give only tool to read how another one works, then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
     }] : []), ...tools.filter((tool) => inGroup(fitting, tool.name) && !always(tool) && kept(tool)).map((tool) => ({ ...tool, now: true }))],
   };
@@ -591,6 +593,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
         const { tool, input } = await read() ?? {};
         wanted = spare.find((entry) => entry.name === tool);
         if (!wanted) throw new Error('Choose one of these tools: ' + spare.map((entry) => entry.name).join(', ') + '.');
+        through = tool + (input ? '' : '?');
         if (input) return await run(tool, () => typeof input === 'string' ? JSON.parse(input) : input);
       } catch (error) {
         signal.throwIfAborted();
@@ -632,16 +635,19 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       // The AI already writes the next part, so nobody looks at how this one came out.
       if (args?.more && (worked || value.text?.warning || value.text?.note) && !value.text.stopped && !value.text.declined && value.text.performed !== false) return { text: JSON.stringify(value.text) };
       // The model already said how the task ends, so it is not asked again.
-      if (args?.reply && !args.more && worked) return { text: JSON.stringify(value.text), reply: args.reply };
+      // A click that changed nothing in view has probably missed, so then the AI looks at it after all.
+      const ends = args?.reply && !args.more && worked, seen = ends && name === 'click' && shown ? await look() : null;
+      const missed = !!seen?.image && seen.image === shown;
+      if (ends && !missed) return { text: JSON.stringify(value.text), reply: args.reply };
       if (name === 'run_plan' && worked && !args.look) {
         session.frame = null;
-        const seen = await names();
-        return { text: JSON.stringify({ ...value.text, ...(seen && { screen: seen }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
+        const inView = await names();
+        return { text: JSON.stringify({ ...value.text, ...(inView && { screen: inView }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
       }
       // It plays well, or has ended because the AI wanted that. A picture would only cost time and tokens.
       if (['play', 'react'].includes(name) && worked && (value.text.playing || value.text.over)) return { text: JSON.stringify({ ...value.text, next: value.text.playing
         ? 'It plays well. Answer now in one short sentence without a tool, and you are called again when it ends or goes wrong.' : 'Nothing plays any more. Answer now if that is all, or call observe if you need to see the screen.' }) };
-      const after = acts && (value.text?.performed || value.text?.stopped) ? await look() : null;
+      const after = acts && (value.text?.performed || value.text?.stopped) ? seen ?? await look() : null;
       const changed = !!after?.image && after.image !== shown;
       budget.still = repeats && !changed ? (budget.still ?? 0) + 1 : 0;
       if (repeats && repeats < 4 && changed) budget.remaining = STEPS;
@@ -651,7 +657,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       const slow = budget.single > 0 && budget.single % 3 === 2 && !session.playing;
       const opened = after && session.mode === 'control' && (session.frame?.foreground !== front || value.text?.stopped || slow) ? await names() : null;
       const text = {
-        ...value.text, ...(after && { screen: after.text }), ...(opened && { [slow || value.text?.stopped ? 'inView' : 'opened']: opened }),
+        ...value.text, ...(missed && { unsaid: 'Nothing in view has changed, so your reply was not said. Check whether it worked.' }), ...(after && { screen: after.text }), ...(opened && { [slow || value.text?.stopped ? 'inView' : 'opened']: opened }),
         ...(slow && opened && { faster: 'Each call takes several seconds. Put everything that is left into one run_plan with these names, and set reply.' }),
         ...(repeats >= 3 && { note: 'You have clicked this spot ' + repeats + ' times in a row. If that is needed, use run_plan with repeat, or react for a place without a name. Otherwise try something else.' }),
       };
@@ -683,10 +689,13 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
     },
     done: (time) => log('part ' + seconds(time)),
   });
+  // The tool that was reached through more_tools, with a question mark when the AI only asked how it works.
+  let through = '';
   // How long the AI thought before each tool, and how long the tool took, in seconds.
   const timed = async (...call) => {
     const began = Date.now(), thought = began - (budget.since ?? began);
     let failed = '';
+    through = '';
     try {
       const result = await ahead.call(...call);
       // The model keeps its last picture, so the same one again would only cost tokens.
@@ -702,7 +711,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       if (result.error) failed = ' failed: ' + (JSON.parse(result.text).error ?? '').slice(0, 160);
       return result;
     } finally {
-      log(call[0] + ' ' + seconds(thought) + '+' + seconds(Date.now() - began) + failed);
+      log(call[0] + (through && '>' + through) + ' ' + seconds(thought) + '+' + seconds(Date.now() - began) + failed);
       budget.since = Date.now();
       controller.thinks?.(session);
     }
@@ -827,6 +836,15 @@ const ENOUGH = /\b(?:stop|cancel|never ?mind|forget|don.?t|no longer|no need|dro
 // What only the screen diary could answer. While it is off, the AI learns from the tool how the user can turn it on.
 const MISSED = /\b(?:did i miss|i(?:'ve| have)? missed|(?:was|were) (?:i|that|it|there) .*\b(?:ago|earlier|before|just now)|what was i|i (?:just )?closed)\b/i;
 
+// Notes how long it took until the AI was asked for the first time, and how long its last answer took or it went on after its last tool.
+async function clocked(budget, session, answer) {
+  const note = (words, time) => { budget.trail = [...(budget.trail ?? []), words + ' ' + (time / 1000).toFixed(1)].slice(-60); };
+  if (!budget.trail && session.began) note('start', Date.now() - session.began);
+  let how = 'stopped';
+  try { const said = await answer(); how = 'answer'; return said; }
+  finally { note(how, Date.now() - budget.since); }
+}
+
 async function runProvider({ extra, config, controller, session, prompt, context, signal, fetcher, progress, onResponse, onWords, waitForRate = false }) {
   const wanted = prompt.split('\n').at(-1), foreign = session.source === 'MCP client', meaning = controller.plan?.meaning;
   const known = controller.settings?.approvals === 'always' ? undivided : definitions;
@@ -851,10 +869,14 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const look = !ready && canLook && (seen.looks || !!progress?.effects.length || session.mode !== 'control');
   const looking = look ? controller.observe(session, signal) : null;
   looking?.catch(() => {});
-  const front = !controller.side && !ready && !session.beforeObserve && !session.opening && !session.head ? await controller.plan?.state().catch(() => null) : null;
+  const free = !controller.side && !ready && !session.beforeObserve && !session.opening && !session.head, reads = free && !seen.opens && (!seen.chat || seen.points);
+  // Which window it is and what is in it are read at the same time. For a window that does not count, the names are left alone.
+  const reading = reads ? namesInView(controller, signal, seen.chat) : null;
+  reading?.catch(() => {});
+  const front = free ? await controller.plan?.state().catch(() => null) : null;
   // The names in the window in front let the first plan be right. Without them the AI has to guess or spend a call on looking.
   // What begins with opening something else is not about this window, and neither is a chat that does not point at it.
-  const names = front && !front.own && front.title && !seen.opens && (!seen.chat || seen.points) ? await namesInView(controller, signal, seen.chat) : null;
+  const names = front && !front.own && front.title && reads ? await reading : null;
   // What has no names, such as a game or a picture, can only be seen.
   const initial = await looking ?? (!ready && canLook && !session.head && seen.points && !names ? await controller.observe(session, signal) : null);
   const observation = controller.side ? 'You do this in the background, without the screen, the mouse, and apps, while the user or another task uses them. Work with files, commands, connections, and the web' + (controller.web?.link.connected ? ', also in the browser of the user with use_web. Open tabs of your own there, and close them when you are done' : '') + '. Call needs_screen if it cannot be finished that way.' : ready ? ready.text : session.opening ? 'WormDive is opening ' + session.opening + ' on this PC right now, so do not open it again. The result comes with your first call. Continue with what follows it, preferably with run_plan.' : (initial ? 'Initial screen observation: ' + JSON.stringify(initial.text) :
@@ -878,10 +900,10 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(steady.join('')), request: tokensOf(history[0].text), model: config.model, ...(config.tier && { tier: config.tier }) };
-  if (config.client) return runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
-    system: systemFor(config.blind).join(''), tools });
+  if (config.client) return clocked(budget, session, () => runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
+    system: systemFor(config.blind).join(''), tools }));
   const task = { chats: canChat, config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
-  return session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer)) : converse(task, task);
+  return clocked(budget, session, () => session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer)) : converse(task, task));
 }
 
 const lastPicture = (history) => history.flatMap((entry) => [entry, ...entry.results ?? []]).findLast(({ image }) => image)?.image;

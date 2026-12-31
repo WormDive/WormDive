@@ -101,3 +101,11 @@ test('A picture goes along only when a request is about how something looks', { 
   }
   assert.equal(mustLook('What color is this?', undefined), false, 'Without the word list nothing is guessed');
 });
+
+test('Something inside a window is not the window', { skip }, (t) => {
+  const { meaning } = fresh(t);
+  for (const said of ['Make the title in this window bold', 'Make the first line in this window bold', 'Make the text in this window bigger', 'Hide the panel in this window', 'Close the panel on the left', 'Hide my notes on this page'])
+    assert.equal(meaning.understand(said, APPS), null, said);
+  for (const [said, deed] of [['Make this window fill the screen', 'maximize this window'], ['Make the window on the screen bigger', 'maximize this window'], ['Get this window out of my face', 'minimize this window'], ['Put the window on the left side', 'snap this window to the left']])
+    assert.equal(meaning.understand(said, APPS)?.deed, deed, said);
+});

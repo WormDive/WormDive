@@ -30,6 +30,11 @@ const LATER = new RegExp([
 const SECOND = /\b(?:and|then|or|unless|until|till|except|but|every|each|after that)\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
 // "Remember to look at the timer" is advice for the work that goes on, not a wish to see the timers.
 const ADVICE = /^(?:(?:always|also|and) )?(?:remember|(?:don.?t|do not|never) forget|keep in mind|keep an eye|watch out|look out|be careful|mind)\b/i;
+// "Make the title in this window bold" is about something inside the window and not about the window. The same goes for "close the panel on the left".
+const INSIDE = /\b(?:the|my|this|that|these|those|all|every|each|its|some|an?)\s+(?!(?:whole |entire )?(?:window|app|program|application)\b)(?:[\p{L}\p{N}'-]+\s+){1,5}?(?:in|inside|within|on|at the (?:top|bottom|side) of)\s+(?:this|that|the|my)\s+(?:[\p{L}'-]+\s+)?(?:window|app|program|application|page|tab|document|screen)\b/iu;
+const A_PART = /^(?:can you |could you |would you |i want you to )?(?:close|open|delete|remove|click|press|select|choose|use|read|rename|copy)\b.*\bon the (?:left|right)\b/i;
+// The deeds that move, size, or close a window.
+const OF_WINDOW = /\b(?:window|the app|\{app\})/i;
 const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|all right|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
 const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
 
@@ -131,6 +136,7 @@ class Meaning {
       const deed = learned ? this.deeds.find((item) => item.do === learned.deed) : this.deeds[top - 1], chance = learned ? 1 : chances[top];
       // A download in an app of its own is none of the browser.
       if (deed && (!!deed.later !== later || later && !deed.app && readings.length > 1)) continue;
+      if (deed && !learned && OF_WINDOW.test(deed.do) && (INSIDE.test(reading.text) || A_PART.test(reading.text))) continue;
       if (deed && chance >= (deed.care ? CAREFUL : SURE) && !(best?.chance >= chance)) best = { deed, chance, app: reading.app };
     }
     if (!best) return null;

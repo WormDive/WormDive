@@ -157,3 +157,29 @@ test('waiting for words reads the window again when it shows something new, not 
   assert.ok(Date.now() - began < 300, 'took ' + (Date.now() - began));
   run.controller.stop();
 });
+
+test('a wait for the screen ends when the screen is ready, and never later than the AI said', async () => {
+  const early = await pc({ answer: { ready: ({ limit, quiet }) => { assert.deepEqual([limit, quiet], [5000, 1000]); return delay(60, { ready: true }); } } });
+  let began = Date.now();
+  assert.ok((await early.tool('observe', { waitSeconds: 5 })).image);
+  assert.ok(Date.now() - began < 600, 'took ' + (Date.now() - began));
+  early.controller.stop();
+  // A helper that hangs or fails changes nothing about the longest time.
+  for (const ready of [() => new Promise(() => {}), () => Promise.reject(new Error('no'))]) {
+    const late = await pc({ answer: { ready } });
+    began = Date.now();
+    await late.tool('observe', { waitSeconds: 1 });
+    assert.ok(Date.now() - began >= 990 && Date.now() - began < 1600, 'took ' + (Date.now() - began));
+    late.controller.stop();
+  }
+  // Stop does not wait for it, and in a game it goes on when the round ends.
+  const stopped = await pc({ answer: { ready: () => new Promise(() => {}) } }), waiting = stopped.tool('observe', { waitSeconds: 9 });
+  setTimeout(() => stopped.controller.stop(), 50);
+  await assert.rejects(waiting);
+  const game = await pc();
+  game.session.playing = { done: delay(80), result: null, seen: async () => ({}) };
+  began = Date.now();
+  await game.tool('observe', { waitSeconds: 9 });
+  assert.ok(Date.now() - began < 700 && !game.count('ready'));
+  game.controller.stop();
+});

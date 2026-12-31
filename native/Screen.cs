@@ -63,7 +63,7 @@ internal static partial class Desktop
             lock (ScreenLock)
                 foreach (Feed old in Feeds.Values) if (Clock.ElapsedMilliseconds - old.Used > 5000) old.Close();
             lock (Shot) if (Shot.Now != null && Clock.ElapsedMilliseconds - Shot.Used > 5000) Shot.Free();
-            lock (Answer) if (Answer.Now != null && Clock.ElapsedMilliseconds - Answer.Used > 5000) Answer.Free();
+            lock (Answer) if (Answer.Now != null && Clock.ElapsedMilliseconds - Answer.Used > 15000) Answer.Free();
         }, null, 2000, 2000);
         return feed.Open(screen.Bounds) ? feed : null;
     }
@@ -100,6 +100,43 @@ internal static partial class Desktop
             filled = true;
             place = area;
             return compare && Same(Now, before);
+        }
+
+        // Begins with what another one saw last.
+        public void Follow(Pair other)
+        {
+            if (other.Now == null || !other.filled) return;
+            Free();
+            Now = other.Now.Clone(new Rectangle(Point.Empty, other.Now.Size), PixelFormat.Format32bppRgb);
+            before = new Bitmap(Now.Width, Now.Height, PixelFormat.Format32bppRgb);
+            place = other.place; filled = true;
+        }
+
+        // Nothing stands in the middle of the window, like in a page that has not been drawn yet. What is around it, such as a toolbar, does not count.
+        public bool Empty()
+        {
+            const int Across = 16, Down = 12;
+            int left = Now.Width / 10, top = Now.Height / 5, wide = Now.Width * 8 / 10 / Across, high = Now.Height * 7 / 10 / Down, filled = 0;
+            if (wide < 4 || high < 4) return false;
+            var row = new int[wide];
+            BitmapData data = Now.LockBits(new Rectangle(Point.Empty, Now.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int cell = 0; cell < Across * Down; cell++)
+                {
+                    int x = left + cell % Across * wide, y = top + cell / Across * high, first = 0;
+                    bool plain = true;
+                    for (int line = 0; line < high && plain; line += 2)
+                    {
+                        Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)(y + line) * data.Stride + x * 4), row, 0, wide);
+                        if (line == 0) first = row[0] & 0xFFFFFF;
+                        for (int i = 0; i < wide && plain; i++) plain = (row[i] & 0xFFFFFF) == first;
+                    }
+                    if (!plain) filled++;
+                }
+            }
+            finally { Now.UnlockBits(data); }
+            return filled < 3;
         }
 
         public void Free()
@@ -213,6 +250,37 @@ internal static partial class Desktop
             }
             share[largest] += left;
         }
+    }
+
+    // Waits for something that takes its time, such as a page that loads: until the window in front looks different from the last
+    // time somebody waited for it, stands still, and is not empty. The limit is what the AI thought it would take at most.
+    private static object Ready(Dictionary<string, object> request)
+    {
+        int limit = Int(request, "limit"), quiet = Int(request, "quiet");
+        long began = Clock.ElapsedMilliseconds, moved = began;
+        bool changed = false, ready = false;
+        var pair = new Pair();
+        IntPtr front = GetForegroundWindow();
+        try
+        {
+            lock (Answer) pair.Follow(Answer);
+            bool first = pair.Now == null;
+            for (; Clock.ElapsedMilliseconds - began < limit; Thread.Sleep(50))
+            {
+                IntPtr window = GetForegroundWindow(), nothing;
+                if (window != front) { front = window; changed = true; moved = Clock.ElapsedMilliseconds; }
+                Rectangle area = AreaInFront(window);
+                if (area.Width <= 0 || area.Height <= 0) continue;
+                if (!pair.Take(area) && !first) { changed = true; moved = Clock.ElapsedMilliseconds; }
+                first = false;
+                if (!changed || Clock.ElapsedMilliseconds - moved < quiet) continue;
+                if (pair.Empty() || SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 200, out nothing) == IntPtr.Zero) continue;
+                ready = true;
+                break;
+            }
+        }
+        finally { pair.Free(); }
+        return new { ready = ready, changed = changed, waited = Clock.ElapsedMilliseconds - began };
     }
 
     // Waits until the window in front has answered to an input and has stopped moving, but never longer than the limit.

@@ -741,6 +741,19 @@ class Controller extends EventEmitter {
     if (handle === frame.foreground && place.x >= 0 && place.x <= 1000 && place.y >= 0 && place.y <= 1000) await this.learning.acted(handle, { click: place });
   }
 
+  // The AI can only guess how long something takes, and often says too much. So this ends as soon as the screen is ready.
+  async waitUntilReady(session, signal, limit) {
+    const began = Date.now(), over = new AbortController(), stop = AbortSignal.any([over.signal, session.abort.signal, ...(signal ? [signal] : [])]);
+    const rest = () => delay(Math.max(0, limit - (Date.now() - began)), undefined, { signal: stop });
+    try {
+      // A game never stands still. There it is about how the playing goes, and that can end earlier.
+      if (this.playing(session)) await Promise.race([session.playing.done, rest()].filter(Boolean));
+      else await Promise.race([this.native.request('ready', { limit, quiet: Math.max(700, Math.min(1500, limit / 5)) }).catch(rest), rest()]);
+      stop.throwIfAborted();
+    } finally { over.abort(); }
+    this.require(session, signal);
+  }
+
   // Before the AI gets its next picture: the window in front has answered to the input and stands still, or the time is up.
   // It has to rest longer than between two steps, because a dialog can come a moment after the button has moved.
   async answered(session, signal) {
@@ -1852,9 +1865,7 @@ class Controller extends EventEmitter {
       if (input.waitSeconds) {
         this.status = 'Waiting for the screen';
         this.update();
-        await delay(input.waitSeconds * 1000, undefined, {
-          signal: AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]),
-        });
+        await this.waitUntilReady(session, signal, input.waitSeconds * 1000);
       }
       this.status = 'Looking at the screen';
       this.update();

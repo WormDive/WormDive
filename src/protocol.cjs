@@ -40,7 +40,7 @@ const gameKey = z.string().max(30).transform((name) => buttonOf(name) ?? name).p
 const fireKey = z.string().max(30).transform((name) => /^(?:left|right|middle)$/i.test(name.trim()) ? name.trim() + ' mouse' : name).pipe(gameKey);
 const gameKeys = (most) => z.array(gameKey).min(1).max(most);
 // Saves a whole turn at the end of a task.
-const reply = z.string().trim().min(1).max(400).optional().describe('Only when this call finishes everything the user asked: your short final reply. If it all works, the task ends with it.');
+const reply = z.string().trim().min(1).max(400).optional().describe('Set it on every call that can be the last one, also when you cannot be sure yet that it works: your short final reply. It is only said when WormDive sees that all of it worked, and the task ends with it. Otherwise you are called again. Leave it out only when you need something from the result.');
 const more = (words) => z.boolean().optional().describe('For long work in parts: set it when you will send another part right after this one. WormDive starts this part at once and works on it while you write the next, so the user does not wait for all of it to be written. ' + words);
 const tool = (description, fields = {}, type) => ({ description, schema: z.strictObject(fields), type });
 

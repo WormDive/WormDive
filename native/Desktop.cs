@@ -109,7 +109,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -224,6 +224,7 @@ internal static partial class Desktop
                 return Timed(delegate { return SetValue(request); }, 4000, false);
             case "burst": return Burst(request);
             case "calm": return Calm(request);
+            case "ready": return Ready(request);
             case "bind":
                 var next = new List<Binding>();
                 foreach (object item in (System.Collections.IEnumerable)request["bindings"])

@@ -126,3 +126,20 @@ test('a damaged or changed file never becomes steps, and matching is quick', asy
   t.diagnostic(took.toFixed(2) + ' ms for one request with 300 recipes');
   assert.ok(took < 25);
 });
+
+test('the place may be said first or last, as long as nothing else changes', async (t) => {
+  const { recipes } = await store(t), steps = (task) => recipes.match(task)?.steps.map(({ target }) => target);
+  await recipes.learn({ request: 'Open the server Rust Builders on Discord', done: done(open('Discord'), click('Rust Builders', 'item')) });
+  await recipes.learn({ request: 'In Krita export the picture', done: done(open('Krita'), click('Export')) });
+  assert.deepEqual(steps('On Discord, open the server Rust Builders'), ['Discord', 'Rust Builders']);
+  assert.deepEqual(steps('Please pull up the server Rust Builders on Discord'), ['Discord', 'Rust Builders']);
+  assert.deepEqual(steps('Hey, can you export the picture in Krita please'), ['Krita', 'Export']);
+  for (const text of ['On Discord, open the server', 'On Slack, open the server Rust Builders', 'Do not export the picture in Krita', 'Export the picture in Krita and in Paint', 'On Discord and Slack open the server Rust Builders'])
+    assert.equal(recipes.match(text), null, text);
+  // Here the order says who gets what.
+  await recipes.learn({ request: 'Put Chrome left and Notepad right', done: done({ do: 'window', target: 'Chrome', change: 'left' }, { do: 'window', target: 'Notepad', change: 'right' }) });
+  assert.equal(recipes.match('Put Notepad left and Chrome right'), null);
+  // Free text is never cut apart.
+  await recipes.learn(message('Send Dan a message saying hello', 'Dan', 'hello'));
+  assert.equal(recipes.match('On Slack send Dan a message saying hello'), null);
+});

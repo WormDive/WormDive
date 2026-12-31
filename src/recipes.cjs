@@ -38,6 +38,8 @@ function ask(text, name = '') {
     if (phrase) list = list.slice(phrase.length);
   }
   while (list.length > 1 && TAIL.has(list.at(-1).word)) list = list.slice(0, -1);
+  // “Pull up Spotify” is “open Spotify”.
+  if (list.length > 2 && list[1].word === 'up' && UPS.has(list[0].word)) list = [{ ...list[0], word: 'open' }, ...list.slice(2)];
   if (list.length > 1 && Object.hasOwn(VERBS, list[0].word)) list = [{ ...list[0], word: VERBS[list[0].word] }, ...list.slice(1)];
   return list;
 }
@@ -51,6 +53,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // These change nothing about what is asked, as long as they stand between words of the request itself.
 const LOOSE = new Set('a an the my me please just up quickly'.split(' '));
 const VERBS = { launch: 'open', start: 'open', run: 'open', quit: 'close', exit: 'close', shut: 'close', text: 'tell', message: 'tell', dm: 'tell', ping: 'tell' };
+const UPS = new Set('open pull bring fire boot start'.split(' '));
+// “On Spotify, play my mix” and “play my mix on Spotify” ask for the same. Only a part with its own small word may move, because it keeps what it belongs to.
+const WHERE = new Set('on in with using via through'.split(' '));
+function turned(list) {
+  const ways = [], last = list.findLastIndex(({ word }) => WHERE.has(word));
+  if (WHERE.has(list[0]?.word)) for (let size = 2; size <= 5 && size < list.length - 1; size++) ways.push([...list.slice(size), ...list.slice(0, size)]);
+  if (last > 1 && last < list.length - 1) ways.push([...list.slice(last), ...list.slice(0, last)]);
+  return ways.map((way) => { const next = LEAD.has(way[0].word) ? way.slice(1) : way; return Object.hasOwn(VERBS, next[0].word) ? [{ ...next[0], word: VERBS[next[0].word] }, ...next.slice(1)] : next; });
+}
 // Going back or closing something after a step failed means that a wrong turn was taken before.
 const TURNS_BACK = (step) => step.do === 'undo' || step.do === 'window' && step.change === 'close' || step.do === 'press' && ['Escape', 'ControlKey,Z', 'Menu,Left', 'Back'].includes(step.keys?.join()) || /^(?:back|cancel|close|undo)$/i.test(step.target ?? '');
 const check = (step) => step.do === 'hand' ? ByHand.check(step) : STEP.parse(step);
@@ -172,6 +183,14 @@ function fit(recipe, request, list) {
   return { steps: whole, names: slots.map((slot, i) => slot.text ? null : values[i].text) };
 }
 
+// Free text could swallow the part that moved, so this is only for requests without any.
+function fitTurned(recipe, request, list) {
+  if (recipe.slots.some(({ text }) => text)) return null;
+  const found = turned(list).map((way) => fit(recipe, request, way)).filter(Boolean);
+  // A name that was torn apart has never been seen.
+  return found.length && found.every(({ steps }) => same(steps, found[0].steps)) && found[0].names.every((name, i) => name === null || recipe.slots[i].seen.includes(name)) ? found[0] : null;
+}
+
 // Steps that worked, for the next time somebody asks for the same thing. The AI is only needed when nothing fits or a step fails.
 class Recipes {
   constructor(skills) { this.skills = skills; }
@@ -185,7 +204,7 @@ class Recipes {
     const list = ask(request, name);
     if (!list.length) return null;
     const found = this.skills.list('recipe').filter(({ ready, score }) => ready && score.fails < 2)
-      .map((recipe) => ({ recipe, ...fit(recipe, request, list) })).filter(({ steps }) => steps)
+      .map((recipe) => ({ recipe, ...(fit(recipe, request, list) ?? fitTurned(recipe, request, list)) })).filter(({ steps }) => steps)
       .map((entry) => ({ ...entry, fixed: entry.recipe.say.filter((part) => typeof part === 'string').length })).sort((a, b) => b.fixed - a.fixed || b.recipe.score.wins - a.recipe.score.wins);
     if (!found.length || found[1]?.fixed === found[0].fixed && !same(found[0].steps, found[1].steps)) return null;
     return { id: found[0].recipe.id, steps: found[0].steps, names: found[0].names };

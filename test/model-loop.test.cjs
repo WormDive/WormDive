@@ -290,3 +290,22 @@ test('what goes on with a game has play in its list, however it is said, and oth
   assert.ok(!names(await tools('Draw a cat')).includes('play'));
   for (const said of ['start recording my screen', 'restart my computer', 'round this number up', 'get my medical records', 'read the last round of comments']) assert.ok(!names(await tools(said, false)).includes('play'), said);
 });
+
+test('a click with a reply ends the task only when something in view has changed', async () => {
+  const ending = () => call('click', { x: 5, y: 5, frameId: 'f', reply: 'It’s open.' });
+  const works = run([() => call('observe', {}), ending]);
+  assert.equal(await works.result, 'It’s open.');
+  assert.equal(works.requests.length, 2);
+  const missed = run([() => call('observe', {}), ending, done], { controller: { message() {}, observe: async () => ({ text: {}, image: 'same' }), runTool: async (_session, name) => name === 'observe' ? { text: {}, image: 'same' } : { text: { performed: true } } } });
+  assert.equal(await missed.result, 'Done');
+  assert.match(JSON.stringify(missed.requests[2].input.at(-1)), /your reply was not said/);
+  assert.match(missed.progress.trail.join(), /^start|observe .*click .*answer /);
+});
+
+test('a small tool that waits behind more_tools is listed with its fields, so it needs no call to ask', async () => {
+  const task = run([() => call('more_tools', { tool: 'move', input: JSON.stringify({ frameId: 'f', x: 5, y: 5 }) }), done]);
+  await task.result;
+  const more = task.requests[0].tools.find(({ name }) => name === 'more_tools');
+  assert.match(more.description, /move\(frameId.*x.*y/);
+  assert.match(task.progress.trail.join(), /more_tools>move /);
+});
