@@ -21,7 +21,7 @@ internal static partial class Desktop
     private static readonly Hook MouseHook = OnMouse;
     private static readonly Hook KeyboardHook = OnKeyboard;
     private static readonly ForegroundHook ForegroundChanged = OnForeground;
-    private static int restX = int.MinValue / 2, restY = int.MinValue / 2;
+    private static int driftX, driftY;
     private static long lastHumanInput = long.MinValue, lastFirmInput = long.MinValue, settledUntil, forgiven = long.MinValue;
     private static long lastEscape;
     private static volatile int generation;
@@ -58,10 +58,13 @@ internal static partial class Desktop
         RememberForeground(GetForegroundWindow());
         foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, ForegroundChanged, 0, 0, 0);
 
+        // Before the first request, which may already ask for a recording.
+        var rawMouse = new RawMouseWindow();
         var reader = new Thread(ReadRequests) { IsBackground = true };
         reader.Start();
         Emit(new { @event = "ready" });
         Application.Run();
+        rawMouse.Dispose();
         UnhookWindowsHookEx(mouse);
         UnhookWindowsHookEx(keyboard);
         if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
@@ -114,7 +117,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "noticed" || method == "launchBehind" || method == "track" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "noticed" || method == "launchBehind" || method == "track" || method == "glance" || method == "playNow" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices" || method == "about")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -1110,7 +1113,7 @@ internal static partial class Desktop
             }
             // Whoever has this picture already is only told that it is still right.
             bool known = request.ContainsKey("known") && (string)request["known"] == Shot.Stamp;
-            return new { width = width, height = height, foreground = foreground, active = DisplayOf(active), bounds = Bounds(bounds), stamp = Shot.Stamp, data = known ? null : Shot.Data };
+            return new { width = width, height = height, foreground = foreground, foregroundChanged = active != GetForegroundWindow(), active = DisplayOf(active), bounds = Bounds(bounds), stamp = Shot.Stamp, data = known ? null : Shot.Data };
         }
     }
 
@@ -1409,7 +1412,6 @@ internal static partial class Desktop
             if (beside)
             {
                 now = game = new Game { Rules = rules, Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
-                ClearMoments();
                 new Thread(delegate() { Film(now); }) { IsBackground = true }.Start();
             }
             int limit = Int(request, "limit");
@@ -1507,7 +1509,7 @@ internal static partial class Desktop
         }
         finally
         {
-            if (now != null) { rules = now.Rules; game = null; }
+            if (now != null) { rules = now.Rules; game = null; ClearMoments(now); }
             Forget(rules);
             timeEndPeriod(1);
         }
@@ -2367,6 +2369,7 @@ internal static partial class Desktop
     private static void OnForeground(IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time)
     {
         RememberForeground(window);
+        MouseSampleFront(window);
         ShownFront(window);
     }
 
@@ -2496,9 +2499,14 @@ internal static partial class Desktop
         {
             var input = (MouseHookData)Marshal.PtrToStructure(data, typeof(MouseHookData));
             int kind = message.ToInt32();
+            SampleMouseHook(kind, input.point, input.extra.ToUInt64() == Marker);
             // A mouse on a desk that shakes, or with a poor sensor, moves by a pixel or two all the time. Nobody is using it then.
-            bool still = kind == 0x200 && Math.Abs(input.point.X - restX) < 4 && Math.Abs(input.point.Y - restY) < 4;
-            if (!still) { restX = input.point.X; restY = input.point.Y; }
+            // Added up from step to step, because a game that always puts the cursor back would make every step look like the same place.
+            Point before;
+            if (input.extra.ToUInt64() == Marker) driftX = driftY = 0;
+            else if (kind == 0x200 && GetCursorPos(out before)) { driftX += input.point.X - before.X; driftY += input.point.Y - before.Y; }
+            bool still = kind == 0x200 && Math.Abs(driftX) < 4 && Math.Abs(driftY) < 4;
+            if (!still) driftX = driftY = 0;
             if (input.extra.ToUInt64() != Marker && !still)
             {
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
@@ -2582,6 +2590,7 @@ internal static partial class Desktop
         if (input.Length == 0) return;
         foreach (Input item in input) if (item.type == 1 || (item.data.mouse.flags & 1) == 0) acted = true;
         uint sent = SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input)));
+        for (int i = 0; i < sent; i++) SampleSentMouse(input[i]);
         if (sent != input.Length)
         {
             var releases = new List<Input>();
@@ -2627,6 +2636,8 @@ internal static partial class Desktop
 
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern bool GetClipCursor(out Rect area);
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint size, out int value, uint change);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint process);

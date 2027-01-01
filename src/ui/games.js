@@ -155,6 +155,7 @@ const gamePage = (() => {
       if (game.end && !game.canPractice) box.append(make('p', 'WormDive did not see how a new round starts. Watch once more, and start the next round with a key or a click.', 'hint'));
     }
     if (view.trains && !busy && game.end && (game.numbers.length || game.counts)) box.append(scoring(game));
+    if (game.vague) box.append(make('p', 'WormDive could not tell how the mouse moved while it watched. If this game needs the mouse, it learned only the keys.', 'hint'));
     if (game.history.length > 2) box.append(chart(game));
     if (sharing?.id === game.id) box.append(sharing.box);
     return box;
@@ -164,7 +165,7 @@ const gamePage = (() => {
     const about = await act({ what: 'preview', id }, true);
     if (!about) return;
     const box = make('div', '', 'group'), list = make('ul');
-    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Day: ' + day(about.made), 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), ...(about.words ? ['Not the words that show the end of a round. Others start each new round themselves'] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
+    for (const line of ['Name: ' + about.name, 'App: ' + about.app, 'Day: ' + day(about.made), 'Length of a round: ' + about.score + ' s', 'Practice: ' + about.minutes + ' min', 'Keys and mouse: ' + about.moves.join(', '), ...(about.restart ? ['Starts the next round with: ' + about.restart] : []), ...(about.words ? ['Not the words that show the end of a round. Others start each new round themselves'] : []), 'The numbers of the trained net, ' + Math.round(about.size / 1000) + ' KB', about.end ? 'These pictures of how the game usually looks and of the end of a round:' : 'This picture of how the game usually looks:']) list.append(make('li', line));
     box.append(make('p', 'The file contains this and nothing else. Nothing is sent. You decide where the file goes. The page about trained games on GitHub explains how to add it for everyone.'), list);
     const [first] = about.authors, names = make('div', '', 'two-columns');
     const field = (text, value, most) => { const label = make('label', text), input = Object.assign(document.createElement('input'), { value, maxLength: most, spellcheck: false }); label.append(input); names.append(label); return input; };

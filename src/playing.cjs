@@ -11,7 +11,7 @@ const NOTE = 'It plays on by these rules while you think. If the counts and the 
   'Otherwise react with better rules changes them without a break, and single inputs work in between. Look again only if you have to.';
 
 // How long a game played by a goal has to go well before the AI may leave it, and how long something may be wrong later before it is asked.
-const PROOF = 3500, GLANCE = 500, PATIENCE = 8;
+const PROOF = 3500, GLANCE = 500, PATIENCE = 8, CALM = 30;
 
 // What is wrong, in words that say what to change, or null. now: how it goes. since: seconds since it began.
 function trouble(now, { how, fire = 'tap', runs, actions, round = 1 }) {
@@ -35,8 +35,8 @@ class Playing {
   // goal: how and fire of play, when it goes by a goal and not by rules.
   // words: reads what stands in the window of the game.
   constructor({ native, allowed, run, goal = null, words = null }) {
-    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: false, stopped: false });
-    this.done = run.then((result) => result, (error) => ({ reactions: [], ended: error.message })).then(async (result) => {
+    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: null, roundId: 0, stopped: false });
+    this.done = run.then((result) => result, (error) => ({ reactions: [], ended: this.stopped || error.message })).then(async (result) => {
       const sight = await this.finish?.();
       this.result = { ...this.kept(result), ...sight };
       return this.result;
@@ -50,21 +50,29 @@ class Playing {
 
   // Reads the screen only when something looks different: the hands rest, another scene came, or there is nothing to go for.
   async signs(state) {
-    if (!this.words || !state || this.result) return;
+    if (!this.words || !state || this.result || this.stopped || this.reading) return;
+    const round = this.roundId;
+    // OCR may finish after a restart. Neither its words nor its baseline belong to the new round.
+    const read = async () => {
+      const mark = this.reading = {};
+      try {
+        const text = await this.words().catch(() => null);
+        return round === this.roundId && !this.result && !this.stopped ? text : null;
+      } finally { if (this.reading === mark) this.reading = null; }
+    };
     const plays = !state.resting && state.targetSeenPercent > 30 && state.sinceTargetSeconds < 0.5;
     if (!this.usual) {
-      if (!plays || state.seconds <= 1 || this.reading) return;
-      this.reading = true;
-      this.usual = new Set(linesOf(await this.words().catch(() => '')));
-      this.reading = false;
+      if (!plays || state.seconds <= 1) return;
+      const text = await read();
+      if (text !== null && round === this.roundId && !this.stopped && !this.result) this.usual = new Set(linesOf(text));
       return;
     }
     const doubt = state.resting || state.scenes > this.scenes || state.sinceTargetSeconds > 2 || !!(this.goal?.runs || this.goal?.actions) && Date.now() - this.readAt > 2500;
     if (!doubt && !this.told || Date.now() - this.readAt < 1400) return;
     this.readAt = Date.now();
     this.scenes = state.scenes ?? 0;
-    const text = await this.words().catch(() => null);
-    if (text === null || this.result) return;
+    const text = await read();
+    if (text === null || round !== this.roundId || this.result || this.stopped) return;
     // While there is still something to go for, only words that leave no doubt count. The names in a list of who hit whom do not.
     const found = whatItSays(text, this.usual), said = found?.exact || state.resting || state.sinceTargetSeconds > 1 ? found : null, wait = said?.kind === 'wait' ? 'the screen says “' + said.words + '”' : '';
     if (said?.kind === 'over') return void this.finished('the screen says “' + said.words + '”, so the round is over or a menu is open');
@@ -110,30 +118,103 @@ class Playing {
     return { state, wrong };
   }
 
-  // After the answer of the AI this looks on by itself. What stays wrong ends it, and with that the AI is asked again.
+  // After the answer of the AI this looks on by itself. Resolves with what stays wrong, for the AI, and it plays on while the AI thinks about
+  // it. When that changed nothing, it ends: asking again and again would only cost calls.
   async guard(signal) {
-    for (let bad = 0; !this.result && this.goal;) {
-      if (await this.wait(1000, signal)) return;
+    for (let bad = 0, well = 0; !this.result && this.goal;) {
+      if (await this.wait(1000, signal)) return null;
       const state = await this.state(), wrong = trouble(state, this.goal);
       await this.signs(state);
       bad = wrong ? bad + 1 : 0;
-      if (bad >= PATIENCE) return void this.stop(wrong);
+      well = wrong ? 0 : well + 1;
+      if (well >= CALM) this.complained = false;
+      if (bad < PATIENCE) continue;
+      if (this.complained) return void this.stop(wrong);
+      this.complained = true;
+      return { playing: true, ...state, warning: wrong };
     }
+    return null;
   }
 
   // The round is over. Another one may follow.
   finished(why) { return this.native.request('quit', { why }).catch(() => {}); }
 
   // The next round begins with new counts.
-  again() { Object.assign(this, { scenes: 0, told: '', readAt: 0 }); if (this.goal) this.goal.round = (this.goal.round ?? 0) + 1; }
+  again() { Object.assign(this, { scenes: 0, told: '', readAt: 0, reading: null, roundId: this.roundId + 1 }); if (this.goal) this.goal.round = (this.goal.round ?? 0) + 1; }
 
   // Ends everything, also the rounds that would follow.
-  stop(why = 'you stopped it') { this.stopped = why; this.halt?.abort(); return this.native.request('quit', { why }).catch(() => {}).then(() => this.done); }
+  async stop(why = 'you stopped it') {
+    this.stopped = why;
+    this.halt?.abort();
+    // A round that is just beginning does not hear the first one.
+    while (!this.result) {
+      await this.native.request('quit', { why }).catch(() => {});
+      if (await this.wait(150)) break;
+    }
+    return this.done;
+  }
+}
+
+// ---- Play was called again while it plays ----
+
+// How far two places may be apart, and two shades of a color, and still be meant as the same.
+const NEAR = 5, SHADE = 16;
+const channels = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+const sameColor = (a, b) => !!a && !!b && channels(a).every((value, i) => Math.abs(value - channels(b)[i]) <= SHADE);
+const alike = (a, b) => typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= NEAR
+  : Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((one, i) => alike(one, b[i]))
+  : a && b && typeof a === 'object' && typeof b === 'object' ? [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => alike(a[key], b[key])) : a === b;
+const placeIn = (one, names) => names.every((name) => one[name] !== undefined) ? names.map((name) => one[name]) : null;
+
+// a and b: { one, color }. The color of a place in a picture is known once it was read there.
+function sameThing(a, b) {
+  const plain = (name) => String(name).toLowerCase().trim();
+  if ((a.one.tolerance ?? 40) !== (b.one.tolerance ?? 40)) return false;
+  if (a.one.object || b.one.object) return !!a.one.object && !!b.one.object && plain(a.one.object) === plain(b.one.object);
+  for (const names of [['atX', 'atY'], ['imageX', 'imageY', 'imageToX', 'imageToY']]) {
+    const here = placeIn(a.one, names), there = placeIn(b.one, names);
+    if (here || there) return !!here && !!there && alike(here, there);
+  }
+  const here = placeIn(a.one, ['colorX', 'colorY']), there = placeIn(b.one, ['colorX', 'colorY']);
+  return a.color && b.color ? sameColor(a.color, b.color) : !!here && !!there && alike(here, there);
+}
+
+// What is different in a goal that is given while another one plays. Whatever is left out stays as it is. Null when it is played in another way,
+// with other inputs, or in another part of the screen: that needs a new play. colors: those of the things that are looked for now, in their
+// order. colorAt: the color of a place in the picture that the AI had, or null.
+function changeOf(goal, given, colors = [], colorAt = () => null) {
+  for (const name of ['how', 'fire', 'fireWith', 'runs', 'targetsFrom']) if (given[name] !== undefined && (given[name] || undefined) !== (goal[name] || undefined)) return null;
+  for (const name of ['area', 'gauges', 'actions']) if (given[name] !== undefined && !alike(given[name], goal[name])) return null;
+  if (given.keys && !alike(given.keys, goal.keys ?? {})) return null;
+  const list = ({ target = [], avoid = [], me }, color) => [target, avoid, me ? [me] : []].map((things) => things.map((one) => ({ one, color: one.color ?? color(one) })));
+  // There is an entry in colors for every thing, also for those that have none.
+  const had = [...goal.target ?? [], ...goal.avoid ?? [], ...(goal.me ? [goal.me] : [])], now = list(goal, (one) => colors[had.indexOf(one)] ?? null);
+  const wanted = { ...goal, ...(!goal.runs && given.target && { target: given.target }), ...(!goal.runs && given.avoid && { avoid: given.avoid }), ...(given.me && { me: given.me }) };
+  const next = list(wanted, (one) => one.colorX === undefined ? null : had.includes(one) ? colors[had.indexOf(one)] ?? null : colorAt(one.colorX, one.colorY));
+  const same = (a, b) => a.length === b.length && a.every((one) => b.some((other) => sameThing(one, other)));
+  const targets = !next.every((things, i) => same(things, now[i]) && same(now[i], things)), health = given.health !== undefined && !alike(given.health, goal.health);
+  // What was only said in another way stays as it was, with the colors that are known to work.
+  return { goal: { ...(targets ? wanted : goal), ...(health && { health: given.health }) }, targets, health };
 }
 
 const inputsOf = (rules) => rules.map((rule) => ['press', 'hold'].includes(rule.do) ? 'keys ' + rule.keys.join('+') : rule.do);
 
+// Only technical counts and the bounded reason already reported by the player go into history.
+function playSummary({ seconds, shots, hits, looksPerSecond: rate, targetSeenPercent: seen, onTargetPercent: on, rounds, ended }) {
+  const known = (value) => Number.isFinite(value);
+  const info = [known(seconds) ? 'played for ' + seconds + ' s' : 'play did not complete', known(shots) && known(hits) ? hits + ' hits with ' + shots + ' shots' : '', known(rate) ? rate + ' looks/s' : '', known(seen) ? seen + '% target seen' : '', known(on) ? on + '% on target' : '', known(rounds) ? rounds + ' rounds' : '', ended ? 'ended: ' + String(ended).replace(/\s+/g, ' ').slice(0, 180) : ''];
+  return info.filter(Boolean).join(', ');
+}
+
 // What the AI hears when the play has ended after its last answer.
 const ENDED = 'What you had started has ended. Look at the screen. If what the user wants is not done yet, or a new round can begin, go on. Otherwise use no tool and say in one or two short sentences how it went.';
 
-module.exports = { trouble, Playing, beside, inputsOf, FIRST_LOOK, NOTE, ENDED };
+// The same while it still plays.
+const WRONG = 'What you had started still plays, but something is wrong with it. Call play with only what has to change, and it goes on without a break, or end it with stop. If it is right as it is, answer in one short sentence without a tool.';
+const GOES_ON = 'What you began with play goes on while you think. If something about it has to change, call play with only that, and it goes on without a break. Only stop ends it.';
+
+// A name in avoid that nobody has taught yet.
+const unknownNames = (names, why = '') => names.map((name) => '“' + name + '”').join(', ') + (why ? ' cannot be recognized: ' + why.replace(/\.$/, '') : names.length > 1 ? ' are not known in this game' : ' is not known in this game') +
+  ', so it plays without that. To add it while this plays, teach it with learn_object, and then call play with only the field it belongs in: target, me, or avoid for what is not to be aimed at or touched. The own health is a box in health.';
+
+module.exports = { trouble, changeOf, sameColor, unknownNames, WRONG, GOES_ON, Playing, beside, inputsOf, playSummary, FIRST_LOOK, NOTE, ENDED };

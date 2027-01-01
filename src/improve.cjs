@@ -1,7 +1,10 @@
 // Gets better at anything that can be done again and again and gives a number for how well it went. It tries one small change at a time,
 // takes turns between the best way so far and the changed one, and keeps the change only if it does better by more than luck explains.
 // Nothing here knows games. dials: { name: { least, most, step, start } }.
-const LEAST = 3, MOST = 8, KEPT = 12, CHECK = 6;
+// FUTILE: after so many of each, one that is no better so far is dropped, because the time is better spent on the next.
+const LEAST = 3, FUTILE = 5, MOST = 8, KEPT = 12, CHECK = 6;
+// RESTARTS: how often a change from outside may begin a comparison again before it has to wait for the end of one.
+const RESTARTS = 2, REFUSED = 10;
 
 const mean = (list) => list.reduce((sum, value) => sum + value, 0) / (list.length || 1);
 const spread = (list) => { const middle = mean(list); return list.length < 2 ? 0 : list.reduce((sum, value) => sum + (value - middle) ** 2, 0) / (list.length - 1); };
@@ -13,6 +16,8 @@ function surer(before, after) {
   return (mean(after) - mean(before)) / Math.sqrt(both * (1 / before.length + 1 / after.length));
 }
 
+const numbers = (list) => (Array.isArray(list) ? list : []).filter(Number.isFinite).slice(-MOST);
+
 class Improver {
   // hint: what did well for something similar. It is only tried first, and has to prove itself like everything else.
   // skip: says which dials need no trying now, and which changes are not worth it, as skip(name, value).
@@ -21,10 +26,33 @@ class Improver {
     const start = Object.fromEntries(this.names.map((name) => [name, dials[name].start]));
     const known = (way) => Object.fromEntries(this.names.map((name) => [name, Number.isFinite(way?.[name]) ? this.within(name, way[name]) : start[name]]));
     this.best = known(saved?.best);
-    this.versions = (Array.isArray(saved?.versions) ? saved.versions : []).slice(-KEPT).map(({ way, score }) => ({ way: known(way), score: Number(score) || 0 }));
+    this.versions = (Array.isArray(saved?.versions) ? saved.versions : []).slice(-KEPT).map(({ way, score }) => ({ way: known(way), score: Number.isFinite(score) ? score : null }));
     this.steps = Object.fromEntries(this.names.map((name) => [name, { size: Number(saved?.steps?.[name]?.size) || dials[name].step, way: saved?.steps?.[name]?.way === -1 ? -1 : 1 }]));
     Object.assign(this, { at: saved?.at ?? 0, tries: saved?.tries ?? 0, kept: saved?.kept ?? 0, unit: saved?.unit ?? null, first: saved?.first ?? null, now: saved?.now ?? null, noise: saved?.noise ?? null, trial: null, turn: 0, flipped: false });
-    if (hint && !saved?.tries) this.suggest(hint, 'similar');
+    // recent: the last scores of the best way. proof: a change that was taken over from outside and still has to show that it does no harm.
+    // refused: such changes that did harm. others: where the comparison stood in another unit.
+    Object.assign(this, { recent: numbers(saved?.recent), proof: this.proofFrom(saved?.proof), refused: { ...saved?.refused }, others: { ...saved?.others }, dropped: saved?.dropped ?? 0, checked: saved?.checked ?? null });
+    // A game is often played for one round at a time. A comparison that began again with each play would never end.
+    this.resume(saved);
+    for (const one of Array.isArray(saved?.asked) ? saved.asked : []) if (one?.way) this.suggest(one.way, one.from);
+    if (hint && !saved?.tries && !this.trial && !this.asked.length) this.suggest(hint, 'similar');
+  }
+
+  same(a, b) { return this.names.every((name) => a[name] === b[name]); }
+
+  // Goes on with a comparison that was saved, if it still compares with the best way so far.
+  resume(saved) {
+    const trial = saved?.trial, whole = (way) => way && this.names.every((name) => Number.isFinite(way[name]));
+    if (!whole(trial?.way) || !whole(trial.base) || !this.same(trial.base, this.best) || trial.name && !this.names.includes(trial.name)) return;
+    const way = Object.fromEntries(this.names.map((name) => [name, this.within(name, trial.way[name])]));
+    if (this.same(way, this.best)) return;
+    this.trial = { ...trial, way, base: { ...this.best }, before: numbers(trial.before), after: numbers(trial.after) };
+    this.turn = Number.isInteger(saved.turn) && saved.turn >= 0 ? saved.turn : 0;
+  }
+
+  proofFrom(saved) {
+    const was = Object.fromEntries(Object.entries(saved?.was ?? {}).filter(([name, value]) => this.names.includes(name) && Number.isFinite(value)));
+    return Object.keys(was).length ? { was, before: numbers(saved.before), after: numbers(saved.after) } : null;
   }
 
   // Something to try next, from somebody who may know better. from: who that is.
@@ -35,31 +63,59 @@ class Improver {
     return true;
   }
 
-  // Known from elsewhere to be right, so it is not tried first. What runs is compared again from here.
+  // Known from elsewhere to be right, so it is used at once. Whether it really does no harm is looked at afterwards, against what was there
+  // before the first of several such changes, because many small ones can lead far away. False when nothing changes now.
   set(change) {
     const way = { ...this.best };
-    for (const [name, value] of Object.entries(change)) if (this.names.includes(name)) way[name] = this.within(name, value);
-    if (this.names.every((name) => way[name] === this.best[name])) return false;
-    this.versions = [...this.versions, { way: this.best, score: this.now ?? 0 }].slice(-KEPT);
+    for (const [name, value] of Object.entries(change)) if (this.names.includes(name) && !this.refuses(name, value)) way[name] = this.within(name, value);
+    if (this.same(way, this.best)) return false;
+    // Each change begins the running comparison again. If they never end, nothing would ever be compared.
+    const scored = !!this.trial && this.trial.before.length + this.trial.after.length > 0;
+    if (scored && this.dropped >= RESTARTS) return false;
+    if (scored) this.dropped++;
+    if (!this.proof) {
+      this.versions = [...this.versions, { way: this.best, score: this.recent.length ? mean(this.recent) : this.now }].slice(-KEPT);
+      this.proof = { was: {}, before: this.recent, after: [] };
+    }
+    for (const name of this.names) if (way[name] !== this.best[name]) this.proof.was[name] ??= this.best[name];
+    this.proof.after = [];
+    this.recent = [];
     this.best = way;
     // Scores from before cannot be compared with those from now on. Good advice waits for its turn.
     if (this.trial?.from) this.asked.unshift({ way: this.trial.asked, from: this.trial.from });
+    if (this.trial?.back) this.checked = null;
     Object.assign(this, { trial: null, turn: 0 });
     return true;
+  }
+
+  // What did harm is not taken over again for a while, and neither is more of it.
+  refuses(name, value) {
+    const known = this.refused[name];
+    if (!known || this.tries >= known.tries + REFUSED) return false;
+    return Math.sign(value - this.best[name]) === Math.sign(known.value - this.best[name]);
   }
 
   within(name, value) { const { least, most } = this.dials[name]; return Math.round(Math.max(least, Math.min(most, value)) * 1000) / 1000; }
 
   // The next change to try. Now and then that is an earlier version, because a lucky one may have taken its place.
-  propose() {
+  propose() { const trial = this.proposed(); return trial && { ...trial, base: { ...this.best }, before: [], after: [] }; }
+
+  proposed() {
+    const { proof } = this;
+    // The way without the changes from outside is only played again when nothing speaks for them yet.
+    if (proof?.before.length >= 2 && proof.after.length >= 2) {
+      if (surer(proof.before, proof.after) <= 0) return { way: { ...this.best, ...proof.was }, undo: true };
+      this.proof = null;
+    }
     const asked = this.asked.shift();
-    if (asked) return { way: { ...this.best, ...asked.way }, asked: asked.way, from: asked.from, before: [], after: [] };
+    if (asked) return { way: { ...this.best, ...asked.way }, asked: asked.way, from: asked.from };
+    if (proof && this.proof && proof.before.length < 2) return { way: { ...this.best, ...proof.was }, undo: true };
     const last = this.versions.at(-1);
-    if (last && this.tries && this.tries % CHECK === 0 && this.checked !== this.tries) { this.checked = this.tries; return { way: { ...last.way }, before: [], after: [], back: true }; }
+    if (last && this.tries && this.tries % CHECK === 0 && this.checked !== this.tries) { this.checked = this.tries; if (!this.same(last.way, this.best)) return { way: { ...last.way }, back: true }; }
     for (let i = 0; i < this.names.length * 2; i++) {
       const name = this.names[this.at % this.names.length], step = this.steps[name], value = this.within(name, this.best[name] + step.way * step.size);
       if (this.skip(name)) { this.at++; this.flipped = false; continue; }
-      if (Math.abs(value - this.best[name]) > this.dials[name].step * 0.1 && !this.skip(name, value)) return { way: { ...this.best, [name]: value }, name, before: [], after: [] };
+      if (Math.abs(value - this.best[name]) > this.dials[name].step * 0.1 && !this.skip(name, value)) return { way: { ...this.best, [name]: value }, name };
       this.turned(name);
     }
     return null;
@@ -91,31 +147,58 @@ class Improver {
     return this.trying ? this.trial.way : this.best;
   }
 
-  // How well it went. unit: what the number counts. Other units cannot be compared, so then the trial begins again.
+  // Another unit cannot be compared. The comparison in the old one waits, because a number on the screen can be gone for a while.
+  counts(unit) {
+    const { first, now, noise, trial, turn, recent, unit: before } = this, other = this.others[unit];
+    if (before !== null) this.others[before] = { first, now, noise, trial: trial?.from ? null : trial, turn, recent, best: { ...this.best } };
+    delete this.others[unit];
+    const fits = !!other?.best && this.same(other.best, this.best);
+    Object.assign(this, { unit, trial: null, turn: 0, first: other?.first ?? null, now: other?.now ?? null, noise: other?.noise ?? noise, recent: fits ? numbers(other.recent) : [], versions: this.versions.map((one) => ({ ...one, score: null })) });
+    if (this.proof) Object.assign(this.proof, { before: [], after: [] });
+    if (trial?.from) this.asked.unshift({ way: trial.asked, from: trial.from });
+    if (fits) this.resume(other);
+  }
+
+  // How well it went. unit: what the number counts.
   tell(score, unit = null) {
     if (!Number.isFinite(score)) return null;
-    if (unit !== this.unit) { Object.assign(this, { unit, trial: null, turn: 0, first: null, now: null, versions: this.versions.map((one) => ({ ...one, score: 0 })) }); return null; }
+    if (unit !== this.unit) { this.counts(unit); return null; }
     this.turn++;
-    if (!this.trial) { this.now = score; return null; }
+    if (!this.trial || !this.trying) {
+      this.recent = [...this.recent, score].slice(-MOST);
+      this.now = mean(this.recent);
+      if (this.proof) this.proof.after = [...this.proof.after, score].slice(-MOST);
+    }
+    if (!this.trial) return null;
     this.trial[this.trying ? 'after' : 'before'].push(score);
-    const { before, after, name, back, from } = this.trial;
+    const { before, after, name, back, from, undo } = this.trial;
     // How much it varies by itself is known from before, so one very bad try is enough to drop it.
     const awful = this.trying && this.hopeless(mean(after));
     if (!awful && (before.length < 2 || after.length < 2)) return null;
     if (this.first === null) this.first = mean(before);
     const sure = surer(before, after), enough = Math.min(before.length, after.length);
-    const better = enough >= LEAST && sure > 1.7 || enough >= MOST && sure > 1, worse = awful || sure < -1 || enough >= MOST;
+    const better = enough >= LEAST && sure > 1.7 || enough >= MOST && sure > 1, worse = awful || sure < -1 || enough >= FUTILE && sure < 0.2 || enough >= MOST;
     if (!better && !worse) return null;
     if (before.length > 1 && after.length > 1) { const own = Math.sqrt((spread(before) + spread(after)) / 2) / Math.max(1e-9, Math.abs(mean([...before, ...after]))); this.noise = this.noise === null ? own : this.noise + 0.25 * (own - this.noise); }
     this.last = { way: this.trial.way, from: from ?? null, better };
     this.tries++;
+    this.dropped = 0;
     this.now = mean(better ? after : before);
-    if (better) {
-      if (back) this.versions.pop();
+    if (better) this.recent = after.slice(-MOST);
+    if (undo) {
+      if (better) {
+        for (const key of Object.keys(this.proof?.was ?? {})) this.refused[key] = { value: this.best[key], tries: this.tries };
+        this.best = this.trial.way;
+        this.versions = this.versions.filter(({ way }) => !this.same(way, this.best));
+      }
+      this.proof = null;
+    } else if (better) {
+      if (this.proof) this.proof.after = [];
+      if (back) { this.versions.pop(); this.proof = null; }
       else this.versions = [...this.versions, { way: this.best, score: mean(before) }].slice(-KEPT);
       this.best = this.trial.way;
       this.kept++;
-      if (name) { this.flipped = false; this.steps[name].size = Math.min((this.dials[name].most - this.dials[name].least) / 2, this.steps[name].size * 1.5); }
+      if (name) { this.flipped = false; delete this.refused[name]; this.steps[name].size = Math.min((this.dials[name].most - this.dials[name].least) / 2, this.steps[name].size * 1.5); }
     } else if (name) this.turned(name);
     Object.assign(this, { trial: null, turn: 0 });
     return better ? 'better' : 'worse';
@@ -125,11 +208,16 @@ class Improver {
   back() {
     const last = this.versions.pop();
     if (!last) return false;
-    Object.assign(this, { best: last.way, now: last.score || null, trial: null, turn: 0 });
+    // What came from outside must not come right back either.
+    for (const name of this.names) if (last.way[name] !== this.best[name]) this.refused[name] = { value: this.best[name], tries: this.tries };
+    Object.assign(this, { best: last.way, now: last.score || null, trial: null, turn: 0, proof: null, recent: [] });
     return true;
   }
 
-  state() { const { best, versions, steps, at, tries, kept, unit, first, now, noise } = this; return { best, versions, steps, at, tries, kept, unit, first, now, noise }; }
+  state() {
+    const { best, versions, steps, at, tries, kept, unit, first, now, noise, trial, turn, recent, proof, refused, others, dropped, checked, asked } = this;
+    return { best, versions, steps, at, tries, kept, unit, first, now, noise, trial, turn, recent, proof, refused, others, dropped, checked, asked };
+  }
 }
 
 module.exports = { Improver, surer };

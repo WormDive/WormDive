@@ -14,6 +14,7 @@ internal static partial class Desktop
     private static readonly Dictionary<string, Feed> Feeds = new Dictionary<string, Feed>();
     private static readonly bool Direct = Environment.GetEnvironmentVariable("WORMDIVE_PLAIN_CAPTURE") == null;
     private static Timer feedTimer;
+    private static long feedRevision;
 
     // Fills the picture with what is on the screen from this point on.
     private static void Grab(Graphics reader, Bitmap image, Point from, Size size)
@@ -24,14 +25,36 @@ internal static partial class Desktop
 
     private static bool FromFeed(Bitmap image, Rectangle area)
     {
+        long revision;
+        return FromFeed(image, area, 0, out revision);
+    }
+
+    private static bool FromFeed(Bitmap image, Rectangle area, long known, out long revision)
+    {
+        revision = 0;
         if (image.PixelFormat != PixelFormat.Format32bppRgb) return false;
         System.Windows.Forms.Screen screen = System.Windows.Forms.Screen.FromRectangle(area);
         if (!screen.Bounds.Contains(area)) return false;
         lock (ScreenLock)
         {
             Feed feed = FeedOf(screen);
-            return feed != null && feed.Read(image, area);
+            return feed != null && feed.Read(image, area, known, out revision);
         }
+    }
+
+    // The caller owns this bitmap and its revision, for a single unchanging area. A fallback read is always new.
+    private static bool GrabChanged(Graphics reader, Bitmap image, Rectangle area, ref long known)
+    {
+        long revision;
+        if (Direct && area.Width * area.Height > 1 && FromFeed(image, area, known, out revision))
+        {
+            bool changed = revision == 0 || revision != known;
+            known = revision;
+            return changed;
+        }
+        known = 0;
+        reader.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+        return true;
     }
 
     // Whether there is a newer picture than the one from that time. Without the feed nobody can tell, so 60 times a second counts as new.
@@ -350,6 +373,7 @@ internal static partial class Desktop
         public long Used;
         // When the newest picture came on the screen, on the clock of this program
         public double Shown;
+        private long revision;
 
         public Feed(string name) { this.name = name; }
 
@@ -440,6 +464,7 @@ internal static partial class Desktop
                 if (about.Presented != 0)
                 {
                     filled = changed = true;
+                    revision = ++feedRevision;
                     Shown = Clock.Elapsed.TotalMilliseconds - Math.Max(0, Math.Min(500, (Stopwatch.GetTimestamp() - about.Presented) * 1000.0 / Stopwatch.Frequency));
                 }
                 return true;
@@ -451,8 +476,9 @@ internal static partial class Desktop
             }
         }
 
-        public bool Read(Bitmap image, Rectangle area)
+        public bool Read(Bitmap image, Rectangle area, long known, out long current)
         {
+            current = 0;
             bool changed;
             for (int i = 0; i < 3; i++)
             {
@@ -460,6 +486,7 @@ internal static partial class Desktop
                 if (filled) break;
             }
             if (!filled) return false;
+            if (known != 0 && known == revision) { current = revision; return true; }
             if (staging == IntPtr.Zero || stagingSize != area.Size)
             {
                 Free(ref staging);
@@ -482,12 +509,15 @@ internal static partial class Desktop
                 finally { image.UnlockBits(data); }
             }
             finally { Call<UnmapCall>(context, 15)(context, staging, 0); }
+            current = revision;
             return true;
         }
 
         public void Close()
         {
             filled = false;
+            revision = 0;
+            Shown = 0;
             Free(ref staging); Free(ref latest); Free(ref copy); Free(ref context); Free(ref device);
         }
 

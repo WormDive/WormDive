@@ -75,6 +75,23 @@ test('the list says what a tool wants, except where that takes reading', () => {
   for (const name of ['play', 'react', 'draw_picture', 'run_plan', 'use_connection']) assert.equal(short(name), null, name);
 });
 
+test('capabilities transfer only after clear evidence across different apps, without transferring permissions or requests', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-capabilities-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'habits.json'), habits = new ToolHabits(file), intent = { pictures: 0.9, drawing: 0.01 };
+  habits.learn('one', { drawing: true }, intent);
+  habits.learn('one', { drawing: true }, intent);
+  assert.deepEqual(habits.of('three', intent), { usual: [], missed: [] });
+  habits.learn('two', { drawing: true }, intent);
+  assert.deepEqual(new ToolHabits(file).of('three', intent), { usual: ['drawing'], missed: [] });
+  assert.deepEqual(habits.of('three', { pictures: 0.6, drawing: 0.5 }), { usual: [], missed: [] });
+  assert.deepEqual(habits.of('three', { web: 0.9, drawing: 0.01 }), { usual: [], missed: [] });
+  assert.deepEqual(new ToolHabits(file, { on: () => false }).of('three', intent), { usual: [], missed: [] });
+  assert.ok(chooseTools(tools, 'adjust it', undefined, { chances: intent, ...habits.of('three', intent) }).kinds.includes('drawing'));
+  habits.clear();
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+});
+
 test('a call that is nearly right is understood, and nothing is guessed', () => {
   const input = { frameId: 'f', x: 1, y: 2 }, move = { tool: 'move', input };
   for (const given of [move, { tool: 'move', input: JSON.stringify(input) }, { tool: 'move', input: '```json\n' + JSON.stringify(input) + '\n```' }, { tool: 'move', ...input }, { tool: 'mcp__wormdive__move', input }, { tool: 'Move', input },

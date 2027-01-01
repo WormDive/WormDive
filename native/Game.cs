@@ -23,6 +23,8 @@ internal static partial class Desktop
         // What the words on the screen say it is, or null when it goes on
         public Action<string> Tell;
         public PlayStyle Style;
+        // What to go for, the health bar, and the time can change while it plays. What was found out about the view and the targets stays.
+        public Action<Dictionary<string, object>> Change;
         // Points that were read from the screen: how many, and how long ago they may have come
         public Action<double, double> Gain;
         // The pilot of a play with the mouse, for what is learned from its shots
@@ -32,17 +34,18 @@ internal static partial class Desktop
         public Pilot.Fire Fire;
         // New duration, idle time, and limit
         public long[] Next;
+        // Each run has its own pictures. An old capture thread must never clear or add to a new run.
+        public readonly List<Moment> Moments = new List<Moment>();
     }
 
     // Only touched by whoever holds the lock of the inputs.
-    private static Game game;
+    private static volatile Game game;
     // The task went on under this new number, so what runs beside it goes on too.
     private static volatile int carried = -1;
     private static volatile bool resting;
 
-    private const int Kept = 14, Every = 600;
+    private const int Kept = 32, Every = 500, MomentAge = 8000;
     private sealed class Moment { public long At; public Bitmap Picture; }
-    private static readonly List<Moment> Moments = new List<Moment>();
 
     private static Game NowPlaying()
     {
@@ -139,43 +142,82 @@ internal static partial class Desktop
         {
             using (var source = new Bitmap(now.Bounds.Width, now.Bounds.Height, PixelFormat.Format32bppRgb))
             using (Graphics reader = Graphics.FromImage(source))
-                while (game == now)
+            {
+                double last = -1;
+                int still = 0;
+                while (game == now && now.Quit == null)
                 {
                     long began = Clock.ElapsedMilliseconds;
                     try
                     {
-                        Grab(reader, source, now.Bounds.Location, now.Bounds.Size);
-                        var small = new Bitmap(400, Math.Max(1, now.Bounds.Height * 400 / now.Bounds.Width), PixelFormat.Format24bppRgb);
-                        using (Graphics output = Graphics.FromImage(small))
+                        double shown;
+                        if (GetForegroundWindow() == now.Window && !UserHasIt() && Fresh(now.Bounds, last, out shown))
                         {
-                            output.InterpolationMode = InterpolationMode.Low;
-                            output.DrawImage(source, new Rectangle(Point.Empty, small.Size));
+                            Grab(reader, source, now.Bounds.Location, now.Bounds.Size);
+                            Remember(now, source, began);
+                            last = shown;
+                            still = 0;
                         }
-                        lock (Moments)
-                        {
-                            Moments.Add(new Moment { At = began, Picture = small });
-                            if (Moments.Count > Kept) { Moments[0].Picture.Dispose(); Moments.RemoveAt(0); }
-                        }
+                        else still = Math.Min(3, still + 1);
                     }
                     // A display can be busy for a moment, for example while its layout changes.
                     catch (Exception) { }
-                    Thread.Sleep((int)Math.Max(60, Every - (Clock.ElapsedMilliseconds - began)));
+                    Thread.Sleep((int)Math.Max(60, Every + still * 200 - (Clock.ElapsedMilliseconds - began)));
                 }
+            }
         }
-        finally { ClearMoments(); }
+        finally { ClearMoments(now); }
     }
 
-    private static void ClearMoments() { lock (Moments) { foreach (Moment moment in Moments) moment.Picture.Dispose(); Moments.Clear(); } }
+    private static void ClearMoments(Game now) { lock (now.Moments) { foreach (Moment moment in now.Moments) moment.Picture.Dispose(); now.Moments.Clear(); } }
+
+    private static void Remember(Game now, Bitmap source, long at)
+    {
+        if (game != now || now.Quit != null || GetForegroundWindow() != now.Window || UserHasIt()) return;
+        double scale = Math.Min(1, 400.0 / Math.Max(source.Width, source.Height));
+        var small = new Bitmap(Math.Max(1, (int)Math.Round(source.Width * scale)), Math.Max(1, (int)Math.Round(source.Height * scale)), PixelFormat.Format24bppRgb);
+        try
+        {
+            using (Graphics output = Graphics.FromImage(small))
+            {
+                output.InterpolationMode = InterpolationMode.Low;
+                output.DrawImage(source, new Rectangle(Point.Empty, small.Size));
+            }
+            lock (now.Moments)
+            {
+                if (game != now || now.Quit != null || GetForegroundWindow() != now.Window || UserHasIt()) return;
+                now.Moments.Add(new Moment { At = at, Picture = small });
+                small = null;
+                while (now.Moments.Count > Kept || now.Moments[0].At < at - MomentAge)
+                { now.Moments[0].Picture.Dispose(); now.Moments.RemoveAt(0); }
+            }
+        }
+        finally { if (small != null) small.Dispose(); }
+    }
 
     // Four of them side by side, spread over the time since the last look.
     private static object Recent(Dictionary<string, object> request)
     {
-        lock (Moments)
+        Game playing = game;
+        if (playing == null || GetForegroundWindow() != playing.Window) return null;
+        var selected = new List<Moment>();
+        long now = Clock.ElapsedMilliseconds, since = now - Math.Min(MomentAge, Math.Max(0, Int(request, "since")));
+        try
         {
-            long now = Clock.ElapsedMilliseconds, since = now - Int(request, "since");
-            List<Moment> found = Moments.FindAll(delegate(Moment moment) { return moment.At >= since; });
-            if (found.Count < 2) return null;
-            int count = Math.Min(4, found.Count), width = found[0].Picture.Width, height = found[0].Picture.Height;
+            // Keep the lock only for copying the few small pictures, not while encoding the sheet.
+            lock (playing.Moments)
+            {
+                if (game != playing || GetForegroundWindow() != playing.Window) return null;
+                List<Moment> found = playing.Moments.FindAll(delegate(Moment moment) { return moment.At >= since; });
+                if (found.Count < 2) return null;
+                int take = Math.Min(4, found.Count);
+                for (int i = 0; i < take; i++)
+                {
+                    Moment moment = found[i * (found.Count - 1) / (take - 1)];
+                    selected.Add(new Moment { At = moment.At, Picture = (Bitmap)moment.Picture.Clone() });
+                }
+            }
+            int count = selected.Count, width = selected[0].Picture.Width, height = selected[0].Picture.Height;
             using (var sheet = new Bitmap(width * count, height, PixelFormat.Format24bppRgb))
             using (var memory = new MemoryStream())
             using (Graphics output = Graphics.FromImage(sheet))
@@ -183,15 +225,16 @@ internal static partial class Desktop
             {
                 for (int i = 0; i < count; i++)
                 {
-                    Moment moment = found[i * (found.Count - 1) / (count - 1)];
+                    Moment moment = selected[i];
                     output.DrawImage(moment.Picture, i * width, 0, width, height);
                     output.FillRectangle(Brushes.Black, i * width, 0, 74, 24);
                     output.DrawString("-" + ((now - moment.At) / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s", font, Brushes.Yellow, i * width + 3, 1);
                 }
                 sheet.Save(memory, ImageFormat.Jpeg);
-                return Convert.ToBase64String(memory.ToArray());
+                return game == playing && GetForegroundWindow() == playing.Window ? Convert.ToBase64String(memory.ToArray()) : null;
             }
         }
+        finally { foreach (Moment moment in selected) moment.Picture.Dispose(); }
     }
 
     // Whether a place still looks as it did in the picture that the AI had.

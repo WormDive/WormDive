@@ -1,5 +1,5 @@
 const { stepsFrom } = require('./action-steps.cjs');
-const { Playing, beside, inputsOf, FIRST_LOOK, NOTE } = require('./playing.cjs');
+const { Playing, beside, inputsOf, playSummary, trouble, changeOf, sameColor, unknownNames, FIRST_LOOK, NOTE } = require('./playing.cjs');
 const { EventEmitter } = require('node:events');
 const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -19,6 +19,7 @@ const { ChatMemory } = require('./chat-memory.cjs');
 const { ByHand } = require('./by-hand.cjs');
 const { checked, reasons, sorted, colorFor, scaleOf, toolsIn, findCanvas, findPalette } = require('./picture-fix.cjs');
 const { Reach } = require('./reach.cjs');
+const { Perception } = require('./perception.cjs');
 
 // Names for looks, windows, and marks. The AI writes them out with every input, so they are short. The number never comes twice,
 // and the two characters after it make a mistyped one fail instead of meaning another. The letter keeps them from passing for numbers.
@@ -85,6 +86,9 @@ function sketched(session, { fix, ...input }) {
   return picture;
 }
 
+// What plays cannot take over what was asked for.
+class NewPlay extends Error {}
+
 class Controller extends EventEmitter {
   constructor(native, settings) {
     super();
@@ -100,6 +104,8 @@ class Controller extends EventEmitter {
     this.session = null;
     this.questions = [];
     this.preview = false;
+    this.perception = new Perception();
+    this.captureNumber = 0;
     this.voicePhase = 'idle';
     this.error = '';
     this.status = 'Ready';
@@ -179,13 +185,21 @@ class Controller extends EventEmitter {
     session.layoutAt = Date.now();
     session.observeAfter = Date.now();
     session.frame = null;
-    if (!session.acting && !this.playing(session)) return;
+    if (!session.acting && !this.playing(session) && !(session.realtime && session.mode === 'control')) return;
     session.generation = ++this.generation;
     this.native.arm(session.generation, session.mode === 'control', true);
   }
 
   // What reacts to the screen beside the AI right now, or null.
   playing(session) { return session?.playing && !session.playing.result ? session.playing : null; }
+
+  // Independent local tasks can reserve the foreground's time without pretending to be a goal-driven game.
+  reserveRealtime(session) {
+    if (!session || this.session !== session) return () => {};
+    session.realtime = (session.realtime ?? 0) + 1;
+    let released = false;
+    return () => { if (!released) { released = true; session.realtime = Math.max(0, session.realtime - 1); } };
+  }
 
   // The task goes on under its new number. What runs beside it stays, and rests during a pause.
   rearm(session, asked = false) {
@@ -361,12 +375,16 @@ class Controller extends EventEmitter {
   async capture() {
     const { display, session } = this, had = this.latest?.display === display && this.latest.data ? this.latest : null;
     try {
-      const started = Date.now();
+      const started = Date.now(), number = ++this.captureNumber;
       const { data, ...result } = await this.native.request('capture', { display, maxWidth: 2400, pixels: 1600 * 900, ...(had?.stamp && { known: had.stamp }) });
       if (display !== this.display || session !== this.session || !(this.preview || session)) return;
       // Another look may have ended first.
-      if (this.latest?.display === display && this.latest.started > started) return;
-      this.latest = { ...result, data: data ?? had.data, display, started, session };
+      if (this.latest?.display === display && this.latest.number > number) return;
+      // A cached picture only belongs to the stamp that was requested. A focus change during the read is not evidence.
+      if (result.foregroundChanged || !data && (!had?.data || !had.stamp || result.stamp !== had.stamp)) return;
+      if (!had || had.session !== session) this.perception.reset();
+      this.perception.sampled(!!data, Date.now() - started);
+      this.latest = { ...result, data: data ?? had.data, display, started, number, session };
       if (data) this.emit('frame', data);
     } catch (error) {
       // The display may have been unplugged or changed while it was read.
@@ -390,7 +408,7 @@ class Controller extends EventEmitter {
       while (this.display && (this.session || this.preview) && (this.watched ? this.watched() : this.preview)) {
         await this.capture();
         // A full picture of the screen ten times a second would take time from a game.
-        await delay(this.playing(this.session) ? 1500 : 100);
+        await delay(this.perception.delay(!!(this.playing(this.session) || this.session?.realtime)));
       }
     } finally {
       this.pumping = false;
@@ -426,11 +444,11 @@ class Controller extends EventEmitter {
     const known = this.setups?.items.length && session.mode === 'control' && !this.playing(session) ? this.native.request('state', { display: this.display }).catch(() => null) : null;
     this.see(session);
     // Only a picture from after this call counts, because an older one can show the time before an input.
-    const asked = Date.now(), until = asked + 5000;
+    const asked = Date.now(), before = this.captureNumber, until = asked + 5000;
     for (;;) {
       await this.capture();
       this.require(session, signal);
-      if (this.latest?.session === session && this.latest.started >= Math.max(asked, session.observeAfter ?? 0)) break;
+      if (this.latest?.session === session && this.latest.number > before && this.latest.started >= Math.max(asked, session.observeAfter ?? 0)) break;
       if (Date.now() >= until) throw new Error('A fresh desktop frame was unavailable.');
       await delay(10, undefined, { signal: session.abort.signal });
     }
@@ -596,13 +614,16 @@ class Controller extends EventEmitter {
   // To play, the last look stays good after an input, while the same window is in front: colors come from the picture that the AI had. Only
   // the button that begins the round has to look as it did. Without any position, no look is needed at all in a window that this task has worked in.
   async frameToPlay(session, { frameId, ...input }) {
-    const { frame, lastFrame: last } = session, recent = (one) => !!one && one.id === frameId && Date.now() - one.time <= 180_000;
+    const { frame, lastFrame: last } = session;
+    // The frame id is optional for play. An omitted id means the last look, not an unknown picture.
+    frameId ??= frame?.id ?? last?.id;
+    const recent = (one) => !!one && one.id === frameId && Date.now() - one.time <= 180_000;
     if (recent(frame)) return frame;
     const now = await this.native.request('state', { display: this.display }).catch(() => null), { first } = input;
     if (now?.foreground && !now.own && now.here !== false) {
       if (recent(last) && now.foreground === last.foreground && sameBounds(now.bounds, last.bounds) &&
         (!first || await this.native.request('samePlace', { display: this.display, x: first.x, y: first.y, ...pictureOf(last) }).catch(() => false))) return last;
-      const places = (value) => value && typeof value === 'object' && Object.entries(value).some(([name, part]) => /^(?:x|(?!at)\w+X)$/.test(name) && part !== undefined || places(part));
+      const places = (value) => value && typeof value === 'object' && Object.entries(value).some(([name, part]) => /^(?:x|\w+X)$/.test(name) && part !== undefined || places(part));
       if (!places(input) && [last?.foreground, session.focusedWindow].includes(now.foreground)) return { id: frameId, foreground: now.foreground, bounds: now.bounds, time: Date.now() };
     }
     return this.validateFrame(session, frameId);
@@ -952,6 +973,137 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
+  // What to look for, each with its kind for native/Skills.cs.
+  thingsOf({ target = [], avoid = [], me }) {
+    const things = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
+    for (const { kind, ...one } of things) {
+      const what = ['target', 'avoid', 'me'][kind], full = (...fields) => fields.every((field) => one[field] !== undefined);
+      if (!(one.object || one.color || full('colorX', 'colorY') || full('imageX', 'imageY', 'imageToX', 'imageToY') || full('atX', 'atY'))) throw new Error(what + ' needs object, color, colorX and colorY, or a whole box for its image. Nothing was performed.');
+    }
+    return things;
+  }
+
+  // The color of a place in the picture that the AI meant, or null.
+  seenColor(session, frameId) {
+    const frame = [session.frame, session.lastFrame].find((one) => one?.data && (!frameId || one.id === frameId));
+    return (x, y) => { try { return frame && this.colorIn?.(frame.data, x / 1000, y / 1000) || null; } catch { return null; } };
+  }
+
+  // A name that nobody has taught yet is no reason not to play, as long as what to go for is known. Gives the goal without it, and what to tell
+  // the AI about it.
+  async knownThings(session, handle, goal, colorAt, signal) {
+    const { how, target = [], avoid = [], me } = goal, named = [...target, ...avoid, ...(me ? [me] : [])].filter(({ object }) => object), notes = [];
+    let left = { target, avoid, me };
+    if (named.length) {
+      const needed = target.some(({ object }) => object) || how === 'keys' && !!me?.object;
+      let game = null, why = '';
+      try { ({ game } = await this.gameIn(session, handle, signal)); }
+      catch (error) { this.require(session, signal); if (needed) throw error; why = error.message; }
+      const known = (one) => { if (!one?.object) return true; if (!game) return false; try { this.objects.named(game, [one.object]); return true; } catch { return false; } };
+      left = { target: target.filter(known), avoid: avoid.filter(known), me: known(me) ? me : undefined };
+      const missing = named.filter((one) => !known(one)).map(({ object }) => object);
+      // Without these there is nothing to play by. The error says which names there are.
+      if (game && missing.length && (target.length && !left.target.length || how === 'keys' && me && !left.me || how === 'keys' && !target.length && !goal.actions && !goal.runs && !left.avoid.length)) this.objects.named(game, missing);
+      if (missing.length) notes.push(unknownNames([...new Set(missing)], why));
+    }
+    // With the mouse, nothing would be left to aim at.
+    const shade = (one) => one.color ?? (one.colorX === undefined ? null : colorAt(one.colorX, one.colorY));
+    if (how !== 'keys' && left.target.length && left.avoid.some((one) => left.target.some((other) => sameColor(shade(one), shade(other))))) {
+      left.avoid = left.avoid.filter((one) => !left.target.some((other) => sameColor(shade(one), shade(other))));
+      notes.push('avoid has the same color as target, so it was left out. Give it by a learned object or a box for its image.');
+    }
+    return { goal: { ...goal, ...left }, notes };
+  }
+
+  // Play was called again while it plays. What is only changed a little goes on without a break and keeps all that it found out: the view, the
+  // targets it follows, and its counts. Null when it needs another play.
+  async goOn(session, { asBefore, frameId, stop: _, ...input }, signal) {
+    const play = this.playing(session), before = asBefore === undefined ? null : this.setups?.get(asBefore);
+    if (!play?.setup || play.stopped || asBefore !== undefined && !before) return null;
+    const given = { ...before?.play, ...input }, state = await play.state(), { asked, limits, request, learner, setup } = play;
+    // What does not count in this way of playing is no difference either.
+    for (const name of [...(setup.how === 'keys' ? [] : ['runs', 'actions']), ...(setup.actions ? ['fire'] : ['gauges'])]) delete given[name];
+    if (setup.how === 'keys' && !setup.actions) delete given.health;
+    // Beginning a round is meant as such. Only the start button that was clicked already is not clicked again in the middle of a round.
+    if (given.begin || given.first && !(play.first && Math.hypot(given.first.x - play.first.x, given.first.y - play.first.y) < 10 && state && !state.resting && state.sinceTargetSeconds < 2)) return null;
+    const colorAt = this.seenColor(session, frameId), things = given.target || given.avoid || given.me;
+    if (things) this.thingsOf(given);
+    const { goal: sifted, notes } = things ? await this.knownThings(session, play.window, { ...setup, ...Object.fromEntries(['target', 'avoid', 'me'].filter((name) => given[name]).map((name) => [name, given[name]])) }, colorAt, signal).catch((error) => { this.require(session, signal); throw new Error(error.message + ' It still plays as before.'); }) : { goal: setup, notes: [] };
+    const change = changeOf(setup, { ...given, ...(given.target && { target: sifted.target }), ...(given.avoid && { avoid: sifted.avoid.length || !given.avoid.length ? sifted.avoid : undefined }), ...(given.me && { me: sifted.me }) }, play.learned?.colors, colorAt);
+    if (!change || change.health && setup.how === 'keys') return null;
+    const next = {}, fields = {}, changed = [], list = change.targets ? this.thingsOf(change.goal) : [];
+    if (change.targets && setup.how !== 'keys' && new Set(change.goal.target.map(({ object }) => !!object)).size > 1) return null;
+    let finish;
+    if (change.targets || change.health) {
+      const frame = await this.frameToPlay(session, { frameId, ...given });
+      if (frame.foreground !== play.window || !sameBounds(frame.bounds, request.bounds)) return null;
+      Object.assign(fields, { display: this.display, bounds: frame.bounds, ...(change.health && { health: change.goal.health }) });
+      if (change.health) { next.health = change.goal.health; changed.push('health bar'); }
+      if (change.targets) {
+        const known = list.filter(({ object }) => object);
+        finish = known.length ? await this.watchObjects(session, frame, known.map((one) => Object.assign(one, setup.area ?? { x: 0, y: 0, toX: 1000, toY: 1000 })), signal) : null;
+        next.targets = fields.targets = list.map(({ x, y, toX, toY, ...one }) => one);
+        Object.assign(next, pictureOf(frame));
+        Object.assign(fields, pictureOf(frame));
+        changed.push('targets');
+      }
+    }
+    if (given.prefer && given.prefer !== (setup.prefer ?? 'any')) {
+      fields.style = { closest: given.prefer === 'closest' ? 1 : 0 };
+      next.style = { ...request.style, ...fields.style };
+      changed.push('order of the targets');
+    }
+    // The same number again is no wish for more.
+    if (given.idleSeconds !== undefined && given.idleSeconds !== asked.idleSeconds) { next.idle = fields.idle = given.idleSeconds * 1000; changed.push('idle time'); }
+    if (given.seconds && given.seconds !== asked.seconds) {
+      fields.duration = given.seconds * 1000;
+      if (given.idleSeconds === undefined && asked.idleSeconds === undefined) next.idle = fields.idle = 0;
+      changed.push('time');
+    }
+    if (given.rounds && given.rounds !== asked.rounds) changed.push('number of rounds');
+    if (given.beat && given.beat !== asked.beat) {
+      const midway = learner?.midway ?? (limits.rounds || given.rounds ? null : learner?.saved.midway), old = learner?.reach;
+      if (midway) {
+        const reach = Object.assign(new Reach(given.beat, old?.place ?? learner.saved.clock), old && { began: old.began, clocks: old.clocks });
+        // Its times are in seconds, and the learner counts thirtieths of them.
+        if (!old) reach.begins(learner.tick() / 30);
+        Object.assign(learner, { midway, reach });
+        changed.push('score to beat');
+      }
+    }
+    const was = Object.fromEntries(Object.keys(next).map((name) => [name, request[name]]));
+    Object.assign(request, next);
+    if (Object.keys(fields).length) {
+      if (this.playing(session) === play) await this.native.request('playStyle', fields.targets || fields.health ? fields : { bounds: request.bounds, ...fields }).catch(async (error) => {
+        // Between two rounds nothing plays, and the next one begins with what is new.
+        if (/^Nothing is (?:playing|being played)/.test(error.message)) return;
+        Object.assign(request, was);
+        await finish?.();
+        if (/needs a new play/.test(error.message)) { finish = null; return Promise.reject(new NewPlay()); }
+        throw new Error(error.message + ' It still plays as before.');
+      });
+    }
+    if (given.seconds && given.seconds !== asked.seconds) limits.until = Date.now() + given.seconds * 1000;
+    if (given.rounds && given.rounds !== asked.rounds) limits.rounds = play.count + given.rounds;
+    for (const name of ['idleSeconds', 'seconds', 'rounds', 'beat']) if (given[name] !== undefined) asked[name] = given[name];
+    play.setup = { ...change.goal, ...(given.prefer && { prefer: given.prefer }) };
+    if (change.targets) { const old = play.finish; play.finish = finish; await old?.(); }
+    this.require(session, signal);
+    if (changed.length) session.log?.push('changed the running play: ' + changed.join(', '));
+    const both = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]), seen = change.targets ? await play.proof(both) : { state, wrong: trouble(state, play.goal) };
+    this.require(session, signal);
+    if (play.result) { session.playing = null; return this.endedPlay(play); }
+    return { performed: true, playing: true, goesOn: changed.length ? 'The same play goes on without a break. New: ' + changed.join(', ') + '.' : 'This plays already and goes on as it is. Nothing was begun again.', ...(seen.state ?? { now: 'Between two rounds.' }),
+      ...(notes.length && { leftOut: notes.join(' ') }), ...(seen.wrong && { warning: seen.wrong + ' It still plays.' }) };
+  }
+
+  // What the AI hears when it was over at once.
+  endedPlay({ result }) {
+    if (result.seconds === undefined) throw new Error(result.ended);
+    if (!result.seconds && !result.looksPerSecond && !(result.rounds > 1)) return { performed: false, reason: 'It ended before any play could be seen: ' + (result.ended ?? 'nobody said why') + '. Look at the current screen before trying again.', ...result };
+    return { performed: true, ...result };
+  }
+
   async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, runs, actions, gauges, prefer, first, begin, beat, seconds, idleSeconds, rounds }, signal, before) {
     // What to go for and the own figure are found by what moves, unless they are told. Every key that does something is an action then.
     if (how !== 'keys' || runs || !actions?.length) actions = gauges = undefined;
@@ -961,15 +1113,13 @@ class Controller extends EventEmitter {
       [target, avoid] = [[], []];
       me ??= { atX: 500, atY: 720 };
     } else runs = undefined;
-    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom, runs, actions, gauges, prefer };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     if (begin?.some(({ press, click }) => !press === !click)) throw new Error('Each step of begin needs either press or click. Nothing was performed.');
     this.playedAt = Date.now();
-    const targets = [...target.map((one) => ({ ...one, kind: 0 })), ...avoid.map((one) => ({ ...one, kind: 1 })), ...(me ? [{ ...me, kind: 2 }] : [])];
-    for (const { kind, ...one } of targets) {
-      const what = ['target', 'avoid', 'me'][kind], full = (...fields) => fields.every((field) => one[field] !== undefined);
-      if (!(one.object || one.color || full('colorX', 'colorY') || full('imageX', 'imageY', 'imageToX', 'imageToY') || full('atX', 'atY'))) throw new Error(what + ' needs object, color, colorX and colorY, or a whole box for its image. Nothing was performed.');
-    }
+    this.thingsOf({ target, avoid, me });
+    const { goal: sifted, notes } = await this.knownThings(session, frame.foreground, { how, target, avoid, me, runs, actions }, this.seenColor(session, frame.id), signal);
+    ({ target, avoid, me } = sifted);
+    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom, runs, actions, gauges, prefer }, targets = this.thingsOf(goal);
     // A place on the screen is no goal: the figure would only walk there, and maybe over an edge.
     if (how === 'keys' && !runs && !actions && !avoid.length && target.every((one) => one.atX !== undefined && !one.object && !one.color)) throw new Error('With keys, target or avoid has to be something that can be recognized, by color, object, or image: the opponent, coins, obstacles. If the figure runs forward by itself and only has to dodge, set runs: true instead, with keys and me at its feet. Nothing was performed.');
     if (!target.length && !(how === 'keys' && avoid.length) && !runs && !actions) throw new Error('Give target, what to go for. Nothing was performed.');
@@ -991,8 +1141,9 @@ class Controller extends EventEmitter {
       window = front?.foreground === frame.foreground ? await this.learning?.windowOf(front.foreground).catch(() => null) : null;
     };
     try {
-      if (going) { await going.stop('another goal took over'); session.playing = null; }
+      // What only looks comes first, so that the break is short.
       await see();
+      if (going) { await going.stop('another goal took over'); session.playing = null; }
       if (steps) {
         const begun = await this.plan.run(session, steps, signal);
         this.require(session, signal);
@@ -1018,8 +1169,10 @@ class Controller extends EventEmitter {
       // What was used in the middle of a round, or begins with a key, also works in the middle of the next one.
       const midway = steps && (going || steps[0].do === 'press') ? steps : learner?.saved.midway;
       if (learner && beat && midway && !rounds) Object.assign(learner, { midway, reach: new Reach(beat, learner.saved.clock) });
+      // What was found out a moment ago is still right when the same game is played on in the same way.
+      const found = going?.window === frame.foreground && going.setup?.how === how ? going.known : null;
       const request = {
-        ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...learner?.known(),
+        ...(found?.view && { view: found.view }), ...(found?.jump && { jump: found.jump }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...learner?.known(),
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
         duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(runs && { runs }), ...(acts && { actions: acts }), ...(prefer === 'closest' && { style: { closest: 1 } }), ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
@@ -1027,21 +1180,23 @@ class Controller extends EventEmitter {
       };
       const halt = new AbortController(), stops = AbortSignal.any([halt.signal, session.abort.signal]);
       // The rounds need the play, and the play needs its rounds.
-      const run = Promise.resolve().then(() => this.playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal: stops }));
+      const limits = { until: seconds ? Date.now() + seconds * 1000 : Infinity, rounds };
+      const run = Promise.resolve().then(() => this.playRounds({ session, frame, request, play, learner, first, limits, signal: stops }));
       play = session.playing = new Playing({ native: this.native, allowed: new Set(), run, goal: { how, fire, runs, actions },
         words: async () => (await this.native.request('view', { window: frame.foreground, read: 'some', keep: null, send: null })).text });
-      Object.assign(play, { finish, halt, learner });
-      play.done.then((result) => { this.playedAt = Date.now(); if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
+      Object.assign(play, { finish, halt, learner, limits, request, first, setup: goal, window: frame.foreground, count: 0, asked: { seconds, idleSeconds, rounds, beat } });
+      play.done.then((result) => { this.playedAt = Date.now(); if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, play.setup, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
     } catch (error) { await finish?.(); throw error; }
-    play.done.then(({ shots, hits, seconds: time = 0 }) => { if (this.session === session) { session.log?.push('played for ' + time + ' s' + (shots ? ', ' + hits + ' hits with ' + shots + ' shots' : '')); this.update(); } });
-    const { state, wrong } = await play.proof(session.abort.signal);
+    play.done.then((result) => { if (this.session === session) { session.log?.push(playSummary(result)); this.update(); } }).catch((error) => this.emit('problem', error.message));
+    // A remark of the user does not wait for these seconds, and the play does not end for it.
+    const { state, wrong } = await play.proof(AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]));
     this.require(session, signal);
+    const leftOut = notes.length ? { leftOut: notes.join(' ') } : {};
     if (play.result) {
       session.playing = null;
-      if (play.result.seconds === undefined) throw new Error(play.result.ended);
-      return { performed: true, ...play.result };
+      return { ...this.endedPlay(play), ...leftOut };
     }
-    return { performed: true, playing: true, ...state, ...(wrong && { warning: wrong + ' It still plays. Call play again with what is better.' }) };
+    return { performed: !!state, playing: true, ...state, ...leftOut, ...(!state ? { warning: 'The player has not reported any screen checks yet. Observe before saying what happened.' } : wrong && { warning: wrong + ' It still plays. Call play with only what has to change.' }) };
   }
 
   // “Click to begin” is still there, so nothing has begun. Turning the view around now would only lose the place where everything comes up.
@@ -1058,30 +1213,34 @@ class Controller extends EventEmitter {
   }
 
   // Round after round, for as long as the user wants. Without learning, or when one round was asked for, it is one.
-  async playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal }) {
-    const until = seconds ? Date.now() + seconds * 1000 : Infinity;
-    let result, count = 0, early = 0, inRow = 0;
+  // request and limits can change while it plays.
+  async playRounds({ session, frame, request, play, learner, first, limits, signal }) {
+    let result, early = 0, inRow = 0;
     try {
       for (;;) {
-        const by = learner?.who(rounds === 1) ?? 'goal';
+        // It can be stopped while the next round is being begun.
+        if (play.stopped || signal.aborted) { result ??= { seconds: 0, ended: play.stopped || 'the task ended' }; break; }
+        const { rounds } = limits, by = learner?.who(rounds === 1) ?? 'goal';
         // After three short rounds, one is played to its end. Otherwise a goal that is too high would never let any round finish.
         if (learner) learner.whole = inRow >= 3;
         play.again();
         if (by === 'learned') {
+          let mistake = '';
           result = await learner.play(session, signal, rounds === 1).catch((error) => {
             if (play.stopped || signal.aborted || session.abort.signal.aborted) throw error;
             // It cannot find its way for some reason, such as another size of the window. The other way to play goes on.
             learner.failed(error);
+            mistake = error.message;
             return null;
           });
           if (!result) {
-            result = { seconds: 0, over: true, ended: 'the round was over' };
+            result = { seconds: 0, over: true, ended: 'what was learned from the rounds before could not play (' + mistake.replace(/\.$/, '') + '), and no new round began' };
             if (await learner.goesOn() || await this.nextRound({ session, frame, play, learner, first, signal })) continue;
             break;
           }
         } else {
           learner?.begin();
-          const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: { ...request.style, ...learner.style() } }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
+          const { ended, played } = await this.beginRound(session, play, () => ({ ...request, ...(learner && { style: { ...request.style, ...learner.style() } }), ...(limits.until < Infinity && { duration: Math.max(1000, limits.until - Date.now()) }), ...play.known }), signal);
           result = { ...played, ended };
           // The view and the jumps need not be found out again in the next round.
           const { view, jump, wrong } = played?.learned ?? {};
@@ -1091,9 +1250,9 @@ class Controller extends EventEmitter {
           result.over = !play.stopped && /^(?:the round stopped|the screen says|nothing to go for)/.test(ended);
           await learner?.end(result.over);
         }
-        count++;
+        play.count++;
         if (!learner?.behind) inRow = 0;
-        if (learner?.behind && !result.over && !play.stopped && !signal.aborted && Date.now() < until) {
+        if (learner?.behind && !result.over && !play.stopped && !signal.aborted && Date.now() < limits.until) {
           const begun = await this.plan.run(session, learner.midway.map((step) => ({ ...step })), signal).catch((error) => ({ stopped: error.message }));
           if (play.stopped || signal.aborted) break;
           if (!begun.stopped) { learner.saved.midway = learner.midway; early++; inRow++; continue; }
@@ -1101,7 +1260,7 @@ class Controller extends EventEmitter {
           result.next = 'WormDive ended this round and could not restart it: ' + begun.stopped + ' Restart it with play and begin.';
           break;
         }
-        if (!learner || play.stopped || signal.aborted || !result.over || rounds && count >= rounds || Date.now() >= until) break;
+        if (!learner || play.stopped || signal.aborted || !result.over || limits.rounds && play.count >= limits.rounds || Date.now() >= limits.until) break;
         learner.teach();
         if (!await this.nextRound({ session, frame, play, learner, first, signal })) {
           if (!play.stopped && !signal.aborted && learner.lost) result.next = 'WormDive does not know how the next round begins here. Unless a pause is on, begin it once, and call play again right away. It remembers how, and does it alone from then on.';
@@ -1110,7 +1269,35 @@ class Controller extends EventEmitter {
       }
     } finally { await learner?.close(); }
     const { over: _, ...rest } = result, told = learner?.told();
-    return { ...rest, ...(play.stopped && { ended: play.stopped }), ...(count > 1 && { rounds: count }), ...(early && { restartedEarly: early }), ...(told && { gotBetter: told.text }) };
+    return { ...rest, ...(play.stopped && { ended: play.stopped }), ...(play.count > 1 && { rounds: play.count }), ...(early && { restartedEarly: early }), ...(told && { gotBetter: told.text }) };
+  }
+
+  // Sends a round to the helper. A remark of the user, a hand on the mouse, and the bar of WormDive in front only hold it up: a round that plays
+  // rests then too, so one that is about to begin must not end after no seconds at all because of them.
+  async beginRound(session, play, request, signal) {
+    for (let tries = 0; ; tries++) {
+      this.require(session, signal);
+      const { generation } = session, asked = request();
+      try { return await this.native.request('playFor', { ...asked, generation }); }
+      catch (error) {
+        if (play.stopped || signal.aborted || tries >= 20) throw error;
+        // The task went on under a new number in between.
+        if (/control was stopped/.test(error.message) && session.generation !== generation) continue;
+        if (/Paused for user input/.test(error.message)) { await this.waitForUser(session, signal); continue; }
+        if (!/focused window changed/.test(error.message) || !await this.inFrontAgain(asked.foreground, signal)) throw error;
+      }
+    }
+  }
+
+  // Whether a window comes back in front. The bar of WormDive is there as long as the user writes, and others only pass by.
+  async inFrontAgain(handle, signal) {
+    for (let others = 0; others < 4000;) {
+      const now = await this.native.request('state', { display: this.display }).catch(() => null);
+      if (now?.foreground === handle) return true;
+      if (!now?.own) others += 200;
+      await delay(200, undefined, { signal });
+    }
+    return false;
   }
 
   // Begins the next round by itself. False when the screen does not clearly say that a round is over, or it does not begin.
@@ -1179,16 +1366,19 @@ class Controller extends EventEmitter {
     return false;
   }
 
-  // The AI has given its answer, and what it started plays on. Resolves with the result when it is over.
+  // The AI has given its answer, and what it started plays on. Resolves with the result when it is over, or earlier with playing and a warning
+  // when something stays wrong.
   async played(session, signal) {
     const play = this.playing(session);
     if (!play) return null;
     this.status = 'Playing';
     this.update();
     const ends = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
-    play.guard(ends).catch(() => {});
-    const result = await play.wait(2 ** 31 - 1, ends);
-    if (session.playing === play) session.playing = null;
+    const waits = new AbortController(), over = play.wait(2 ** 31 - 1, AbortSignal.any([ends, waits.signal]));
+    let result;
+    try { result = await Promise.race([over, play.guard(ends).catch(() => null).then((wrong) => wrong ?? play.done)]); }
+    finally { waits.abort(); }
+    if (session.playing === play && !result.playing) session.playing = null;
     return result;
   }
 
@@ -2128,6 +2318,12 @@ class Controller extends EventEmitter {
     if (name === 'clear_annotations') {
       this.clearMarks(input.id);
       return { text: { cleared: true } };
+    }
+
+    // The same goal again needs no new picture, no yes, and no break.
+    if (name === 'play' && session.mode === 'control' && this.playing(session)?.setup) {
+      const text = await this.goOn(session, input, signal).catch((error) => { if (error instanceof NewPlay) return null; throw error; });
+      if (text) { session.byHand = true; return { text }; }
     }
 
     const { then, until, ...first } = input;

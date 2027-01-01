@@ -1,10 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Improver } = require('./improve.cjs');
 const { gameOf } = require('./game-setups.cjs');
 const { ShotLearner } = require('./shot-learning.cjs');
 const { Restarts } = require('./restarts.cjs');
+const { ForegroundBudget } = require('./perception.cjs');
 const { whatItSays } = require('./round-words.cjs');
 const { SYSTEM, questionFor, adviceIn } = require('./game-coach.cjs');
 const { GameReader, linesOf, numbersFrom, valuesAt, gainsOf, pointsAmong } = require('./game-words.cjs');
@@ -21,6 +23,10 @@ const DIALS = {
 const RATE = 30, STRETCH = 10, LONGEST = 40, LOOKS = 40, MOST = 80, ROUNDS_KEPT = 12, TURN = 90, HISTORY = 120, LARGEST = 20_000;
 // When the coach is asked: after so many rounds, or so many seconds of play in a game without rounds.
 const COACH_ROUNDS = 10, COACH_TIME = 600, REHEARSE = 60;
+// The small learned player sees a picture of 32 cells. It can hardly aim better than the play by the goal, so with a mouse it is only tried where
+// that play aims badly. POOR: the share of shots or time on the target below that. MEASURED: whole rounds that are needed to say so, and to compare.
+// WATCHED: seconds of recording at most. AGAIN: rounds after which it may be tried once more. SLOWER: how much of its looks the play must keep.
+const POOR = 0.35, MEASURED = 3, WATCHED = 240, AGAIN = 100, SLOWER = 0.85, FAILURES = 3, HAND_TURNS = 6, HAND_TURN = 45;
 
 // Tactics are only tried with what the game has: keys to walk, a bar that shows the health, a key to reload.
 const dialsFor = ({ how, fire, keys = {}, avoid = [], me, health, targetsFrom }) => {
@@ -29,16 +35,23 @@ const dialsFor = ({ how, fire, keys = {}, avoid = [], me, health, targetsFrom })
   return Object.fromEntries(names.map((name) => [name, DIALS[name]]));
 };
 
+// A game can have several mechanics. Only transfer a tested tuning suggestion between matching capabilities, never its controls, objects or view.
+const mechanicsOf = (goal) => JSON.stringify([goal.how, goal.fire ?? null, !!goal.runs, !!goal.actions, !!goal.me, !!goal.health, !!goal.avoid?.length, goal.targetsFrom ?? null, Object.keys(goal.keys ?? {}).sort(), Object.keys(dialsFor(goal)).sort()]);
+
+// What a saved way to play knows in its settings. An old one does not say more about what it was for.
+const fitsOld = (saved, goal) => { const dials = dialsFor(goal); return Object.keys(saved.improver?.best ?? {}).every((name) => name in dials || !DIALS[name]); };
+const gameIn = (key) => key.split('|').slice(0, -2).join('|');
+
 const round = (value, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
 const mean = (list) => list.reduce((sum, value) => sum + value, 0) / (list.length || 1);
 
 // One play, from the first round to the last.
 class Learner {
   constructor(owner, { saved, goal, window }) {
-    Object.assign(this, { owner, saved, goal, window, native: owner.native, shots: new ShotLearner(goal, saved.shots), veto: new Set(), restarts: new Restarts(saved.restarts), hands: goal.how !== 'keys', live: false, current: true, number: saved.number ?? null, readings: [], looked: 0, unread: 0, from: null, mine: [], began: performance.now(), asked: 0, played: 0, tried: [] });
-    this.improver = new Improver(dialsFor(goal), saved.improver, { hint: owner.hintFor(saved, goal), skip: (name, value) => this.shots.settles(name) || value !== undefined && this.veto.has(name + (value > this.improver.best[name] ? '+' : '-')) });
+    Object.assign(this, { owner, saved, goal, window, native: owner.native, shots: new ShotLearner(goal, saved.shots), veto: new Set(), restarts: new Restarts(saved.restarts), hands: goal.how !== 'keys', live: false, current: true, number: saved.number ?? null, readings: [], looked: 0, unread: 0, from: null, last: null, mine: (Array.isArray(saved.mine) ? saved.mine : []).filter((one) => Number.isFinite(one?.seconds)).slice(-ROUNDS_KEPT), failures: 0, slow: 0, recorded: false, began: performance.now(), asked: 0, played: 0, tried: [] });
+    this.improver = new Improver(dialsFor(goal), saved.improver, { hint: owner.relatedTo(saved, goal) ?? owner.hintFor(saved, goal), skip: (name, value) => this.shots.settles(name) && !this.improver.refused[name] || value !== undefined && this.veto.has(name + (value > this.improver.best[name] ? '+' : '-')) });
     // Two ways to play that are worth something together: by the goal, and by what was learned from the rounds.
-    this.game = goal.how === 'keys' && saved.game ? owner.games?.items.get(saved.game) ?? null : null;
+    this.game = saved.game ? owner.games?.items.get(saved.game) ?? null : null;
   }
 
   style() { return this.styled(this.improver.next()); }
@@ -67,16 +80,38 @@ class Learner {
 
   // A round begins. It is followed until done, beside the play.
   begin() {
-    Object.assign(this, { live: true, over: false, behind: false, from: null, rests: null, started: this.tick() });
+    Object.assign(this, { live: true, over: false, behind: false, from: null, last: null, rests: null, stretched: false, mixed: false, started: this.tick() });
+    this.roundFrom = this.started;
     this.reach?.begins(this.started / RATE);
-    if (this.goal.how === 'keys' && this.owner.games && !this.game?.model) this.parts ??= [];
+    this.recorded = this.costs = this.mayRecord();
+    // What was recorded in between belongs together. A part of it says nothing later.
+    if (this.recorded) this.parts ??= []; else Object.assign(this, { parts: null, ends: null, taughtAt: undefined });
     this.reading = this.read().catch(() => {});
-    if (this.goal.how === 'keys') this.recording = this.record().catch(() => {});
+    if (this.recorded) this.recording = this.record().catch(() => {});
     this.watching = this.watch().catch(() => {});
   }
 
   // Words are only needed as long as the learned player does not know yet when a round is over.
-  get needsWords() { return !!this.parts && !this.game?.model; }
+  get needsWords() { return this.recorded && !!this.parts && !this.game?.model && (this.over || !this.full); }
+  get full() { return this.parts?.length >= (this.hands ? WATCHED : 600) * RATE; }
+
+  // Whether the learned player has a chance here. It costs the game time, so with a mouse that has to be shown first: there are points to compare
+  // whole rounds with, and the play by the goal misses most of the time. Nothing asks what kind of game it is.
+  mayRecord() {
+    if (!this.owner.games || this.game?.model || this.failures >= FAILURES) return false;
+    return !this.hands || !this.unfit && !this.pointsAndClicks && !!this.number && this.struggles();
+  }
+
+  // Trying things out with a cursor that clicks could press any button in the window, also one that buys something.
+  get pointsAndClicks() { return this.goal.how === 'cursor' && this.goal.fire !== 'none' && /^(?:[LRM]Button)?$/.test(this.goal.fireWith ?? ''); }
+
+  get unfit() { const { unfit, rounds = 0 } = this.saved; return !!unfit && rounds - unfit.at < AGAIN; }
+  unfitFor(why) { Object.assign(this.saved, { unfit: { why, at: this.saved.rounds ?? 0 }, player: 'goal', turns: 0 }); this.owner.save(); }
+
+  struggles() {
+    const aims = this.mine.map(({ aim }) => aim).filter(Number.isFinite);
+    return aims.length >= MEASURED && mean(aims) < POOR;
+  }
 
   async read() {
     let reader = null;
@@ -101,7 +136,8 @@ class Learner {
         if (this.readings.length > 2000) this.readings.splice(0, 500);
       } catch { /* One failed look is only a gap. */ }
       // At least two thirds of the time belong to the game.
-      await this.wait(Math.max(this.number && !this.needsWords ? 400 : 700, (performance.now() - began) * 2));
+      // Aiming with the mouse needs the time more than a figure that walks. Words that end a round have to be seen twice within a second and a half.
+      await this.wait(this.hands && this.needsWords && !this.over ? Math.max(1100, (performance.now() - began) * 4) : Math.max(this.number && !this.needsWords ? 400 : 700, (performance.now() - began) * 2));
     }
   }
 
@@ -157,7 +193,13 @@ class Learner {
     for (; this.live; await this.wait(400)) {
       const state = await this.native.request('playing').catch(() => null);
       if (!state || !this.live) continue;
-      const now = { tick: this.tick(), ...state, ...state.learned?.counts };
+      const now = { tick: this.tick(), ...state, ...state.learned?.counts }, { last } = this;
+      // A round in which the user played too says nothing about either way to play.
+      if (last && now.theirs !== last.theirs) this.mixed = true;
+      if (this.goal.how === 'keys' && (now.lostRounds ?? 0) > (last?.lostRounds ?? 0)) this.wholeRound(now.tick, true);
+      if (this.hands && this.recorded) this.keepsPace(now);
+      if (state.resting && this.hands) await this.shortRound();
+      this.last = now;
       // Whatever was not played by it says nothing: a replay, the user at the mouse, or a view that is being looked for.
       // A round may be over when the hands rest. Then it counts up to there.
       if (state.resting && this.goal.how === 'keys' && this.from) { this.rests = now.tick - Math.round((now.rested ?? 0) * RATE / 1000); continue; }
@@ -210,12 +252,45 @@ class Learner {
     }, () => {}).finally(() => { this.rehearsing = null; });
   }
 
+  // Rounds can be shorter than a stretch. Then what there was of them counts, or nothing would ever be compared.
+  async shortRound() {
+    const { from, last } = this;
+    if (!from || !last || this.stretched || last.theirs !== from.theirs || (last.tick - from.tick) / RATE < STRETCH / 2) return;
+    await this.scored(from, last, false);
+  }
+
+  // A round by the goal from its beginning to its end, which is what the learned player is compared with. ended: the game ended it. One that was
+  // stopped only counts when it was already better than usual, because leaving it out would make long rounds look rare.
+  wholeRound(at, ended) {
+    const from = this.roundFrom, seconds = (at - from) / RATE, { mixed, last } = this;
+    Object.assign(this, { roundFrom: at, mixed: false });
+    if (mixed || this.behind || seconds < 1) return;
+    const points = this.points(from, at) ?? null, usual = this.usual(), shots = last?.shots ?? 0;
+    if (!ended && !(usual !== null && (this.inPoints ? points : seconds) > usual)) return;
+    const aim = this.hands ? shots >= 8 ? (last.hits ?? 0) / shots : last?.aiming > 2000 ? last.onTarget / last.aiming : null : null;
+    this.mine = this.saved.mine = [...this.mine, { seconds: round(seconds), points, ...(this.hands && { aim: aim === null ? null : round(aim, 2), looks: last?.looksPerSecond ?? null, recorded: this.costs }) }].slice(-ROUNDS_KEPT);
+  }
+
+  // The recording takes the picture of the screen again and again. When the aim gets fewer looks for that, it ends for this round, and the second time for good.
+  keepsPace({ looksPerSecond: looks, seconds }) {
+    if (!this.pace) { const before = this.mine.filter((one) => !one.recorded && one.looks > 0).map((one) => one.looks); this.pace = before.length ? mean(before) : null; }
+    if (!(looks >= 0) || seconds < 6 || !this.pace) return;
+    this.lagging = looks < this.pace * SLOWER ? (this.lagging ?? 0) + 1 : 0;
+    if (this.lagging >= 5) this.tooSlow();
+  }
+
+  tooSlow() {
+    if (!this.recorded) return;
+    Object.assign(this, { recorded: false, lagging: 0 });
+    if (++this.slow >= 2) this.unfitFor('it took time from the game');
+  }
+
   async scored(from, to, lost) {
     this.from = null;
     const worth = this.worth(from, to);
     if (!worth) return;
     const { saved, improver } = this, unit = improver.unit, verdict = improver.tell(worth.score, worth.unit);
-    if (this.goal.how === 'keys' && lost !== null) this.mine = [...this.mine, { seconds: (to.tick - from.tick) / RATE, points: worth.unit === 'round points' ? worth.score : null }].slice(-ROUNDS_KEPT);
+    this.stretched = true;
     if (unit !== improver.unit) saved.history = [];
     saved.stretches = (saved.stretches ?? 0) + 1;
     this.sum = [...this.sum ?? [], worth.score];
@@ -252,15 +327,21 @@ class Learner {
 
   // The round is over. over: the game ended it, and not the user or the AI.
   async end(over) {
-    const from = this.from;
+    const { from, last } = this, stopped = this.tick();
     if (over && this.reach) { this.saved.clock = this.reach.ended(this.tick() / RATE); this.clockReader = null; }
     if (from && over && this.goal.how === 'keys') {
       await this.wait(350);
       const until = this.rests ?? this.tick();
       if (until - from.tick > RATE) await this.scored(from, { ...from, tick: until }, true).catch(() => {});
+    } else {
+      // The last points come on the screen a moment later.
+      if (over && this.number) await this.wait(350);
+      if (this.hands) await this.shortRound().catch(() => {});
     }
+    // Losses in a game that begins again by itself were counted when they happened.
+    if (last) this.wholeRound(this.rests ?? stopped, over);
     // The picture of the end belongs to what is learned from.
-    if (over && this.parts) { (this.ends ??= []).push(this.parts.length); this.over = true; await this.wait(1500); }
+    if (over && this.recorded && this.parts) { (this.ends ??= []).push(this.parts.length); this.over = true; await this.wait(1500); }
     this.live = false;
     if (over && this.owner.ask && this.owner.coaches()) this.loss = await this.native.request('moments', { since: 6000 }).then((picture) => typeof picture === 'string' ? picture : null, () => null) ?? this.loss;
     await Promise.all([this.reading, this.watching, this.recording]);
@@ -269,53 +350,104 @@ class Learner {
     this.coach();
   }
 
-  // ---- The learned player, for games with keys ----
+  // ---- The learned player ----
 
-  // Small gray pictures with the keys that were down, whether WormDive pressed them or the user.
+  // Small gray pictures with the keys that were down, and with the mouse where the goal needs it, whether WormDive or the user did it. In a game with
+  // keys a hand that only brushes the mouse would otherwise pass for a part of the play.
   async record() {
     const { games } = this.owner;
     if (!games || this.game?.model) return;
-    const { shape, fields, moment } = games.shapeFor(this.window, this.session);
+    const { shape, fields, moment } = games.shapeFor(this.window, this.session), keys = this.keyNames();
     this.shape = shape;
-    for (let next = performance.now(), start = true; this.live && this.parts.length < 600 * RATE;) {
-      const seen = await this.native.request('glance', { ...fields, keys: this.keyNames(), clicks: true }).catch(() => null);
-      if (seen?.held) { this.parts.push(moment(seen, start, this.keyNames())); start = false; }
+    const budget = new ForegroundBudget();
+    let looks = 0, late = 0, spent = 0;
+    for (let next = performance.now(), start = true; this.live && this.recorded && this.parts && !this.full;) {
+      const began = performance.now();
+      // The number changes when the user has taken over for a moment. With the old one nothing more would be seen.
+      const seen = await this.native.request('glance', { ...fields, ...(this.session && { generation: this.session.generation }), keys, clicks: true, ...(this.hands && { mouseCapture: true, recordInjected: true }) }).catch(() => null);
+      if (!this.parts) break;
+      if (seen?.held) { this.parts.push(moment(this.withoutStray(seen), start, keys)); start = false; }
       else start = true;
+      if (this.hands) {
+        const took = performance.now() - began;
+        looks++; spent += took; late += took > 1000 / RATE ? 1 : 0;
+        if (looks === RATE) {
+          budget.observe({ ticks: looks, late, milliseconds: spent / looks }, RATE);
+          this.strained = budget.level === 2 ? (this.strained ?? 0) + 1 : 0;
+          looks = late = spent = 0;
+          if (this.strained >= 3) { this.strained = 0; this.tooSlow(); }
+        }
+      }
       next = Math.max(next + 1000 / RATE, performance.now());
       await this.wait(Math.max(1, next - performance.now()));
     }
   }
 
-  keyNames() { return this.keyed ??= [...new Set([...Object.values(this.goal.keys ?? {}).flat(), ...this.actionKeys ?? [], 'Space', 'Return'])]; }
+  // A cursor that only points never needs a button, so none is learned from a click that the user made meanwhile.
+  withoutStray(seen) { return this.goal.how === 'cursor' && seen.mouse ? { ...seen, mouse: { ...seen.mouse, buttons: [] } } : seen; }
+
+  // Each key is a place in what was recorded. Those that the saved game already has keep theirs, and new ones come after them.
+  keyNames() { return this.keyed ??= [...new Set([...this.game?.keys ?? [], ...Object.values(this.goal.keys ?? {}).flat(), ...this.actionKeys ?? [], ...this.goal.fire !== 'none' && this.goal.fireWith ? [this.goal.fireWith] : [], 'Space', 'Return'])].filter((key) => !/^[LRM]Button$/.test(key)).slice(0, 32); }
 
   // Once enough rounds were seen, a small net learns from them beside the play. Nothing waits for it.
   teach() {
-    const { games } = this.owner, ends = this.ends ?? [];
-    if (!games || this.teaching || this.game?.model || ends.length < 3 || (this.parts?.length ?? 0) < 60 * RATE || ends.length === this.taughtAt) return;
+    const { owner } = this, { games } = owner, ends = this.ends ?? [];
+    if (this.hands && this.full && ends.length < 3) this.stopRecording('its rounds are too long to learn from');
+    if (!games || this.teaching || owner.teaching || this.game?.model || ends.length < 3 || (this.parts?.length ?? 0) < 60 * RATE || ends.length === this.taughtAt) return;
     this.taughtAt = ends.length;
-    this.teaching = games.fromPlay({ window: this.window, shape: this.shape, keys: this.keyNames(), parts: this.parts, ends, words: this.readings.filter(({ lines }) => lines).map(({ part, lines }) => ({ at: part, lines })), restart: this.saved.restart, had: this.game })
-      .then((game) => { if (game) { this.game = game; this.saved.game = game.id; this.parts = null; for (const one of this.readings) delete one.lines; this.owner.save(); } }, () => { /* More rounds may show what is missing. */ })
-      .finally(() => { this.teaching = null; });
+    const keys = this.keyNames();
+    // The next round is added to the lists while this is read, so it gets what there is now.
+    this.teaching = owner.teaching = games.fromPlay({ window: this.window, shape: this.shape, keys, parts: this.parts.slice(), ends: ends.slice(), words: this.readings.filter(({ lines }) => lines).map(({ part, lines }) => ({ at: part, lines })), restart: this.saved.restart, had: this.game })
+      .then((game) => {
+        if (!game) return;
+        if (this.forgotten) return games.remove?.(game.id);
+        this.game = game; this.saved.game = game.id; this.parts = this.ends = null; this.recorded = false;
+        for (const one of this.readings) delete one.lines;
+        // Hits and aim cannot be counted for it, so without points nobody could ever say that it is better.
+        if (this.hands && game.unit !== 'points') this.unfitFor('there are no points to compare it with');
+        owner.save();
+      }, () => { /* More rounds may show what is missing, but not for ever. */ if (++this.failures >= FAILURES) this.stopRecording('its rounds do not show how to play'); })
+      .catch(() => {}).finally(() => { this.teaching = owner.teaching = null; });
   }
 
-  // How long or how well a round goes by the goal, in what the learned player is measured in.
-  usual() {
-    const points = this.game?.unit === 'points', list = this.mine.map((one) => points ? one.points : one.seconds).filter((value) => value !== null);
-    return list.length < 3 ? null : mean(list);
+  stopRecording(why) {
+    Object.assign(this, { recorded: false, parts: null, ends: null, failures: FAILURES });
+    for (const one of this.readings) delete one.lines;
+    if (this.hands) this.unfitFor(why);
+  }
+
+  get inPoints() { return this.hands || (this.game ? this.game.unit === 'points' : !!this.number); }
+
+  // How long or how well a whole round goes by the goal, in what the learned player is measured in.
+  rounds() { return this.hands && this.game && this.game.unit !== 'points' ? [] : this.mine.map((one) => this.inPoints ? one.points : one.seconds).filter(Number.isFinite); }
+  usual() { const list = this.rounds(); return list.length < MEASURED ? null : mean(list); }
+
+  // How well the learned player does. Rounds that it played alone count too, where they can be measured.
+  learnedScore() {
+    const { score, unit } = this.game, alone = unit === 'points' ? [] : this.saved.alone ?? [];
+    return score !== undefined && alone.length >= MEASURED ? Math.min(score, mean(alone)) : score;
   }
 
   // Who plays next: 'goal' or 'learned'. alone: only one round is played, so it is no time to try.
   who(alone) {
-    if (!this.game?.model || !this.game.restart || this.mistakes >= 2) return 'goal';
-    const mine = this.usual(), theirs = this.game.score, { turns = 0 } = this.saved;
-    if (mine !== null && theirs !== undefined) this.saved.player = theirs > mine * 1.1 ? 'learned' : 'goal';
+    if (!this.game?.model || !this.game.restart || this.mistakes >= 2 || this.hands && (this.unfit || this.pointsAndClicks)) return 'goal';
+    const list = this.rounds(), mine = this.usual(), theirs = this.learnedScore(), { turns = 0 } = this.saved, judged = this.game.state?.best?.rounds ?? MEASURED;
+    if (mine !== null && theirs !== undefined) {
+      // A tenth more, and more than luck explains. A few good rounds are no proof.
+      const luck = Math.sqrt(list.reduce((sum, one) => sum + (one - mine) ** 2, 0) / (list.length - 1) / list.length);
+      this.saved.player = judged >= MEASURED && theirs > mine + Math.max(Math.abs(mine) * 0.1, luck) ? 'learned' : 'goal';
+    }
     const better = this.saved.player === 'learned';
     if (alone) return better ? 'learned' : 'goal';
     if (mine === null) return 'goal';
-    // It is given up when it does not come near after a long time.
-    if (!better && turns > 20 && theirs < mine * 0.5) return 'goal';
+    // It is given up when it does not come near after a long time. With a mouse that time is short, because each turn costs the user a round.
+    if (!better && this.hands) {
+      if (turns >= HAND_TURNS) { this.unfitFor('it did not play better'); return 'goal'; }
+      if (!this.struggles()) return 'goal';
+    }
+    if (!better && turns > 20 && theirs < mine - Math.abs(mine) * 0.5) return 'goal';
     this.turn = (this.turn ?? 0) + 1;
-    return better ? this.turn % 5 ? 'learned' : 'goal' : this.turn % 4 === 3 ? 'learned' : 'goal';
+    return better ? this.turn % 5 ? 'learned' : 'goal' : this.turn % (this.hands ? 6 : 4) === 3 ? 'learned' : 'goal';
   }
 
   // It rests for this play after two mistakes.
@@ -335,10 +467,16 @@ class Learner {
   // The learned player plays for a while and learns from each round. alone: one round, as well as it can.
   async play(session, signal, alone) {
     const { games } = this.owner;
-    if (alone) return games.once(this.game, session, signal);
+    if (alone) {
+      const result = await games.once(this.game, session, signal);
+      if (result.over && result.seconds > 0) this.saved.alone = [...this.saved.alone ?? [], result.seconds].slice(-MEASURED);
+      return result;
+    }
     this.practice ??= await games.practicing(this.game, session, signal);
     this.saved.turns = (this.saved.turns ?? 0) + 1;
-    const result = await this.practice.turn(TURN);
+    const result = await this.practice.turn(this.hands ? HAND_TURN : TURN);
+    // It was judged anew.
+    delete this.saved.alone;
     this.owner.save();
     return result;
   }
@@ -378,9 +516,19 @@ class PlayLearning {
 
   // What did well in games that are played the same way: the middle of all of them. Null when there are none.
   hintFor(saved, goal) {
-    const kind = (key) => key.split('|').slice(-2).join('|'), like = this.items.filter((one) => one !== saved && kind(one.key) === kind(saved.key) && one.improver?.kept > 0).map(({ improver }) => improver.best);
-    if (!like.length) return null;
-    return Object.fromEntries(Object.keys(dialsFor(goal)).map((name) => [name, like.map((best) => best[name]).filter(Number.isFinite).sort((a, b) => a - b)]).filter(([, list]) => list.length).map(([name, list]) => [name, list[Math.floor(list.length / 2)]]));
+    const game = gameIn, current = game(saved.key), kind = mechanicsOf(goal);
+    const like = new Map();
+    for (const one of this.items) if (one !== saved && game(one.key) !== current && one.mechanics === kind && one.improver?.kept > 0 && one.improver.best && !like.has(game(one.key))) like.set(game(one.key), one.improver.best);
+    if (like.size < 2) return null;
+    const hints = Object.fromEntries(Object.keys(dialsFor(goal)).map((name) => [name, [...like.values()].map((best) => best[name]).filter(Number.isFinite).sort((a, b) => a - b)]).filter(([, list]) => list.length >= 2).map(([name, list]) => [name, (list[Math.floor((list.length - 1) / 2)] + list[Math.floor(list.length / 2)]) / 2]));
+    return Object.keys(hints).length ? hints : null;
+  }
+
+  // What did well for almost the same way to play this very game. Null when there is none, or when this one has its own experience.
+  relatedTo(saved, goal) {
+    if (saved.improver) return null;
+    const kind = saved.key.split('|').slice(-2).join('|').replace(/:[0-9a-f]{16}$/, ''), like = this.sameGame(saved).find((one) => one !== saved && one.key.split('|').slice(-2).join('|').replace(/:[0-9a-f]{16}$/, '') === kind && (one.improver?.kept > 0 || one.fromShots));
+    return like ? Object.fromEntries(Object.entries(like.improver?.best ?? {}).filter(([name]) => name in dialsFor(goal))) : null;
   }
 
   // A round is over, and nobody knows yet how the next one begins. What the AI does now is followed.
@@ -400,7 +548,7 @@ class PlayLearning {
   }
 
   // The view of a game is the same however it is played.
-  sameGame({ key }) { const game = key.split('|').slice(0, -2).join('|'); return this.items.filter((one) => one.key.split('|').slice(0, -2).join('|') === game); }
+  sameGame({ key }) { const game = gameIn(key); return this.items.filter((one) => gameIn(one.key) === game); }
   viewOf(saved) { return this.sameGame(saved).find(({ kept }) => kept?.view)?.kept.view ?? null; }
   dropViews(saved) { for (const { kept } of this.sameGame(saved)) delete kept?.view; }
 
@@ -414,12 +562,24 @@ class PlayLearning {
     if (!this.on() || !game) return null;
     window ??= await this.windowOf(front.foreground);
     if (!window?.area) return null;
-    const key = [game, goal.how, goal.how === 'keys' ? Object.keys(goal.keys ?? {}).sort().join() : goal.fire].join('|');
-    let saved = this.items.find((one) => one.key === key);
-    if (!saved) saved = { key, id: Math.max(0, ...this.items.map(({ id }) => id ?? 0)) + 1, name: game.includes('/') ? front.title : front.app };
+    const base = [game, goal.how, goal.how === 'keys' ? Object.keys(goal.keys ?? {}).sort().join() : goal.fire].join('|'), mechanics = mechanicsOf(goal);
+    const variant = base + ':' + createHash('sha256').update(mechanics).digest('hex').slice(0, 16);
+    const original = this.items.find((one) => one.key === base);
+    // A second kind of play in the same game must not replace the first. An old one does not say which kind it was, so its settings have to fit, and
+    // from then on it belongs to this kind. Another kind begins with what the old one knows, and leaves it as it is.
+    let saved = this.items.find((one) => one.key === variant && one.mechanics === mechanics);
+    if (!saved && original && (original.mechanics ? original.mechanics === mechanics : fitsOld(original, goal))) { saved = original; saved.mechanics = mechanics; }
+    if (!saved) {
+      saved = { key: original ? variant : base, mechanics, id: Math.max(0, ...this.items.map(({ id }) => id ?? 0)) + 1, name: game.includes('/') ? front.title : front.app };
+      // How a round begins and where the points stand is the same however the game is played.
+      const other = this.sameGame(saved).find(({ restarts, restart, number }) => restarts?.length || restart || number);
+      // The learned player only knows the picture and the keys, and both are the same here.
+      if (original?.game && goal.how === 'keys') saved.game = original.game;
+      if (other) Object.assign(saved, JSON.parse(JSON.stringify({ restarts: other.restarts, restart: other.restart, number: other.number ?? undefined })));
+    }
     this.items = [saved, ...this.items.filter((one) => one !== saved)].slice(0, MOST);
     const learner = new Learner(this, { saved, goal, window });
-    if (this.opening?.key === key && Date.now() < this.opening.until && this.opening.steps.some(Boolean)) learner.opened = this.opening.steps;
+    if (this.opening && gameIn(this.opening.key) === gameIn(saved.key) && Date.now() < this.opening.until && this.opening.steps.some(Boolean)) learner.opened = this.opening.steps;
     this.opening = null;
     Object.defineProperty(saved, 'learner', { value: learner, enumerable: false, configurable: true, writable: true });
     return learner;
@@ -439,7 +599,7 @@ class PlayLearning {
 
   // Gives back the names of the games that are forgotten, because the setups keep the view too. Undefined: all games.
   remove(id) {
-    const gone = id === undefined ? undefined : this.items.filter((one) => one.id === id).map(({ key }) => key.split('|').slice(0, -2).join('|'));
+    const gone = id === undefined ? undefined : this.items.filter((one) => one.id === id).map(({ key }) => gameIn(key));
     // A play that still runs must not hand it on either.
     for (const one of this.items) if (id === undefined || one.id === id) { delete one.kept; if (one.learner) one.learner.forgotten = true; }
     if (gone?.length) this.dropViews({ key: gone[0] + '||' });
@@ -451,4 +611,4 @@ class PlayLearning {
 
 const dialsIn = (saved) => Object.fromEntries(Object.keys(saved?.best ?? {}).filter((name) => DIALS[name]).map((name) => [name, DIALS[name]]));
 
-module.exports = { PlayLearning, dialsFor, DIALS };
+module.exports = { PlayLearning, dialsFor, DIALS, mechanicsOf };

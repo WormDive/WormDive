@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { z } = require('zod');
 const { authors } = require('./authors.cjs');
-const { TrainingThread, readModel, playFields, screenGame, checkMoves, KEYS } = require('./trainer.cjs');
+const { TrainingThread, readModel, playFields, screenGame, checkMoves, KEYS, BUTTONS, MAX_MOUSE, actionOf, actionName, mixedMoves, moveLabel, formOf, gapOf, closestMove, refitState, stateFromModel } = require('./trainer.cjs');
 const { whatItSays } = require('./round-words.cjs');
 const { GameReader, readAlong, endsFrom, numbersFrom, phrasesFrom, gainsOf, valuesAt, resultOf, pointsAmong } = require('./game-words.cjs');
 
@@ -42,24 +42,110 @@ function gridFor({ width, height }) {
   return wide ? { columns: 32, rows: short } : { columns: short, rows: 32 };
 }
 
-// One recorded moment: the keys held (one bit each), where was clicked, whether a new stretch begins, and the grid.
-const HEAD = 9;
-function moment({ held, click, start, grid }, keys) {
-  const data = Buffer.alloc(HEAD + grid.length);
-  data.writeUInt32LE(held.reduce((mask, key) => (mask | 1 << keys.indexOf(key)) >>> 0, 0), 0);
+// A recording file. Each moment has a head and then its picture. The first files had nothing before the moments and 9 bytes as
+// the head. WDPLAY2 added the mouse, which takes 16 bytes. WDPLAY3 is what is written now: the length of a description, then
+// { columns, rows, keys, readings }, then moments as in WDPLAY2. So the words that were read, the keys, and the shape of the
+// picture are always of the same recording as the moments. The name cannot be mistaken for a moment of the first files,
+// because its second half would be a click far outside the game.
+const HEAD = 9, MIXED_HEAD = 16, MAGIC = Buffer.from('WDPLAY2\0'), NEWEST = Buffer.from('WDPLAY3\0'), LAST_CLICK = 1 + 1000 * 1001 + 1000;
+// In the ninth byte of a moment: a recording begins here, nobody looked at the mouse, and nobody can tell how far it moved.
+const STARTS = 1, UNSEEN = 2, VAGUE = 4;
+const anotherShape = (a, b) => a.columns !== b.columns || a.rows !== b.rows;
+const clampMouse = (value) => Math.max(-MAX_MOUSE, Math.min(MAX_MOUSE, Math.round(Number(value) || 0)));
+const motionKnown = (mouse) => Number.isFinite(mouse?.dx) && Number.isFinite(mouse?.dy);
+function moment({ held, click, start, grid, mouse }, keys, version = 1) {
+  const head = version === 2 ? MIXED_HEAD : HEAD, data = Buffer.alloc(head + grid.length);
+  data.writeUInt32LE(held.reduce((mask, key) => keys.includes(key) ? (mask | 1 << keys.indexOf(key)) >>> 0 : mask, 0), 0);
   data.writeUInt32LE(click ? 1 + click.x * 1001 + click.y : 0, 4);
-  data[8] = start ? 1 : 0;
-  grid.copy(data, HEAD);
+  data[8] = (start ? STARTS : 0) | (version !== 2 ? 0 : !mouse ? UNSEEN : motionKnown(mouse) ? 0 : VAGUE);
+  if (version === 2) {
+    data.writeInt16LE(start ? 0 : clampMouse(mouse?.dx), 9);
+    data.writeInt16LE(start ? 0 : clampMouse(mouse?.dy), 11);
+    data[13] = BUTTONS.reduce((bits, button, i) => bits | (mouse?.buttons?.includes(button) ? 1 << i : 0), 0);
+    if (Number.isInteger(mouse?.x) && Number.isInteger(mouse?.y) && mouse.x >= 0 && mouse.x < 32 && mouse.y >= 0 && mouse.y < 32) { data[14] = mouse.x + 1; data[15] = mouse.y + 1; }
+  }
+  grid.copy(data, head);
   return data;
 }
 
-function moments(data, cells) {
-  const size = HEAD + cells, all = [];
-  for (let at = 0; at + size <= data.length; at += size) {
+// Whether these bytes can be a moment at all. Damaged parts and pictures of another size nearly never can.
+function sound(data, at, mixed) {
+  if (data.readUInt32LE(at + 4) > LAST_CLICK || data[at + 8] > (mixed ? STARTS | UNSEEN | VAGUE : STARTS)) return false;
+  return !mixed || Math.abs(data.readInt16LE(at + 9)) <= MAX_MOUSE && Math.abs(data.readInt16LE(at + 11)) <= MAX_MOUSE && data[at + 13] < 1 << BUTTONS.length && data[at + 14] <= 32 && data[at + 15] <= 32;
+}
+
+// What is in a recording file, of any version. cells: the size of its pictures, for files that do not say it.
+// places: where each usable moment begins. damaged: something in it could not be understood.
+function openPlay(data, cells) {
+  const starts = (magic) => data.subarray(0, magic.length).equals(magic), newest = starts(NEWEST), mixed = newest || starts(MAGIC);
+  let about = null, at = mixed ? MAGIC.length : 0, damaged = false;
+  if (newest) try {
+    const length = data.readUInt32LE(at);
+    about = JSON.parse(data.toString('utf8', at + 4, at + 4 + length));
+    at += 4 + length;
+    if (!(about.columns > 1 && about.columns <= 32 && about.rows > 1 && about.rows <= 32 && Array.isArray(about.keys) && Array.isArray(about.readings))) throw new Error('Not a description.');
+    cells = about.columns * about.rows;
+  } catch { return { head: MIXED_HEAD, cells, places: [], about: null, mixed, damaged: true }; }
+  const head = mixed ? MIXED_HEAD : HEAD, size = head + cells, places = [], count = Math.floor((data.length - at) / size);
+  // Single damaged moments are left out. When it is most of them, the file is something else.
+  const where = new Map();
+  for (let i = 0; i < count; i++) if (sound(data, at + i * size, mixed)) { where.set(i, places.length); places.push(at + i * size); } else damaged = true;
+  if (places.length * 2 < count || !count && data.length > at) { places.length = 0; where.clear(); damaged = true; }
+  return { head, cells, places, where, about, mixed, damaged };
+}
+
+// What was read belongs to a moment, so it moves with it, and goes with it.
+const moveReadings = (readings, to) => readings.flatMap(({ at, lines }) => { const now = to(at); return now === undefined || now < 0 ? [] : [{ at: now, lines }]; });
+
+function moments(data, size) {
+  const { head, cells, places, mixed } = openPlay(data, size);
+  return places.map((at, i) => {
     const click = data.readUInt32LE(at + 4) - 1;
-    all.push({ mask: data.readUInt32LE(at), click: click < 0 ? null : { x: Math.floor(click / 1001), y: click % 1001 }, start: at === 0 || data[at + 8] === 1, grid: new Uint8Array(data.buffer, data.byteOffset + at + HEAD, cells) });
-  }
-  return all;
+    return { mask: data.readUInt32LE(at), click: click < 0 ? null : { x: Math.floor(click / 1001), y: click % 1001 }, start: !i || !!(data[at + 8] & STARTS) || at - places[i - 1] !== head + cells, grid: new Uint8Array(data.buffer, data.byteOffset + at + head, cells),
+      ...(mixed && !(data[at + 8] & UNSEEN) && { mouse: { ...(data[at + 8] & VAGUE ? { dx: null, dy: null } : { dx: data.readInt16LE(at + 9), dy: data.readInt16LE(at + 11) }), buttons: BUTTONS.filter((_, k) => data[at + 13] & 1 << k), x: data[at + 14] - 1, y: data[at + 15] - 1 } }) };
+  });
+}
+
+// The same keys, by the places they have in another list.
+function movedMask(mask, from, to) {
+  let moved = 0;
+  from.forEach((key, i) => { const at = mask >>> i & 1 ? to.indexOf(key) : -1; if (at >= 0) moved = (moved | 1 << at) >>> 0; });
+  return moved;
+}
+
+// A moment as it is written now. from, to: the key lists, when they are not the same.
+function mixedPart(data, cells, from, to) {
+  if (data.length !== MIXED_HEAD + cells && data.length !== HEAD + cells) throw new Error('A recorded moment has the wrong size.');
+  const old = data.length === HEAD + cells, same = !from || from.every((key, i) => to[i] === key);
+  if (!old && same) return data;
+  // The first recordings did not look at the mouse. That is not the same as a mouse that lay still.
+  const part = old ? Buffer.concat([data.subarray(0, HEAD), Buffer.alloc(MIXED_HEAD - HEAD), data.subarray(HEAD)]) : Buffer.from(data);
+  if (old) part[8] |= UNSEEN;
+  if (!same) part.writeUInt32LE(movedMask(part.readUInt32LE(0), from, to), 0);
+  return part;
+}
+
+// Adds moments to a recording of any version and leaves out the oldest beyond most. keys: the list of the game, partKeys: the
+// one the new moments were made with. readings: the words of the old file, if it does not hold them, and words: the new ones.
+// unclear: the old file held something that is not in the new one, apart from a last moment that was cut off.
+// was: { columns, rows } of an old file that does not say it. A recording with pictures of another shape cannot be added to.
+function packMoments(before, parts, { columns, rows, keys, partKeys = keys, readings = [], words = [], most = Infinity, was = { columns, rows } }) {
+  const cells = columns * rows, old = openPlay(before, was.columns * was.rows), fits = !anotherShape(old.about ?? was, { columns, rows }), places = fits ? old.places : [], had = places.length;
+  const all = [...places.map((at) => mixedPart(before.subarray(at, at + old.head + cells), cells, old.about?.keys, keys)), ...parts.map((part) => mixedPart(part, cells, partKeys, keys))], gone = Math.max(0, all.length - most);
+  // A moment that followed a damaged one does not go on from what is before it now.
+  places.forEach((at, i) => { if (i && at - places[i - 1] !== old.head + cells && !(all[i][8] & STARTS)) { all[i] = Buffer.from(all[i]); all[i][8] |= STARTS; } });
+  const kept = [...fits ? moveReadings(old.about?.readings ?? readings, (at) => old.where?.get(at)) : [], ...words.map(({ at, lines }) => ({ at: at + had, lines }))];
+  const now = moveReadings(kept, (at) => at - gone).filter(({ at }) => at < all.length - gone), about = Buffer.from(JSON.stringify({ columns, rows, keys, readings: now })), length = Buffer.alloc(4);
+  length.writeUInt32LE(about.length);
+  return { data: Buffer.concat([NEWEST, length, about, ...all.slice(gone)]), readings: now, count: all.length - gone, unclear: before.length > 0 && (old.damaged || !fits) };
+}
+
+// The cursor is not part of the captured picture on Windows. Mark its cell when it is visible, using the same
+// rule in native Play. Relative camera games normally hide it, so their observations are unchanged.
+function pointerGrid(grid, mouse, columns, rows) {
+  const out = Uint8Array.from(grid);
+  if (mouse?.x >= 0 && mouse.x < columns && mouse.y >= 0 && mouse.y < rows) out[mouse.y * columns + mouse.x] ^= 128;
+  return out;
 }
 
 // Something small that moves changes only a few cells, so an average would miss it.
@@ -76,7 +162,8 @@ const keysOf = (mask, keys) => keys.filter((_, i) => mask >>> i & 1);
 // What each moment is: 1 is play to copy, -1 the last moments before a loss, and 0 the end of a round itself or the key that
 // starts the next one. Losses show what to avoid. Copying them would ruin everything else that was learned.
 // again: the keys that start a round, as in moment(). isWon: whether the end at a place was a win, which is worth copying.
-function playParts(all, isEnd, again = 0, isWon = () => false) {
+// clicked: a click starts a round, which is no click in the game.
+function playParts(all, isEnd, again = 0, isWon = () => false, clicked = false) {
   const good = all.map(({ grid }, i) => isEnd?.(grid, i) ? 0 : 1);
   if (!isEnd) return good;
   const ends = good.map((playing) => !playing);
@@ -85,12 +172,14 @@ function playParts(all, isEnd, again = 0, isWon = () => false) {
     // The next round can begin on the screen before its key is seen, and the key is still down for a moment.
     if (!ends[i] && ends[i - 1]) {
       let last = i - 1;
-      for (let next = i; next < all.length && !ends[next] && next - last < 9; next++) if (all[next].mask & again) last = next;
+      for (let next = i; next < all.length && !ends[next] && next - last < 9; next++) if (all[next].mask & again || clicked && (all[next].click || all[next].mouse?.buttons.includes('left'))) last = next;
       good.fill(0, i, last + 1);
     }
   }
   return good;
 }
+
+const NOTHING = 'No keys or mouse actions were recorded.';
 
 // Which moves the person used. Rare ones, such as two keys that overlapped for a moment, become the closest common one.
 function movesFrom(masks, keys, fixed) {
@@ -100,7 +189,7 @@ function movesFrom(masks, keys, fixed) {
     for (const mask of masks) counts.set(mask, (counts.get(mask) ?? 0) + 1);
     const fits = (mask) => { const names = keysOf(mask, keys); return names.length <= 4 && (names.length < 2 || !names.some((key) => ['Menu', 'ControlKey'].includes(key))); };
     const common = [...counts].filter(([mask, count]) => mask && count >= Math.max(4, masks.length * 0.004) && fits(mask)).sort((a, b) => b[1] - a[1]).slice(0, 11);
-    if (!common.length) throw new Error('No keys were pressed in the recording. Games played with the mouse alone cannot be learned yet.');
+    if (!common.length) throw new Error(NOTHING);
     moves = [[], ...common.map(([mask]) => keysOf(mask, keys))];
   }
   const known = new Map();
@@ -116,31 +205,156 @@ function movesFrom(masks, keys, fixed) {
   return { moves, numbers: masks.map((mask) => { if (!known.has(mask)) known.set(mask, closest(mask)); return known.get(mask); }) };
 }
 
-const maskOf = ({ restart, keys }) => (restart?.keys ?? []).reduce((mask, key) => (mask | 1 << keys.indexOf(key)) >>> 0, 0);
+// Mouse motion in a few sizes, so that small corrections and large turns are both moves of their own.
+const SIZES = [2, 8, 24, 64, 160, 384, 512], MOVES = 32;
+const quantize = (n) => { n = clampMouse(n); const size = Math.abs(n); return size < 2 ? 0 : Math.sign(n) * SIZES.reduce((a, b) => Math.abs(a - size) <= Math.abs(b - size) ? a : b); };
+const hasMouse = ({ mouse }) => !!(mouse && (Math.abs(mouse.dx) + Math.abs(mouse.dy) > 2 || mouse.buttons?.length));
+
+// What was done at each moment, as moves. A mouse that only trembles goes back and forth by a point. One that is moved very
+// slowly goes the same way each time, and that counts.
+function seenMoves(all, keys) {
+  const slow = { dx: 0, dy: 0 };
+  return all.map(({ mask, mouse, start }) => {
+    if (start) slow.dx = slow.dy = 0;
+    const by = (name) => {
+      const value = mouse?.[name] || 0;
+      if (Math.abs(value) !== 1) { slow[name] = 0; return quantize(value); }
+      slow[name] = slow[name] * value < 0 ? value : slow[name] + value;
+      if (Math.abs(slow[name]) < 3) return 0;
+      slow[name] -= 2 * value;
+      return 2 * value;
+    };
+    let held = keysOf(mask, keys).slice(0, 4);
+    const dx = by('dx'), dy = by('dy'), buttons = BUTTONS.filter((button) => mouse?.buttons?.includes(button));
+    if (held.length > 1 || dx || dy || buttons.length) held = held.filter((key) => key !== 'ControlKey' && key !== 'Menu');
+    return dx || dy || buttons.length ? { keys: held, dx, dy, buttons } : held;
+  });
+}
+
+// How often something was begun and how long it was held, in moments.
+function useOf(moves, has) {
+  let times = 0, held = 0, before = false;
+  for (const move of moves) { const now = has(actionOf(move)); if (now) { held++; if (!before) times++; } before = now; }
+  return { times, held };
+}
+
+// The shortest recording of the mouse that says anything, in moments.
+const ENOUGH = 120;
+// Whether the mouse belongs to the game. A click to bring the game to the front or a push of the mouse out of the way does not.
+function usesMouse(moves) {
+  if (moves.length < ENOUGH) return false;
+  return BUTTONS.some((button) => useOf(moves, ({ buttons }) => buttons.includes(button)).times >= 3) || useOf(moves, ({ dx, dy }) => dx || dy).held >= Math.max(10, moves.length * 0.02);
+}
+
+// Keys and buttons that were touched by accident are left out, or practice would try them all the time.
+function meantMoves(moves, kept = []) {
+  const often = ({ times, held }, most) => times >= 3 || held >= most, old = kept.map(actionOf);
+  const fine = { keys: (key) => often(useOf(moves, ({ keys }) => keys.includes(key)), Math.max(4, moves.length * 0.004)), buttons: (button) => often(useOf(moves, ({ buttons }) => buttons.includes(button)), moves.length * 0.05) };
+  const known = { keys: new Map(), buttons: new Map() }, meant = (name) => (one) => { if (!known[name].has(one)) known[name].set(one, old.some((move) => move[name].includes(one)) || fine[name](one)); return known[name].get(one); };
+  return moves.map((move) => {
+    const { dx, dy, ...held } = actionOf(move), keys = held.keys.filter(meant('keys')), buttons = held.buttons.filter(meant('buttons'));
+    return dx || dy || buttons.length ? { keys, dx, dy, buttons } : keys;
+  });
+}
+
+// The moves that stand for everything that was done. Each next one is the one that makes the largest difference to how well
+// the others are represented, so directions, sizes, keys, and buttons all get a place without listing every combination.
+// kept: moves that stay where they are, in a game that was trained with them.
+function coveringMoves(moves, kept) {
+  const counts = new Map();
+  for (const move of moves) { const name = actionName(move), one = counts.get(name) ?? { move, form: formOf(move), count: 0 }; one.count++; counts.set(name, one); }
+  // What is done all the time may not crowd out what is done now and then.
+  const seen = [...counts.values()].map((one) => ({ ...one, weight: Math.sqrt(one.count) })).sort((a, b) => b.count - a.count), likely = seen.slice(0, 300);
+  const chosen = [...kept ?? [[]]], names = new Set(chosen.map(actionName)), far = seen.map(() => Infinity);
+  const closer = (form) => seen.forEach((one, i) => { far[i] = Math.min(far[i], gapOf(one.form, form)); });
+  const add = (one) => { chosen.push(one.move); names.add(actionName(one.move)); closer(one.form); };
+  for (const move of chosen) closer(formOf(move));
+  // Every key and button has to be there at least once. A click may be rare and still decide the game.
+  for (const name of ['buttons', 'keys']) for (const part of new Set(seen.flatMap(({ move }) => actionOf(move)[name]))) {
+    if (chosen.length < MOVES && !chosen.some((move) => actionOf(move)[name].includes(part))) add(seen.find(({ move }) => actionOf(move)[name].includes(part)));
+  }
+  // A trained game only gets more moves for something that makes a clear difference.
+  const least = seen.reduce((sum, { weight }, i) => sum + weight * far[i], 0) * (kept ? 0.02 : 0.005);
+  while (chosen.length < MOVES) {
+    let best = null, most = least;
+    for (const one of likely) {
+      if (names.has(actionName(one.move))) continue;
+      let gain = 0;
+      for (let i = 0; i < seen.length; i++) { const gap = gapOf(seen[i].form, one.form); if (gap < far[i]) gain += (far[i] - gap) * seen[i].weight; }
+      if (gain > most) { most = gain; best = one; }
+    }
+    if (!best) break;
+    add(best);
+  }
+  if (chosen.length < 2) throw new Error(NOTHING);
+  return checkMoves(chosen);
+}
+
+// The list of moves for a game. all: the moments that are worth copying. kept: the moves it was trained with, which stay in
+// their places, and new ones come behind them.
+function chooseMoves(all, keys, kept = null) {
+  const watched = all.filter(({ mouse }) => motionKnown(mouse)), moves = seenMoves(watched, keys);
+  if (kept && mixedMoves(kept) || usesMouse(moves)) return watched.length < ENOUGH ? kept : coveringMoves(meantMoves(moves, kept ?? []), kept);
+  const masks = all.map(({ mask }) => mask);
+  if (!kept) return movesFrom(masks, keys).moves;
+  const names = new Set(kept.map(actionName)), held = new Set(kept.flat()), counts = new Map();
+  for (const mask of masks) counts.set(mask, (counts.get(mask) ?? 0) + 1);
+  const more = [...counts].map(([mask, count]) => ({ move: keysOf(mask, keys), count })).filter(({ move, count }) => {
+    if (move.length > 4 || move.length > 1 && move.some((key) => ['Menu', 'ControlKey'].includes(key)) || names.has(actionName(move))) return false;
+    // A key it does not know yet counts as soon as it would in a new game. The same keys held together have to matter more.
+    return count >= (move.some((key) => !held.has(key)) ? Math.max(4, all.length * 0.004) : Math.max(RATE, all.length * 0.01));
+  });
+  return [...kept, ...more.sort((a, b) => b.count - a.count).slice(0, MOVES - kept.length).map(({ move }) => move)];
+}
+
+// The number of the move for each moment.
+function numbersFor(all, keys, moves) {
+  if (!mixedMoves(moves)) return movesFrom(all.map(({ mask }) => mask), keys, moves).numbers;
+  const known = new Map();
+  return seenMoves(all, keys).map((move) => { const name = actionName(move); if (!known.has(name)) known.set(name, closestMove(moves, move)); return known.get(name); });
+}
+function mixedActions(all, keys, fixed) { const moves = fixed ?? chooseMoves(all, keys); return { moves, numbers: numbersFor(all, keys, moves) }; }
+
+// Training moves each picture a little to the side, because what to do rarely depends on the exact place. Where the mouse turns
+// the view, the place is everything: what is in the middle is what gets hit. Only a pointer that wanders over the picture
+// moves along with it and keeps its distance to the target.
+function aimsByPlace(all) {
+  const cells = new Map(), watched = all.filter(({ mouse }) => mouse);
+  for (const { mouse: { x, y } } of watched) if (x >= 0) cells.set(y * 32 + x, (cells.get(y * 32 + x) ?? 0) + 1);
+  const shown = [...cells.values()];
+  return shown.reduce((sum, count) => sum + count, 0) < watched.length / 2 || Math.max(...shown) > watched.length * 0.6;
+}
+
+const maskOf = ({ restart, keys }) => (restart?.keys ?? []).filter((key) => keys.includes(key)).reduce((mask, key) => (mask | 1 << keys.indexOf(key)) >>> 0, 0);
 
 const phrasesOf = (game) => (game.phrases ?? []).filter(({ result }) => result !== 'none');
 
-// The recorded play as the trainer wants it, with the moves the person used. readings: the words that were seen in it.
-function lessonFrom(all, game, fixed, readings = []) {
+// The recorded play as the trainer wants it, with the moves the person used. fixed: exactly these moves, or kept: these and what
+// is missing in them. readings: the words that were seen in it.
+function lessonFrom(all, game, { fixed, kept, readings = [] } = {}) {
   const over = game.over && { ...game.over, look: Buffer.from(game.over.look, 'base64') }, ends = endsFrom(readings, all, phrasesOf(game)), read = new Uint8Array(all.length);
   for (const { from, to, result } of ends) read.fill(result === 'won' ? 2 : 1, from, to);
   const shows = over || ends.length ? (grid, i) => read[i] > 0 || !!over && showsEnd(grid, game.columns, over) : null;
   // The picture can show the end a moment before the words are read.
   const isWon = (at) => { for (let i = at; i < Math.min(all.length, at + RATE * 2) && shows(all[i].grid, i); i++) if (read[i]) return read[i] === 2; return false; };
-  const parts = playParts(all, shows, maskOf(game), isWon);
+  const parts = playParts(all, shows, maskOf(game), isWon, !!game.restart?.click);
   // Before the first words were read nobody knows the score, and nothing would be wrong.
   const known = game.counts ? readings[0]?.at ?? all.length : 0, points = game.counts && gainsOf(readings.map(({ at, lines }) => ({ at, values: valuesAt(lines, game.counts) })).filter(({ values }) => values.length), all.length, game.counts).points;
-  const { moves } = movesFrom(all.filter((_, i) => parts[i] === 1).map(({ mask }) => mask), game.keys, fixed), { numbers } = movesFrom(all.map(({ mask }) => mask), game.keys, moves);
+  const moves = fixed ?? chooseMoves(all.filter((_, i) => parts[i] === 1), game.keys, kept), numbers = numbersFor(all, game.keys, moves), mixed = mixedMoves(moves);
   const samples = [];
-  all.forEach(({ grid, start }, i) => {
-    if (i < known) return;
+  let last = -1;
+  all.forEach(({ grid, start, mouse }, i) => {
+    // Nobody knows what the mouse did in the first recordings, and “nothing” would be a wrong lesson.
+    if (i < known || mixed && !mouse) return;
     // The first picture of the end belongs to the round: it shows what the loss or the win led to.
-    const first = i === known, won = !first && parts[i] === 0 && parts[i - 1] === 1 && !start && isWon(i), lost = !first && parts[i] === 0 && parts[i - 1] === -1 && !start;
+    const first = last !== i - 1 || i === known, won = !first && parts[i] === 0 && parts[i - 1] === 1 && !start && isWon(i), lost = !first && parts[i] === 0 && parts[i - 1] === -1 && !start;
     if (lost) samples.at(-1).lost = true;
     if (won) samples.at(-1).won = true;
-    if (parts[i] || lost || won) samples.push({ grid: Uint8Array.from(grid), move: numbers[i], start: first || start || !lost && !won && !parts[i - 1], good: parts[i] === 1, ...(points?.[i] && { points: points[i] }) });
+    if (parts[i] || lost || won) last = i;
+    if (last === i) samples.push({ grid: mixed ? pointerGrid(grid, mouse, game.columns, game.rows) : Uint8Array.from(grid), move: numbers[i], // The motion of a moment answers the picture before it. When nobody can tell it, that picture stays without an answer.
+      start: first || start || mixed && !motionKnown(mouse) || !lost && !won && !parts[i - 1], good: parts[i] === 1, ...(points?.[i] && { points: points[i] }) });
   });
-  return { moves, samples };
+  return { moves, samples, settings: mixed && aimsByPlace(all) ? { shift: 0 } : {} };
 }
 
 // Pictures that stood still for a moment, which is how most games look when a round is over. The person picks the right one.
@@ -227,6 +441,23 @@ function lookOf(all, ends, columns, rows) {
   } catch { return null; }
 }
 
+const UNTRAINED = 'This game was shared by someone else. Record your own play to train it further.';
+
+// Everything that belongs to one version of a trained game. A net only fits the moves it was trained with, and a training only
+// fits its own net, so they are kept and brought back together. full: nothing is missing in it, as in those of older versions.
+const VERSIONED = ['model', 'state', 'moves', 'score', 'unit', 'lasts', 'random', 'history', 'mastered', 'practiced', 'copied', 'over', 'restart', 'end', 'pictured', 'columns', 'rows'];
+function versionOf(game) {
+  const kept = { full: true };
+  for (const name of VERSIONED) if (game[name] !== undefined) kept[name] = game[name];
+  // The nets make a file large. These two can be done without: one follows the live net closely, the other was already surpassed.
+  if (kept.state) kept.state = { ...kept.state, judge: null, guide: kept.state.best && kept.state.guideScored ? null : kept.state.guide };
+  return kept;
+}
+const withVersion = (game, version) => [...(game.versions ?? []), version].slice(-KEPT);
+
+// The best version has to show anew how good it is, because it is measured in something else from now on.
+const unscored = (state) => state?.best ? { ...state, guide: state.best.net, guideScored: false, best: null } : state;
+
 // Games WormDive learned to play, by watching the person and by practice, or that somebody else shared.
 const sameNumber = (a, b) => Math.abs(a.box.y - b.box.y) < 0.05 && a.box.x < b.box.x + b.box.width && a.box.x + a.box.width > b.box.x;
 
@@ -253,22 +484,41 @@ class Games {
     return game;
   }
 
-  async save(game) {
+  // The file is there as a whole or as it was before, also when the PC loses power in between.
+  async write(file, data) {
     await fs.promises.mkdir(this.folder, { recursive: true });
-    await fs.promises.writeFile(this.file(game.id) + '.tmp', JSON.stringify(game), { mode: 0o600 });
-    await fs.promises.rename(this.file(game.id) + '.tmp', this.file(game.id));
-    this.items.set(game.id, game);
-    this.onChange();
+    const handle = await fs.promises.open(file + '.tmp', 'w', 0o600);
+    try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
+    await fs.promises.rename(file + '.tmp', file);
+  }
+
+  // One after the other, because practice also saves while it goes on, and two at once would mix in the same file.
+  save(game) {
+    const now = (this.saving ?? Promise.resolve()).then(async () => {
+      await this.write(this.file(game.id), JSON.stringify(game));
+      this.items.set(game.id, game);
+      this.onChange();
+    });
+    this.saving = now.catch(() => {});
+    return now;
+  }
+
+  // A name that is free, also on the disk: a file that this version cannot read may be a game of a newer one.
+  freeId(name) {
+    const base = plain(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'game';
+    let id = base;
+    for (let n = 2; this.items.has(id) || fs.existsSync(this.file(id)); n++) id = base + '-' + n;
+    return id;
   }
 
   view() {
     const mine = [...this.items.values()];
     return {
       running: this.running && { id: this.running.id, what: this.running.what, note: this.running.note, progress: this.running.progress },
-      games: mine.map(({ id, name, app, authors = [], made = '', from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, model, moves, versions = [], restart, phrases = [], numbers = [], counts, unit, lasts }) => ({
+      games: mine.map(({ id, name, app, authors = [], made = '', from, score, random, mastered = false, recorded = 0, practiced = 0, history = [], stills = [], end, vague = false, model, moves, versions = [], restart, phrases = [], numbers = [], counts, unit, lasts }) => ({
         id, name, app, authors, made, from, score, unit: unit ?? 'seconds', lasts, random,
-        phrases: phrases.map(({ text, times, result }) => ({ text, times, result })), numbers: numbers.map(({ label, values, box, steady, way }) => ({ label, values, box, steady, way })), counts: counts ? { which: numbers.findIndex((number) => sameNumber(number, counts)), better: counts.better, label: counts.label } : null, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map((keys) => keys.join('+') || 'nothing'),
-        end, canPractice: !!model && !!end && !!restart, stills: stills.map(({ picture, times, columns, rows }) => ({ picture, times, columns, rows })),
+        phrases: phrases.map(({ text, times, result }) => ({ text, times, result })), numbers: numbers.map(({ label, values, box, steady, way }) => ({ label, values, box, steady, way })), counts: counts ? { which: numbers.findIndex((number) => sameNumber(number, counts)), better: counts.better, label: counts.label } : null, mastered, recorded, practiced, history, versions: versions.map(({ score }) => ({ score })), ready: !!model, moves: moves?.map(moveLabel),
+        end, vague, canPractice: !!model && !!end && !!restart, stills: stills.map(({ picture, times, columns, rows }) => ({ picture, times, columns, rows })),
       })),
       shared: this.store?.view(mine) ?? { games: [], error: '' },
     };
@@ -288,10 +538,7 @@ class Games {
   async add({ handle, name }) {
     const window = (await this.found()).matches.find((entry) => entry.handle === handle);
     if (!window) throw new Error('That window was closed. Choose the game again.');
-    const base = plain(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'game';
-    let id = base;
-    for (let n = 2; this.items.has(id); n++) id = base + '-' + n;
-    const game = { id, name: visible(60).parse(name), app: window.app, title: window.title, from: 'you', keys: WATCHED, added: new Date().toISOString() };
+    const game = { id: this.freeId(name), name: visible(60).parse(name), app: window.app, title: window.title, from: 'you', keys: WATCHED, added: new Date().toISOString() };
     await this.save(game);
     return game;
   }
@@ -311,15 +558,16 @@ class Games {
     if (this.running) throw new Error('WormDive is still busy with a game. Stop that first.');
     if (this.controller.session || this.controller.waiting) throw new Error('WormDive is busy with a task. Stop it first.');
     const game = this.get(id), running = this.running = { id, what, note: '', progress: null };
-    let session;
+    let session, release;
     try {
-      if (mode) session = this.controller.start('Games', title, mode, async () => {});
+      if (mode) { session = this.controller.start('Games', title, mode, async () => {}); release = this.controller.reserveRealtime?.(session); }
       const signal = session?.abort.signal ?? (running.abort = new AbortController()).signal;
       this.onChange();
       return await work(game, { session, signal, running, tell: (note, progress) => { Object.assign(running, { note, ...(progress && { progress }) }); this.onChange(); } });
     } catch (error) {
       if (!(session ?? running)?.abort?.signal.aborted) throw error;
     } finally {
+      release?.();
       this.running = null;
       if (session) this.controller.end(session, 'Finished', true);
       this.onChange();
@@ -360,18 +608,19 @@ class Games {
       this.controller.require(session, signal);
       tell('Click the game and play.');
       const parts = [];
-      let resting = 0, playing = false, stopped = false;
+      let untold = 0, resting = 0, playing = false, stopped = false;
       const words = readAlong(this.native, window.handle, { at: () => playing ? parts.length : null, rests: () => resting > RATE * 0.6, done: () => stopped });
       let away = Date.now() + 15_000, began = null, last = 0, resumed = true, next = performance.now();
       const most = MINUTES * 60 * RATE;
       try { while (!signal.aborted && parts.length < most) {
-        const seen = await this.native.request('glance', { ...fields, ...shape, keys: game.keys, clicks: true });
+        const seen = await this.native.request('glance', { ...fields, ...shape, keys: game.keys, clicks: true, mouseCapture: true });
         playing = !!seen.held;
-        resting = seen.held?.length === 0 ? resting + 1 : 0;
+        resting = seen.held?.length === 0 && !hasMouse(seen) ? resting + 1 : 0;
         if (seen.held) {
           began ??= Date.now();
+          if (!motionKnown(seen.mouse)) untold++;
           away = Date.now() + 5000;
-          parts.push(moment({ ...seen, start: resumed, grid: Buffer.from(seen.grid, 'base64') }, game.keys));
+          parts.push(moment({ ...seen, start: resumed, grid: Buffer.from(seen.grid, 'base64') }, game.keys, 2));
           resumed = false;
           if (Date.now() - last > 1000) { last = Date.now(); tell('Watching. Switch to another window when you are done.', { seconds: Math.round(parts.length / RATE) }); }
         } else {
@@ -382,20 +631,25 @@ class Games {
         await delay(Math.max(1, next - performance.now()), undefined, { signal }).catch(() => {});
       } } finally { stopped = true; }
       if (parts.length < RATE * 5) throw new Error('That was too short. Play for a minute or longer, with a few rounds that end.');
+      // Each look without an answer counts, so a recording that only lacks a few is fine.
+      game.vague = untold > parts.length / 2 || undefined;
       await this.keep(game, { parts, words: await words, window, shape });
     }).then(() => { const game = this.items.get(id); if (game?.recorded && (game.stills.length < 2 || game.end || phrasesOf(game).length)) return this.learn(id, (game.pictured ?? true) && game.over ? 'same' : game.stills.length && !phrasesOf(game).length ? 0 : null); });
   }
 
   // Adds what was recorded, and finds what may be the end of a round and the score in it.
-  async keep(game, { parts, words, window, shape }) {
-    const { id } = game, cells = shape.columns * shape.rows, most = MINUTES * 60 * RATE;
-    await fs.promises.mkdir(this.folder, { recursive: true });
-    const before = await fs.promises.readFile(this.file(id, '.play')).catch(() => Buffer.alloc(0)), size1 = HEAD + cells;
-    const older = before.length % size1 ? Buffer.alloc(0) : before, whole = Buffer.concat([older, ...parts]), all = whole.subarray(-most * size1), gone = (whole.length - all.length) / size1, had = older.length / size1;
-    await fs.promises.writeFile(this.file(id, '.play'), all, { mode: 0o600 });
-    const readings = [...had ? await this.readings(id) : [], ...words.map(({ at, lines }) => ({ at: at + had, lines }))].map(({ at, lines }) => ({ at: at - gone, lines })).filter(({ at }) => at >= 0 && at < all.length / size1);
-    await fs.promises.writeFile(this.file(id, '.words'), JSON.stringify(readings), { mode: 0o600 });
-    const seen = moments(all, cells), stills = stillPictures(seen), numbers = numbersFrom(readings), chosen = game.phrases ?? [];
+  // keys: the list the moments were made with.
+  async keep(game, { parts, words, window, shape, keys = game.keys }) {
+    const { id } = game, file = this.file(id, '.play'), before = await this.recorded(id) ?? Buffer.alloc(0);
+    // Keys are only added to the list of a game, so older moments keep their meaning.
+    if (keys.some((key) => !game.keys.includes(key))) game.keys = [...new Set([...game.keys, ...keys])].slice(0, 32);
+    const { data, readings, unclear } = packMoments(before, parts, { ...shape, keys: game.keys, partKeys: keys, readings: await this.readings(id), words, most: MINUTES * 60 * RATE, was: game.columns ? game : shape });
+    // What could not be understood is not thrown away. It may be a recording of a newer version.
+    if (unclear) await fs.promises.copyFile(file, await this.aside(id));
+    await this.write(file, data);
+    // Older versions kept the words in a file of their own.
+    await fs.promises.rm(this.file(id, '.words'), { force: true });
+    const seen = moments(data), stills = stillPictures(seen), numbers = numbersFrom(readings), chosen = game.phrases ?? [];
     // What the person said about words stays, however often they are found again.
     const phrases = phrasesFrom(readings, seen, { numbers, sense: this.controller.plan?.meaning?.sense }).map(({ at: _, sure, ...phrase }) => ({ ...phrase, result: chosen.find(({ text }) => text === phrase.text)?.result ?? (sure && !game.end ? phrase.result : 'none') }));
     for (const phrase of chosen) if (phrase.result !== 'none' && !phrases.some(({ text }) => text === phrase.text)) phrases.push(phrase);
@@ -409,7 +663,33 @@ class Games {
     await this.save(game);
   }
 
-  // The words that were seen in the recording. None in one of an older version.
+  // The recording as it is on the disk, or null without one. One that only cannot be opened right now is not gone.
+  async recorded(id) {
+    try { return await fs.promises.readFile(this.file(id, '.play')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  }
+
+  // A free name for a recording that is put aside.
+  async aside(id) {
+    for (let n = 1; ; n++) { const file = this.file(id, '.play.old' + n); if (!fs.existsSync(file)) return file; }
+  }
+
+  // Everything that was ever recorded of a game.
+  async forget(id) {
+    const names = await fs.promises.readdir(this.folder).catch(() => []);
+    await Promise.all(names.filter((name) => name.startsWith(id + '.play') || name === id + '.words').map((name) => fs.promises.rm(path.join(this.folder, name), { force: true })));
+  }
+
+  // The moments of a recording of any version, and the words that were read in it. Null without a recording.
+  async recording(game) {
+    const data = await this.recorded(game.id);
+    if (!data?.length) return null;
+    const { about, where } = openPlay(data, game.columns * game.rows), all = moments(data, game.columns * game.rows);
+    if (about && anotherShape(about, game)) return null;
+    if (about && about.keys.some((key, i) => game.keys[i] !== key)) for (const one of all) one.mask = movedMask(one.mask, about.keys, game.keys);
+    return { all, readings: moveReadings(about?.readings ?? await this.readings(game.id), (at) => where?.get(at)) };
+  }
+
+  // The words that were seen in a recording of an older version, which are in a file of their own.
   async readings(id) {
     try { const list = JSON.parse(await fs.promises.readFile(this.file(id, '.words'), 'utf8')); return Array.isArray(list) ? list : []; } catch { return []; }
   }
@@ -423,8 +703,8 @@ class Games {
     if (before && counts && before.better === better && sameNumber(before, counts)) return;
     if (!before && !counts) return;
     // Points and seconds cannot be compared, so the best version has to show anew how good it is.
-    if (game.score !== undefined) game.versions = [...(game.versions ?? []), { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts }].slice(-KEPT);
-    if (game.state?.best) game.state = { ...game.state, guide: game.state.best.net, guideScored: false, best: null };
+    if (game.score !== undefined) game.versions = withVersion(game, versionOf(game));
+    game.state = unscored(game.state);
     await this.save(Object.assign(game, { counts, unit: counts ? 'points' : undefined, score: undefined, random: undefined, lasts: undefined, history: [], mastered: false }));
   }
 
@@ -434,11 +714,14 @@ class Games {
     return this.job(id, 'learn', '', null, (game, { signal, tell }) => this.teach(game, { still, results, signal, tell }));
   }
 
-  async teach(game, { still, results, signal, tell = () => {} }) {
-    const { id } = game;
+  async teach(known, { still, results, signal, tell = () => {} }) {
+    // Nothing changes in the game before all of it was learned.
+    const game = { ...known };
     if (!game.columns) throw new Error('Let WormDive watch you play first.');
     tell('Learning from what it saw.');
-    const { columns, rows } = game, all = moments(await fs.promises.readFile(this.file(id, '.play')), columns * rows), stills = stillPictures(all), readings = await this.readings(id);
+    const { columns, rows } = game, { all, readings } = await this.recording(game) ?? { all: [] };
+    if (!all.length) throw new Error('The recording cannot be read. Let WormDive watch you play again.');
+    const stills = stillPictures(all);
     if (results) game.phrases = (game.phrases ?? []).map((phrase, i) => ({ ...phrase, result: results[i] ?? 'none' }));
     const phrases = phrasesOf(game), ends = endsFrom(readings, all, phrases);
     let over = null;
@@ -446,9 +729,11 @@ class Games {
     game.pictured = still !== null;
     if (still === 'same') {
       const old = { ...game.over, look: Buffer.from(game.over.look, 'base64') };
-      still = Math.max(0, stills.findIndex(({ grid }) => showsEnd(grid, columns, old)));
+      still = stills.findIndex(({ grid }) => showsEnd(grid, columns, old));
     }
-    if (still !== null) {
+    // The end is not in the recording any more, and another picture would be the wrong end. What was known of it stays.
+    if (still === -1) game.end = true;
+    else if (still !== null) {
       const chosen = stills[still];
       if (!chosen) throw new Error('That picture is gone. Record a little more.');
       over = endOf(chosen, all, columns, rows);
@@ -463,19 +748,26 @@ class Games {
       game.restart = restart?.mask ? { keys: keysOf(restart.mask, game.keys) } : restart ?? game.restart ?? null;
       game.end = true;
     } else Object.assign(game, { over: null, restart: null, end: false });
-    const { moves, samples } = lessonFrom(all, game, game.practiced ? game.moves : null, readings);
+    // A training goes on with the moves it has, and gets those it does not have yet. They need not be the moves of the model:
+    // that one may be an earlier version, or from somebody else.
+    const trained = game.practiced && game.state && !anotherShape(game.state, game) ? game.state : null;
+    let lesson;
+    try { lesson = lessonFrom(all, game, { kept: trained?.moves, readings }); }
+    catch (error) { throw error.message === NOTHING && game.vague ? new Error('WormDive could not tell how the mouse moved, and no keys were pressed. So there is nothing to learn from yet.') : error; }
+    const { moves, samples, settings } = lesson, state = trained && refitState(trained, moves);
+    if (state !== trained) game.versions = withVersion(game, versionOf(known));
     const thread = new TrainingThread();
     try {
-      if (game.practiced && game.state) await thread.resume({ ...game.state, over: game.over });
-      else await thread.create({ columns, rows, frames: 2, rate: RATE, moves, over: game.over, seed: 1 + Math.floor(Math.random() * 1e6) });
+      if (trained) await thread.resume({ ...state, over: game.over, settings: { ...state.settings, ...settings } });
+      else await thread.create({ columns, rows, frames: 2, rate: RATE, moves, over: game.over, settings, seed: 1 + Math.floor(Math.random() * 1e6) });
       const result = await thread.imitate(samples, {
         signal, onProgress: ({ epoch, epochs }) => tell('Learning from what it saw.', { share: epoch / epochs }),
       });
-      const had = game.practiced ? { ...game.model, over: game.over } : null;
+      const had = !game.practiced ? null : anotherShape(game.model, game) ? game.model : { ...game.model, over: game.over };
       Object.assign(game, { moves, state: await thread.state(), copied: { right: result.accuracy, guess: result.commonest }, from: game.from === 'self' ? 'self' : 'you' });
       // A version that practiced is better than a new copy, until practice shows otherwise.
       game.model = had ?? await thread.model();
-      await this.save(game);
+      await this.save(Object.assign(known, game));
     } finally { thread.close(); }
   }
 
@@ -483,7 +775,7 @@ class Games {
 
   shapeFor(window, session) {
     const { size, fields } = this.placeOf(window, session), shape = gridFor(size);
-    return { shape, fields: { ...fields, ...shape }, moment: (seen, start, keys) => moment({ ...seen, start, grid: Buffer.from(seen.grid, 'base64') }, keys) };
+    return { shape, fields: { ...fields, ...shape }, moment: (seen, start, keys) => moment({ ...seen, start, grid: Buffer.from(seen.grid, 'base64') }, keys, 2) };
   }
 
   // ends: the moments at which a round was over. The rest is found as in a recording of the person, only that nobody has to choose.
@@ -491,18 +783,16 @@ class Games {
   async fromPlay({ window, shape, keys, parts, ends, words, restart, had }) {
     let game = had;
     if (!game) {
-      const name = String(window.title || window.app).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Game', base = plain(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'game';
-      let id = base;
-      for (let n = 2; this.items.has(id); n++) id = base + '-' + n;
-      game = { id, name, app: window.app, title: window.title, from: 'self', keys, added: new Date().toISOString() };
+      const name = String(window.title || window.app).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Game';
+      game = { id: this.freeId(name), name, app: window.app, title: window.title, from: 'self', keys, added: new Date().toISOString() };
     }
-    try { return await this.learnFrom(game, { parts, words, window, shape, ends, restart }); }
+    try { return await this.learnFrom(game, { parts, words, window, shape, ends, restart, keys }); }
     catch (error) { if (!had) await this.remove(game.id).catch(() => {}); throw error; }
   }
 
-  async learnFrom(game, { parts, words, window, shape, ends, restart }) {
-    await this.keep(game, { parts, words, window, shape });
-    const all = moments(await fs.promises.readFile(this.file(game.id, '.play')), shape.columns * shape.rows), after = ends.map((at) => at + all.length - parts.length), sense = this.controller.plan?.meaning?.sense;
+  async learnFrom(game, { parts, words, window, shape, ends, restart, keys }) {
+    await this.keep(game, { parts, words, window, shape, keys });
+    const { all } = await this.recording(game), after = ends.map((at) => at + all.length - parts.length), sense = this.controller.plan?.meaning?.sense;
     // What was on the screen when the play noticed the end. That can be a while after the round was really over.
     const shown = after.flatMap((at) => [at - 1, at + RATE / 2]).filter((at) => all[at]).map((at) => all[at].grid);
     const results = game.phrases.map(({ text, result }) => result !== 'none' ? result : whatItSays(text)?.kind === 'over' || /\bdied\b/i.test(text) ? resultOf(text, sense) : 'none');
@@ -522,36 +812,44 @@ class Games {
     let done = false;
     const stop = () => this.native.request('playNow', { end: true }).catch(() => {});
     signal?.addEventListener('abort', stop, { once: true });
+    const release = this.controller.reserveRealtime?.(session);
     try {
       const [result] = await Promise.all([
         this.native.request('play', { ...playFields(model), ...fields, duration: 600_000, explore: 0, hold: 1, record: false }).finally(() => { done = true; }),
         reader?.follow(fields.foreground, () => done),
       ]);
       return { seconds: Math.round((Date.now() - began) / 1000), over: ['over', 'read'].includes(result.ended) && !signal?.aborted, ended: ['over', 'read'].includes(result.ended) ? 'the round was over' : result.reason ?? result.ended };
-    } finally { signal?.removeEventListener('abort', stop); }
+    } finally { release?.(); signal?.removeEventListener('abort', stop); }
   }
 
   // Goes on learning by playing, for as long as it is asked to. turn(seconds) plays rounds for about that long.
   async practicing(game, session, signal) {
     const thread = new TrainingThread(), stop = () => this.native.request('playNow', { end: true }).catch(() => {});
-    try {
+    let environment, current;
+    // Between two turns the person can go back to an earlier version or show more, and then it goes on from there.
+    const begin = async () => {
+      if (!game.state) throw new Error(UNTRAINED);
       await thread.resume({ ...game.state, over: game.over });
       const samples = await this.samples(game);
       if (samples) await thread.remember(samples);
-    } catch (error) { thread.close(); throw error; }
+      environment = this.environment(game, session, signal, () => {});
+      current = game.state;
+    };
+    try { await begin(); } catch (error) { thread.close(); throw error; }
     signal?.addEventListener('abort', stop, { once: true });
-    const environment = this.environment(game, session, signal, () => {});
     return {
       turn: async (seconds) => {
-        const began = Date.now(), before = game.state.seconds, old = { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts };
+        if (game.state !== current) await begin();
+        const began = Date.now(), before = game.state.seconds, old = versionOf(game);
         let now = null;
         const result = await thread.train(environment, { seconds, signal, onProgress: (progress) => { now = progress; } }).catch((error) => { if (!signal?.aborted) throw error; return null; });
         const state = await thread.state(), better = state.best && (old.score === undefined || state.best.average >= old.score);
         // The best version plays again now and then, so its score is what it really does and can also fall.
         if (state.best) Object.assign(game, { score: Math.round(state.best.average * 10) / 10, ...(better && { model: await thread.model() }), ...(state.best.lasts && { lasts: Math.round(state.best.lasts * 10) / 10 }) });
-        if (better && old.score !== undefined && game.score > old.score * 1.1) game.versions = [...(game.versions ?? []), old].slice(-KEPT);
+        if (better && old.score !== undefined && game.score > old.score * 1.1) game.versions = withVersion(game, old);
         const practiced = Math.round((game.practiced ?? 0) + Math.max(0, state.seconds - before));
         if (now) game.history = [...(game.history ?? []), { at: practiced, average: Math.round(now.average * 10) / 10, best: now.best === null ? null : Math.round(now.best * 10) / 10 }].slice(-240);
+        current = state;
         await this.save(Object.assign(game, { state, practiced, mastered: result?.ended === 'mastered' }));
         return { seconds: Math.round((Date.now() - began) / 1000), over: !signal?.aborted, ended: signal?.aborted ? 'you stopped it' : 'the round was over' };
       },
@@ -561,9 +859,11 @@ class Games {
 
   // What the person showed, for practice to learn from it again. Null when the recording was deleted.
   async samples(game) {
-    const data = await fs.promises.readFile(this.file(game.id, '.play')).catch(() => null);
-    if (!data?.length || !game.moves || !game.end) return null;
-    const { samples } = lessonFrom(moments(data, game.columns * game.rows), game, game.moves, await this.readings(game.id));
+    const { state } = game;
+    if (!game.end || !state || anotherShape(state, game)) return null;
+    const recorded = await this.recording(game).catch(() => null);
+    if (!recorded?.all.length) return null;
+    const { samples } = lessonFrom(recorded.all, game, { fixed: state.moves, readings: recorded.readings });
     return samples.length < 100 ? null : samples;
   }
 
@@ -612,26 +912,34 @@ class Games {
   }
 
   environment(game, session, signal, tell) {
-    const model = readModel(game.model), over = game.over ? { ...game.over, look: Buffer.from(game.over.look, 'base64') } : model.over, reader = this.readerFor(game);
-    let unread = 0;
-    const screen = screenGame(this.native, { ...model, over }, {
+    // The nets that practice belong to the training. The model may be an earlier one with fewer moves.
+    const { columns, rows, frames, rate, moves } = game.state, over = game.over ? { ...game.over, look: Buffer.from(game.over.look, 'base64') } : readModel(game.model).over, reader = this.readerFor(game);
+    const shape = { columns, rows, frames, rate, moves, over };
+    let unread = 0, pieces = [];
+    const screen = screenGame(this.native, shape, {
       fields: async () => (await this.place(game, session)).fields,
-      restart: () => this.restart(game, session, signal, { ...model, over }, reader), reader,
+      restart: () => this.restart(game, session, signal, shape, reader), reader,
     });
     return {
       round: async (wish) => {
         for (;;) {
           this.controller.require(session, signal);
           try {
-            const played = await screen.round({ ...wish, signal });
+            const release = this.controller.reserveRealtime?.(session);
+            let played;
+            try { played = await screen.round({ ...wish, signal }); }
+            finally { release?.(); }
             // Without the score every round would seem to be worth nothing, and what was learned would be spoiled.
             unread = played.points && played.read < 2 && played.moves.length > RATE * 5 ? unread + 1 : 0;
+            const before = pieces;
+            pieces = [];
             if (unread === 3) throw new Error('WormDive cannot read the score any more. Is the window as large as before? Watch once more, or choose no score.');
-            return played;
+            return before.length ? { ...played, before } : played;
           }
           catch (error) {
             this.controller.require(session, signal);
-            // The person took over or looked at something else. That round does not count.
+            // The person took over or looked at something else. That round does not count, but what was seen in it is worth learning from.
+            if (error.piece) pieces = [...pieces, error.piece].slice(-10);
             if (!/Paused for user|window (?:came|changed)|focused window|Focus the app/i.test(error.message)) throw error;
             await this.free(game, session, signal, tell);
             tell('Practicing.');
@@ -646,12 +954,12 @@ class Games {
     return this.job(id, 'practice', 'Practicing ' + this.get(id).name, 'control', async (game, { session, signal, tell }) => {
       if (!game.model || !game.end) throw new Error('Let WormDive watch you play first, and choose what shows the end of a round.');
       const samples = await this.samples(game);
-      if (!game.state) throw new Error('This game was shared by someone else. Record your own play to train it further.');
+      if (!game.state) throw new Error(UNTRAINED);
       const { window } = await this.place(game, session);
       await this.controller.focusWindow(session, window, signal);
       const thread = new TrainingThread(), already = game.practiced ?? 0;
       let saving = Date.now(), progress;
-      const old = { model: game.model, score: game.score, unit: game.unit, lasts: game.lasts };
+      const old = versionOf(game);
       const keep = async () => {
         const state = await thread.state();
         // The better of the two stays: what was there before, or the best of this practice.
@@ -685,7 +993,7 @@ class Games {
       } finally {
         if (progress) {
           await keep().catch(() => {});
-          if (old.score !== undefined && game.score > old.score) { game.versions = [...(game.versions ?? []), old].slice(-KEPT); await this.save(game).catch(() => {}); }
+          if (old.score !== undefined && game.score > old.score) { game.versions = withVersion(game, old); await this.save(game).catch(() => {}); }
         }
         thread.close();
       }
@@ -716,25 +1024,36 @@ class Games {
   }
 
   async back(id) {
-    const game = this.get(id), last = game.versions?.pop();
+    if (this.running?.id === id) throw new Error('Stop the game first.');
+    const game = this.get(id), last = game.versions?.at(-1);
     if (!last) throw new Error('There is no earlier version.');
+    const back = { versions: game.versions.slice(0, -1) };
+    if (last.full) for (const name of VERSIONED) back[name] = last[name];
+    else {
+      // Older versions of WormDive kept only the model and its score. The training is made to fit it.
+      const { model, score, unit, lasts } = last;
+      Object.assign(back, { model, score, unit, lasts, moves: model.moves, ...(game.state && { state: stateFromModel(model, game.state, score === undefined ? null : { average: score, lasts }) }) });
+      if (game.from === 'shared') back.end = !!model.over;
+    }
     // Points and seconds cannot be compared. It gets a new score in practice.
-    const { model, score, unit, lasts } = last, fits = unit === (game.counts ? 'points' : undefined);
-    await this.save(Object.assign(game, { model, score: fits ? score : undefined, lasts }));
+    const unit = game.counts ? 'points' : undefined;
+    if (back.unit !== unit) Object.assign(back, { unit, score: undefined, random: undefined, history: [], mastered: false, state: unscored(back.state) });
+    await this.save(Object.assign(game, back));
   }
 
   async remove(id) {
     if (this.running?.id === id) throw new Error('Stop the game first.');
     this.get(id);
     this.items.delete(id);
-    await Promise.all([this.file(id), this.file(id, '.play'), this.file(id, '.words')].map((file) => fs.promises.rm(file, { force: true })));
+    await this.saving;
+    await Promise.all([fs.promises.rm(this.file(id), { force: true }), this.forget(id)]);
     this.onChange();
   }
 
   async forgetRecording(id) {
     const game = this.get(id);
-    await Promise.all(['.play', '.words'].map((kind) => fs.promises.rm(this.file(id, kind), { force: true })));
-    await this.save(Object.assign(game, { recorded: 0, stills: [], numbers: [], phrases: phrasesOf(game) }));
+    await this.forget(id);
+    await this.save(Object.assign(game, { recorded: 0, vague: undefined, stills: [], numbers: [], phrases: phrasesOf(game) }));
   }
 
   // Exactly what a shared file contains, and nothing else. by: who made it. Without it, the names used last.
@@ -748,7 +1067,7 @@ class Games {
     const text = JSON.stringify(file, null, 1) + '\n';
     readShared(text);
     const { columns, rows, base, moves, over } = readModel(game.model);
-    return { name: game.id + '.json', text, about: { name: file.name, app: file.app, authors: file.authors, made: file.made, score: file.score, minutes: file.minutes, moves: moves.map((keys) => keys.join('+') || 'nothing'), size: text.length,
+    return { name: game.id + '.json', text, about: { name: file.name, app: file.app, authors: file.authors, made: file.made, score: file.score, minutes: file.minutes, moves: moves.map(moveLabel), size: text.length,
       restart: file.restart && (file.restart.keys?.join('+') ?? 'a click'), words: !over && phrasesOf(game).length > 0, end: over && { picture: Buffer.from(over.look).toString('base64'), columns: over.width, rows: over.height }, picture: Buffer.from(base).toString('base64'), columns, rows } };
   }
 
@@ -757,7 +1076,7 @@ class Games {
     if (old && old.from !== 'shared') throw new Error('You already have a game of your own with this name.');
     await this.save({
       id, name: file.name, app: file.app, authors: file.authors, made: file.made, title: file.name, from: 'shared', keys: WATCHED, model: file.model, score: file.score, practiced: file.minutes * 60, restart: file.restart, end: !!file.model.over, mark: sha256(text),
-      added: new Date().toISOString(), versions: old ? [...(old.versions ?? []), { model: old.model, score: old.score }].slice(-KEPT) : [],
+      added: new Date().toISOString(), versions: old ? withVersion(old, versionOf(old)) : [],
     });
   }
 
@@ -828,4 +1147,4 @@ class GameStore {
   }
 }
 
-module.exports = { Games, GameStore, readShared, movesFrom, playParts, stillPictures, endOf, moment, moments, gridFor, sha256 };
+module.exports = { mixedActions, chooseMoves, lessonFrom, openPlay, packMoments, pointerGrid, Games, GameStore, readShared, movesFrom, playParts, stillPictures, endOf, moment, moments, gridFor, sha256 };

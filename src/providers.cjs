@@ -1,6 +1,7 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older } = require('./protocol.cjs');
 const { doubtIn, TELLS } = require('./remarks.cjs');
+const { GOES_ON } = require('./playing.cjs');
 const { missingFile } = require('./proof.cjs');
 const { asked: briefly } = require('./setbacks.cjs');
 
@@ -792,7 +793,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
     try {
       const result = await ahead.call(...call);
       // The model keeps its last picture, so the same one again would only cost tokens.
-      if (result.image && result.image === shown) {
+      if (result.image && result.image === shown && !result.recent) {
         delete result.image;
         delete result.recent;
         const told = JSON.parse(result.text);
@@ -808,7 +809,10 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
         let told = {};
         try { told = JSON.parse(result.text); } catch {}
         budget.trouble = result.error || told.stopped ? String(told.error ?? told.stopped ?? '') : '';
-        if (!result.error && told.performed !== false) budget.acted = (budget.acted ?? 0) + 1;
+        if (!result.error && told.performed !== false) {
+          budget.acted = (budget.acted ?? 0) + 1;
+          if (group && budget.confirmedGroups && !told.stopped && (told.performed === true || Array.isArray(told.completed) && told.completed.length)) budget.confirmedGroups[group] = true;
+        }
       }
       if (result.error) failed = ' failed: ' + (JSON.parse(result.text).error ?? '').slice(0, 160);
       return result;
@@ -968,7 +972,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const inGame = session.mode === 'control' && !controller.side && !!await controller.gameInMind?.(wanted, { opens: seen.opens });
   // What was needed in this app before. Something that is opened first is where the work will be.
   const place = foreign || controller.side || !controller.habits || asks ? '' : session.opening || seen.opens ? /“([^”]+)”/.exec(session.opening ?? '')?.[1] ?? '' : await controller.plan?.state().then((now) => now && !now.own ? now.app ?? '' : '').catch(() => '') ?? '';
-  const habits = place ? controller.habits.of(place) : {}, chances = meaning?.groupsOf?.(wanted) ?? null;
+  const chances = meaning?.groupsOf?.(wanted) ?? null, habits = place ? controller.habits.of(place, chances) : {};
   const choose = (blind, work = false) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent && (!canChat || work) ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
@@ -1023,7 +1027,11 @@ async function runProvider({ extra, config, controller, session, prompt, context
   budget.heardAt = budget.acted ?? 0;
   budget.since = Date.now();
   budget.groups = {};
-  const learnt = (work) => place ? work.finally(() => controller.habits.did(place, budget.groups, (budget.acted ?? 0) > budget.heardAt)) : work;
+  budget.confirmedGroups = {};
+  const learnt = (work) => place ? work.then((result) => {
+    if (!budget.trouble && (budget.acted ?? 0) > budget.heardAt) controller.habits.learn?.(place, budget.confirmedGroups, chances);
+    return result;
+  }).finally(() => controller.habits.did(place, budget.groups, (budget.acted ?? 0) > budget.heardAt)) : work;
   // What goes along with every call, and what this request brought, to show where the tokens went.
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
@@ -1063,7 +1071,7 @@ async function remarkFor({ controller, session, signal, budget, blind }, remarks
   budget.since = Date.now();
   if (image) budget.pictures = (budget.pictures ?? 0) + 1;
   return {
-    text: [answer && 'You had just answered: “' + answer + '”', begun, cut, 'The user says this now. It adds to what they said before unless it changes or replaces it. An approval from before does not cover anything new.\n' + remarks.map(({ text }) => text).join('\n'), TELLS[remarks.map(({ tone }) => tone).findLast(Boolean)],
+    text: [answer && 'You had just answered: “' + answer + '”', begun, cut, 'The user says this now. It adds to what they said before unless it changes or replaces it. An approval from before does not cover anything new.\n' + remarks.map(({ text }) => text).join('\n'), TELLS[remarks.map(({ tone }) => tone).findLast(Boolean)], controller.playing?.(session)?.goal && GOES_ON,
       look ? 'The screen now: ' + JSON.stringify(look.text) + (image ? '' : ' It looks like the last picture you got.') : 'Every frameId from before is out of date.'].filter(Boolean).join('\n\n'),
     image, pictures: remarks.flatMap(({ pictures }) => pictures ?? []),
   };

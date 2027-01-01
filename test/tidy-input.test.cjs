@@ -73,3 +73,20 @@ test('the look that is meant is taken, and an older one only where nothing chang
     if (works) { await go; assert.equal(task.did(), 1); } else { await assert.rejects(go, /stale/); assert.equal(task.did(), 0); }
   }
 });
+
+test('play can use the unnamed latest look, but cannot move a positional target to another window or stale picture', async () => {
+  const task = desktop(), target = [{ colorX: 500, colorY: 300 }];
+  Object.assign(task.session, { frame: task.look, lastFrame: task.look });
+  assert.equal(await task.controller.frameToPlay(task.session, { target }), task.look);
+  task.session.frame = null;
+  assert.equal(await task.controller.frameToPlay(task.session, { target }), task.look);
+  await assert.rejects(task.controller.frameToPlay(task.session, { frameId: 'other', target }), /stale/);
+  for (const change of [{ foreground: '2' }, { same: false }]) {
+    const changed = desktop(change);
+    changed.session.lastFrame = changed.look;
+    await assert.rejects(changed.controller.frameToPlay(changed.session, { target, first: { x: 20, y: 20 } }), /stale/);
+  }
+  task.look.time -= 181_000;
+  await assert.rejects(task.controller.frameToPlay(task.session, { target: [{ atX: 500, atY: 300 }] }), /stale/);
+  assert.equal((await task.controller.frameToPlay(task.session, { target: [{ color: '#ff0000' }] })).foreground, '1');
+});

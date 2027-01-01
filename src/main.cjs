@@ -15,7 +15,7 @@ const { EFFORTS, listModels, providers, configFor, testProvider } = require('./p
 const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
 const { ProviderRouter } = require('./provider-router.cjs');
 const { pauseFor, dictates, lacksWords } = require('./turn-end.cjs');
-const { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
+const { VoiceInput, VoiceDraft, VoiceLine, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
 const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
@@ -68,7 +68,7 @@ const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
 const { Remarks, toneOf, TELLS } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
-const { ENDED } = require('./playing.cjs');
+const { ENDED, WRONG, GOES_ON: PLAYS_ON } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
 const { PlayLearning } = require('./play-learning.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
@@ -206,6 +206,7 @@ function testSound(on) {
 let keysHeld = false, glowPreview, cursorTimer, overlayTimer;
 let voiceInput, localSpeech, anyLanguage, voiceWatch, abilities, games, gameStore, objects, objectPage, browserLink;
 const voiceDraft = new VoiceDraft();
+const voiceLine = new VoiceLine(() => submitting);
 // A model that hears, sees, and talks at the same time. Off unless the user starts it.
 let liveTalk = null;
 const history = new History(home);
@@ -1709,7 +1710,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, redo?.note, !existing && session.mode === 'control' && wrongBefore(text), othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and play with stop ends it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, redo?.note, !existing && session.mode === 'control' && wrongBefore(text), othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? PLAYS_ON : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
@@ -1735,9 +1736,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           const began = Date.now(), over = await controller.played(session, signal);
           if (run !== attempt || signal.aborted) return;
           brief = Date.now() - began < 10_000 ? brief + 1 : 0;
-          if (over && brief < 3) {
+          if (over && (over.playing || brief < 3)) {
             tellAlong(session, attempt);
-            next = ENDED + (session.standing ? ' ' + standing.AGAIN : '') + ' How it ended: ' + JSON.stringify(over) + '\nThe user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n');
+            next = (over.playing ? WRONG : ENDED) + (session.standing ? ' ' + standing.AGAIN : '') + (over.playing ? ' How it goes: ' : ' How it ended: ') + JSON.stringify(over) + '\nThe user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n');
             continue;
           }
           answer = 'It ended again right after it began, so I stopped.';
@@ -2423,8 +2424,17 @@ function mcpOptions() {
 }
 
 async function finishVoice(id, message) {
+  const follows = voiceInput.matches(id, message?.id) ? voiceInput.clip.follows : null;
   const started = talkEarly?.id === message?.id ? talkEarly.done : null;
-  const text = withoutNods(await voiceInput.finish(id, message?.id, message?.audio, message?.same === true), message?.nodded);
+  // Who spoke first comes first, also when the words after that are recognized more quickly.
+  const { stops } = controller, place = voiceLine.join();
+  try {
+    const text = withoutNods(await voiceInput.finish(id, message?.id, message?.audio, message?.same === true), message?.nodded);
+    await sendVoice(text, { message, follows, started, stops, place });
+  } finally { place.leave(); }
+}
+
+async function sendVoice(text, { message, follows, started, stops, place }) {
   const early = await started ?? null;
   if (talkEarly?.id === message?.id) talkEarly = null;
   if (text === null) return;
@@ -2433,9 +2443,22 @@ async function finishVoice(id, message) {
     controller.reportError('No clear speech was captured. Say the command again.');
     return;
   }
-  const prefix = typeof message.prefix === 'string' ? message.prefix.slice(0, 6000).trim() : '';
-  voiceDraft.publish([prefix, text].filter(Boolean).join(' '), Boolean(prefix));
-  if (settings.autoSend && !prefix) {
+  let prefix = typeof message.prefix === 'string' ? message.prefix.slice(0, 6000).trim() : '';
+  // The composer may still show the command that is starting. It is not part of the new recording.
+  const starting = voiceDraft.current?.sending ? voiceDraft.current : follows;
+  if (starting && prefix === starting.text) prefix = '';
+  // Another request is on its way. “Stop” and “hold on” do not wait for it, and everything else does.
+  if (submitting && !prefix) {
+    if (parseFollowUp(text, settings.wakeWord).kind === 'stop') return void controller.stop('Stopped by voice');
+    if (signalOf(text) === 'pause' && obey('pause')) return;
+  }
+  const free = await place.turn();
+  // What was said before the user stopped everything belongs to what was stopped.
+  if (controller.stops !== stops) return;
+  // The request before could not be sent. Its words stay, and the user decides about both.
+  if (!prefix && starting && voiceDraft.current === starting && !starting.sending) prefix = starting.text;
+  voiceDraft.publish([prefix, text].filter(Boolean).join(' '), Boolean(prefix), voiceDraft.current);
+  if (settings.autoSend && !prefix && free) {
     const draft = voiceDraft.current;
     try {
       await submitPrompt({ text: draft.text, mode: controller.session?.mode ?? voiceMode, draftId: draft.id }, false, early);
@@ -2738,8 +2761,13 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
   // A request with the name also continues what "hold on" paused, or it would wait for it forever.
   if (controller.session?.early && controller.session.paused) controller.resumeTask();
   await before;
-  if (handsFree !== listening || controller.stops !== stops) return;
-  await submitPrompt({ text: heard.text, mode: controller.session?.mode ?? voiceMode }, true, early, heard.unsure).catch(() => {});
+  // A typed request or one from the key can be on its way too. Two at once would lose one of them.
+  const place = voiceLine.join();
+  try {
+    await place.turn();
+    if (handsFree !== listening || controller.stops !== stops) return;
+    await submitPrompt({ text: heard.text, mode: controller.session?.mode ?? voiceMode }, true, early, heard.unsure).catch(() => {});
+  } finally { place.leave(); }
 }
 
 function aiReady() {
@@ -3049,9 +3077,9 @@ function initializeIpc() {
       case 'show-command': commandShown = z.boolean().parse(value) ? controller.review?.id : null; return renderState(controller.snapshot());
       case 'preview': return controller.setPreview(z.boolean().parse(value));
       case 'voice-start': {
-        if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
+        // The microphone opens at once, also while the last request is still being sent. What is said now waits for its turn in finishVoice.
         if (settings.quickModel) quickModel.prepare();
-        const capture = voiceInput.begin(id);
+        const capture = voiceInput.begin(id, voiceDraft.current?.sending ? voiceDraft.current : null);
         talkBegan = Date.now();
         localSpeech.prepare();
         warmAi();
@@ -3274,6 +3302,13 @@ async function started() {
   const helper = path.join(resources, 'WormDiveNative.exe');
   native = new NativeDesktop(helper);
   controller = new Controller(native, settings);
+  // x and y from 0 to 1 across a picture that the AI had.
+  controller.colorIn = (data, x, y) => {
+    const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64')), { width, height } = image.getSize();
+    if (!width || !height) return null;
+    const [blue, green, red] = image.crop({ x: Math.round(x * (width - 1)), y: Math.round(y * (height - 1)), width: 1, height: 1 }).toBitmap();
+    return '#' + [red, green, blue].map((value) => value.toString(16).padStart(2, '0')).join('');
+  };
   controller.activity = new Activity({ cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()), onChange: () => send(panel, 'activity', null), file: path.join(home, 'activity.json'), keep: () => settings.saveHistory });
   const modelDir = path.join(resources, 'voice-model');
   localSpeech = new LocalSpeech(modelDir, undefined, { keep: () => !!handsFree && !away.size });

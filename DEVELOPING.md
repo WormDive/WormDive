@@ -50,6 +50,7 @@ Most files begin with a comment that says what they are for.
 | Meetings and sound | `meeting`, `meeting-listener`, `speakers`, `talking`, `hearing`, `recorder`, `moments`, `translate` |
 | Drawing and pictures | `drawing`, `shapes`, `own-tools`, `picture-fix`, `make-picture` |
 | Games | `playing`, `play-learning`, `improve`, `action-steps`, `game-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
+| Shared visual timing | `perception`, `controller`, `native/Screen.cs`, `native/FramePace.cs` |
 | Connections and plugins | `connections`, the `connect-` files, `browser-link`, `web-pages`, `bridge`, `mcp`, `plugins`, `plugin-store`, `macros` |
 
 | Other folder | What is in it |
@@ -76,6 +77,20 @@ Most files begin with a comment that says what they are for.
 - **Few dependencies.** Ask before you add one. Say what it is for and which license it has, and add it to [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - **Say why, not what.** Comments are short, plain sentences about the reason. Texts for users are plain English without technical terms.
 - **Describe it.** What users notice belongs in [GUIDE.md](GUIDE.md). WormDive answers questions about itself from there.
+
+## Local perception and learning
+
+Three different clocks matter. The preview follows the screen and backs off when it is still or expensive to read. A task that asks for a look needs a fresh capture from its own session, regardless of the preview's rate. A local learned player samples at the rate its model was trained for; unchanged GPU frames do not need to be copied or averaged again, and a missed deadline does not cause a burst of input. The preview yields while a session reserves time for real-time work. The training worker also yields based on the native player's observed deadline misses and time spent per decision, not the name of a game.
+
+Do not use a preview frame as an action's fresh observation, or change the model's decision rate merely because the display refresh rate changes. Keeping a model's validated timing is part of keeping its behavior. Only selected pictures and short sequences go to the chosen AI through the existing observation path. Pictures retained for a running game belong to that run, are limited in size and number, and are not saved by this path.
+
+Learned app-tool hints require clear intent and independently observed use across apps. Game tuning hints require matching mechanics and experience from distinct games, and are tried against the existing baseline rather than immediately accepted. Application-specific controls, inputs, and permissions do not transfer. Keep saved models and previous local learning readable across changes. A validation round does not update the learned policy; random baseline play can deliberately collect warm-up experience.
+
+Compare ways to play only in the same unit and over whole rounds. What is learned beside a game needs a limit on its cost and a point at which it gives up. Comparisons are saved, because many plays last one round. A change from outside `improve.cjs` applies at once, but has to prove itself like any other.
+
+A recording is a **.play** file that describes itself: its grid, its keys, and the words that were read. `games.cjs` also reads the two older formats. A file that it does not understand is put aside and never written over. Keys and moves of a saved game are only added at the end of their lists, because recordings and nets name them by their place. A net goes on with a longer list through `refitState` and never with another one. A game with keys alone is still saved as version 1, so older versions of WormDive can read it.
+
+The mouse is recorded and played by `native/PlayMouse.cs` and `native/Play.cs` by one rule: a free cursor moves in pixels, and one that the game hides or holds moves in counts of the mouse. A movement that nobody could measure is unknown and not zero. `test/play-mouse.test.cjs` runs this in a made-up Windows. `test/play-mouse-desktop.test.cjs` uses the real mouse and keyboard, so it only runs with `WORMDIVE_DESKTOP_TESTS=1`.
 
 ## Test it
 

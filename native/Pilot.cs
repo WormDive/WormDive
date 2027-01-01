@@ -10,7 +10,8 @@ internal sealed class Pilot
     public enum Fire { None, Tap, Hold }
 
     // Look: what it looks like, or null where only its place is known.
-    public struct Seen { public double X, Y, W, H; public int Kind; public Look Look; }
+    // Guessed: not seen itself, only its bar.
+    public struct Seen { public double X, Y, W, H; public int Kind; public Look Look; public bool Guessed; public double BarW; }
 
     // Dx and Dy: how far the mouse turns the view. X and Y: where the cursor goes. Down: whether the button of the weapon is down.
     public struct Act { public int Dx, Dy; public double X, Y; public bool Move, Shoot, Down; }
@@ -27,7 +28,22 @@ internal sealed class Pilot
         // the weapon was held down on it.
         public Look Look;
         public double Worth, Blamed, FirstX, FirstY, Went, Usual = 0.05, Fired;
-        public bool Reacted;
+        public bool Reacted, Guessed;
+        // BarW: how wide the bar of a guessed figure is now. Spent: how long it was fired on lately.
+        public double BarW, Spent;
+        // Where it was lately: when, and how far to the side and down
+        public readonly List<double[]> Path = new List<double[]>();
+        public int BarSeen;
+        // How far beside the expected place it was lately, and how much of that is only trembling
+        public double WideX, WideY, Trembles = 1;
+        // Owner: the figure that this small patch belongs to, such as its bar, and where it is from there. FreeOf: it only came near that one.
+        public int Owner, FreeOf, Strayed;
+        public double OwnX, OwnY;
+        // How far it went by itself, and from where
+        public double Roams, FromX, FromY;
+        // What its bar tells. BarOver: how far the bar reaches above it. BarAt: when the bar was seen. BarFull: as full as it ever was. BarNow:
+        // now. BarMark: when it last counted as a hit. All of them for the height of the figure. HurtAt: when it last got shorter under fire.
+        public double BarOver, BarAt = -1e9, BarFull, BarNow, BarMark, HurtAt = -1e9, FiredAt = -1e9, SeenItself;
     }
 
     private struct Turned { public double At, X, Y; }
@@ -122,7 +138,8 @@ internal sealed class Pilot
             double step = Math.Abs((turns[i].X - turns[i - 1].X) * gainX) + Math.Abs((turns[i].Y - turns[i - 1].Y) * gainY);
             whole += step; single = Math.Max(single, step);
         }
-        if (single < 0.5 * whole) return nominal;
+        // In small ones, what trembles in the outline of a target would count for more than the turn.
+        if (single < 0.5 * whole || single < 12) return nominal;
         for (int i = turns.Count - 1; i >= 0; i--)
         {
             double from = turns[i].At, to = i + 1 < turns.Count ? turns[i + 1].At : 1e18;
@@ -160,7 +177,7 @@ internal sealed class Pilot
     private List<Seen> early;
     private List<Spot> before = new List<Spot>();
     private double earlyAt = -1e9, beforeAt, probeAt, half, foundX, foundY, foundLag, waitUntil = -1e9, sameX, sameY;
-    private int probe = 30, stage, aside = 1, upward = 1;
+    private int mirrored, probe = 30, stage, aside = 1, upward = 1;
 
     private static bool Alike(Seen one, Seen other)
     {
@@ -235,6 +252,9 @@ internal sealed class Pilot
         return best > 0 && best + 0.5 >= stayed ? 1 : stayed > 0 ? 0 : -1;
     }
 
+    // What the last tries said that did not fit together there and back
+    private readonly List<double[]> unsure = new List<double[]>();
+
     private Act Push(int side, double now)
     {
         var act = new Act { Dx = side * aside * probe, Dy = -side * upward * probe / 2, Move = true };
@@ -243,10 +263,28 @@ internal sealed class Pilot
         return act;
     }
 
+    // An arm or a shadow can cut a figure in two for a moment. Two parts right above each other are measured as one.
+    private static List<Seen> Joined(List<Seen> things)
+    {
+        var all = new List<Seen>(things);
+        for (int i = all.Count - 1; i > 0; i--) for (int k = 0; k < i; k++)
+        {
+            Seen a = all[i], b = all[k];
+            double left = Math.Min(a.X - a.W / 2, b.X - b.W / 2), right = Math.Max(a.X + a.W / 2, b.X + b.W / 2), top = Math.Min(a.Y - a.H / 2, b.Y - b.H / 2), bottom = Math.Max(a.Y + a.H / 2, b.Y + b.H / 2);
+            if (a.Kind != b.Kind || a.W + b.W - (right - left) < 0.6 * Math.Max(a.W, b.W) || bottom - top - a.H - b.H > Math.Max(8, 0.1 * (a.H + b.H))) continue;
+            b.X = (left + right) / 2; b.Y = (top + bottom) / 2; b.W = right - left; b.H = bottom - top;
+            all[k] = b; all.RemoveAt(i); break;
+        }
+        return all;
+    }
+
     private Act Measure(List<Seen> things, double shown, double now)
     {
         var act = new Act();
         if (now < waitUntil) return act;
+        // A bar goes where its figure goes, so it only adds more that can be taken for each other.
+        things = Joined(things);
+        WithoutBars(things, 0, High);
         if (stage == 0)
         {
             if (!Ready(things, shown)) return act;
@@ -287,8 +325,25 @@ internal sealed class Pilot
             // Too short a way to measure well
             double enough = Math.Max(60, 4 * rough);
             if (Math.Abs(wide) * probe < enough && probe < 700) { probe = (int)Math.Min(900, Math.Max(probe * 1.6, Math.Min(probe * 9, 1.6 * enough / Math.Max(0.05, Math.Abs(wide))))); return act; }
-            if (!(ratio > 0.6 && ratio < 1.7)) { Tries++; return act; }
-            gainX = wide;
+            if (!(ratio > 0.6 && ratio < 1.7))
+            {
+                Tries++;
+                // It can be that each picture shows the turn before the last one, and that only ends with a rest.
+                waitUntil = now + 200;
+                // A fast target moves as much by itself as a turn does. But there and back together it counts for little, so when several tries
+                // say about the same, that is the measure.
+                unsure.Add(new[] { wide, high });
+                if (unsure.Count > 5) unsure.RemoveAt(0);
+                double[] usual = null;
+                foreach (double[] one in unsure) if (one[0] > 0 && unsure.FindAll(delegate(double[] other) { return Math.Abs(other[0] - one[0]) < 0.2 * one[0]; }).Count > 2) usual = one;
+                if (usual == null) return act;
+                wide = usual[0]; high = usual[1]; foundY = gy = high;
+            }
+            // The other way around is so rare that it was most likely the target that moved. Only when it comes out like that again, it is so.
+            if (wide < 0 && ++mirrored < 6) { Tries++; probe = Math.Min(900, probe * 3 / 2); waitUntil = now + 200; return act; }
+            unsure.Clear();
+            mirrored = 0;
+            gainX = wide; measured = true;
             // Up and down can be turned around in the settings of a game, and a thing that moves can blur it. Then it is taken as wide as sideways.
             gainY = Math.Sign(foundY) == Math.Sign(gy) && Math.Abs(high / wide) > 0.3 && Math.Abs(high / wide) < 3 ? high : Math.Abs(wide);
             lag = lagFirst = Math.Max(8, Math.Min(200, Math.Min(foundLag, half - probeAt)));
@@ -365,12 +420,17 @@ internal sealed class Pilot
     private bool Checked(List<Seen> things, double shown)
     {
         double was = checkAt, wasX = Math.Abs(checkDx * gainX), wasY = Math.Abs(checkDy * gainY), x, y;
-        if (Went(things, shown, -checkDx * gainX, -checkDy * gainY)) 
+        if (Went(things, shown, -checkDx * gainX, -checkDy * gainY))
         {
             checkAt = -1;
+            // When it showed is the delay of this round, whatever it was in an earlier one.
+            if (Math.Abs(shown - was - lag) > every * 1.5 + 4) { lag = lagFirst = Math.Max(8, Math.Min(200, shown - was - every / 2)); taken = TurnedAt(shown - lag); }
             Stayed(things, shown, -checkDx * gainX, -checkDy * gainY);
             if (wasX >= 30) checkX = false;
-            if (wasY < 8) return true;
+            // In a shorter one it is the outline of the target that went up or down.
+            double tall = 0;
+            foreach (Spot one in before) tall = Math.Max(tall, one.At.H);
+            if (wasY < Math.Max(8, 0.2 * tall)) return true;
             checkY = false;
             // Up and down was turned around in the settings of the game. That shows already in a short way.
             if (metY * checkDy * gainY <= 0.3 * wasY * wasY) return true;
@@ -390,11 +450,13 @@ internal sealed class Pilot
         if (byX == 0) byX = Math.Abs(byY);
         // Which way is up shows already in a short one.
         if (byY == 0) byY = Math.Abs(byX) * (wasY >= 10 && Math.Abs(y) >= 10 && y * checkDy * gainY > 0 ? -1 : 1);
-        if (Math.Abs(byX) < 0.02 || Math.Abs(byY) < 0.02) return false;
+        // The other way around or hardly at all: that was the target itself, or a part of it that was taken for the whole.
+        if (byX < 0.08 || Math.Abs(byY) < 0.08) return false;
         // The next turn checks the new measure the same way. If that is wrong too, it is measured from the beginning.
         if (++corrected > 2) return false;
         checkAt = -1; Misled = true; trust = 0; proved = false;
         Stayed(things, shown, x, y);
+        measured = true;
         gainX *= byX; gainY *= byY; knownX = gainX; knownY = gainY;
         lag = lagFirst = Math.Max(8, Math.Min(200, half - was));
         tracks.Clear(); swings.Clear();
@@ -489,44 +551,149 @@ internal sealed class Pilot
         if (!same) { sight = now; sightAt = shown; }
     }
     private Seen sight;
-    private int testStep;
+    // How far beside the target it aims for that, and which one was tested already
+    private double asideX;
+    private int passedId;
 
     // Flat and wide, as the bar over a figure that shows its health
     public static bool IsBar(Seen one, double high) { return one.W >= one.H * 4 && one.H <= Math.Max(7, high * 0.028); }
 
-    // Leaves out the bars that belong to a figure of the same color, and only them: a thing can be flat and wide itself.
+    // Whether a bar is where one over this figure would be
+    private static bool Wears(Seen body, Seen bar, double high)
+    {
+        return body.Kind == bar.Kind && IsBar(bar, high) && !IsBar(body, high) && body.H >= bar.H * 1.5 && Math.Abs(body.X - bar.X) <= (body.W + bar.W) / 2 && Math.Abs(body.Y - bar.Y) - (body.H + bar.H) / 2 < Math.Max(12, body.H * 1.2);
+    }
+
+    // Leaves out bars next to a figure of the same kind, even if they came from different colors or object names.
     public static void WithoutBars(List<Seen> found, int from, double high)
     {
         for (int i = found.Count - 1; i >= from; i--)
-        {
-            Seen bar = found[i];
-            if (!IsBar(bar, high)) continue;
-            for (int k = from; k < found.Count; k++)
-            {
-                Seen body = found[k];
-                if (k == i || IsBar(body, high) || body.H < bar.H * 1.5 || Math.Abs(body.X - bar.X) > (body.W + bar.W) / 2) continue;
-                if (Math.Abs(body.Y - bar.Y) - (body.H + bar.H) / 2 < Math.Max(12, body.H * 1.2)) { found.RemoveAt(i); break; }
-            }
-        }
+            if (found[i].Kind != 2 && found.FindIndex(from, delegate(Seen body) { return Wears(body, found[i], high); }) >= 0) found.RemoveAt(i);
     }
+
+    // A small patch beside a larger one is most likely a part of it: its bar, also one that is almost empty, or an arm. It stays in the list,
+    // because it tells how the figure is, and because only the shots show what counts. Whether it goes where the figure goes shows soon.
+    private bool PartOf(Track small, Track large)
+    {
+        if (small == large || small.Kind != large.Kind || small.Kind == 2 || small.FreeOf == large.Id || large.Owner != 0) return false;
+        Seen one = BoxOf(small), body = BoxOf(large);
+        if (Wears(body, one, High)) return true;
+        // Something new in the middle of what was there before is a piece of it.
+        if (fire != Fire.Tap && small.Seen < 4 && large.Seen > 6 && Math.Abs(one.X - body.X) < body.W / 2 && Math.Abs(one.Y - body.Y) < body.H / 2 && one.W * one.H < 0.9 * body.W * body.H) return true;
+        double apartX = Math.Abs(one.X - body.X) - (one.W + body.W) / 2, apartY = Math.Abs(one.Y - body.Y) - (one.H + body.H) / 2;
+        return way != Way.Keys && !IsBar(body, High) && one.W * one.H < 0.2 * body.W * body.H && apartX < 0.3 * body.W && apartY < 0.5 * body.H && one.W < body.W * 1.6;
+    }
+    private static Seen BoxOf(Track track) { return new Seen { X = track.RawX, Y = track.RawY, W = track.W, H = track.H, Kind = track.Kind }; }
+    private Track ById(int id) { return id == 0 ? null : tracks.Find(delegate(Track one) { return one.Id == id; }); }
+
+    private void Belong(double shown)
+    {
+        foreach (Track small in tracks)
+        {
+            if (small.At != shown || small.Kind == 2) continue;
+            Track large = ById(small.Owner);
+            if (large == null)
+            {
+                small.Owner = small.Strayed = 0;
+                double least = 1e18;
+                foreach (Track one in tracks)
+                {
+                    if (one.At != shown || !PartOf(small, one)) continue;
+                    double far = Math.Abs(one.RawX - small.RawX) + Math.Abs(one.RawY - small.RawY);
+                    if (far < least) { least = far; large = one; }
+                }
+                if (large == null) continue;
+                // What belongs to another one cannot have something of its own.
+                foreach (Track one in tracks) if (one.Owner == small.Id) one.Owner = 0;
+                small.Owner = large.Id; small.OwnX = small.RawX - large.RawX; small.OwnY = small.RawY - large.RawY;
+            }
+            if (large.SeenItself != shown) continue;
+            double x = small.RawX - large.RawX, y = small.RawY - large.RawY;
+            if (Math.Abs(x - small.OwnX) + Math.Abs(y - small.OwnY) > Math.Max(12, 0.8 * Math.Max(large.W, large.H))) { if (++small.Strayed > 3) { small.FreeOf = large.Id; small.Owner = 0; } continue; }
+            small.Strayed = 0;
+            small.OwnX += 0.02 * (x - small.OwnX); small.OwnY += 0.02 * (y - small.OwnY);
+            if (small.RawY < large.RawY - large.H / 2 && small.W > small.H) Gauge(large, small, shown);
+        }
+        // Where only the bar can be seen, it is its own measure.
+        foreach (Track one in tracks) if (one.At == shown && one.Kind == 0 && one.Owner == 0 && one.Seen > 3 && one.BarAt < shown - 1000 && (BarsOnly || IsBar(BoxOf(one), High))) Gauge(one, one, shown);
+    }
+
+    // A bar that gets shorter while the weapon is on its figure: that was a hit, also when nothing else shows it.
+    private void Gauge(Track figure, Track bar, double shown)
+    {
+        double wide = bar == figure ? bar.BarW > 0 ? bar.BarW : bar.W : bar.W / Math.Max(1, figure.H), passed = Math.Min(200, shown - figure.BarAt);
+        if (bar != figure) { figure.BarOver = figure.RawY - figure.H / 2 - bar.RawY + bar.H / 2; figure.BarAt = shown; }
+        if (figure.BarNow == 0) { figure.BarNow = figure.BarMark = figure.BarFull = wide; return; }
+        figure.BarNow += (1 - Math.Exp(-(bar == figure ? every : passed) / 200)) * (wide - figure.BarNow);
+        // The first pictures only say how wide it is.
+        if (++figure.BarSeen < 12) { figure.BarFull = figure.BarMark = figure.BarNow; return; }
+        figure.BarFull = Math.Max(figure.BarFull, figure.BarNow);
+        if (figure.BarNow > figure.BarMark) figure.BarMark = figure.BarNow;
+        // Which of them was fired on lately
+        figure.Spent *= Math.Exp(-passed / 500); if (bar != figure) bar.Spent *= Math.Exp(-passed / 500);
+        // A small one changes by a few points all the time.
+        if (figure.BarNow > figure.BarMark - 0.06 * figure.BarFull - 3 / (bar == figure ? 1 : Math.Max(1, figure.H)) || Cut(bar.RawX, bar.RawY, bar.W, bar.H)) return;
+        figure.BarMark = figure.BarNow;
+        // The part that the shots went to is what counts, and that can be the bar itself.
+        Track aimed = bar.Spent > figure.Spent ? bar : figure;
+        figure.Spent = bar.Spent = 0;
+        if (shown - Math.Max(aimed.FiredAt, aimed.ShotAt) > 2 * lag + 400) return;
+        aimed.HurtAt = shown; aimed.Fired = 0; wastedBars = 0;
+        if (BarsOnly && aimed.Guessed) underWorks++;
+        if (aimed == bar) partsTried = false;
+        if (fire == Fire.Hold) Praise(aimed, 0.5);
+    }
+
+    // How full the bar of what it aims at is, from 0 to 1, or below 0 when it has none
+    public double BarShare { get { Track one = ById(current); return one == null || one.BarFull <= 0 || !one.Guessed && one.BarAt > 0 && lastShown - one.BarAt > 600 ? -1 : Math.Min(1, one.BarNow / one.BarFull); } }
 
     // Where only the bars have the color of the target, the figure is under them. How far is found out by trying.
     private static readonly double[] Under = { 0.7, 1.3, 0 };
     private int under, wastedBars;
+    // Shots under the bar already made it shorter. Then the bar itself is not what has to be hit.
+    private int underWorks;
+    private bool fromLeft;
     private double barLooks;
     public double High;
     public bool BarsOnly { get { return barLooks > 0.7; } }
+    // A bar gets shorter from one side, and the figure stays where it is. So it is measured by how wide the bar was, and it is still the bar
+    // when it is almost empty. 0: no bar that was known before.
+    private double Shrunk(Seen one, out double middleX)
+    {
+        middleX = one.X;
+        if (one.Kind != 0 || one.H > 1.4 * Math.Max(7, High * 0.028)) return 0;
+        Turned then = TurnedAt(lastShown + every - lag);
+        double least = 1e9, full = 0;
+        foreach (Track was in tracks)
+        {
+            if (!was.Guessed || was.BarFull <= 0 || one.W > was.BarFull * 1.3) continue;
+            double x = Flat(was.X + was.VX * every - then.X), y = FlatY(was.X + was.VX * every - then.X, was.Y + was.VY * every - then.Y);
+            double left = one.X - one.W / 2 - x + was.BarFull / 2, right = one.X + one.W / 2 - x - was.BarFull / 2, off = Math.Min(Math.Abs(left), Math.Abs(right));
+            if (off > Math.Max(12, 0.35 * was.BarFull) || Math.Abs(one.Y + was.BarFull * Under[under] - y) > Math.Max(12, 0.5 * was.BarFull) || off >= least) continue;
+            least = off; full = was.BarFull;
+            // While only a little is gone, both sides look the same. So one side is taken until the other one is clear, or until shots do nothing.
+            double clear = Math.Max(3, 0.08 * full);
+            middleX = one.X + (full - one.W) / 2 * (Math.Abs(left) <= Math.Abs(right) + (fromLeft ? -clear : clear) ? 1 : -1);
+        }
+        return full;
+    }
+
     private List<Seen> Figures(List<Seen> things)
     {
         if (High <= 0 || way == Way.Keys) return things;
         bool bars = false, others = false;
-        foreach (Seen one in things) if (one.Kind == 0) { if (IsBar(one, High)) bars = true; else others = true; }
+        double ignored;
+        foreach (Seen one in things) if (one.Kind == 0) { if (IsBar(one, High) || Shrunk(one, out ignored) > 0) bars = true; else others = true; }
         if (bars || others) barLooks += 0.05 * ((bars && !others ? 1 : 0) - barLooks);
         if (!BarsOnly) return things;
         return things.ConvertAll(delegate(Seen one)
         {
-            if (one.Kind != 0 || !IsBar(one, High) || Under[under] == 0) return one;
-            one.Y += one.W * Under[under]; one.H = one.W * 0.6;
+            // When the figure itself shows up, its bar is only a bar again.
+            double middleX, full = Shrunk(one, out middleX);
+            if (one.Kind != 0 || full == 0 && !IsBar(one, High) || Under[under] == 0 || tracks.Exists(delegate(Track figure) { return lastShown - figure.BarAt < 1000 && figure.BarOver > 0; }) || things.Exists(delegate(Seen body) { return Wears(body, one, High); })) return one;
+            one.BarW = one.W;
+            if (full > one.W) { one.X = middleX; one.W = full; }
+            one.Y += one.W * Under[under]; one.H = one.W * 0.6; one.Guessed = true;
             return one;
         });
     }
@@ -546,21 +713,29 @@ internal sealed class Pilot
         List<Seen> things = still.Count == 0 ? all : all.FindAll(delegate(Seen thing) { return !OfScreen(thing); });
         if (gainX != 0) Notice(things);
         things = Figures(things);
+        if (things.Exists(delegate(Seen one) { return one.Kind == 0 && !one.Guessed; })) tracks.RemoveAll(delegate(Track one) { return one.Guessed; });
         Frames++;
         if (things.Count > 0) SeenLast = shown;
         if (gainX == 0 || checkAt >= 0 && shown > checkAt && !Checked(things, shown)) { lastShown = shown; return; }
         Turned was = taken, then = taken = Taken(things, shown);
         Sight(things, shown);
+        // Only a target that is followed has to stay the same one through all that. After a single shot, what is there can be the next one.
+        if (fire != Fire.Tap) things = Whole(things, then, shown);
         double turnedX = (then.X - was.X) * gainX, turnedY = (then.Y - was.Y) * gainY, turned = Math.Abs(turnedX) + Math.Abs(turnedY);
         var pairs = new List<Tuple<double, Track, int>>();
         foreach (Track track in tracks)
         {
             double passed = shown - track.At, x = (track.X + track.VX * passed - then.X) * gainX, y = (track.Y + track.VY * passed - then.Y) * gainY;
+            Track whole = track.Owner == 0 || IsBar(BoxOf(track), High) ? null : ById(track.Owner);
+            double held = whole == null ? 0 : Math.Max(whole.W, whole.H);
             for (int i = 0; i < things.Count; i++)
             {
                 Seen thing = things[i];
+                double unlike = Math.Abs(Math.Log(thing.W / Math.Max(1, track.W))) + Math.Abs(Math.Log(thing.H / Math.Max(1, track.H)));
                 // A thing seen once has to look the same the next time, or two specks would become a target.
-                if (thing.Kind != track.Kind || track.Seen < 3 && !Alike(new Seen { Kind = track.Kind, W = track.W, H = track.H }, thing)) continue;
+                if (thing.Kind != track.Kind || thing.Guessed != track.Guessed || track.Seen < 3 && !Alike(new Seen { Kind = track.Kind, W = track.W, H = track.H }, thing)) continue;
+                // Where the figure went away, its bar does not take its place.
+                if (way != Way.Keys && High > 0 && (IsBar(thing, High) && track.H > 3 * thing.H || IsBar(BoxOf(track), High) && thing.H > 3 * track.H)) continue;
                 double far = Math.Sqrt(Math.Pow(AngleX(thing.X) - x, 2) + Math.Pow(AngleY(thing.X, thing.Y) - y, 2)), size = Math.Max(track.W, track.H);
                 // Once the measure has proved right, a turn moves nothing far from where it is expected. What is there then is another target,
                 // and the one that was shot is gone.
@@ -568,7 +743,8 @@ internal sealed class Pilot
                 if (far >= most) continue;
                 // Of two that are near, it is the one that looks as before. What looks like something else is something else.
                 double other = thing.Look == null || track.Look == null ? 0 : track.Look.From(thing.Look);
-                if (other < 4) pairs.Add(Tuple.Create(far + size * 0.5 * Math.Min(2, other), track, i));
+                // A piece that was there for a moment must not take the place of the whole.
+                if (other < 4) pairs.Add(Tuple.Create(far + size * 0.5 * Math.Min(2, other) + (track.Seen < 6 && fire != Fire.Tap ? size * 0.4 : 0) + (fire != Fire.Tap ? size * 0.4 * Math.Min(1.5, unlike) : 0) + held, track, i));
             }
         }
         pairs.Sort(delegate(Tuple<double, Track, int> a, Tuple<double, Track, int> b) { return a.Item1.CompareTo(b.Item1); });
@@ -578,6 +754,7 @@ internal sealed class Pilot
         var explained = new bool[things.Count];
         int changed = 0;
         Track reacted = null;
+        if (fire != Fire.Tap) Rejoin(things, pairs, then, shown);
         foreach (var pair in pairs)
         {
             Track track = pair.Item2;
@@ -587,24 +764,38 @@ internal sealed class Pilot
             double passed = Math.Max(1, shown - track.At);
             double x = AngleX(thing.X) / gainX + then.X, y = AngleY(thing.X, thing.Y) / gainY + then.Y;
             double aheadX = track.X + track.VX * passed, aheadY = track.Y + track.VY * passed, offX = x - aheadX, offY = y - aheadY;
+            // Where its edges are, tells more than the middle: what hides a part of it or grows together with it moves only one of two edges.
+            bool odd = false;
+            // A single shot goes to what can be seen of it now.
+            if (track.Seen > 3 && fire != Fire.Tap)
+            {
+                offX = Edges(offX * gainX, thing.W - track.W, track.W, ref odd) / gainX; offY = Edges(offY * gainY, thing.H - track.H, track.H, ref odd) / gainY;
+                x = aheadX + offX; y = aheadY + offY;
+            }
             track.Off = Math.Sqrt(Math.Pow(offX * gainX, 2) + Math.Pow(offY * gainY, 2));
             // The middle of what the edge cuts, or of what just grew together with something else, moves without the thing itself.
             bool cut = thing.Look != null && Cut(thing.X, thing.Y, thing.W, thing.H), grew = thing.Look != null && track.Seen > 2 && Math.Abs(thing.W - track.W) + Math.Abs(thing.H - track.H) > 8 + 0.6 * Math.Max(track.W, track.H);
             // How far the view really went, from things whose movement is known already
             if (way == Way.Camera && !cut && !grew && Math.Abs(turnedX) > 24 && track.Seen > 2) { wrongX += -offX / (then.X - was.X); wrongWeight++; }
             if (way == Way.Camera && !cut && !grew && Math.Abs(turnedY) > 24 && track.Seen > 2) { wrongY += -offY / (then.Y - was.Y); weightY++; if (Math.Abs(offY / (then.Y - was.Y)) > 0.15) trust = 0; }
-            if (checkY && !cut && !grew && track.Seen > 2 && turnedY != 0) { wentY -= turnedY * (AngleY(thing.X, thing.Y) - AngleY(track.RawX, track.RawY)); sentUp += turnedY * turnedY; }
+            if (checkY && !cut && !grew && !odd && track.Seen > 2 && turnedY != 0) { wentY -= turnedY * (AngleY(thing.X, thing.Y) - AngleY(track.RawX, track.RawY)); sentUp += turnedY * turnedY; }
             double size = Math.Max(track.W, track.H);
             // The first sights give the speed. Later ones correct it slowly, because a place is only known to a point or two, and quickly
             // when the target has turned around.
-            double keep = Math.Exp(-passed / (track.Off > Math.Max(3, 0.2 * size) ? 16 : 48)), n = track.Seen + 1;
+            // A single shot goes to where the last pictures say, and nobody sees the view tremble there. But a measure that is still checked, or was wrong before, needs calm.
+            double steady = Steady(track, offX * gainX, offY * gainY, passed), keep = Math.Exp(-passed / (fire != Fire.Tap || checkX || checkY || Misled ? steady : track.Off > Math.Max(3, 0.2 * size) ? 16 : 48)), n = track.Seen + 1;
             double pull = Math.Max((1 - keep) * (1 - keep), 6 / (n * (n + 1))), near = Math.Max(1 - keep * keep, 2 * (2 * n - 1) / (n * (n + 1)));
             if (way == Way.Camera && Math.Abs(turnedX) > 40 && track.Seen > 2 && Math.Abs(thing.Y) < middle * 0.35 && passed < 120) Keep(swings, new[] { track.RawX + track.VX * gainX * passed, thing.X, then.X - was.X }, 40);
             track.X = aheadX + near * offX; track.Y = aheadY + near * offY;
             // Right after a long turn a wrong idea of the turn would look like speed.
             if (cut) track.VX = track.VY = 0;
-            else if (!grew && (way != Way.Camera || turned < 30)) { track.VX += pull * offX / passed; track.VY += pull * offY / passed; }
-            track.W += 0.4 * (thing.W - track.W); track.H += 0.4 * (thing.H - track.H);
+            else if (!grew && (way != Way.Camera || turned < 30)) { if (odd) pull *= 0.3; track.VX += pull * offX / passed; track.VY += pull * offY / passed; }
+            // While it still turns to a new one, a delay that is not known well would be taken for speed, and the view would swing.
+            if (fire != Fire.Tap && way != Way.Keys && track.Id == current && shown - chosenAt > 2 * lag + 200) Straight(track, x, y, shown, cut || grew);
+            // A bar that touches it makes it no larger.
+            bool worn = shown - track.BarAt < 3000 && track.BarOver > 0 && thing.H > track.H + 0.4 * track.BarOver && Math.Abs(thing.H - track.H - track.BarOver) < 6 + 0.25 * track.H;
+            double grows = worn ? 0 : 1 - Math.Exp(-passed / (odd ? 150 : 32));
+            track.W += grows * (thing.W - track.W); track.H += grows * (thing.H - track.H);
             explained[pair.Item3] = track.Off < Math.Max(3, 0.3 * turned);
             if (thing.Look != null && track.Look != null)
             {
@@ -620,8 +811,12 @@ internal sealed class Pilot
             }
             else if (thing.Look != null) track.Look = thing.Look.Copy();
             track.Went = way == Way.Camera ? Math.Max(track.Went, Math.Abs(thing.X - track.FirstX) + Math.Abs(thing.Y - track.FirstY)) : 1e9;
-            track.At = shown; track.Seen++; track.RawX = thing.X; track.RawY = thing.Y;
-            if (way != Way.Keys && track.Kind == 0) Keep(Film, new Rehearsal.Step { Id = track.Id, At = shown, X = x * gainX, Y = y * gainY, W = thing.W, H = thing.H }, 24000);
+            track.At = track.SeenItself = shown; track.Seen++; track.BarW = thing.BarW;
+            if (odd) { track.RawX = Flat(aheadX + offX - then.X); track.RawY = FlatY(aheadX + offX - then.X, aheadY + offY - then.Y); } else { track.RawX = thing.X; track.RawY = thing.Y; }
+            if (way == Way.Camera && track.Id == current && !cut && !odd) Compare(thing, shown);
+            if (track.Seen == 8) { track.FromX = track.X; track.FromY = track.Y; }
+            else if (track.Seen > 8 && turned < 30) track.Roams = Math.Max(track.Roams, Math.Abs((track.X - track.FromX) * gainX) + Math.Abs((track.Y - track.FromY) * gainY));
+            if (way != Way.Keys && track.Kind == 0 && track.Owner == 0) Keep(Film, new Rehearsal.Step { Id = track.Id, At = shown, X = x * gainX, Y = y * gainY, W = thing.W, H = thing.H }, 24000);
             if (way == Way.Camera && track.Id == current && track.Seen > 6)
             {
                 // Beside the middle in the direction in which it goes: it was aimed too far behind, or too far ahead.
@@ -635,8 +830,10 @@ internal sealed class Pilot
             if (used[i]) continue;
             Seen thing = things[i];
             if (tracks.Count >= 48) break;
-            tracks.Add(new Track { Id = next++, Kind = thing.Kind, X = AngleX(thing.X) / gainX + then.X, Y = AngleY(thing.X, thing.Y) / gainY + then.Y, W = thing.W, H = thing.H, At = shown, Born = shown, First = Joined(thing, tracks, then) ? 0 : way == Way.Camera ? Math.Sqrt(thing.X * thing.X + thing.Y * thing.Y) : 1e9, Seen = 1, RawX = thing.X, RawY = thing.Y, Off = 1e9, FirstX = thing.X, FirstY = thing.Y, Look = thing.Look == null ? null : thing.Look.Copy() });
+            tracks.Add(new Track { Id = next++, Kind = thing.Kind, Guessed = thing.Guessed, BarW = thing.BarW, X = AngleX(thing.X) / gainX + then.X, Y = AngleY(thing.X, thing.Y) / gainY + then.Y, W = thing.W, H = thing.H, At = shown, Born = shown, First = Joined(thing, tracks, then) ? 0 : way == Way.Camera ? Math.Sqrt(thing.X * thing.X + thing.Y * thing.Y) : 1e9, Seen = 1, RawX = thing.X, RawY = thing.Y, Off = 1e9, FirstX = thing.X, FirstY = thing.Y, Look = thing.Look == null ? null : thing.Look.Copy() });
         }
+        Belong(shown);
+        Carry(shown, then);
         // When everything changes at once, that was the light of the shot.
         if (reacted != null && !reacted.Reacted && changed * 2 <= Math.Max(2, met.Count)) { reacted.Reacted = true; Praise(reacted, 0.5); }
         if (way == Way.Camera && turned >= 24) Held(things, explained);
@@ -651,7 +848,10 @@ internal sealed class Pilot
         // Up and down has a measure of its own. A game can have another speed there, and the first measure is often rough.
         if (weightY > 0 && Math.Abs(wrongY / weightY) < 0.4) Rescale(1, 1 + 0.2 * wrongY / weightY, then);
         // Many short ways up and down also show which way is up. Turned around, it would run away from every target.
-        if (checkY && sentUp > 150 && Math.Abs(wentY) > 0.3 * sentUp) { if (wentY < 0) { Upside(then); lastShown = shown; return; } checkY = false; }
+        // A target that goes up and down itself blurs that, so it has to be as clear as a real turn.
+        if (checkY && sentUp > 150 && wentY < -0.5 * sentUp) { Upside(then); lastShown = shown; return; }
+        if (checkY && sentUp > 150 && wentY > 0.3 * sentUp) checkY = false;
+        if (sentUp > 4000) { sentUp *= 0.5; wentY *= 0.5; }
         // It turned toward the target right after measuring, and that was gone each time: the measure was wrong, or even the wrong way around.
         if (trust > 0.6) proved = true;
         if (way == Way.Camera && !proved && turned > 60)
@@ -679,6 +879,181 @@ internal sealed class Pilot
         lastShown = shown;
     }
 
+    // An arm, a shadow, or something thin in front can cut a figure in pieces for a moment. Pieces that together are where it was expected, and
+    // as large as it was, are still the one figure.
+    private List<Seen> Whole(List<Seen> things, Turned then, double shown)
+    {
+        if (things.Count < 2 || way == Way.Keys) return things;
+        foreach (Track track in tracks)
+        {
+            if (track.Seen < 6 || track.Kind != 0 || track.Owner != 0 || shown - track.At > 120) continue;
+            double passed = shown - track.At, x = (track.X + track.VX * passed - then.X) * gainX, y = (track.Y + track.VY * passed - then.Y) * gainY;
+            var parts = new List<int>();
+            double left = 1e9, right = -1e9, top = 1e9, bottom = -1e9, least = 1e9;
+            for (int i = 0; i < things.Count; i++)
+            {
+                Seen thing = things[i];
+                double atX = AngleX(thing.X), atY = AngleY(thing.X, thing.Y);
+                if (thing.Kind != track.Kind || thing.Guessed || Math.Abs(atX - x) > track.W * 0.55 || Math.Abs(atY - y) > track.H * 0.55) continue;
+                // Another target that comes by is no piece of this one.
+                if (tracks.Exists(delegate(Track one) { return one != track && one.Seen > 5 && one.Owner == 0 && one.Kind == track.Kind && Math.Abs(AngleX(one.RawX) - atX) + Math.Abs(AngleY(one.RawX, one.RawY) - atY) < 0.5 * Math.Max(one.W, one.H); })) continue;
+                parts.Add(i);
+                left = Math.Min(left, thing.X - thing.W / 2); right = Math.Max(right, thing.X + thing.W / 2); top = Math.Min(top, thing.Y - thing.H / 2); bottom = Math.Max(bottom, thing.Y + thing.H / 2);
+                least = Math.Min(least, Math.Abs(thing.W - track.W) / track.W + Math.Abs(thing.H - track.H) / track.H);
+            }
+            if (parts.Count < 2 || Math.Abs(right - left - track.W) / track.W + Math.Abs(bottom - top - track.H) / track.H > Math.Min(0.5, least)) continue;
+            things = new List<Seen>(things);
+            Seen all = things[parts[0]];
+            foreach (int i in parts) if (things[i].W * things[i].H > all.W * all.H) all = things[i];
+            // What it looks like did not change, only what is in front of it.
+            all.X = (left + right) / 2; all.Y = (top + bottom) / 2; all.W = right - left; all.H = bottom - top; if (track.Look != null) all.Look = track.Look.Copy();
+            for (int i = parts.Count - 1; i >= 0; i--) things.RemoveAt(parts[i]);
+            things.Add(all);
+        }
+        return things;
+    }
+
+    // What is where a target was expected is that target, also when it looks different: it lights up when it is hit, or something is in front
+    // of it. After a single shot it can be the next one instead.
+    private void Rejoin(List<Seen> things, List<Tuple<double, Track, int>> pairs, Turned then, double shown)
+    {
+        foreach (Track track in tracks)
+        {
+            if (track.Seen < 4 || track.Kind != 0 || track.Shots > 0 || track.Owner != 0 || pairs.Exists(delegate(Tuple<double, Track, int> one) { return one.Item2 == track; })) continue;
+            double passed = shown - track.At, x = (track.X + track.VX * passed - then.X) * gainX, y = (track.Y + track.VY * passed - then.Y) * gainY, least = 1e18;
+            int best = -1;
+            for (int i = 0; i < things.Count; i++)
+            {
+                Seen thing = things[i];
+                double area = thing.W * thing.H / Math.Max(1, track.W * track.H), farX = Math.Abs(AngleX(thing.X) - x), farY = Math.Abs(AngleY(thing.X, thing.Y) - y);
+                if (thing.Kind != track.Kind || area < 0.35 || area > 3 || farX > 0.6 * track.W + 4 || farY > 0.6 * track.H + 4 || farX + farY >= least || pairs.Exists(delegate(Tuple<double, Track, int> one) { return one.Item3 == i; })) continue;
+                least = farX + farY; best = i;
+            }
+            if (best >= 0) pairs.Add(Tuple.Create(least, track, best));
+        }
+    }
+
+    // By how much a thing moved, from its two edges. off: how far its middle is from where it was expected. more: how much larger it is.
+    private static double Edges(double off, double more, double size, ref bool odd)
+    {
+        double one = off - more / 2, other = off + more / 2, rough = Math.Max(2, 0.05 * size), first = 1 / (one * one + rough * rough), second = 1 / (other * other + rough * rough);
+        if (Math.Abs(more) > 6 + 0.25 * size) odd = true;
+        return (one * first + other * second) / (first + second);
+    }
+    private double Flat(double turn) { double x = turn * gainX; return way == Way.Camera ? focal * Math.Tan(Math.Max(-1.4, Math.Min(1.4, x / focal))) : x; }
+    private double FlatY(double turnX, double turnY) { double x = Flat(turnX), y = turnY * gainY; return way == Way.Camera ? Math.Tan(Math.Max(-1.4, Math.Min(1.4, y / focal))) * Math.Sqrt(focal * focal + x * x) : y; }
+
+    // Where a target was lately is laid along a straight line, and that gives its place and its speed. The line goes back as far as the last places
+    // still fit to it: long while it goes on evenly, so that a trembling outline hardly counts, and short right after it turned around.
+    private static readonly double[] Backs = { 300, 220, 160, 120, 90, 65, 45, 30, 18 };
+    private void Straight(Track track, double x, double y, double shown, bool broken)
+    {
+        if (broken) { track.Path.Clear(); return; }
+        if (track.Path.Count > 0 && shown - track.Path[track.Path.Count - 1][0] > 120) track.Path.Clear();
+        track.Path.Add(new[] { shown, x, y });
+        while (shown - track.Path[0][0] > Backs[0]) track.Path.RemoveAt(0);
+        int count = track.Path.Count;
+        if (count < 4) return;
+        double rough = Math.Max(1.2, 1.2 * track.Trembles);
+        foreach (double back in Backs)
+        {
+            int from = 0;
+            while (from < count - 3 && shown - track.Path[from][0] > back) from++;
+            double n = count - from, mt = 0, mx = 0, my = 0, tt = 0, tx = 0, ty = 0;
+            for (int i = from; i < count; i++) { double[] one = track.Path[i]; mt += (one[0] - shown) / n; mx += one[1] / n; my += one[2] / n; }
+            for (int i = from; i < count; i++) { double[] one = track.Path[i]; double t = one[0] - shown - mt; tt += t * t; tx += t * (one[1] - mx); ty += t * (one[2] - my); }
+            if (tt <= 0) return;
+            double vx = tx / tt, vy = ty / tt, endX = mx - vx * mt, endY = my - vy * mt, offX = 0, offY = 0, late = 0;
+            // How far beside the line the last places are, all to the same side
+            for (int i = count - 1; i >= from && (shown - track.Path[i][0] < 5 || late < 1); i--) { double[] one = track.Path[i]; offX += one[1] - endX - vx * (one[0] - shown); offY += one[2] - endY - vy * (one[0] - shown); late++; }
+            double off = Math.Sqrt(Math.Pow(offX * gainX / late, 2) + Math.Pow(offY * gainY / late, 2));
+            if (off > rough && from < count - 4 && back != Backs[Backs.Length - 1]) continue;
+            track.X = endX; track.Y = endY; track.VX = vx; track.VY = vy;
+            return;
+        }
+    }
+
+    // For how long the speed of a target is taken together, in milliseconds. An outline trembles to both sides. Only what stays on one side
+    // is a target that goes another way, and then the old speed is worth nothing.
+    private static double Steady(Track track, double offX, double offY, double passed)
+    {
+        double part = 1 - Math.Exp(-passed / 30);
+        track.WideX += part * (offX - track.WideX); track.WideY += part * (offY - track.WideY);
+        double rest = Math.Sqrt(Math.Pow(offX - track.WideX, 2) + Math.Pow(offY - track.WideY, 2)), wide = Math.Sqrt(track.WideX * track.WideX + track.WideY * track.WideY);
+        double turns = Math.Max(0, Math.Min(1, (wide - Math.Max(1.5, 1.2 * track.Trembles)) / Math.Max(1.5, track.Trembles)));
+        track.Trembles += (1 - Math.Exp(-passed / 250)) * (rest - track.Trembles);
+        return 70 - 48 * turns;
+    }
+
+    // While the figure is hidden or lights up, its bar still shows where it goes.
+    private void Carry(double shown, Turned then)
+    {
+        foreach (Track bar in tracks)
+        {
+            if (bar.Owner == 0 || bar.At != shown || bar.Seen < 4) continue;
+            Track figure = ById(bar.Owner);
+            if (figure == null || figure.At == shown || figure.Shots > 0 || figure.Seen < 4 || shown - figure.SeenItself > 400 || shown - figure.BarAt > 1000) continue;
+            figure.RawX = bar.RawX - bar.OwnX; figure.RawY = bar.RawY - bar.OwnY;
+            double passed = shown - figure.At, x = AngleX(figure.RawX) / gainX + then.X, y = AngleY(figure.RawX, figure.RawY) / gainY + then.Y;
+            // The end of a bar moves when it gets shorter, so it only corrects.
+            figure.X += figure.VX * passed; figure.Y += figure.VY * passed;
+            figure.X += 0.4 * (x - figure.X); figure.Y += 0.4 * (y - figure.Y);
+            figure.VX += 0.2 * (bar.VX - figure.VX); figure.VY += 0.2 * (bar.VY - figure.VY);
+            figure.At = shown;
+        }
+    }
+
+    // How late the picture is, from following itself. A hand that follows never turns quite evenly, and each change of its speed comes back in
+    // the picture after the same time. The delay with which both fit best is the right one, and how large it comes back says whether the
+    // measure of the view is right.
+    private const int Delays = 44;
+    private const double DelayStep = 4;
+    private sealed class Echo { public double At, X, Y; public double[] TurnX = new double[Delays], TurnY = new double[Delays]; }
+    private readonly List<Echo> echoes = new List<Echo>();
+    private readonly double[] both = new double[Delays], turnsOnly = new double[Delays];
+    private double seenOnly, compared;
+    private int echoOf;
+    private void Compare(Seen thing, double shown)
+    {
+        if (echoOf != current || echoes.Count > 0 && shown - echoes[echoes.Count - 1].At > 60) { echoes.Clear(); echoOf = current; }
+        var next = new Echo { At = shown, X = AngleX(thing.X), Y = AngleY(thing.X, thing.Y) };
+        for (int i = 0; i < Delays; i++) { Turned turn = TurnedAt(shown - (i + 1) * DelayStep); next.TurnX[i] = turn.X; next.TurnY[i] = turn.Y; }
+        echoes.Add(next);
+        if (echoes.Count < 3) return;
+        if (echoes.Count > 3) echoes.RemoveAt(0);
+        Echo a = echoes[0], b = echoes[1], c = echoes[2];
+        double first = b.At - a.At, second = c.At - b.At, part = first / (first + second);
+        if (first < 2 || second < 2) return;
+        double x = b.X - a.X - (c.X - a.X) * part, y = b.Y - a.Y - (c.Y - a.Y) * part;
+        // A jump of the outline that no turn explains says nothing.
+        double largest = 0, all = first + second;
+        for (int i = 0; i < Delays; i++) largest = Math.Max(largest, Math.Abs(b.TurnX[i] - a.TurnX[i] - (c.TurnX[i] - a.TurnX[i]) * part) * Math.Abs(gainX) + Math.Abs(b.TurnY[i] - a.TurnY[i] - (c.TurnY[i] - a.TurnY[i]) * part) * Math.Abs(gainY));
+        if (Math.Abs(x) + Math.Abs(y) > Math.Max(20, 1.5 * largest)) return;
+        double fades = Math.Exp(-all / 2 / 2500);
+        seenOnly = seenOnly * fades + x * x + y * y; compared += all / 2; if (Math.Abs(x) + Math.Abs(y) > 4) heard++;
+        for (int i = 0; i < Delays; i++)
+        {
+            double tx = (b.TurnX[i] - a.TurnX[i] - (c.TurnX[i] - a.TurnX[i]) * part) * gainX, ty = (b.TurnY[i] - a.TurnY[i] - (c.TurnY[i] - a.TurnY[i]) * part) * gainY;
+            both[i] = both[i] * fades - x * tx - y * ty; turnsOnly[i] = turnsOnly[i] * fades + tx * tx + ty * ty;
+        }
+        int best = 0;
+        for (int i = 1; i < Delays; i++) if (Fit(i) > Fit(best)) best = i;
+        double fit = Fit(best), now = Fit((int)Math.Max(0, Math.Min(Delays - 1, Math.Round(lag / DelayStep) - 1)));
+        // A few large turns say as much as many small ones.
+        bool clear = fit > 0.6 && compared > 60 && heard > 3 || fit > 0.25 && compared > 500 && heard > 10;
+        echoing = clear ? both[best] / turnsOnly[best] : 0;
+        bestFor = clear && Math.Abs(best - bestWas) <= 1 && fit > now * 1.15 + 0.03 && best < Delays - 1 ? bestFor + second : 0;
+        bestWas = best;
+        if (bestFor > (fit > 0.6 ? 20 : 120)) { lag = Math.Max(8, lag + (1 - Math.Exp(-second / (fit > 0.6 ? 40 : 200))) * ((best + 1) * DelayStep - lag)); lagFirst = lag; }
+    }
+    private double bestFor;
+    private int bestWas, heard;
+    // How much of what the picture did is explained by the turns with this delay, from 0 to 1. A turn that the picture does not show counts against it.
+    private double Fit(int i) { return seenOnly <= 0 ? 0 : Math.Max(0, (2 * both[i] - turnsOnly[i]) / seenOnly); }
+    // How far the picture went for each turn, for what was expected. 0: not known.
+    private double echoing;
+    private void Unheard() { echoes.Clear(); Array.Clear(both, 0, Delays); Array.Clear(turnsOnly, 0, Delays); seenOnly = compared = echoing = bestFor = 0; heard = 0; }
+
     // The measure is wrong and is taken again. For looking around it is still good enough, or nothing would ever come into view again.
     private void Forget()
     {
@@ -687,7 +1062,7 @@ internal sealed class Pilot
         else if (knownX == 0) { knownX = gainX; knownY = gainY; }
         astray = 0; proved = false;
         forgotAt = lastShown; deaf = false;
-        lastBad = -1; trust = 0; gainX = 0; stage = 0; early = null; tracks.Clear();
+        lastBad = -1; trust = 0; gainX = 0; stage = 0; early = null; tracks.Clear(); Unheard();
     }
 
     // What the targets of this game look like is learned from what the shots do. Until they did something, every look is as good as another.
@@ -716,7 +1091,8 @@ internal sealed class Pilot
 
     private void Praise(Track track, double weight)
     {
-        if (track.Look == null || track.Kind != 0) return;
+        // What a guessed figure looks like is not known, only what its bar does.
+        if (track.Look == null || track.Kind != 0 || track.Guessed) return;
         if (weight >= 1) memory.Prove(track.Look, true);
         // The shots before this one were not wasted: it only takes several.
         memory.Learn(track.Look, weight + track.Blamed, 0);
@@ -726,7 +1102,7 @@ internal sealed class Pilot
 
     private void Blame(Track track)
     {
-        if (track.Look == null || track.Kind != 0) return;
+        if (track.Look == null || track.Kind != 0 || track.Guessed) return;
         if (track.Worth >= 0) accuracy -= 0.1 * accuracy;
         // Who misses often cannot tell much from a miss.
         double weight = Math.Min(1, -Math.Log(1 - Math.Min(0.63, accuracy)));
@@ -754,6 +1130,11 @@ internal sealed class Pilot
             // Something is still there. It can look different, because something else is in front of it now.
             if (farX < thing.W / 2 && farY < thing.H / 2) return false;
             if (Alike(thing, new Seen { W = track.W, H = track.H, Kind = track.Kind }) && (farX + farY < size || Math.Abs(thing.X - track.RawX) + Math.Abs(thing.Y - track.RawY) < 4)) return false;
+            // It is only taken for the bar of a figure now.
+            if (thing.Guessed && !track.Guessed && IsBar(BoxOf(track), High)) return false;
+            // A figure still wears it, in the same place. Then only the trace of it was lost, and no shot took it away.
+            if (track.Owner != 0 && Alike(thing, BoxOf(track))) foreach (Seen body in things)
+                if (body.Kind == 0 && body.W * body.H > 1.5 * thing.W * thing.H && Math.Abs(thing.X - body.X - track.OwnX) + Math.Abs(thing.Y - body.Y - track.OwnY) < Math.Max(12, size)) return false;
         }
         return true;
     }
@@ -790,7 +1171,7 @@ internal sealed class Pilot
     {
         if (track.Shots == 0 || fire != Fire.Tap) return;
         // A bar that got shorter was hit too.
-        bool hit = gone || BarsOnly && track.ShotW > 0 && track.W < track.ShotW * 0.94;
+        bool hit = gone || BarsOnly && track.ShotW > 0 && track.W < track.ShotW * 0.94 || track.HurtAt > track.ShotAt;
         if (hit) { Hits++; if (track.Wasted > 0) tough = Math.Max(tough, Math.Min(8, track.Wasted + 1)); track.Wasted = 0; wastedBars = 0; }
         else
         {
@@ -846,6 +1227,8 @@ internal sealed class Pilot
     private double flickers, brief = 60, flickeredAt = -1e9;
     private void Doubt(Track track, Turned then, double now)
     {
+        // A bar comes and goes with its figure. That says nothing more than the figure does.
+        if (track.Owner != 0) return;
         double stayed = track.At - track.Born;
         // What only came into view or left it because the view turned says nothing. In the middle it can be the same thing that goes on as a new one.
         if (track.ShotAt > 0 || stayed < 30 || stayed > 400 || track.First < focal * 0.1) return;
@@ -888,6 +1271,9 @@ internal sealed class Pilot
             double far = Math.Sqrt(x * x + y * y);
             bool doubtful = Doubtful(track);
             if (doubtful && !any) continue;
+            // The figure comes before its bar, as long as shots on it do something or nobody knows, and unless the bar proved to be what counts.
+            Track figure = ById(track.Owner);
+            if (figure != null && now - figure.At < 120 + lag && !Doubtful(figure) && (figure.Worth > -0.2 || track.Worth < 0.3 && (partsTried || figure.Worth > -0.35))) continue;
             // The area in which it takes targets grows with the time that something has been there.
             if (track.Id != current && far > ring && track.At - track.Born < proof) continue;
             // It stays with one until that is gone, instead of jumping between two that are equally near.
@@ -898,11 +1284,16 @@ internal sealed class Pilot
             far -= Style.Closest * 8 * Math.Max(track.W, track.H);
             // What does not react to shots comes last. It may only have the color of a target.
             if (track.Wasted >= Math.Max(4, tough + 3)) far += 1e6;
-            far += focal * (doubtful ? 4 : 1 - track.Worth);
+            // What was held on for long without any effect makes room for something else, and sooner when it never moves by itself. What looks
+            // the same is worth the same, so this never makes it change between two that are alike.
+            double worth = fire == Fire.Tap ? track.Worth : Math.Min(track.Worth, -track.Blamed / (1 + track.Blamed));
+            far += focal * (doubtful ? 4 : fire == Fire.Tap || worth >= -0.1 ? 1 - worth : 1 - 4 * worth + (track.Roams < 0.5 * Math.Max(track.W, track.H) ? 3 : 0));
             // Where the middle of it is shows only when all of it is in view.
             if (track.Look != null && Cut(track.RawX, track.RawY, track.W, track.H)) far += focal * 0.5;
             if (far < least) { least = far; best = track; }
         }
+        // A part of a figure gets a short try only, whether it can be hit or not.
+        if (best != null && best.Id == current && best.Owner != 0 && now - chosenAt > 1500 && best.Worth < 0.3) partsTried = true;
         int was = current;
         current = best == null ? 0 : best.Id;
         if (current != was) chosenAt = now;
@@ -920,6 +1311,7 @@ internal sealed class Pilot
     public Act Decide(List<Seen> fresh, double now, double cursorX = 0, double cursorY = 0)
     {
         var act = new Act();
+        if (!met && fresh != null) met = fresh.Exists(delegate(Seen one) { return one.Kind == 0; });
         if (way == Way.Camera && gainX == 0)
         {
             if (fresh != null && fresh.Exists(delegate(Seen one) { return one.Kind == 0; })) emptyAt = -1;
@@ -927,7 +1319,7 @@ internal sealed class Pilot
             // The view turns, but too much goes on in the picture to measure it. What was known before is better than nothing.
             bool blurred = knownX != 0 && !deaf && now - forgotAt > 2000;
             // Nothing to measure with is in view, but how far it turns was known before. That is enough to look around.
-            if (knownX == 0 && !Ahead && emptyAt > 0 && now - emptyAt > Unseen) return Feel(now);
+            if (knownX == 0 && !Ahead && emptyAt > 0 && now - emptyAt > (met ? Lost : Unseen)) return Feel(now);
             if (!blurred && (knownX == 0 || emptyAt < 0 || now - emptyAt < 700)) return fresh == null ? act : Measure(fresh, lastShown, now);
             gainX = knownX; gainY = knownY; trust = 0; stage = 0; early = null;
         }
@@ -938,28 +1330,24 @@ internal sealed class Pilot
         // Many games first turn by all that came in since the last picture and shoot then. A turn right after a shot would take it along.
         if (way == Way.Camera && fire == Fire.Tap && now - lastShot < Math.Min(50, every * 1.1 + 2)) { lastDecided = now; return act; }
         Track track = Choose(now, atX, atY);
-        if (track == null && test < 0) test = 0;
+        if (track == null && test != 0) { test = 0; asideX = 0; }
         if (lastDecided > 0 && now - lastDecided < 100) { if (track != null) Aiming += now - lastDecided; }
         double step = lastDecided > 0 ? Math.Min(100, now - lastDecided) : 0;
         lastDecided = now;
         if (track == null) { act.Down = down = false; carryX = carryY = 0; lastBad = now; return way == Way.Camera ? Search(now) : act; }
         Found(track, now);
-        if (way == Way.Camera && test != 0)
+        if (test < 0) { test = 0; asideX = 0; sightAt = now + 4000; }
+        if (way == Way.Camera && test == 0 && sightAt > 0 && now - sightAt > 2000 && track.Id != passedId && track.At == lastShown && Math.Abs(track.RawX) < 3 && Math.Abs(track.RawY) < 3)
         {
-            // Away for a moment, then back
-            if (test < 0) { act.Dx = -aside * testStep; test = 0; sightAt = now + 4000; Turn(act.Dx, 0, now); act.Move = true; }
-            act.Down = down = false; lastBad = now;
-            return act;
-        }
-        if (way == Way.Camera && sightAt > 0 && now - sightAt > 2000 && track.At == lastShown && Math.Abs(track.RawX) < 3 && Math.Abs(track.RawY) < 3)
-        {
-            testStep = (int)Math.Max(1, Math.Round((Math.Max(24, track.W) + 16) / Math.Abs(gainX)));
-            test = 1; testedAt = now; act.Dx = aside * testStep; act.Move = true; act.Down = down = false;
-            Turn(act.Dx, 0, now);
-            return act;
+            // So little that it stays on a target meanwhile
+            asideX = aside * Math.Max(5, 0.3 * track.W / 2) / Math.Abs(gainX);
+            test = 1; testedAt = now; passedId = track.Id;
         }
         // The picture is old by the time it is seen, and the input takes a moment to count.
-        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + (usedLead = Style.Ahead + varied * Style.Vary))), behind = 0, part = 1, goX = track.X + track.VX * ahead, goY = track.Y + track.VY * ahead;
+        double ahead = Math.Max(0, Math.Min(260, now - track.At + lag + (usedLead = Style.Ahead + varied * Style.Vary))), behind = 0, part = 1, goX, goY;
+        // The longer it was not seen, the less its last speed says. Without that, the view would run away with it.
+        double blind = now - track.At - every * 1.5 - 20, known = blind <= 0 ? ahead : Math.Max(0, ahead - blind) + 80 * (1 - Math.Exp(-blind / 80));
+        goX = track.X + track.VX * known + asideX; goY = track.Y + track.VY * known;
         // What the last picture does not show yet of the turn. A long one can end a little beside the target.
         Turned then = track.At == lastShown ? taken : TurnedAt(track.At - lag);
         double open = way == Way.Camera ? Math.Abs((sentX - then.X - track.VX * lag) * gainX) + Math.Abs((sentY - then.Y - track.VY * lag) * gainY) : 0;
@@ -969,8 +1357,30 @@ internal sealed class Pilot
         // when it swings from side to side.
         Swing(track, half, step, cursorX, cursorY);
         double gapX = (goX - atX) * gainX, gapY = (goY - atY) * gainY, gap = Math.Sqrt(gapX * gapX + gapY * gapY);
-        behind = now - chosenAt < 2 * lag + 200 ? 0 : Style.Smooth * (0.5 + 2.5 * swing) * Math.Max(0, Math.Min(1, (3 - gap / half) / 2));
-        if (behind > 1)
+        behind = now - chosenAt < 2 * lag + 200 ? 0 : Style.Smooth * (0.5 + 2.5 * swing) * Math.Max(0, Math.Min(1, (2.5 - 2 * gap / half) / 2));
+        bool follows = fire != Fire.Tap && Style.Smooth > 0 && now - chosenAt >= 2 * lag + 200 && gap < 6 * half;
+        if (!follows) handOn = 0;
+        if (follows)
+        {
+            // A hand that follows goes at the speed of the target, and brings back what is missing beside that: hardly anything while it is well
+            // inside the target, and quickly near the edge. So neither a trembling outline nor each new picture jerks the view.
+            double time = step > 0 ? step : 8, soft = Style.Smooth / 20 * (way == Way.Cursor ? 1.25 : 1);
+            if (handOn != track.Id) { handOn = track.Id; handX = track.VX; handY = track.VY; handAtX = atX; handAtY = atY; }
+            // Where the cursor is said to be can be a moment old. What was sent to it last is newer, unless something else moved it.
+            if (way == Way.Cursor && Math.Abs(handAtX - atX) + Math.Abs(handAtY - atY) < half + 60 * (Math.Abs(handX) + Math.Abs(handY))) { atX = handAtX; atY = handAtY; gap = Math.Sqrt(Math.Pow(goX - atX, 2) + Math.Pow(goY - atY, 2)); }
+            double apart = Math.Sqrt(Math.Pow((track.VX - handX) * gainX, 2) + Math.Pow((track.VY - handY) * gainY, 2)) * 100 / half;
+            double turn = 1 - Math.Exp(-time / (soft * Blend(apart, 0.1, 0.8, 30, 5)));
+            // A slow or large target leaves time for a soft hand. What crosses its own size in a moment does not.
+            double pace = Math.Sqrt(Math.Pow(track.VX * gainX, 2) + Math.Pow(track.VY * gainY, 2)) * 100 / half, slow = soft * Blend(pace, 0.6, 2.5, 120, 80);
+            part = 1 - Math.Exp(-time / Blend(gap / half, 0.3, 2, slow, soft * Blend(pace, 0.6, 2.5, 50, 25)));
+            // It goes a little slower than the target, and so a little behind its middle. Most turns come back from there, so the way back is short.
+            double trail = Blend(pace, 1, 2.5, 0.5, 0.7);
+            handX += turn * (track.VX - handX); handY += turn * (track.VY - handY);
+            goX = atX + (goX - atX) * part + trail * handX * time + carryX; goY = atY + (goY - atY) * part + trail * handY * time + carryY;
+            handAtX = goX; handAtY = goY;
+            carryX = way == Way.Camera ? goX - atX - Math.Round(goX - atX) : 0; carryY = way == Way.Camera ? goY - atY - Math.Round(goY - atY) : 0;
+        }
+        else if (behind > 1)
         {
             // A part of the way each time. It goes for a place a little further ahead, or it would always trail behind what moves.
             part = 1 - Math.Exp(-(step > 0 ? step : 8) / behind);
@@ -999,7 +1409,8 @@ internal sealed class Pilot
         // On it: the last picture was where it was expected, and either the way of the view is well known or the picture itself shows it in the middle.
         bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half * Style.Near + 1, on = sure && left < 0.6 * half * Style.Near && (seenOn && open < half * Style.Near || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half * Style.Near);
         // If it does not get there, the measure is wrong, for example because the game zoomed in.
-        if (seenOn || lastBad < 0 || now - lastBad > 3000) lastBad = now;
+        // A target that is hard to stay on is no reason for that, as long as each turn still shows in the picture as far as it should.
+        if (seenOn || lastBad < 0 || now - lastBad > 3000 || echoing > 0.7 && echoing < 1.4) lastBad = now;
         else if (way == Way.Camera && now - lastBad > (checkX || checkY ? 600 : 1200) + 4 * lag) { Forget(); act.Down = down = false; return act; }
         Error = Error == 0 ? shownOff : Error + 0.05 * (shownOff - Error);
         if (shownOff < half) OnTarget += step;
@@ -1009,7 +1420,36 @@ internal sealed class Pilot
             if (on || down && shownOff < 1.15 * half) lastOn = now;
             act.Down = down = now - lastOn < 50;
             // Held down on it for long without any effect
-            if (down && shownOff < half) { track.Fired += step; if (track.Fired > 1200) { Blame(track); track.Fired = 0; } }
+            if (down && shownOff < half)
+            {
+                track.Fired += step; track.Spent += step; track.FiredAt = now;
+                if (track.Owner != 0 && track.Fired > 1000) { partsTried = true; track.Fired = 0; }
+                else if (track.Fired > enough)
+                {
+                    Blame(track); track.Fired = 0;
+                    // The time until this happens grows, so its parts get another short try now and then.
+                    if (enough > 10000) partsTried = false;
+                    // Nothing that was tried did anything. Then it may take longer, or never show, and changing all the time helps nobody.
+                    if (BarsOnly)
+                    {
+                        double before = Under[under];
+                        under = (under + 1) % (underWorks > 1 ? 2 : Under.Length);
+                        // Shots did something, and now they do not in any place: then it is the other end of the bar that stays.
+                        if (underWorks > 1 && under == 0)
+                        {
+                            fromLeft = !fromLeft;
+                            foreach (Track one in tracks) if (one.Guessed && one.BarW > 0)
+                            {
+                                double other = (fromLeft ? -1 : 1) * Math.Max(0, one.W - one.BarW);
+                                one.Path.Clear(); one.RawX += other; one.X += other / (way == Way.Camera ? gainX : 1);
+                            }
+                        }
+                        // What is known of the bar goes along, or a bar that is half empty would not be taken for the same one.
+                        if (way == Way.Camera) foreach (Track one in tracks) if (one.Guessed) { one.Path.Clear(); one.Y += (Under[under] - before) * one.W / gainY; one.RawY += (Under[under] - before) * one.W; }
+                    }
+                    if (!BarsOnly || under == 0) enough = Math.Min(60000, enough * 2);
+                }
+            }
         }
         else if (fire == Fire.Tap && on && now - lastShot >= Math.Min(cooldown, 60) + Style.Pause)
         {
@@ -1021,7 +1461,7 @@ internal sealed class Pilot
                 track.Reacted = false;
                 if (Doubtful(track)) goodAt = now;
             }
-            track.ShotAt = lastShot = now; track.ShotW = track.W; track.Shots++; Shots++;
+            track.ShotAt = lastShot = now; track.ShotW = track.W; track.Shots++; Shots++; track.Spent += 50;
             track.ShotLead = usedLead; track.ShotOff = shownOff / half; track.ShotPace = Math.Sqrt(Math.Pow(track.VX * gainX, 2) + Math.Pow(track.VY * gainY, 2)) * 100 / half;
         }
         return act;
@@ -1075,21 +1515,24 @@ internal sealed class Pilot
 
     // Nothing to measure with has come into view, and how far the mouse turns the view is not known. So it turns slowly and then faster,
     // until something is there.
-    private const double Unseen = 6000;
-    private double startedAt = -1, feltAt = -1e9, feel;
+    private const double Unseen = 6000, Lost = 1500;
+    private bool met, measured;
+    private double startedAt = -1, feltAt = -1e9, feel, feelUp;
     private Act Feel(double now)
     {
         double passed = now - feltAt;
         feltAt = now;
-        if (passed > 100) { feel = 0; return new Act(); }
-        double since = now - emptyAt - Unseen;
-        feel += passed * Math.Min(3, 0.2 * Math.Pow(2, since / 1500));
-        var act = new Act { Dx = (int)feel };
-        feel -= act.Dx;
-        act.Move = act.Dx != 0;
+        if (passed > 100) { feel = feelUp = 0; return new Act(); }
+        double since = now - emptyAt - (met ? Lost : Unseen), pace = Math.Min(3, 0.2 * Math.Pow(2, since / 1500));
+        feel += passed * pace;
+        // Something was in view before, so the turns to measure lost it, and that can be up or down as well. Then it also goes up and down, further each time.
+        if (met) feelUp += passed * pace * Math.Cos(2 * Math.PI * since / 5000);
+        var act = new Act { Dx = (int)feel, Dy = (int)feelUp };
+        feel -= act.Dx; feelUp -= act.Dy;
+        act.Move = act.Dx != 0 || act.Dy != 0;
         // What comes into view only seems to move until the view stands still again.
         waitUntil = now + 250; early = null;
-        Turn(act.Dx, 0, now);
+        Turn(act.Dx, act.Dy, now);
         return act;
     }
 
@@ -1103,7 +1546,13 @@ internal sealed class Pilot
         if (passed > 100) passed = paceX = paceY = 0;
         if (now - foundAt < Style.Patience || seek == 1 && restX == 0 && restY == 0 && (Ahead || now < stayUntil)) return act;
         // Once all around without anything: back to where they were, and again from there.
-        if (seek > Turns.Count && restX == 0 && restY == 0) seek = 0;
+        if (restX == 0 && restY == 0)
+        {
+            bool around = seek >= 2;
+            if (seek > Turns.Count) seek = 0;
+            // How far the view turns was only measured in this round, and never showed to be right. If it turns much further, it flew past everything, so that is measured anew.
+            if (around && measured && !proved && trust < 0.5 && met) { seek = 0; knownX = knownY = 0; gainX = 0; stage = 0; early = null; tracks.Clear(); probe = 30; emptyAt = now - Lost; return act; }
+        }
         if (restX == 0 && restY == 0)
         {
             if (seek == 0)
@@ -1152,6 +1601,15 @@ internal sealed class Pilot
         return all;
     }
     private double carryX, carryY, chosenAt;
+    // How fast the hand goes while it follows, where it is, and which target it follows
+    private double handX, handY, handAtX, handAtY;
+    private int handOn;
+    // From first to last, while at goes from low to high
+    private static double Blend(double at, double low, double high, double first, double last) { double part = Math.Max(0, Math.Min(1, (at - low) / (high - low))); return first * Math.Pow(last / first, part); }
+    // How long the weapon is held on something without any effect before that counts against it
+    private double enough = 1500;
+    // Shots on the small parts of a figure did no more than those on the figure itself.
+    private bool partsTried;
 
     // How much the aim swings from one side of the target to the other. 0: not at all. 1: all the time.
     private double swing, sideX, sideY, swungAt = -1e9;
@@ -1174,7 +1632,8 @@ internal sealed class Pilot
     {
         var found = new List<Course>();
         foreach (Track track in tracks)
-            if (track.Kind == kind && track.Seen > 1 && now - track.At < 200)
+            // The bar of a figure is no thing of its own to run to or away from.
+            if (track.Kind == kind && track.Seen > 1 && now - track.At < 200 && !(track.Owner != 0 && IsBar(BoxOf(track), High)))
                 found.Add(new Course { X = track.X + track.VX * (now - track.At + lag), Y = track.Y + track.VY * (now - track.At + lag), VX = track.VX, VY = track.VY, W = track.W, H = track.H, Known = track.Seen > 3 });
         // The largest first: small patches beside a figure are parts of it.
         found.Sort(delegate(Course a, Course b) { return (b.W * b.H).CompareTo(a.W * a.H); });

@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Controller } = require('../src/controller.cjs');
 const { GameSetups } = require('../src/game-setups.cjs');
 const { Improver } = require('../src/improve.cjs');
-const { PlayLearning, DIALS, dialsFor } = require('../src/play-learning.cjs');
+const { PlayLearning, DIALS, dialsFor, mechanicsOf } = require('../src/play-learning.cjs');
 const { ShotLearner, nearFrom } = require('../src/shot-learning.cjs');
 const { Restarts } = require('../src/restarts.cjs');
 const { adviceIn, questionFor } = require('../src/game-coach.cjs');
@@ -62,6 +62,44 @@ test('only what matters in a game is tried', () => {
   assert.ok(!('close' in dialsFor({ how: 'cursor', fire: 'tap', keys: walk })));
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { quick: ['Space'] }, avoid: [{}] })), ['early']);
   assert.deepEqual(Object.keys(dialsFor({ how: 'keys', fire: 'none', keys: { left: ['A'], right: ['D'] }, avoid: [{}] })), ['room', 'calm']);
+});
+
+test('game transfer uses matching mechanics from distinct games and only proposes relevant tuning', (t) => {
+  const owner = new PlayLearning({ file: path.join(folderFor(t), 'play.json'), native: {} });
+  const goal = { how: 'camera', fire: 'tap', keys: { left: ['A'], right: ['D'] } }, mechanics = mechanicsOf(goal);
+  const saved = { key: 'third|camera|tap' };
+  const example = (key, ahead, kind = mechanics) => ({ key, mechanics: kind, improver: { kept: 3, best: { ahead, reload: 4000 } } });
+  owner.items = [example('first|camera|tap', 20), example('first|camera|hold', 100), example('irrelevant|camera|tap', 100, mechanicsOf({ ...goal, fire: 'hold' }))];
+  assert.equal(owner.hintFor(saved, goal), null);
+  owner.items.push(example('second|camera|tap', 60));
+  assert.deepEqual(owner.hintFor(saved, { ...goal, keys: { left: ['Left'], right: ['Right'] } }), { ahead: 40 });
+  assert.equal(owner.hintFor(saved, { ...goal, runs: {} }), null);
+  const improver = new Improver(dialsFor(goal), null, { hint: owner.hintFor(saved, goal) });
+  improver.next();
+  assert.equal(improver.best.ahead, 0);
+  assert.equal(improver.trial.way.ahead, 40);
+});
+
+test('different modes in the same game keep independent tuning and survive a restart', async (t) => {
+  const file = path.join(folderFor(t), 'play.json'), front = { app: 'A made-up game', title: 'One', foreground: '1' }, window = { handle: '1', area: { x: 0, y: 0, width: 800, height: 600 } };
+  const owner = new PlayLearning({ file, native: {} });
+  const goal = { how: 'camera', fire: 'tap' }, other = { ...goal, targetsFrom: 'ahead' };
+  const first = await owner.begin(front, goal, window);
+  first.improver.set({ ahead: 40 });
+  await first.close();
+  const second = await owner.begin(front, other, window);
+  assert.notEqual(first.saved.key, second.saved.key);
+  assert.equal(second.improver.best.ahead, 0);
+  second.improver.set({ ahead: -20 });
+  await second.close();
+  const restored = new PlayLearning({ file, native: {} });
+  const again = await restored.begin(front, goal, window);
+  assert.equal(again.saved.id, first.saved.id);
+  assert.equal(again.improver.best.ahead, 40);
+  const mode = await restored.begin(front, other, window);
+  assert.equal(mode.saved.id, second.saved.id);
+  assert.equal(mode.improver.best.ahead, -20);
+  assert.equal(restored.sameGame(mode.saved).length, 2);
 });
 
 test('the points are told from a clock, ammunition, and an old record', { skip: !sense }, () => {

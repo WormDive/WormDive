@@ -7,7 +7,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { whatItSays, linesOf } = require('../src/round-words.cjs');
 const { GameSetups, gameOf, worked, keepable } = require('../src/game-setups.cjs');
-const { Playing, trouble } = require('../src/playing.cjs');
+const { Playing, trouble, playSummary } = require('../src/playing.cjs');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/controller.cjs');
 const { WordSense } = require('../src/word-sense.cjs');
@@ -26,6 +26,7 @@ test('the PC finds the view again, leaves bars alone, jumps in time, and rests i
   // It looks around in one even turn, without jumps and stops.
   for (const kind of ['sky', 'behind', 'floor']) for (const one of of(kind)) assert.ok(one.jump > 0 && one.jump < 0.06 && one.rests < 0.05, JSON.stringify(one));
   for (const kind of ['plain', 'bars', 'onlybars', 'health']) for (const one of of(kind)) assert.ok(one.hits > 300 && one.hits / one.shots > 0.85, JSON.stringify(one));
+  assert.deepEqual(of('mixedbars'), [{ kind: 'mixedbars', body: true, bar: false, own: true, avoid: true, alone: true }]);
   // What is wider than a jump is long cannot be crossed by anybody.
   const runs = of('run').filter(({ air, pace, wide }) => air * 0.8 > (wide + 40) / pace);
   assert.ok(runs.length > 30);
@@ -77,6 +78,31 @@ test('hands that rest are no mistake to report', () => {
   assert.match(trouble(state, { how: 'camera' }), /Nothing that fits/);
   assert.equal(trouble({ ...state, resting: 'the picture stands still' }, { how: 'camera' }), null);
   assert.equal(trouble({ ...state, targetSeenPercent: 40, lookingAround: true }, { how: 'camera' }), null);
+});
+
+test('words from an old round cannot end the new round, and only one read per round runs at a time', async () => {
+  const world = pretend({}, 'Score 12');
+  await world.look();
+  let release;
+  world.play.words = () => new Promise((resolve) => { release = resolve; });
+  const old = world.look({ scenes: 1, sinceTargetSeconds: 3 });
+  await delay(0);
+  const finishOld = release;
+  await world.look({ scenes: 2 });
+  assert.equal(release, finishOld);
+  world.play.again();
+  finishOld('Play again');
+  await old;
+  assert.equal(world.sent('quit').length, 0);
+  world.play.words = async () => 'Play again';
+  await world.look({ scenes: 1, sinceTargetSeconds: 3 });
+  assert.equal(world.sent('quit').length, 1);
+});
+
+test('a short or failed play records its reason and observed counts rather than merely 0 seconds', () => {
+  assert.equal(playSummary({ seconds: 0, looksPerSecond: 0, targetSeenPercent: 0, onTargetPercent: null, ended: 'another window came forward' }), 'played for 0 s, 0 looks/s, 0% target seen, ended: another window came forward');
+  assert.equal(playSummary({ ended: 'The helper stopped.' }), 'play did not complete, ended: The helper stopped.');
+  assert.match(playSummary({ seconds: 5, shots: 0, hits: 0, onTargetPercent: 0, ended: 'time' }), /0 hits with 0 shots.*0% on target/);
 });
 
 test('what worked in a game is there the next time, also after a restart, and can be removed', (t) => {

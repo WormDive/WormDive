@@ -102,6 +102,23 @@ test('a cancelled response cannot run input', async () => {
   assert.equal(inputs, 0);
 });
 
+test('an unchanged current picture does not hide a new visual sequence', async () => {
+  const requests = [];
+  let observations = 0;
+  const look = () => ({ text: { frameId: 'f' + ++observations, playing: { seconds: observations } }, image: 'same', ...(observations > 1 && { recent: 'new-motion' }) });
+  await runProvider({
+    config: configFor('openai', {}, 'test-key'), session: { mode: 'control' }, prompt: 'Look at the screen', signal: new AbortController().signal,
+    controller: { message() {}, observe: async () => look(), runTool: async () => look() },
+    fetcher: async (_url, { body }) => {
+      requests.push(JSON.parse(body));
+      return Response.json(requests.length <= 2 ? { output: [{ type: 'function_call', name: 'observe', call_id: 'c' + requests.length, arguments: '{}' }] } : { output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done' }] }] });
+    },
+  });
+  assert.ok(requests.length >= 3);
+  const output = requests.at(-1).input.filter(({ type }) => type === 'function_call_output').at(-1).output;
+  assert.ok(output.some(({ image_url }) => image_url?.endsWith('new-motion')));
+});
+
 
 test('models are listed with the levels the provider reports, without speech, picture, or repeated models', async () => {
   const yes = { supported: true };

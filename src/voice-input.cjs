@@ -1,5 +1,6 @@
 const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const SAMPLE_RATE = 16000;
 const MAX_SECONDS = 62;
@@ -10,8 +11,9 @@ class VoiceDraft {
     this.current = null;
   }
 
-  publish(text, edited = false) {
-    if (this.current?.sending) throw new Error('Wait for the current voice request to start.');
+  // A new recording made during a task can replace its pending draft, but not an unrelated draft.
+  publish(text, edited = false, follows = null) {
+    if (this.current?.sending && this.current !== follows) throw new Error('Wait for the current voice request to start.');
     this.current = { id: randomUUID(), text: text.trim().slice(0, 6000), sending: false, edited };
   }
 
@@ -37,6 +39,30 @@ class VoiceDraft {
   }
 }
 
+// One request is sent at a time. What is said meanwhile waits here in the order it was said, so that no words are lost and none go out twice.
+class VoiceLine {
+  // busy: whether a request is on its way right now, also a typed one. most: how long that may take.
+  constructor(busy, { most = 30_000, every = 30 } = {}) { Object.assign(this, { busy, most, every, last: Promise.resolve() }); }
+
+  // A place in the line. turn: resolves when it is its turn, with false when the request before takes too long. leave has to be called in any case.
+  join() {
+    const before = this.last;
+    let leave;
+    this.last = new Promise((resolve) => { leave = resolve; });
+    return {
+      turn: async () => {
+        await before;
+        for (const until = Date.now() + this.most; this.busy();) {
+          if (Date.now() >= until) return false;
+          await delay(this.every);
+        }
+        return true;
+      },
+      leave,
+    };
+  }
+}
+
 class VoiceInput extends EventEmitter {
   constructor(transcribe) {
     super();
@@ -50,9 +76,9 @@ class VoiceInput extends EventEmitter {
     return this.clip?.owner === owner && (this.phase === 'arming' || this.phase === 'recording');
   }
 
-  begin(owner) {
+  begin(owner, follows = null) {
     if (this.clip) throw new Error('A voice clip is already open.');
-    const clip = { owner, id: randomUUID(), phase: 'arming', abort: new AbortController() };
+    const clip = { owner, id: randomUUID(), phase: 'arming', abort: new AbortController(), follows };
     clip.timer = setTimeout(() => this.cancel(owner, clip.id), (MAX_SECONDS + 3) * 1000);
     this.clip = clip;
     this.emit('change');
@@ -128,5 +154,5 @@ class VoiceInput extends EventEmitter {
   }
 }
 
-module.exports = { VoiceInput, VoiceDraft, SAMPLE_RATE, MAX_SECONDS };
+module.exports = { VoiceInput, VoiceDraft, VoiceLine, SAMPLE_RATE, MAX_SECONDS };
 

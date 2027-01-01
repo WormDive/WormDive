@@ -14,6 +14,20 @@ internal static class Rounds
         foreach (double speed in new[] { 0.0006, 0.003 }) foreach (string kind in new[] { "plain", "sky", "behind", "floor", "bars", "onlybars", "health" }) foreach (int upside in new[] { 1, -1 }) View(kind, speed, upside);
         foreach (double air in new[] { 350.0, 550, 800 }) foreach (double pace in new[] { 0.45, 0.7, 1.0 }) foreach (double wide in new[] { 40.0, 110 }) foreach (bool fixedPlace in new[] { false, true }) Run(air, pace, wide, fixedPlace);
         Judged();
+        MixedBars();
+    }
+
+    // A bar and a body from different searches share a kind, not necessarily a color or object name.
+    private static void MixedBars()
+    {
+        var body = Box(300, 300, 36, 60);
+        var bar = Box(300, 252, 50, 6);
+        var own = Box(300, 252, 50, 6); own.Kind = 2;
+        var avoid = Box(300, 252, 50, 6); avoid.Kind = 1;
+        var alone = Box(600, 252, 50, 6);
+        var things = new List<Pilot.Seen> { bar, body, own, avoid, alone };
+        Pilot.WithoutBars(things, 0, High);
+        Console.WriteLine("{\"kind\":\"mixedbars\",\"body\":" + things.Contains(body).ToString().ToLowerInvariant() + ",\"bar\":" + things.Contains(bar).ToString().ToLowerInvariant() + ",\"own\":" + things.Contains(own).ToString().ToLowerInvariant() + ",\"avoid\":" + things.Contains(avoid).ToString().ToLowerInvariant() + ",\"alone\":" + things.Contains(alone).ToString().ToLowerInvariant() + "}");
     }
 
     // Three targets around the player at the height of the eyes. Every few seconds something turns the view away.
@@ -47,7 +61,6 @@ internal static class Rounds
                 }
                 // The own health at the edge of the screen
                 if (kind == "health") seen.Add(Box(-600 - time / 1000, 400, 200 - time / 500, 14));
-                if (kind == "bars") Pilot.WithoutBars(seen, 0, High);
                 screen.Enqueue(Tuple.Create(time + 30, seen));
             }
             List<Pilot.Seen> now = null; double at = 0;

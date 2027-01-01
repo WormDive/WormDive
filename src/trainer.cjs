@@ -16,6 +16,8 @@
 // by a margin (DQfD). So the net knows what moves are worth before it plays its first round, and minutes of practice do
 // what took hours. Moments before a loss are studied more often, because hardly anything is learned from the others.
 const { join } = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { ForegroundBudget } = require('./perception.cjs');
 const { TinyNet, Adam, randomFrom, encode, decode, onlyKeys } = require('./tiny-net.cjs');
 
 const MODEL = 'wormdive-play', TRAINING = 'wormdive-training', VERSION = 1;
@@ -32,21 +34,47 @@ const KEYS = new Set([
   ...Array.from({ length: 24 }, (_, i) => 'F' + (i + 1)),
 ]);
 
-// Each move is the set of keys it holds, and an empty one holds none. Shortcuts of Windows and apps must stay impossible.
+// Legacy moves are key arrays. Mixed moves add relative motion and independently held mouse buttons.
+const BUTTONS = ['left', 'right', 'middle'];
+const MAX_MOUSE = 512;
+const actionOf = (move) => Array.isArray(move) ? { keys: move, dx: 0, dy: 0, buttons: [] } : move;
+const actionName = (move) => { const { keys, dx, dy, buttons } = actionOf(move); return JSON.stringify([[...keys].sort(), dx, dy, [...buttons].sort()]); };
+const mixedMoves = (moves) => moves.some((move) => !Array.isArray(move));
+const moveLabel = (move) => { const { keys, dx, dy, buttons } = actionOf(move); return [...keys, ...buttons.map((button) => button + ' click'), ...(dx || dy ? ['mouse' + (dx ? ' ' + Math.abs(dx) + (dx > 0 ? ' right' : ' left') : '') + (dy ? ' ' + Math.abs(dy) + (dy > 0 ? ' down' : ' up') : '')] : [])].join('+') || 'nothing'; };
 function checkMoves(moves) {
   if (!Array.isArray(moves) || moves.length < 2 || moves.length > LIMITS.moves) throw new Error('A game needs between 2 and ' + LIMITS.moves + ' moves.');
   const seen = new Set();
-  for (const keys of moves) {
+  return moves.map((move) => {
+    if (!Array.isArray(move)) onlyKeys(move, ['keys', 'dx', 'dy', 'buttons'], 'a mixed game move');
+    const { keys, dx, dy, buttons } = actionOf(move);
     if (!Array.isArray(keys) || keys.length > LIMITS.keys) throw new Error('A move holds at most ' + LIMITS.keys + ' keys.');
     for (const key of keys) if (typeof key !== 'string' || !KEYS.has(key)) throw new Error('The key ' + String(key).slice(0, 30) + ' cannot be used for a game.');
     if (new Set(keys).size !== keys.length) throw new Error('A move names the same key twice.');
-    if (keys.length > 1 && (keys.includes('Menu') || keys.includes('ControlKey'))) throw new Error('Alt and Ctrl can only be a move of their own, because together with other keys they are shortcuts.');
-    const name = [...keys].sort().join('+');
-    if (seen.has(name)) throw new Error('Two moves hold the same keys.');
+    if (!whole(dx, -MAX_MOUSE, MAX_MOUSE) || !whole(dy, -MAX_MOUSE, MAX_MOUSE)) throw new Error('A mouse move is out of range.');
+    if (!Array.isArray(buttons) || buttons.some((button) => !BUTTONS.includes(button)) || new Set(buttons).size !== buttons.length) throw new Error('A move has invalid mouse buttons.');
+    if ((keys.length > 1 || buttons.length || dx || dy) && (keys.includes('Menu') || keys.includes('ControlKey'))) throw new Error('Alt and Ctrl can only be a move of their own, because together with other inputs they are shortcuts.');
+    const name = actionName(move);
+    if (seen.has(name)) throw new Error('Two moves hold the same keys and mouse inputs.');
     seen.add(name);
-  }
-  return moves.map((keys) => [...keys]);
+    return Array.isArray(move) ? [...keys] : { keys: [...keys], dx, dy, buttons: [...buttons] };
+  });
 }
+
+// How much is lost when one move stands in for another. A missed click costs most, then a key, then motion. Motion counts
+// by its size in steps of two, because a small correction matters as much as a large turn.
+const reach = (count) => Math.sign(count) * Math.log2(1 + Math.abs(count) / 2);
+const formOf = (move) => { const { keys, dx, dy, buttons } = actionOf(move); return { keys, buttons, x: reach(dx), y: reach(dy) }; };
+const unlike = (a, b) => a.filter((one) => !b.includes(one)).length + b.filter((one) => !a.includes(one)).length;
+const gapOf = (a, b) => 2 * unlike(a.keys, b.keys) + 12 * unlike(a.buttons, b.buttons) + Math.hypot(a.x - b.x, a.y - b.y) / 2;
+// The place of the move that fits best, the first one if several do.
+function closestMove(moves, move) {
+  const wanted = formOf(move);
+  let best = 0, least = Infinity;
+  moves.forEach((one, i) => { const gap = gapOf(formOf(one), wanted); if (gap < least) { least = gap; best = i; } });
+  return best;
+}
+const modelVersion = (moves) => mixedMoves(moves) ? 2 : VERSION;
+function versionFits(file) { return (file.version === 1 || file.version === 2) && Array.isArray(file.moves) && file.version === modelVersion(file.moves); }
 
 const whole = (value, least, most) => Number.isInteger(value) && value >= least && value <= most;
 const pause = () => new Promise((resolve) => setImmediate(resolve));
@@ -174,6 +202,7 @@ class Trainer {
       this.settings[name] = value;
     }
     this.random = randomFrom(seed);
+    this.foregroundBudget = new ForegroundBudget();
     this.sizes = [this.cells * frames, ...hidden, this.moves.length];
     this.live = new TinyNet(this.sizes, this.random);
     Object.assign(this, { shown: null, taught: false, base: null, guide: null, guideScored: false, best: null, round: 0, steps: 0, seconds: 0 });
@@ -201,7 +230,8 @@ class Trainer {
     this.base = base;
   }
 
-  // samples: [{ grid, move, start }]. move is the number of the move held while the grid was shown, start marks the first of a recording.
+  // samples: [{ grid, move, start }]. move is the number of the move that was seen together with the grid: the keys held then, and
+  // how the mouse had moved since the grid before. start marks the first of a recording.
   async imitate(samples, { epochs, signal, onProgress } = {}) {
     this.remember(samples);
     const kept = await this.copy({ epochs, signal, onProgress });
@@ -232,6 +262,9 @@ class Trainer {
       moves[i] = move;
       ages[i] = i === 0 || start ? 0 : ages[i - 1] + 1;
     });
+    // What is seen with a picture was done since the picture before. So the move that answers a picture stands at the next
+    // one. A round of its own is kept in that order, too, and both are learned from in the same way.
+    for (let i = 0; i + 1 < count; i++) if (ages[i + 1]) moves[i] = moves[i + 1];
     const shown = new Memory(cells, count + 1), copied = [];
     samples.forEach(({ good = true, lost = false, won = false, points = 0 }, i) => {
       shown.grids.set(grids.subarray(i * cells, (i + 1) * cells), i * cells);
@@ -256,11 +289,9 @@ class Trainer {
   }
 
   async copy({ epochs, signal, onProgress } = {}) {
-    const { cells, random } = this, outputs = this.moves.length, { grids, ages, copied } = this.shown, count = copied.length;
+    const { cells, random } = this, outputs = this.moves.length, { grids, ages, copied, moves } = this.shown, count = copied.length;
     if (count < 60) throw new Error('Record a little more play first. Most of it was right before a loss.');
     epochs ??= Math.max(8, Math.min(60, Math.round(126_000 / count)));
-    // The move one tick later, because pressing a key takes a moment, too.
-    const moves = this.shown.moves.map((_, i, all) => all[i + 1 < all.length && ages[i + 1] ? i + 1 : i]);
     if (!this.base) this.learnBase(grids, this.shown.count);
     // Neighbors look almost the same, so whole stretches are held out. Single moments would only be recognized again.
     const stretch = Math.max(10, Math.min(60, Math.floor(count / 20)));
@@ -390,8 +421,8 @@ class Trainer {
   }
 
   // Plays one round. A random move is held for a few ticks, because one tick rarely changes anything in a game.
-  async playRound(environment, net, explore, signal, learning = true) {
-    const { memory, settings } = this, most = Math.max(1, Math.round(settings.roundSeconds * this.rate));
+  async playRound(environment, net, explore, signal, learning = true, random = this.random, collect = learning) {
+    const { settings } = this, memory = collect ? this.memory : new Memory(this.cells, this.frames + 1), most = Math.max(1, Math.round(settings.roundSeconds * this.rate));
     const holds = Math.max(1, settings.holdRandom), mean = (holds + 1) / 2;
     const paid = learning ? this.shown ? settings.updatesTaught : settings.updatesPerStep : 0;
     let score = 0, steps = 0, lost = false, victory = false, counted = false;
@@ -400,13 +431,20 @@ class Trainer {
       const played = environment.round({ net, base: this.base, explore, hold: holds, steps: most, signal }).finally(() => { waiting = false; });
       played.catch(() => {});
       // While the round runs, what was played before it is learned.
-      while (waiting) { this.learnSome(4); await pause(); if (waiting && this.owed < 1) break; }
-      const { grids, moves, over = false, won = false, points, score: total } = await played, signals = this.signals(points);
-      if (!(grids instanceof Uint8Array) || grids.length !== this.cells * (moves.length + 1)) throw new Error('The game returned pictures that do not fit.');
+      while (learning && waiting) {
+        this.learnSome(this.foregroundBudget.batch);
+        if (waiting && this.owed < 1) break;
+        if (this.foregroundBudget.wait) await Promise.race([played, delay(this.foregroundBudget.wait)]);
+        else await pause();
+      }
+      const { grids, moves, over = false, won = false, points, score: total, timing, before = [] } = await played, signals = this.signals(points);
+      this.checkPlayed(grids, moves);
+      // Rounds that the person interrupted say what moves lead to, but neither that one was lost nor how good the net is.
+      if (learning) for (const piece of before) this.owed += this.rememberPiece(piece) * paid;
+      if (learning && timing) this.foregroundBudget.observe(timing, this.rate);
       const at = (i) => grids.subarray(i * this.cells, (i + 1) * this.cells);
       if (moves.length) memory.begin(at(0));
       for (; steps < moves.length; steps++) {
-        if (!whole(moves[steps], 0, this.moves.length - 1)) throw new Error('The game returned a move that does not exist.');
         const seen = signals.read(at(steps + 1), points?.[steps] ?? 0, over && steps === moves.length - 1, won);
         memory.add(moves[steps], seen.reward, seen.grid, seen.done);
         score += seen.score;
@@ -417,7 +455,7 @@ class Trainer {
       if (Number.isFinite(total)) score = total;
       // To win soon is no worse than to last until the time is up.
       else if (victory && !counted) score = most / this.rate;
-      this.owed += steps * paid;
+      if (learning) this.owed += steps * paid;
     } else {
       let grid = await environment.reset(signal), held = 0, move = 0;
       this.checkGrid(grid);
@@ -425,16 +463,15 @@ class Trainer {
       while (steps < most && !signal?.aborted) {
         // The chance to begin is lower than the share of random ticks, because each one lasts.
         if (held > 0) held--;
-        else if (this.random() < (explore >= 1 ? 1 : explore / (explore + (1 - explore) * mean))) { move = Math.floor(this.random() * this.moves.length); held = Math.floor(this.random() * holds); }
-        else move = strongest(net.forward(this.look(memory.count - 1)));
+        else if (random() < (explore >= 1 ? 1 : explore / (explore + (1 - explore) * mean))) { move = Math.floor(random() * this.moves.length); held = Math.floor(random() * holds); }
+        else move = strongest(net.forward(this.look(memory.count - 1, memory)));
         const seen = await environment.step(move);
         this.checkGrid(seen.grid);
         if (!Number.isFinite(seen.reward)) throw new Error('The game returned a reward that is not a number.');
         memory.add(move, seen.reward, seen.grid, Boolean(seen.done));
         score += seen.score ?? seen.reward;
         steps++;
-        this.owed += paid;
-        this.learnSome(4);
+        if (learning) { this.owed += paid; this.learnSome(4); }
         if (steps % 64 === 0) await pause();
         if (seen.done) { lost = true; break; }
       }
@@ -443,18 +480,32 @@ class Trainer {
     return { score, steps, full: !counted && (victory || !lost && steps >= most) };
   }
 
+  checkPlayed(grids, moves) {
+    if (!(grids instanceof Uint8Array) || grids.length !== this.cells * (moves.length + 1)) throw new Error('The game returned pictures that do not fit.');
+    for (const move of moves) if (!whole(move, 0, this.moves.length - 1)) throw new Error('The game returned a move that does not exist.');
+  }
+
+  rememberPiece({ grids, moves, points }) {
+    this.checkPlayed(grids, moves);
+    const at = (i) => grids.subarray(i * this.cells, (i + 1) * this.cells);
+    this.memory.begin(at(0));
+    moves.forEach((move, i) => this.memory.add(move, points?.[i] ?? 0, at(i + 1), false));
+    this.steps += moves.length;
+    return moves.length;
+  }
+
   checkGrid(grid) { if (grid?.length !== this.cells) throw new Error('The game returned a picture that does not fit.'); }
 
   signals(points) { return new Signals({ columns: this.columns, rate: this.rate, over: this.over, counted: Boolean(points) }); }
 
-  // The average of a few rounds without random moves. Which: 'best', 'random', or a net.
-  async evaluate(environment, { rounds = 10, net = 'best', signal } = {}) {
+  // A random baseline also collects warm-up experience unless asked not to. Validating a learned policy is read-only.
+  async evaluate(environment, { rounds = 10, net = 'best', signal, collect = net === 'random' } = {}) {
     if (net === 'best') net = this.player();
-    const chance = net === 'random' ? 1 : 0, scores = [];
+    const chance = net === 'random' ? 1 : 0, scores = [], random = collect ? this.random : randomFrom(this.random.state());
     this.prepare();
     if (!chance && !this.base) throw new Error('Nothing has been learned yet.');
     while (scores.length < rounds && !signal?.aborted) {
-      const { score } = await this.playRound(environment, chance ? this.live : net, chance, signal, false);
+      const { score } = await this.playRound(environment, chance ? this.live : net, chance, signal, false, random, collect);
       if (!signal?.aborted) scores.push(score);
     }
     return { average: scores.reduce((sum, score) => sum + score, 0) / (scores.length || 1), scores };
@@ -471,7 +522,7 @@ class Trainer {
     const ended = () => signal?.aborted ? 'stopped' : this.best?.average >= goal ? 'goal' : this.best?.short === 0 && this.best.rounds >= 3 ? 'mastered' : this.round - firstRound >= rounds ? 'rounds' : this.steps - firstStep >= steps ? 'steps' : passed() >= seconds ? 'time' : null;
     const tell = () => {
       this.seconds = before + passed();
-      return { round: this.round, steps: this.steps, average: recent.reduce((sum, score) => sum + score, 0) / (recent.length || 1), best: this.best?.average ?? null, seconds: this.seconds };
+      return { round: this.round, steps: this.steps, average: recent.reduce((sum, score) => sum + score, 0) / (recent.length || 1), best: this.best?.average ?? null, seconds: this.seconds, ...(this.foregroundBudget.last && { timing: { ...this.foregroundBudget.last, backgroundBatch: this.foregroundBudget.batch } }) };
     };
     const play = async (net, explore) => {
       const played = await this.playRound(environment, net, explore, signal).catch((error) => { if (signal?.aborted) return {}; throw error; }), { score, steps: length } = played;
@@ -567,7 +618,7 @@ class Trainer {
   model({ encoding = 'int8' } = {}) {
     if (!this.base) throw new Error('Nothing has been learned yet.');
     return {
-      format: MODEL, version: VERSION, columns: this.columns, rows: this.rows, frames: this.frames, rate: this.rate, moves: this.moves,
+      format: MODEL, version: modelVersion(this.moves), columns: this.columns, rows: this.rows, frames: this.frames, rate: this.rate, moves: this.moves,
       base: encode(this.base), over: this.over && { ...this.over, look: encode(this.over.look) }, net: this.player().toFile({ encoding }),
     };
   }
@@ -576,7 +627,7 @@ class Trainer {
   state() {
     const net = (value) => value ? value.toFile() : null;
     return {
-      format: TRAINING, version: VERSION, columns: this.columns, rows: this.rows, frames: this.frames, rate: this.rate, moves: this.moves,
+      format: TRAINING, version: modelVersion(this.moves), columns: this.columns, rows: this.rows, frames: this.frames, rate: this.rate, moves: this.moves,
       hidden: this.sizes.slice(1, -1), settings: this.settings, over: this.over && { ...this.over, look: encode(this.over.look) }, base: this.base && encode(this.base),
       live: net(this.live), judge: net(this.judge), guide: net(this.guide), guideScored: this.guideScored, taught: this.taught,
       best: this.best && { net: net(this.best.net), average: this.best.average, rounds: this.best.rounds, lasts: this.best.lasts },
@@ -586,7 +637,7 @@ class Trainer {
 
   static fromState(state) {
     onlyKeys(state, ['format', 'version', 'columns', 'rows', 'frames', 'rate', 'moves', 'hidden', 'settings', 'over', 'base', 'live', 'judge', 'guide', 'guideScored', 'taught', 'best', 'round', 'steps', 'seconds', 'chance'], 'a saved training');
-    if (state.format !== TRAINING || state.version !== VERSION) throw new Error('This training was saved by a different version of WormDive.');
+    if (state.format !== TRAINING || !versionFits(state)) throw new Error('This training was saved by a different version of WormDive.');
     if (!Array.isArray(state.hidden)) throw new Error('The saved training is damaged.');
     for (const name of ['round', 'steps', 'chance']) if (!whole(state[name], 0, 2 ** 40)) throw new Error('The saved training is damaged.');
     if (!(state.seconds >= 0 && state.seconds < 1e10)) throw new Error('The saved training is damaged.');
@@ -609,11 +660,48 @@ class Trainer {
   }
 }
 
+// The same training with another list of moves. A move that was there before keeps what was learned about it, at whatever
+// place it stands now. A new one begins as good as the old one closest to it: the first of two equals is played, so it
+// plays as before until practice shows what the new move is worth.
+function refitState(state, moves) {
+  moves = checkMoves(moves);
+  const names = state.moves.map(actionName), from = moves.map((move) => { const same = names.indexOf(actionName(move)); return same < 0 ? closestMove(state.moves, move) : same; });
+  if (moves.length === names.length && from.every((old, i) => old === i && names[i] === actionName(moves[i]))) return state;
+  const refit = (file) => {
+    if (!file) return file;
+    const old = TinyNet.fromFile(file), last = old.layers.at(-1), net = new TinyNet([...old.sizes.slice(0, -1), moves.length], null);
+    if (last.outputs !== names.length) throw new Error('A net of the saved training does not fit this game.');
+    net.layers.forEach((layer, n) => {
+      if (n < net.layers.length - 1) { layer.weights.set(old.layers[n].weights); layer.biases.set(old.layers[n].biases); return; }
+      from.forEach((was, j) => {
+        layer.biases[j] = last.biases[was];
+        for (let i = 0; i < layer.inputs; i++) layer.weights[i * layer.outputs + j] = last.weights[i * last.outputs + was];
+      });
+    });
+    return net.toFile();
+  };
+  return { ...state, version: modelVersion(moves), moves, live: refit(state.live), judge: refit(state.judge), guide: refit(state.guide), best: state.best && { ...state.best, net: refit(state.best.net) } };
+}
+
+// A training that goes on from a finished model. state: a later training of the same game, if there is one. What it learned stays
+// under the moves of the model. score: { average, lasts } of the model, or null when it has to show anew how good it is.
+function stateFromModel(file, state, score = null) {
+  const model = readModel(file), hidden = model.net.sizes.slice(1, -1), net = model.net.toFile();
+  const fits = state && ['columns', 'rows', 'frames', 'rate'].every((name) => state[name] === model[name]) && state.hidden.join() === hidden.join();
+  let base = fits && refitState(state, model.moves);
+  if (!base) {
+    const trainer = new Trainer({ ...model, hidden });
+    Object.assign(trainer, { base: model.base, live: model.net });
+    base = trainer.state();
+  }
+  return { ...base, guide: net, guideScored: !!score, best: score && { net, average: score.average, rounds: 1, lasts: score.lasts } };
+}
+
 // A model file, possibly from somebody else. Returns { columns, rows, frames, rate, moves, base, over, net } or throws.
 function readModel(file) {
   onlyKeys(file, ['format', 'version', 'columns', 'rows', 'frames', 'rate', 'moves', 'base', 'over', 'net'], 'a game model of WormDive');
   if (file.format !== MODEL) throw new Error('This is not a game model of WormDive.');
-  if (file.version !== VERSION) throw new Error('This game model was made by a different version of WormDive.');
+  if (!versionFits(file)) throw new Error('This game model was made by a different version of WormDive.');
   checkShape(file);
   const { columns, rows, frames, rate } = file, moves = checkMoves(file.moves), net = TinyNet.fromFile(file.net);
   if (net.sizes[0] !== columns * rows * frames || net.sizes.at(-1) !== moves.length) throw new Error('The net does not fit the game it is for.');
@@ -648,6 +736,17 @@ function playFields({ columns, rows, frames, rate, moves, base, over, net }) {
   return { columns, rows, frames, rate, moves: checkMoves(moves), base: encode(base), net: netFields(net), ...(over && { over: { ...over, look: encode(over.look) } }) };
 }
 
+// What is left of a round that was interrupted, or null when it says nothing. The last picture may already show another window.
+function pieceOf({ grids, moves }, { reader, read, dropped, cells, rate }) {
+  const count = moves.length - 1;
+  if (count < rate || read?.end) return null;
+  const piece = { grids: grids.slice(0, (count + 1) * cells), moves: moves.slice(0, count) };
+  if (!reader?.number) return piece;
+  // Without the score the moves would seem to be worth nothing.
+  const { points, read: seen } = reader.finish({ ...piece, over: false, dropped }, { readings: read.readings, end: null }, cells);
+  return seen < 2 ? null : { ...piece, points };
+}
+
 // Lets the helper play whole rounds on the real screen for train().
 // reader: a GameReader of game-words.cjs, for a game whose end or score has to be read.
 // fields(): { generation, foreground, display, bounds, protectedWindows, area } as they are now. restart(signal): brings the game to a new round.
@@ -664,12 +763,15 @@ function screenGame(native, trainer, { fields, restart, reader }) {
         duration: Math.round(steps * 1000 / trainer.rate), explore, hold, record: true,
       }).finally(() => { done = true; });
       const [result, read] = await Promise.all([playing, reader?.follow(place.foreground, () => done)]);
-      if (result.ended === 'stopped' || result.ended === 'window') throw new Error(result.reason);
+      const stopped = result.ended === 'stopped' || result.ended === 'window';
+      if (stopped && !result.grids) throw new Error(result.reason);
       const played = { grids: new Uint8Array(Buffer.from(result.grids, 'base64')), moves: new Uint8Array(Buffer.from(result.moves, 'base64')), over: result.ended === 'over' };
-      if (!reader) return played;
+      if (stopped) throw Object.assign(new Error(result.reason), { piece: pieceOf(played, { reader, read, dropped: result.dropped, cells: trainer.columns * trainer.rows, rate: trainer.rate }) });
+      const timing = [result.ticks, result.late, result.milliseconds].every(Number.isFinite) ? { ticks: result.ticks, late: result.late, milliseconds: result.milliseconds } : null;
+      if (!reader) return { ...played, ...(timing && { timing }) };
       // The picture showed the end first. The words still tell whether it was won.
       const late = played.over && !read.end ? await reader.ended(place.foreground).catch(() => null) : read.end;
-      return reader.finish({ ...played, dropped: result.dropped }, read, trainer.columns * trainer.rows, late);
+      return { ...reader.finish({ ...played, dropped: result.dropped }, read, trainer.columns * trainer.rows, late), ...(timing && { timing }) };
     },
   };
 }
@@ -736,4 +838,4 @@ class TrainingThread {
   }
 }
 
-module.exports = { Trainer, TrainingThread, Signals, Player, readModel, playFields, screenGame, checkMoves, KEYS };
+module.exports = { Trainer, TrainingThread, Signals, Player, readModel, playFields, screenGame, checkMoves, KEYS, BUTTONS, MAX_MOUSE, actionOf, actionName, mixedMoves, moveLabel, formOf, gapOf, closestMove, refitState, stateFromModel };

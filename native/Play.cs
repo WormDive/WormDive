@@ -35,22 +35,64 @@ internal static partial class Desktop
         return (ushort)(Keys)Enum.Parse(typeof(Keys), text);
     }
 
-    private static List<ushort[]> GameMoves(object source)
+    private sealed class GameMove
     {
-        var moves = new List<ushort[]>();
+        public ushort[] Keys;
+        public int Dx, Dy, Buttons;
+        public bool Mixed;
+        public bool UsesMouse { get { return Dx != 0 || Dy != 0 || Buttons != 0; } }
+    }
+
+    private static int MouseCount(Dictionary<string, object> source, string name)
+    {
+        object value;
+        if (!source.TryGetValue(name, out value) || !(value is int) || (int)value < -512 || (int)value > 512)
+            throw new InvalidOperationException("A mouse move is out of range.");
+        return (int)value;
+    }
+
+    private static List<GameMove> GameMoves(object source)
+    {
+        var moves = new List<GameMove>();
+        var seen = new HashSet<string>();
         foreach (object item in (System.Collections.IEnumerable)source)
         {
+            var move = new GameMove();
+            var mixed = item as Dictionary<string, object>;
+            object names = item;
+            if (mixed != null)
+            {
+                move.Mixed = true;
+                if (mixed.Count != 4 || !mixed.ContainsKey("keys") || !mixed.ContainsKey("buttons"))
+                    throw new InvalidOperationException("A mixed game move has unknown or missing fields.");
+                names = mixed["keys"];
+                move.Dx = MouseCount(mixed, "dx"); move.Dy = MouseCount(mixed, "dy");
+                var buttons = mixed["buttons"] as System.Collections.IList;
+                if (buttons == null) throw new InvalidOperationException("A move has invalid mouse buttons.");
+                foreach (object button in buttons)
+                {
+                    int bit = (button as string) == "left" ? 1 : (button as string) == "right" ? 2 : (button as string) == "middle" ? 4 : 0;
+                    if (bit == 0 || (move.Buttons & bit) != 0) throw new InvalidOperationException("A move has invalid mouse buttons.");
+                    move.Buttons |= bit;
+                }
+            }
             var keys = new List<ushort>();
-            foreach (object name in (System.Collections.IEnumerable)item)
+            var list = names as System.Collections.IList;
+            if (list == null) throw new InvalidOperationException("A move needs a list of keys.");
+            foreach (object name in list)
             {
                 ushort key = GameKey(name);
                 if (keys.Contains(key)) throw new InvalidOperationException("A move names the same key twice.");
                 keys.Add(key);
             }
             if (keys.Count > 4) throw new InvalidOperationException("A move holds at most 4 keys.");
-            if (keys.Count > 1 && (keys.Contains((ushort)Keys.Menu) || keys.Contains((ushort)Keys.ControlKey)))
-                throw new InvalidOperationException("Alt and Ctrl can only be a move of their own, because together with other keys they are shortcuts.");
-            moves.Add(keys.ToArray());
+            if ((keys.Count > 1 || move.UsesMouse) && (keys.Contains((ushort)Keys.Menu) || keys.Contains((ushort)Keys.ControlKey)))
+                throw new InvalidOperationException("Alt and Ctrl can only be a move of their own, because together with other inputs they are shortcuts.");
+            move.Keys = keys.ToArray();
+            keys.Sort();
+            string nameOf = String.Join(",", keys) + "/" + move.Dx + "/" + move.Dy + "/" + move.Buttons;
+            if (!seen.Add(nameOf)) throw new InvalidOperationException("Two game moves are the same.");
+            moves.Add(move);
         }
         if (moves.Count < 2 || moves.Count > 32) throw new InvalidOperationException("A game needs between 2 and 32 moves.");
         return moves;
@@ -181,6 +223,8 @@ internal static partial class Desktop
         private readonly Bitmap image;
         private readonly Graphics reader;
         private readonly int[] row, sums, column;
+        private byte[] grid;
+        private long revision;
 
         public Eye(Rectangle area, int columns, int rows)
         {
@@ -198,9 +242,11 @@ internal static partial class Desktop
 
         public byte[] Look()
         {
-            Grab(reader, image, area.Location, area.Size);
+            // Fixed-rate decisions can use the same observation while nothing changes. Only a new GPU frame needs averaging.
+            long seen = revision;
+            if (!GrabChanged(reader, image, area, ref seen) && grid != null) return grid;
             BitmapData data = image.LockBits(new Rectangle(Point.Empty, area.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-            try { return Average(data.Scan0, data.Stride); }
+            try { grid = Average(data.Scan0, data.Stride); revision = seen; return grid; }
             finally { image.UnlockBits(data); }
         }
 
@@ -249,9 +295,11 @@ internal static partial class Desktop
         if (!sessionActive || Int(request, "generation") != generation) throw new InvalidOperationException("Desktop control was stopped.");
         int columns = Between(request, "columns", 2, 32), rows = Between(request, "rows", 2, 32);
         Rectangle area = GameArea(Display((string)request["display"]).Bounds, (Dictionary<string, object>)request["area"]);
-        string foreground = GetForegroundWindow().ToInt64().ToString();
+        IntPtr front = GetForegroundWindow();
+        string foreground = front.ToInt64().ToString();
         List<string> held = null;
         object click = null;
+        MouseLook motion = null;
         if (request.ContainsKey("keys"))
         {
             var watched = new List<KeyValuePair<string, ushort>>();
@@ -260,10 +308,16 @@ internal static partial class Desktop
             if (request.ContainsKey("foreground") && foreground == (string)request["foreground"])
             {
                 held = new List<string>();
+                if (request.ContainsKey("mouseCapture") && (bool)request["mouseCapture"])
+                    motion = MouseSample(front, area, columns, rows, request.ContainsKey("recordInjected") && (bool)request["recordInjected"]);
                 foreach (KeyValuePair<string, ushort> key in watched) if (Held(key.Value)) held.Add(key.Key);
-                System.Drawing.Point hand = System.Windows.Forms.Cursor.Position;
+                Point hand;
+                if (!GetCursorPos(out hand)) hand = new Point(Int32.MinValue, Int32.MinValue);
+                bool pressed = Held(1);
+                // A short click may be over before anybody looks.
+                if (motion != null && motion.Tap != null) { hand = motion.Tap.Value; pressed = true; }
                 // Where a click starts the next round, from 0 to 1000 across the game.
-                if (request.ContainsKey("clicks") && (bool)request["clicks"] && Held(1) && area.Contains(hand))
+                if (request.ContainsKey("clicks") && (bool)request["clicks"] && pressed && area.Contains(hand))
                     click = new { x = (hand.X - area.X) * 1000 / area.Width, y = (hand.Y - area.Y) * 1000 / area.Height };
             }
         }
@@ -283,7 +337,14 @@ internal static partial class Desktop
             ThreadPriority usual = Thread.CurrentThread.Priority;
             try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; grid = lastEye.Look(); }
             finally { Thread.CurrentThread.Priority = usual; }
-            return new { grid = Convert.ToBase64String(grid), foreground = foreground, held = held, click = click, at = Clock.ElapsedMilliseconds };
+            // The user may have gone to another window in the meantime. Nothing of that belongs in a recording.
+            IntPtr now = GetForegroundWindow();
+            if (now != front)
+            {
+                if (motion != null) StopMouseSample();
+                foreground = now.ToInt64().ToString(); held = null; click = null; motion = null;
+            }
+            return new { grid = Convert.ToBase64String(grid), foreground = foreground, held = held, click = click, mouse = motion == null ? null : motion.Told(), at = Clock.ElapsedMilliseconds };
         }
     }
 
@@ -327,6 +388,190 @@ internal static partial class Desktop
         Send(inputs.ToArray());
     }
 
+    private static uint ButtonFlag(int bit) { return bit == 1 ? 2u : bit == 2 ? 8u : 32u; }
+
+    // What a round holds down, and what it knows about the cursor.
+    private sealed class GameHands
+    {
+        public readonly List<ushort> Keys = new List<ushort>();
+        public int Buttons;
+        public bool Gone;
+        public EvenMove Rest;
+        public readonly CursorHold Hold = new CursorHold();
+        public double Gain = 1, ExpectedX, ExpectedY;
+        public Point At;
+        public bool Shown;
+    }
+
+    private static void ReleaseButtons(GameHands hands, int wanted)
+    {
+        for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) != 0 && (wanted & bit) == 0)
+        { Send(Mouse(0, 0, 0, ButtonFlag(bit) << 1)); hands.Buttons &= ~bit; }
+    }
+
+    private static void PressButtons(GameHands hands, int wanted)
+    {
+        // Noted first, as with the keys.
+        for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) == 0 && (wanted & bit) != 0)
+        { hands.Buttons |= bit; Send(Mouse(0, 0, 0, ButtonFlag(bit))); }
+    }
+
+    // One at a time, so that a key Windows refuses does not keep the others down. A refusal can pass, for example when a
+    // protected window was in front for a moment. Buttons come first, so that no click gets a shortcut of its own.
+    private static void LetGoOfGame(GameHands hands)
+    {
+        lock (hands)
+        {
+            hands.Rest = null;
+            for (int turn = 0; turn < 5; turn++)
+            {
+                if (turn > 0) Thread.Sleep(20);
+                for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) != 0)
+                    try { Send(Mouse(0, 0, 0, ButtonFlag(bit) << 1)); hands.Buttons &= ~bit; } catch (InvalidOperationException) { }
+                for (int i = hands.Keys.Count - 1; i >= 0; i--)
+                    try { Send(Key(hands.Keys[i], 0, Extended(hands.Keys[i]) | 2)); hands.Keys.RemoveAt(i); } catch (InvalidOperationException) { }
+                if (hands.Buttons == 0 && hands.Keys.Count == 0) return;
+            }
+        }
+    }
+
+    private static Rectangle GameClient(IntPtr window)
+    {
+        Rect inner; Point corner = Point.Empty;
+        if (!GetClientRect(window, out inner) || !ClientToScreen(window, ref corner))
+            throw new InvalidOperationException("The game window closed.");
+        return new Rectangle(corner.X, corner.Y, inner.right - inner.left, inner.bottom - inner.top);
+    }
+
+    private static bool GamePointerInside(Point point, IntPtr window, Rectangle area, Dictionary<string, object> request)
+    {
+        if (!area.Contains(point)) return false;
+        IntPtr under = GetAncestor(WindowFromPoint(point), 2);
+        return under == window && !Protected(request, under);
+    }
+
+    // A pointer outside the game comes back to the nearest place in it, or to the middle when something lies over that place.
+    private static void PointIntoGame(GameHands hands, IntPtr window, Rectangle client, int version, Dictionary<string, object> request)
+    {
+        Point hand;
+        if (!GetCursorPos(out hand)) throw new InvalidOperationException("The desktop cursor is unavailable.");
+        if (GamePointerInside(hand, window, client, request)) return;
+        if (client.Width < 8 || client.Height < 8) throw new InvalidOperationException("The game window is too small or not on this display.");
+        foreach (Point target in new[] {
+            new Point(Math.Max(client.Left + 2, Math.Min(client.Right - 3, hand.X)), Math.Max(client.Top + 2, Math.Min(client.Bottom - 3, hand.Y))),
+            new Point(client.X + client.Width / 2, client.Y + client.Height / 2) })
+        {
+            if (!GamePointerInside(target, window, client, request)) continue;
+            Move(target, 0, version);
+            if (!GetCursorPos(out hand) || !GamePointerInside(hand, window, client, request)) continue;
+            // This was not a move of the game, so it says nothing about how the cursor follows.
+            hands.At = hand; hands.Shown = CursorShown(); hands.ExpectedX = hands.ExpectedY = 0;
+            return;
+        }
+        throw new InvalidOperationException("Something covers the game where the pointer has to be.");
+    }
+
+    private static void GameStep(GameHands hands, int dx, int dy, IntPtr window, Rectangle client, int version, Dictionary<string, object> request)
+    {
+        if (dx == 0 && dy == 0) return;
+        Point hand;
+        // A free cursor moves by exact pixels and stays in the game. One that the game hides, holds, or puts back
+        // only tells it how far the mouse moved, as in a recording.
+        if (CursorShown() && !hands.Hold.Held && GetCursorPos(out hand) && (CursorEdges(hand) & 16) == 0)
+        {
+            var target = new Point(Math.Max(client.Left, Math.Min(client.Right - 1, hand.X + dx)), Math.Max(client.Top, Math.Min(client.Bottom - 1, hand.Y + dy)));
+            if (target == hand) return;
+            if (!GamePointerInside(target, window, client, request)) throw new InvalidOperationException("Another window covers the game pointer.");
+            Move(target, 0, version);
+            hands.ExpectedX += target.X - hand.X; hands.ExpectedY += target.Y - hand.Y;
+            return;
+        }
+        Send(Mouse(dx, dy, 0, 1));
+        hands.ExpectedX += dx * hands.Gain; hands.ExpectedY += dy * hands.Gain;
+    }
+
+    // What came of the moves since the last time.
+    private static void WatchGameCursor(GameHands hands)
+    {
+        Point now;
+        bool shown = CursorShown();
+        if (!GetCursorPos(out now)) return;
+        if (shown && hands.Shown) WatchHold(hands.Hold, hands.ExpectedX, hands.ExpectedY, hands.At, now, CursorEdges(now));
+        hands.At = now; hands.Shown = shown; hands.ExpectedX = hands.ExpectedY = 0;
+    }
+
+    private static void ApplyGameMove(GameMove move, GameHands hands, IntPtr window, Rectangle area, int version, Dictionary<string, object> request, double now, double span)
+    {
+        // Release old buttons before pressing keys, so two separate moves cannot accidentally form a shortcut.
+        ReleaseButtons(hands, move.Buttons);
+        if (!move.UsesMouse) { HoldKeys(hands.Keys, move.Keys); return; }
+        Rectangle client = Rectangle.Intersect(area, GameClient(window));
+        WatchGameCursor(hands);
+        PointIntoGame(hands, window, client, version, request);
+        HoldKeys(hands.Keys, move.Keys);
+        int pressed = move.Buttons & ~hands.Buttons;
+        int dx, dy;
+        var even = new EvenMove(move.Dx, move.Dy, now, span);
+        // A click belongs where the move ends, so that move is made at once.
+        even.Take(now, pressed != 0, out dx, out dy);
+        GameStep(hands, dx, dy, window, client, version, request);
+        if (pressed == 0) { hands.Rest = even; return; }
+        PointIntoGame(hands, window, client, version, request);
+        CheckControl(version);
+        if (GetForegroundWindow() != window) throw new InvalidOperationException("Another window came forward.");
+        PressButtons(hands, move.Buttons);
+    }
+
+    // next: a new move, or null for what is left of the last one. Whatever goes wrong here ends the round and keeps what was recorded.
+    private static bool GameInput(GameMove next, bool all, GameHands hands, IntPtr window, Rectangle area, int version, Dictionary<string, object> request,
+        double now, double span, ref string ended, ref string reason)
+    {
+        if (next == null && hands.Rest == null) return true;
+        try
+        {
+            lock (hands)
+            {
+                if (hands.Gone) throw new InvalidOperationException("Desktop control was stopped.");
+                if (next != null) { ApplyGameMove(next, hands, window, area, version, request, now, span); return true; }
+                int dx, dy;
+                hands.Rest.Take(now, all, out dx, out dy);
+                if (all) hands.Rest = null;
+                if (dx != 0 || dy != 0) GameStep(hands, dx, dy, window, Rectangle.Intersect(area, GameClient(window)), version, request);
+                return true;
+            }
+        }
+        catch (InvalidOperationException error)
+        {
+            int before = version;
+            if (StillPlaying(ref version, window, ref ended, ref reason))
+            {
+                if (version != before) return true;
+                ended = "window"; reason = error.Message;
+            }
+            return false;
+        }
+    }
+
+    // The round looks at one place on the screen. A game that is somewhere else now would be played blindly.
+    private static bool GameStays(IntPtr window, Rectangle before, ref string ended, ref string reason)
+    {
+        Rectangle now;
+        try { now = GameClient(window); }
+        catch (InvalidOperationException error) { ended = "window"; reason = error.Message; return false; }
+        if (Math.Abs(now.Left - before.Left) <= 8 && Math.Abs(now.Top - before.Top) <= 8 && Math.Abs(now.Right - before.Right) <= 8 && Math.Abs(now.Bottom - before.Bottom) <= 8) return true;
+        ended = "window"; reason = "The game window moved or changed its size.";
+        return false;
+    }
+
+    private static byte[] GamePointerGrid(byte[] grid, Rectangle area, int columns, int rows)
+    {
+        Point cell = CursorCell(area, columns, rows);
+        if (cell.X < 0 || cell.Y < 0) return grid;
+        byte[] copy = (byte[])grid.Clone();
+        copy[cell.Y * columns + cell.X] ^= 128;
+        return copy;
+    }
+
     // Which tick a running round is at, and whether it is to end because the words of its end were read beside it.
     private static readonly object PlayLock = new object();
     private static bool playing, playEnds;
@@ -354,7 +599,8 @@ internal static partial class Desktop
         Rectangle area = GameArea(bounds, (Dictionary<string, object>)request["area"]);
         int columns = Between(request, "columns", 2, 32), rows = Between(request, "rows", 2, 32), cells = columns * rows;
         int frames = Between(request, "frames", 1, 3), rate = Between(request, "rate", 1, 120), duration = Between(request, "duration", 1, 600000);
-        List<ushort[]> moves = GameMoves(request["moves"]);
+        List<GameMove> moves = GameMoves(request["moves"]);
+        bool mixed = moves.Exists(delegate(GameMove one) { return one.Mixed; });
         var net = new GameNet((Dictionary<string, object>)request["net"]);
         if (net.Inputs != cells * frames || net.Outputs != moves.Count) throw new InvalidOperationException("The net does not fit the game it is for.");
         var view = new GameView(cells, frames, Bytes(request["base"], cells));
@@ -385,10 +631,16 @@ internal static partial class Desktop
         var chosen = new Queue<byte>();
 
         string ended = "time", reason = "The time was up.";
-        long ticks = 0, dropped = 0, late = 0;
+        long ticks = 0, dropped = 0;
+        var pace = new FramePace(rate);
         double busy = 0;
         int move = 0, held = 0;
-        var down = new List<ushort>();
+        bool hid = false;
+        var hands = new GameHands { Gain = MouseGain() };
+        Rectangle place = GameClient(window);
+        // The app can end in the middle of a round, and then nothing below runs any more.
+        EventHandler leave = delegate { hands.Gone = true; LetGoOfGame(hands); };
+        AppDomain.CurrentDomain.ProcessExit += leave;
         var clock = new Stopwatch();
         timeBeginPeriod(1);
         ThreadPriority usual = Thread.CurrentThread.Priority;
@@ -402,14 +654,17 @@ internal static partial class Desktop
                 clock.Start();
                 while (true)
                 {
-                    double due = ticks * 1000.0 / rate;
+                    double due = pace.Due;
                     for (int rest = (int)(due - clock.Elapsed.TotalMilliseconds); rest > 0; rest = (int)(due - clock.Elapsed.TotalMilliseconds))
                     {
                         // The user gets the keyboard back at once, also between two slow decisions.
-                        if (!StillPlaying(version, window, ref ended, ref reason)) break;
+                        if (!StillPlaying(ref version, window, ref ended, ref reason)) break;
+                        if (!GameInput(null, false, hands, window, area, version, request, clock.Elapsed.TotalMilliseconds, 0, ref ended, ref reason)) break;
                         Thread.Sleep(Math.Min(8, rest));
                     }
-                    if (ended != "time" || !StillPlaying(version, window, ref ended, ref reason)) break;
+                    if (ended != "time" || !StillPlaying(ref version, window, ref ended, ref reason) || !GameStays(window, place, ref ended, ref reason)) break;
+                    // The next picture belongs to the whole move.
+                    if (!GameInput(null, true, hands, window, area, version, request, clock.Elapsed.TotalMilliseconds, 0, ref ended, ref reason)) break;
                     lock (PlayLock)
                     {
                         playTick = ticks;
@@ -417,23 +672,30 @@ internal static partial class Desktop
                     }
                     if (ended == "read") break;
                     double began = clock.Elapsed.TotalMilliseconds;
-                    if (began - due > 1000.0 / rate) late++;
-                    byte[] grid = eye.Look();
+                    pace.Began(began);
+                    byte[] raw = eye.Look();
+                    byte[] grid = mixed ? GamePointerGrid(raw, area, columns, rows) : raw;
                     if (record)
                     {
                         grids.Enqueue(grid);
                         // One grid more than moves, because the last one shows what the last move led to.
                         if (grids.Count > most + 1) { grids.Dequeue(); chosen.Dequeue(); dropped++; }
                     }
-                    if (look != null && LooksOver(grid, columns, look, part, tolerance)) { ended = "over"; reason = "The game was over."; break; }
+                    if (look != null && LooksOver(raw, columns, look, part, tolerance)) { ended = "over"; reason = "The game was over."; break; }
                     if (began >= duration) break;
                     int answer = Strongest(net.Forward(view.Next(grid)));
                     if (held > 0) held--;
                     else if (random.NextDouble() < begin) { move = random.Next(moves.Count); held = random.Next(hold); }
                     else move = answer;
                     // Looking took a moment, and the window may have changed in it.
-                    if (!StillPlaying(version, window, ref ended, ref reason)) break;
-                    HoldKeys(down, moves[move]);
+                    if (!StillPlaying(ref version, window, ref ended, ref reason)) break;
+                    // A game that hid its cursor and now gives it back shows a menu or a shop. A shot there would press a button in it.
+                    Point where;
+                    bool free = CursorShown() && !hands.Hold.Held && GetCursorPos(out where) && (CursorEdges(where) & 16) == 0;
+                    if (mixed && hid && free) { ended = "window"; reason = "The game shows its cursor now, so a menu may be open."; break; }
+                    if (!free) hid = true;
+                    double ready = clock.Elapsed.TotalMilliseconds;
+                    if (!GameInput(moves[move], false, hands, window, area, version, request, ready, pace.Due - ready, ref ended, ref reason)) break;
                     if (record) chosen.Enqueue((byte)move);
                     busy += clock.Elapsed.TotalMilliseconds - began;
                     ticks++;
@@ -442,18 +704,17 @@ internal static partial class Desktop
         }
         finally
         {
+            LetGoOfGame(hands);
+            AppDomain.CurrentDomain.ProcessExit -= leave;
             lock (PlayLock) playing = false;
             Thread.CurrentThread.Priority = usual;
             timeEndPeriod(1);
-            // One at a time, so that a key Windows refuses does not keep the others down.
-            for (int i = down.Count - 1; i >= 0; i--)
-                try { Send(Key(down[i], 0, Extended(down[i]) | 2)); } catch (InvalidOperationException) { }
         }
         // A stop between looking and pressing leaves a grid without a move, which is fine as the last one, and never the other way round.
         while (chosen.Count > 0 && chosen.Count >= grids.Count) DropLast(chosen);
         double seconds = Math.Max(0.001, clock.Elapsed.TotalSeconds);
         return new {
-            ended = ended, reason = reason, ticks = ticks, late = late, seconds = Math.Round(seconds, 2), ticksPerSecond = Math.Round(ticks / seconds, 1),
+            ended = ended, reason = reason, ticks = ticks, late = pace.Late, seconds = Math.Round(seconds, 2), ticksPerSecond = Math.Round(ticks / seconds, 1),
             milliseconds = Math.Round(busy / Math.Max(1, ticks), 2), dropped = dropped,
             grids = record ? Convert.ToBase64String(Join(grids, cells)) : null, moves = record ? Convert.ToBase64String(chosen.ToArray()) : null,
         };
@@ -475,8 +736,10 @@ internal static partial class Desktop
     }
 
     // The same rules as for every other input. Here they end the round instead of losing what was recorded in it.
-    private static bool StillPlaying(int version, IntPtr window, ref string ended, ref string reason)
+    private static bool StillPlaying(ref int version, IntPtr window, ref string ended, ref string reason)
     {
+        // The user said something, and the task goes on under a new number. That is no reason to stop.
+        if (version != generation && carried == generation) version = generation;
         try { CheckControl(version); }
         catch (InvalidOperationException error) { ended = "stopped"; reason = error.Message; return false; }
         if (GetForegroundWindow() == window) return true;

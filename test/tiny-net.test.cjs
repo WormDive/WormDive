@@ -7,7 +7,7 @@ const { NativeDesktop } = require('../src/native.cjs');
 const { Trainer, Player, playFields, readModel } = require('../src/trainer.cjs');
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
-const helper = join(__dirname, '..', 'build', 'WormDiveNative.exe');
+const helper = process.env.WORMDIVE_HELPER ?? join(__dirname, '..', 'build', 'WormDiveNative.exe');
 const HELPER = { skip: process.platform !== 'win32' || !existsSync(helper) ? 'Needs the Windows helper: npm run postinstall' : false };
 
 test('Backward steps agree with measured slopes', () => {
@@ -95,6 +95,18 @@ test('The helper answers exactly like the net here, and refuses keys that are no
   assert.ok(await native.request('playCheck', { ...fields, moves: [['ControlKey'], ['Menu']], grids }));
   for (const moves of [[[], ['LWin']], [[], ['RWin']], [[], ['Menu', 'F4']], [[], ['W', 'ControlKey']], [[], ['LControlKey', 'W']], [[], ['left']], [[], ['91']], [[], ['Left', 'Left']], [[], ['A', 'B', 'C', 'D', 'E']], [[]], [[], [5]]])
     await assert.rejects(native.request('playCheck', { ...fields, moves, grids }), /key|move/i, JSON.stringify(moves));
+  // Keys together with the mouse. Everything is checked here again, because this is where it is pressed.
+  const mixed = (more) => ({ keys: ['W'], dx: 24, dy: -8, buttons: ['left'], ...more }), { dy: _, ...short } = mixed();
+  for (const moves of [[[], mixed()], [mixed({ keys: [], dx: 0, dy: 0, buttons: [] }), mixed({ dx: 512, dy: -512, buttons: ['left', 'right', 'middle'] })], [mixed(), mixed({ dx: 25 })], [mixed(), mixed({ buttons: [] })], [mixed(), mixed({ keys: ['W', 'ShiftKey', 'A', 'Space'] })], [[], mixed({ keys: ['ControlKey'], dx: 0, dy: 0, buttons: [] })]])
+    assert.ok(await native.request('playCheck', { ...fields, moves, grids }), JSON.stringify(moves));
+  for (const wrong of [
+    mixed({ dx: 513 }), mixed({ dy: -513 }), mixed({ dx: 1.5 }), mixed({ dx: '24' }), mixed({ dx: null }), mixed({ dx: 1e12 }), short, mixed({ wheel: 1 }), { ...short, wheel: 1 },
+    mixed({ buttons: ['left', 'left'] }), mixed({ buttons: ['x1'] }), mixed({ buttons: 'left' }), mixed({ buttons: null }), mixed({ buttons: [1] }), mixed({ buttons: { 0: 'left' } }),
+    mixed({ keys: 'W' }), mixed({ keys: null }), mixed({ keys: ['W', 'W'] }), mixed({ keys: ['LWin'] }), mixed({ keys: ['W', 'A', 'S', 'D', 'Space'] }),
+    mixed({ keys: ['ControlKey'] }), mixed({ keys: ['Menu'], buttons: [] }), mixed({ keys: ['ControlKey'], dx: 0, dy: 0 }), mixed({ keys: ['ControlKey', 'W'], dx: 0, dy: 0, buttons: [] }),
+  ]) await assert.rejects(native.request('playCheck', { ...fields, moves: [[], wrong], grids }), /key|move|shortcut/i, JSON.stringify(wrong));
+  for (const moves of [[mixed(), mixed()], [mixed({ keys: ['W', 'A'] }), mixed({ keys: ['A', 'W'] })], [[], mixed({ keys: [], dx: 0, dy: 0, buttons: [] })], [[], 'W'], [[], null], [mixed()]])
+    await assert.rejects(native.request('playCheck', { ...fields, moves, grids }), /move/i, JSON.stringify(moves));
   await assert.rejects(native.request('playCheck', { ...fields, net: { ...fields.net, sizes: [8, 256, 2] }, grids }));
   // Without permission to control the PC, neither works.
   const place = { generation: 1, foreground: '0', display: 'none', area: { x: 0, y: 0, toX: 9, toY: 9 } };

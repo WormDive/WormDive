@@ -70,6 +70,16 @@ test('what is missing is said before anything happens', async () => {
   assert.equal(task.sent('playFor').length, 0);
 });
 
+test('a round that ends without any screen checks is not reported as performed', async () => {
+  const task = table(), request = task.controller.native.request;
+  task.controller.native.request = async (method, fields) => method === 'playFor' ? { ended: 'another window came forward', played: { seconds: 0, looksPerSecond: 0, targetSeenPercent: 0 } } : request(method, fields);
+  const text = await task.play({ how: 'camera', target: [red] });
+  assert.equal(text.performed, false);
+  assert.match(text.reason, /before any play could be seen/);
+  assert.equal(text.ended, 'another window came forward');
+  assert.match(task.session.log.at(-1), /ended: another window came forward/);
+});
+
 test('what goes wrong is told with what to change, and nothing else is', () => {
   const camera = { how: 'camera', fire: 'tap' };
   assert.equal(trouble(well, camera), null);

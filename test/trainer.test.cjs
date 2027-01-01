@@ -84,6 +84,20 @@ async function record(game, count) {
 
 const trainerFor = (game, more) => new Trainer({ columns: SIDE, rows: SIDE, rate: RATE, moves: game.moves, hidden: [48, 32], seed: 1, ...more });
 
+test('a validation round cannot change its training memory, policy or random stream', async () => {
+  const trainer = trainerFor(new Catch(0));
+  trainer.prepare();
+  trainer.base = scenery();
+  trainer.memory.begin(scenery());
+  trainer.owed = 10;
+  const before = JSON.stringify(trainer.state()), memory = trainer.memory.count;
+  const result = await trainer.evaluate(new Catch(2), { rounds: 3, net: 'random', collect: false });
+  assert.equal(result.scores.length, 3);
+  assert.equal(trainer.memory.count, memory);
+  assert.equal(trainer.owed, 10);
+  assert.equal(JSON.stringify(trainer.state()), before);
+});
+
 test('Catching: better than random after copying a person, and much better after playing by itself', async (t) => {
   const trainer = trainerFor(new Catch(0)), judge = () => new Catch(8), steps = 9000;
   const random = await trainer.evaluate(judge(), { rounds: 40, net: 'random' });
@@ -162,16 +176,18 @@ test('The training thread plays step by step and in whole rounds, and answers wh
     asked++;
     const grids = [await game.reset()], moves = [];
     for (let done = false; !done;) { moves.push(asked % 3); const next = await game.step(asked % 3); grids.push(next.grid); done = next.done; }
-    return { ended: 'over', grids: Buffer.concat(grids).toString('base64'), moves: Buffer.from(moves).toString('base64') };
+    return { ended: 'over', grids: Buffer.concat(grids).toString('base64'), moves: Buffer.from(moves).toString('base64'), ticks: moves.length, late: 0, milliseconds: 30 };
   } };
   const restarted = [], shape = { columns: SIDE, rows: SIDE, frames: 2, rate: RATE, moves: game.moves, over: null };
   const screen = screenGame(helper, shape, { fields: () => ({ generation: 5 }), restart: () => restarted.push(1) });
-  const training = thread.train(screen, { rounds: 20 });
+  const timings = [];
+  const training = thread.train(screen, { rounds: 20, onProgress: (now) => { if (now.timing) timings.push(now.timing); } });
   const state = await thread.state();
   assert.equal(state.format, 'wormdive-training');
   await assert.rejects(thread.train(screen, { rounds: 1 }), /busy/);
   assert.equal((await training).round, 26);
   assert.ok(explored > 0 && restarted.length === 20);
+  assert.ok(timings.length > 0 && timings.every(({ backgroundBatch }) => backgroundBatch === 1));
 
   const stop = new AbortController(), long = thread.train(screen, { signal: stop.signal, onProgress: () => stop.abort() });
   assert.equal((await long).ended, 'stopped');
