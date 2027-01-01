@@ -1397,8 +1397,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   if (mode === 'control' && !unsure && !isMcp && !early && !controller.waiting && place !== 'change' && place !== 'now') {
     const running = existing && !existing.early ? existing : null;
     const { where, text: job = text } = place ? { where: place } : placeOf(text, running?.request ?? '', (words, examples) => !!meaning?.near(words, examples));
-    // With nothing on the screen, only the words "in the background" and the like make a difference.
-    if (running ? where !== 'change' : where === 'beside' && job !== text) {
+    // With nothing on the screen, only the words "in the background" and the like make a difference. In "what is running in the background"
+    // they belong to the question.
+    if (running ? where !== 'change' : !known && where === 'beside' && job !== text) {
       if (where === 'ask') {
         onAccepted();
         controller.askReview(running, 'Is “' + short(text) + '” part of what I’m doing, or a separate task?', undefined, { choices: ['Part of it', 'Separate task', NOT_MINE] }).then((answer) => answer === NOT_MINE ? onDone({}) :
