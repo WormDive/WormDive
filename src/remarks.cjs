@@ -32,7 +32,7 @@ class Remarks {
         try { answer = await work(AbortSignal.any([signal, this.stop.signal])); }
         catch (error) { if (signal.aborted || !this.waiting.length) throw error; }
         if (!this.waiting.length) {
-          const why = asked ? '' : doubt(answer, tone);
+          const why = asked ? '' : await doubt(answer, tone);
           if (!why) return answer;
           asked = true;
           await hear([{ text: why, check: true }], answer);

@@ -51,6 +51,13 @@ test('controls are used directly, without the mouse and without the window in fr
   const none = await use({ how: 'choose', ...at('Language'), option: 'Klingon' });
   assert.equal(none.sent, false);
   assert.ok(none.options.includes('German'));
+  // A slider tells where it was and where it is, so that nobody has to believe that it moved.
+  const level = async (fields) => { for (let i = 0; ; i++) try { return await native.request('setValue', { window, name: 'Size', generation: 1, ...fields }); } catch (error) { if (i > 40 || !/Paused for user input/.test(error.message)) throw error; await delay(700); } };
+  const rounded = ({ percent, before }) => [Math.round(percent), Math.round(before)];
+  assert.deepEqual(rounded(await level({})), [10, 10]);
+  assert.deepEqual(rounded(await level({ percent: 60 })), [60, 10]);
+  assert.deepEqual(rounded(await level({})), [60, 60]);
+  assert.equal(await native.request('setValue', { window, name: 'Nothing like this', generation: 1 }), false);
   // A button that opens a dialog does not hold WormDive up.
   const began = Date.now();
   assert.equal((await use({ how: 'press', ...at('Ask') })).sent, true);

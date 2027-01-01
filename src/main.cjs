@@ -1274,7 +1274,9 @@ async function runLocally(steps, session, attempt, signal, already) {
     attempt.stuck = text.stopped;
     return null;
   }
-  return describe([already, ...text.completed].filter(Boolean), personality.name, chats(session) ? smallTalk.endWords() : undefined);
+  // What nobody saw working is not told as done.
+  const unsure = (steps.length && controller.plan.doubts || []).filter(({ at, why }) => text.completed[at] !== why);
+  return describe([already, ...text.completed.filter((_, at) => !unsure.some((doubt) => doubt.at === at))].filter(Boolean), personality.name, chats(session) ? smallTalk.endWords() : undefined, unsure.map(({ why }) => why));
 }
 
 const chats = (session) => speaksFor(session) && smallTalk.wanted(personality.read());
@@ -3597,8 +3599,11 @@ process.on('unhandledRejection', (error) => {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  // Only one WormDive runs. Who starts it again wants to see it, so the one that runs comes forward.
   app.on('second-instance', () => {
-    if (controller) showBubble();
+    if (!controller || !panel || !hud) return;
+    showBubble();
+    showPanel().catch(() => {});
   });
   app.whenReady().then(started).catch((error) => {
     if (controller && panel) controller.reportError(error.message);

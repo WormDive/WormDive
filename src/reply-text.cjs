@@ -15,7 +15,12 @@ function natural(done) {
   return done.replace(/“([^”]*)”/g, (_, title) => '“' + short(title) + '”');
 }
 
-function describe(completed, name = '', opening = 'Done.') {
+// unsure: what was tried, and why it may not have worked. Only what comes first in it is for a person.
+function describe(completed, name = '', opening = 'Done.', unsure = []) {
+  if (unsure.length) {
+    const told = unsure.map((why) => 'I ' + natural(why.split(/\. /)[0]) + '.').join(' ');
+    return completed.length ? describe(completed, name, opening) + ' ' + told : told;
+  }
   const done = name ? opening.replace(/\.$/, ', ' + name + '.') : opening;
   // Answers are whole sentences already.
   const said = completed.filter((done) => /^[A-Z]/.test(done)).join(' ');

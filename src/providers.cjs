@@ -1,6 +1,7 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older } = require('./protocol.cjs');
 const { doubtIn, TELLS } = require('./remarks.cjs');
+const { missingFile } = require('./proof.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
 const { around, chats, kindOf, onlyWords } = require('./small-talk.cjs');
@@ -558,7 +559,12 @@ function askedIn(names) {
 const READS = new Set(['observe', 'read_controls', 'read_text', 'displays', 'find_windows', 'find_files', 'read_web', 'watch_motion', 'recent_screen', 'recent_sound', 'find_objects', 'confirm', '']);
 
 // What is wrong with an answer, for Remarks. It costs another call only when something does not fit.
-const doubting = (session, budget) => (answer, tone) => session.mode === 'control' ? doubtIn(answer, tone, { since: (budget.acted ?? 0) - (budget.heardAt ?? 0), ever: !!budget.acted || budget.effects.length > 0 || !!session.log?.length || !!budget.searches || !!session.head, trouble: budget.trouble }) : '';
+const fileGone = (controller, answer) => missingFile(answer, (name) => controller.plan?.pc?.folder?.(name)).catch(() => '');
+const doubting = (session, budget, controller) => async (answer, tone) => {
+  const why = doubtOf(session, budget, answer, tone), gone = why || session.mode !== 'control' ? '' : await fileGone(controller, answer);
+  return gone ? 'Your answer says that a file is there, but it is not: ' + gone + '\nFind it or make it, or say how it really is.' : why;
+};
+const doubtOf = (session, budget, answer, tone) => session.mode === 'control' ? doubtIn(answer, tone, { since: (budget.acted ?? 0) - (budget.heardAt ?? 0), ever: !!budget.acted || budget.effects.length > 0 || !!session.log?.length || !!budget.searches || !!session.head, trouble: budget.trouble }) : '';
 
 // Tools that do one small thing for each call of the AI.
 const SINGLE = new Set(['click', 'type_text', 'press_keys', 'scroll', 'focus_window']);
@@ -696,6 +702,8 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       // The app asks back, as in “Restart? Yes No”. Then it has not happened yet.
       const asks = ends && !missed && ASKABLE.has(name) ? askedIn(await Promise.race([names(), delay(600, null, { signal })])) : '';
       if (asks) return { text: JSON.stringify({ ...value.text, unsaid: 'Your reply was not said, because the app now asks something: ' + asks + '. Answer that if it belongs to what the user wants, and then finish.', ...(seen && { screen: seen.text }) }), image: seen?.image };
+      const gone = ends && !missed && session.mode === 'control' ? await fileGone(controller, args.reply) : '';
+      if (gone) return { text: JSON.stringify({ ...value.text, unsaid: 'Your reply was not said, because it says that a file is there, but it is not: ' + gone + '. Find it or make it, or say how it really is.' }) };
       if (ends && !missed) return { text: JSON.stringify(value.text), reply: args.reply };
       if (name === 'run_plan' && worked && !args.look) {
         session.frame = null;
@@ -837,7 +845,7 @@ async function runWithClient({ config, controller, session, signal, budget, tool
       const heard = await remarkFor({ controller, session, signal, budget, blind: config.blind || !picture }, remarks, answer, picture);
       picture = heard.image ?? picture;
       input = { text: [input?.text, heard.text].filter(Boolean).join('\n\n'), image: heard.image ?? input?.image, pictures: config.blind ? [] : [...input?.pictures ?? [], ...heard.pictures] };
-    }, doubting(session, budget));
+    }, doubting(session, budget, controller));
   });
   try {
     const answer = await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
@@ -995,7 +1003,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
     // Claude Code gets its rules when it starts, before the request is known. So they are the same for all, or it could not wait ready.
     system: systemFor(config.blind, canChat && config.client === 'codex').join(''), tools, chats: canChat && config.client === 'codex' })));
   const task = { chats: canChat, config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
-  return learnt(clocked(budget, session, () => session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer), doubting(session, budget)) : converse(task, task)));
+  return learnt(clocked(budget, session, () => session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer), doubting(session, budget, controller)) : converse(task, task)));
 }
 
 const lastPicture = (history) => history.flatMap((entry) => [entry, ...entry.results ?? []]).findLast(({ image }) => image)?.image;

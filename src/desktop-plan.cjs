@@ -10,6 +10,8 @@ const { sees, BROWSERS } = require('./watcher.cjs');
 const { controlRisk } = require('./risk.cjs');
 const { knowApps } = require('./mixer.cjs');
 const scene = require('./scene.cjs');
+const path = require('node:path');
+const { loadError, there, unsavedMark } = require('./proof.cjs');
 const { OtherWays, once, left, appsIn } = require('./other-ways.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
@@ -513,7 +515,7 @@ class DesktopPlan {
       if (still && pictureWords.together(still, control)) {
         await this.press(session, seen, { type: 'click', ...at(still, seen.bounds), count: 1, named: true, control: still }, signal);
         await this.settled(session, signal);
-        if (await this.unheard(seen, control.read).catch(() => false)) return 'clicked ' + quote(control.name) + ' twice, but nothing in the window changed';
+        if (await this.unheard(seen, control.read).catch(() => false)) return this.doubt = 'clicked ' + quote(control.name) + ' twice, but nothing in the window changed';
       }
     }
     return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
@@ -830,6 +832,11 @@ class DesktopPlan {
     session.focusedProcess = after.process;
     await this.calm(session, signal, 700, 200);
     await this.followActive(session);
+    // A browser gives a page that it could not load the bare address as its title. Only then it is worth reading.
+    const host = /^https?:\/\/([^/:?#]+)/i.exec(address)?.[1].toLowerCase(), { title } = host ? await this.state() : {};
+    if (!title?.toLowerCase().startsWith(host) || !host) return;
+    const code = loadError((await this.controls(true).catch(() => null))?.text);
+    if (code) throw new Error(host + ' did not open. The browser says ' + code + '.');
   }
 
   async followActive(session) {
@@ -1102,6 +1109,11 @@ class DesktopPlan {
     await this.pause(session, signal, Math.max(0, Math.min(time, seen ? 150 : time) - (Date.now() - began)));
   }
 
+  // Whether an input has changed nothing at all. answered: what calm said after it. Only then it waits a little more, for an app that is slow.
+  async still(answered) {
+    return answered?.changed === false && (await this.native.request('calm', { limit: 1200, quiet: 60, change: true }).catch(() => null))?.changed === false;
+  }
+
   async press(session, frame, action, signal, settle) {
     this.work = { handle: frame.foreground };
     if (!await this.controller.input(session, frame, action, signal, settle)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
@@ -1189,6 +1201,8 @@ class DesktopPlan {
         await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
         await this.settled(session, signal);
         await this.clickOn(session, { do: 'click' }, await this.find(session, step.text, { picture: true, sure: step.sure }, signal), signal);
+        const now = scene.again(control, await this.controls(false, false));
+        if (now?.value && now.value === control.value && !compact(now.value).includes(compact(step.text))) this.doubt = 'chose ' + quote(step.text) + ' in ' + quote(control.name) + ', but it still shows ' + quote(now.value.slice(0, 60));
         return 'chose ' + quote(step.text) + ' in ' + quote(control.name);
       }
       // Only WormDive itself uses this.
@@ -1216,7 +1230,9 @@ class DesktopPlan {
         // Firefox has private windows on another key, and N with it brings back a closed one.
         if (step.browser === true && step.keys.join() === 'ControlKey,ShiftKey,N' && /^(?:firefox|librewolf|waterfox|zen)$/i.test(frame.app)) step = { ...step, keys: ['ControlKey', 'ShiftKey', 'P'] };
         for (let i = 0; i < (step.count ?? 1); i++) await this.press(session, frame, { type: 'press', keys: step.keys }, signal, step.count > 1 ? 25 : undefined);
-        await this.settled(session, signal);
+        const answered = await this.settled(session, signal);
+        // These always do something that can be seen. Many others, such as the keys for copying, do not.
+        if (!this.after && /^(?:Return|Enter|Delete)$/i.test(step.keys.join()) && await this.still(answered)) this.doubt = 'pressed ' + keyLabel(step.keys) + ', but nothing in the window changed';
         return 'pressed ' + keyLabel(step.keys) + (step.count > 1 ? ' ' + step.count + ' times' : '');
       }
       case 'pointer': return this.pointer(session, step, signal);
@@ -1246,21 +1262,40 @@ class DesktopPlan {
         const handle = (item) => item.width > item.height * 6 ? { ...item, width: item.height * 4 } : item;
         const start = at(handle(control), seen.bounds), end = at(handle(onto), seen.bounds);
         await this.press(session, seen, { type: 'drag', named: true, ...start, toX: end.x, toY: end.y }, signal);
+        await this.settled(session, signal);
+        // That the item is selected now does not mean that it went anywhere.
+        const stayed = async () => {
+          const now = await this.controls(false, false).catch(() => null), plain = (one) => ({ ...one, controls: one.controls.map(({ on, ...rest }) => rest), rest: (one.rest ?? []).map(({ on, ...rest }) => rest) });
+          return !!now && !now.slow && now.foreground === again.foreground && scene.nothing(scene.changes(plain(again), plain(now)));
+        };
+        if (await stayed()) {
+          await this.pause(session, signal, 700);
+          if (await stayed()) this.doubt = 'dragged ' + quote(control.name) + ' onto ' + quote(onto.name) + ', but nothing in the window changed';
+        }
         return 'dragged ' + quote(control.name) + ' onto ' + quote(onto.name);
       }
       case 'set': {
         need('target', 'amount');
         const { control, seen } = await this.find(session, target, { kind: 'slider', sure: step.sure }, signal);
         if (step.amount < 0) throw new Error('A slider position is 0 to 100 percent.');
-        if (!await this.native.request('setValue', { name: control.name, percent: step.amount, generation: session.generation }).catch(() => false)) {
+        const level = (fields) => this.native.request('setValue', { name: control.name, ...fields, generation: session.generation }).catch((error) => { this.controller.require(session, signal); return false; });
+        // A slider with few positions goes to the nearest one.
+        const unmoved = (now) => typeof now?.percent === 'number' && Math.abs(now.percent - step.amount) > Math.max(3, now.step ?? 0) && Math.abs(now.percent - now.before) < 1;
+        let now = await level({ percent: step.amount });
+        if (now) this.presses++;
+        if (!now || unmoved(now)) {
           // Drag it along its track when the app does not accept a value.
           const across = control.width >= control.height;
           const { x, y } = at(control, seen.bounds);
           const spot = (share) => at({ ...control, ...(across ? { x: control.x + control.width * share, width: 0 } : { y: control.y + control.height * (1 - share), height: 0 }) }, seen.bounds);
           const end = spot(Math.min(0.99, Math.max(0.01, step.amount / 100)));
           await this.press(session, seen, { type: 'drag', named: true, x, y, toX: end.x, toY: end.y }, signal);
+          const before = now?.before;
+          now = await level({});
+          if (now && before !== undefined && unmoved({ ...now, before })) throw new Error(quote(control.name) + ' did not move. It is still at ' + Math.round(now.percent) + '%.');
         }
-        return 'set ' + quote(control.name) + ' to ' + step.amount + '%';
+        const reached = typeof now?.percent === 'number' && Math.abs(now.percent - step.amount) > 3 ? Math.round(now.percent) : step.amount;
+        return 'set ' + quote(control.name) + ' to ' + reached + '%';
       }
       case 'color': {
         need('text');
@@ -1320,6 +1355,17 @@ class DesktopPlan {
         await this.native.request('window', { window: window.handle, change, generation: session.generation });
         if (change === 'minimize') this.away = window;
         await this.calm(session, signal, PLACED.test(change) ? 250 : 450);
+        if (!PLACED.test(change)) {
+          const wrong = async () => {
+            const now = (await this.allWindows()).find(({ handle }) => handle === window.handle);
+            return change === 'minimize' ? now?.minimized === true ? '' : now?.minimized === false && 'is still open' : now?.minimized ? 'is still minimized' : change === 'maximize' && now?.maximized === false && 'did not fill the screen. Its app may not allow that';
+          };
+          if (await wrong()) {
+            await this.pause(session, signal, 400);
+            const still = await wrong();
+            if (still) throw new Error(quote(window.title.slice(0, 60)) + ' ' + still + '.');
+          }
+        }
         if (PLACED.test(change)) return placedText(change, quote(window.title.slice(0, 60)));
         return { minimize: 'minimized ', maximize: 'maximized ', restore: 'restored ' }[change] + quote(window.title.slice(0, 60));
       }
@@ -1337,6 +1383,7 @@ class DesktopPlan {
         }
         const times = Math.max(1, step.amount ?? 1);
         for (let i = 0; i < times; i++) await this.press(session, frame, { type: 'press', keys: ['ControlKey', step.do === 'undo' ? 'Z' : 'Y'] }, signal, 70);
+        if (await this.still(await this.settled(session, signal))) this.doubt = (step.do === 'undo' ? 'tried to undo' : 'tried to redo') + ', but nothing in the window changed';
         return (step.do === 'undo' ? 'undid ' : 'redid ') + (times > 1 ? 'the last ' + times + ' changes' : 'the last change');
       }
       case 'unsaved': {
@@ -1365,7 +1412,15 @@ class DesktopPlan {
           if (asks(now)) dialog = now;
           else if (saved) break;
         }
-        if (!dialog) return 'saved ' + quote(before.title.slice(0, 60));
+        if (!dialog) {
+          const open = async () => { const now = await this.state(); return now.foreground === before.foreground && unsavedMark(before.title) && unsavedMark(now.title) && compact(now.title) === compact(before.title); };
+          // A large file takes a while.
+          for (const until = Date.now() + 2500; await open();) {
+            if (Date.now() > until) throw new Error('The app still marks ' + quote(before.title.slice(0, 60)) + ' as not saved.');
+            await this.pause(session, signal, 150);
+          }
+          return 'saved ' + quote(before.title.slice(0, 60));
+        }
         await this.settled(session, signal);
         if (!target) throw new Error('The app asks for a file name. Its save dialog is open.');
         await this.step(session, { do: 'type', target: 'File name', text: target, replace: true, sure: step.sure }, signal);
@@ -1373,6 +1428,11 @@ class DesktopPlan {
         await this.calm(session, signal, 500);
         const after = await this.state();
         if (after.foreground !== before.foreground) throw new Error('The save dialog is still open or asks a question: ' + quote(after.title.slice(0, 60)) + '.');
+        if (path.isAbsolute(target)) {
+          const until = Date.now() + 1500;
+          while (!await there(target) && Date.now() < until) await this.pause(session, signal, 100);
+          if (!await there(target)) this.doubt = 'saved as ' + quote(target) + ', but there is no such file yet';
+        }
         return 'saved as ' + quote(target);
       }
       case 'pc': {
@@ -1717,6 +1777,8 @@ class DesktopPlan {
     };
     this.work = null;
     this.doubt = '';
+    // What could not be seen to work, for each step that left a doubt
+    this.doubts = [];
     // A recipe that starts in the app in front has to bring it there the next time.
     if (session.done && !session.done.length && session.front === undefined) session.front = await this.state().then((now) => now.own ? null : now.app ?? null, () => null);
     if (!['open_app', 'open_site', 'search_web'].includes(steps[0]?.do)) await note();
@@ -1766,7 +1828,11 @@ class DesktopPlan {
         // One yes is enough for a key that is pressed several times.
         session.once = step.do === 'press';
         this.hit = null;
+        this.doubt = '';
         const done = await this.step(session, step, signal);
+        // What was waited for has come, so a click before it did work.
+        if (step.do === 'wait' && done.endsWith('” appeared')) this.doubts = this.doubts.filter(({ why }) => !why.endsWith('nothing in the window changed'));
+        if (this.doubt) this.doubts.push({ at: completed.length, why: this.doubt });
         session.done?.push({ step: whole, kind: this.hit });
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
@@ -1806,6 +1872,7 @@ class DesktopPlan {
       }
     }
     if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };
+    this.doubt = this.doubts.map(({ why }) => why).join('. It also ');
     return { performed: true, completed, ...(this.doubt && { note: 'WormDive ' + this.doubt + '.' }) };
   }
 

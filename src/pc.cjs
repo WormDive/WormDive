@@ -127,12 +127,15 @@ class Pc {
         if (change) throw new Error('Name the level to set, or press the volume keys.');
         const now = await this.native.request('machine', { act: 'volume', ...(amount !== undefined && { to: amount, ...(amount > 0 && { mute: false }) }) });
         if (!now) throw new Error('No speakers were found.');
+        if (amount !== undefined && Math.abs(now.level - amount) > 3) throw new Error('The volume stayed at ' + now.level + '%.');
         return 'The volume is ' + (amount === undefined ? '' : 'now ') + 'at ' + now.level + '%' + (now.muted ? ', and the sound is muted.' : '.');
       }
       case 'mute': case 'microphone': {
         const off = change === 'off', microphone = target === 'microphone';
         if (microphone && !change) throw new Error('Say on or off.');
-        if (!await this.native.request('machine', { act: 'volume', mute: microphone ? off : !off, ...(microphone && { microphone }) })) throw new Error('No ' + (microphone ? 'microphone was' : 'speakers were') + ' found.');
+        const now = await this.native.request('machine', { act: 'volume', mute: microphone ? off : !off, ...(microphone && { microphone }) });
+        if (!now) throw new Error('No ' + (microphone ? 'microphone was' : 'speakers were') + ' found.');
+        if (now.muted === (microphone ? !off : off)) throw new Error((microphone ? 'Your microphone' : 'The sound') + ' is still ' + (now.muted ? 'muted' : 'on') + '.');
         return (microphone ? 'Your microphone' : 'The sound') + ' is ' + (microphone === off ? 'muted' : 'on') + '.';
       }
       case 'play': case 'pause': case 'song': {

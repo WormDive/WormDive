@@ -33,7 +33,8 @@ internal sealed class ControlsWorld : Form
         table.Columns.Add("Name", 150);
         table.Columns.Add("Town", 150);
         for (int i = 1; i <= 60; i++) table.Items.Add(new ListViewItem(new[] { "Person " + i, i % 2 == 0 ? "Rome" : "Oslo" }));
-        Controls.AddRange(new Control[] { save, other, gray, box, list, ask, table });
+        var size = new TrackBar { AccessibleName = "Size", Bounds = new Rectangle(10, 300, 200, 40), Minimum = 0, Maximum = 50, Value = 5 };
+        Controls.AddRange(new Control[] { save, other, gray, box, list, ask, table, size });
         Shown += delegate { Say("ready " + Handle.ToInt64() + " " + save.PointToScreen(Point.Empty).X + " " + save.PointToScreen(Point.Empty).Y + " " + other.PointToScreen(Point.Empty).X + " " + String.Join(" ", new Control[] { gray, box, list, ask }.Select(one => one.PointToScreen(Point.Empty).X + "," + one.PointToScreen(Point.Empty).Y + "," + one.Width + "," + one.Height))); };
     }
 

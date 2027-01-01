@@ -838,19 +838,35 @@ internal static partial class Desktop
 
     private static object SetValue(Dictionary<string, object> request)
     {
-        if (IsSlow(ReadableWindow())) return false;
+        IntPtr window = request.ContainsKey("window") ? new IntPtr(Convert.ToInt64((string)request["window"])) : ReadableWindow();
+        if (IsSlow(window)) return false;
         string name = (string)request["name"];
-        double percent = Convert.ToDouble(request["percent"]);
-        foreach (IntPtr root in WithPopups(ReadableWindow()))
+        // Without a percentage it only tells where the slider is.
+        bool set = request.ContainsKey("percent");
+        foreach (IntPtr root in WithPopups(window))
             foreach (AutomationElement element in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.NameProperty, name)))
             {
                 object pattern;
                 if (!element.TryGetCurrentPattern(RangeValuePattern.Pattern, out pattern)) continue;
                 var range = (RangeValuePattern)pattern;
-                if (range.Current.IsReadOnly) continue;
-                range.SetValue(range.Current.Minimum + (range.Current.Maximum - range.Current.Minimum) * percent / 100);
-                return true;
+                RangeValuePattern.RangeValuePatternInformation now = range.Current;
+                double span = now.Maximum - now.Minimum, before = span > 0 ? (now.Value - now.Minimum) * 100 / span : 0, after = before;
+                if (set)
+                {
+                    if (now.IsReadOnly) continue;
+                    double percent = Convert.ToDouble(request["percent"]);
+                    range.SetValue(now.Minimum + span * percent / 100);
+                    // Some apps move it a moment later.
+                    for (int i = 0; i < 8 && span > 0; i++)
+                    {
+                        after = (range.Current.Value - now.Minimum) * 100 / span;
+                        if (Math.Abs(after - percent) < 1 || Math.Abs(after - before) >= 1) break;
+                        Thread.Sleep(40);
+                    }
+                }
+                if (span <= 0) return true;
+                return new { percent = after, before = before, step = now.SmallChange * 100 / span };
             }
         return false;
     }
@@ -1034,7 +1050,7 @@ internal static partial class Desktop
                 if (searchable.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0) return true;
             matches.Add(new {
                 handle = window.ToInt64().ToString(), process = process, title = title, app = app,
-                minimized = IsIconic(window), focused = window == foreground, area = AreaOf(window), display = display,
+                minimized = IsIconic(window), maximized = IsZoomed(window), focused = window == foreground, area = AreaOf(window), display = display,
                 // A dialog belongs to the window it was opened from.
                 owner = GetAncestor(window, 3) == window ? null : GetAncestor(window, 3).ToInt64().ToString(),
             });
