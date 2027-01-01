@@ -38,6 +38,21 @@ test('prices, ratings, and names are joined, kept for a day, and still there off
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
+test('across all companies a model counts once, and again where it costs less', async () => {
+  const folder = mkdtempSync(join(require('node:os').tmpdir(), 'wormdive-guide-'));
+  const named = (made, name, more) => ({ ...made, name, ...more });
+  try {
+    const { models } = await new ModelGuide({ file: join(folder, 'guide.json'), fetcher: async (url) => Response.json({ data: url.includes('openrouter')
+      ? [named(entry('openai/big', 60, 8, 40), 'OpenAI: Big', { context_length: 1000000 }), named(entry('anthropic/mid', 50, 2, 10), 'Anthropic: Mid'), named(entry('maker/small', 40, 0.2, 1), 'Maker: Small')]
+      : [named(entry('openai/big', null, 8, 40), 'OpenAI: Big'), named(entry('anthropic/mid', null, 1, 5), 'Anthropic: Mid'), named(entry('maker/small:tee', null, 0.3, 2), 'Maker: Small (TEE)'), named(entry('maker/small', null, 0.2, 1), 'Small')] }) }).load();
+    assert.deepEqual(models.map(({ company, id, repeated, overall }) => [company, id, repeated ? 'again' : overall]), [
+      ['OpenAI', 'big', 'Smartest'], ['Claude', 'mid', 'Other models'], ['Nous Portal', 'openai/big', 'again'], ['Nous Portal', 'anthropic/mid', 'Best value'],
+      ['Nous Portal', 'maker/small:tee', 'again'], ['Nous Portal', 'maker/small', 'Other models']]);
+    assert.deepEqual([models[0].maker, models[0].context, models[5].maker], ['OpenAI', 1000000, 'Maker']);
+    assert.ok(models.every((model) => !('key' in model)));
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
 test('a model is best value only when nothing cheaper is as good', () => {
   const model = (id, rating, input, extra) => ({ id, rating, images: true, price: { input, output: input }, free: input === 0, ...extra });
   const found = Object.fromEntries(categorize([

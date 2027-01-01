@@ -194,14 +194,18 @@
         </div>
         <div class="part" id="part-compare" hidden>
           <div class="filters">
-            <label>AI <select id="compare-company"></select></label>
+            <label>Company <select id="compare-company"></select></label>
             <label>Show <select id="compare-category"></select></label>
             <label>Find <input id="compare-find" type="search" placeholder="Model name" spellcheck="false"></label>
           </div>
+          <div id="compare-side" class="card" hidden>
+            <div class="tab-head"><h3>Side by side</h3><button type="button" id="compare-clear">Clear</button></div>
+            <div class="facts"><table id="compare-facts"></table></div>
+          </div>
           <div id="compare-card" class="card" hidden>
-            <div class="tab-head"><h3>Rating <small>higher is smarter</small></h3>
+            <div class="tab-head"><h3>Intelligence <small>higher is smarter</small></h3>
               <p id="compare-legend" class="legend" hidden><i></i>Sees the screen<i class="text-only"></i>Text only</p></div>
-            <div class="plot"><canvas id="compare-rating" role="img" aria-label="Rating of each model. The table below has the same values."></canvas></div>
+            <div class="plot"><canvas id="compare-rating" role="img" aria-label="Intelligence of each model. The table below has the same values."></canvas></div>
             <h3>Price <small>average per million tokens, lower is cheaper</small></h3>
             <div class="plot named"><canvas id="compare-price" role="img" aria-label="Average price of each model. The table below has input and output prices."></canvas></div>
             <p id="compare-count" class="hint"></p>
@@ -209,10 +213,13 @@
           <div class="table-wrap">
             <table id="compare-table">
               <thead><tr>
+                <th><span class="sr-only">Compare side by side</span></th>
                 <th aria-sort="none"><button type="button" data-sort="name">Model</button></th>
-                <th aria-sort="descending"><button type="button" data-sort="rating">Rating</button></th>
-                <th aria-sort="none"><button type="button" data-sort="input">Input</button></th>
-                <th aria-sort="none"><button type="button" data-sort="output">Output</button></th>
+                <th aria-sort="none" class="company"><button type="button" data-sort="company">Company</button></th>
+                <th aria-sort="descending" class="number"><button type="button" data-sort="rating">Intelligence</button></th>
+                <th aria-sort="none" class="number"><button type="button" data-sort="coding">Coding</button></th>
+                <th aria-sort="none" class="number"><button type="button" data-sort="input">Input</button></th>
+                <th aria-sort="none" class="number"><button type="button" data-sort="output">Output</button></th>
                 <th>Sees screen</th><th><span class="sr-only">Choose</span></th>
               </tr></thead>
               <tbody></tbody>

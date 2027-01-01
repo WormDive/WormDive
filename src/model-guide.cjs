@@ -5,14 +5,14 @@ const { providers, describeModel } = require('./providers.cjs');
 // Public lists that need no key. Ratings are the Artificial Analysis intelligence index, as OpenRouter publishes it.
 const RATINGS = 'https://openrouter.ai/api/v1/models';
 // Raised when a company is added, so an older saved copy is replaced.
-const EDITION = 3;
+const EDITION = 4;
 const DAY = 24 * 60 * 60_000;
 // OpenRouter writes claude-haiku-5.5 where Anthropic writes claude-haiku-5-5.
 const same = (id) => id.toLowerCase().replace(/[._]/g, '-').replace(/-\d{4}-?\d{2}-?\d{2}$/, '');
 // Most of what a task sends is input, so input counts three times.
 const average = ({ input, output }) => (3 * input + output) / 4;
 
-// Categories compare the models of one company's list with each other.
+// Categories compare the models of one list with each other: those of one company, or those of all.
 function categorize(models) {
   const rated = models.filter(({ rating, images }) => rating && images !== false).sort((a, b) => b.rating - a.rating);
   const smartest = new Set(rated.slice(0, Math.min(6, Math.ceil(rated.length / 4))));
@@ -23,6 +23,21 @@ function categorize(models) {
   return models.map((model) => ({
     ...model, category: model.free ? 'Free' : model.images === false ? 'Cannot see the screen' : smartest.has(model) ? 'Smartest' : value.has(model) ? 'Best value' : 'Other models',
   }));
+}
+
+// The same model can be had from its maker, from a portal, and in variants. Across all companies it counts once, from its maker if possible, and again only where it costs less.
+function across(models) {
+  const first = new Map(), cost = ({ price, free }) => price && !free ? average(price) : Infinity;
+  for (const model of models) {
+    const other = first.get(model.key);
+    if (!other || other.company === model.company && cost(model) < cost(other)) first.set(model.key, model);
+  }
+  const repeated = models.map((model) => {
+    const other = first.get(model.key);
+    return other !== model && !(model.price && other.price && average(model.price) < average(other.price));
+  });
+  const overall = categorize(models.filter((_, index) => !repeated[index])).values();
+  return models.map(({ key: _key, ...model }, index) => repeated[index] ? { ...model, repeated: true } : { ...model, overall: overall.next().value.category });
 }
 
 class ModelGuide {
@@ -50,13 +65,20 @@ class ModelGuide {
       return (await response.json()).data.filter((entry) => typeof entry?.id === 'string' && !/^~|:batch$/.test(entry.id));
     };
     const [rated, nous] = await Promise.all([list(RATINGS), list(providers.nous.base + '/models').catch(() => [])]);
-    const ratings = new Map();
+    const ratings = new Map(), coding = new Map();
     for (const { id, benchmarks } of rated) {
-      const rating = benchmarks?.artificial_analysis?.intelligence_index;
+      const { intelligence_index: rating, coding_agent_index: code } = benchmarks?.artificial_analysis ?? {};
       if (rating && !id.includes(':')) ratings.set(same(id), Math.round(rating));
+      if (code && !id.includes(':')) coding.set(same(id), Math.round(code));
     }
-    const rows = (entries, company, name = (id) => id) => categorize(entries.map((entry) => describeModel(entry)).filter(Boolean)
-      .map((model) => ({ ...model, company, id: name(model.id), rating: ratings.get(same(model.id.replace(/:.*/, ''))) ?? null })));
+    const rows = (entries, company, name = (id) => id) => categorize(entries.flatMap((entry) => {
+      const model = describeModel(entry), key = same(entry.id.replace(/:.*/, '')), cached = Number(entry.pricing?.input_cache_read) * 1e6;
+      return model ? [{
+        ...model, key, company, id: name(model.id), rating: ratings.get(key) ?? null, coding: coding.get(key) ?? null,
+        // Who made it, as the list writes it: “Maker: Model”
+        maker: /^([^:]+): /.exec(model.name)?.[1] ?? (entry.id.includes('/') ? entry.id[0].toUpperCase() + entry.id.slice(1, entry.id.indexOf('/')) : company), context: entry.context_length || null, cached: cached > 0 ? +cached.toFixed(4) : null,
+      }] : [];
+    }));
     const direct = (maker) => rated.filter(({ id }) => id.startsWith(maker + '/') && !id.includes(':'));
     const models = [
       ...rows(direct('openai'), 'OpenAI', (id) => id.slice(7)),
@@ -67,7 +89,7 @@ class ModelGuide {
       ...rows(direct('deepseek'), 'DeepSeek', (id) => id.slice(9)),
       ...rows(nous, 'Nous Portal'),
     ];
-    this.saved = { at: this.now(), edition: EDITION, models };
+    this.saved = { at: this.now(), edition: EDITION, models: across(models) };
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileSync(this.file, JSON.stringify(this.saved));
     return this.saved;

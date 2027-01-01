@@ -130,7 +130,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 th button { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
 th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
-td.number, th:nth-child(n+2):nth-child(-n+4) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td small { display: block; color: var(--muted); }
 td:last-child { text-align: right; }
 td button { padding: 4px 11px; }
@@ -356,6 +356,14 @@ input[type="color"] { width: 100%; height: 37px; padding: 4px; cursor: pointer; 
 [data-connect] { display: flex; align-items: center; gap: 8px; }
 .memory .kind { color: var(--green); }
 #compare-more { justify-self: center; }
+#compare-table.one .company { display: none; }
+.facts { overflow-x: auto; }
+#compare-facts :is(th, td) { min-width: 110px; text-align: left; vertical-align: top; white-space: normal; }
+#compare-facts tbody th { min-width: 130px; font-weight: 400; }
+#compare-facts thead th { color: var(--ink); font-size: 13px; }
+#compare-facts td.best { font-weight: 650; }
+#compare-facts td.best::after { content: "✓"; margin-left: 6px; color: #338ced; }
+#compare-facts tr:last-child > * { border-bottom: 0; }
 #check-plugins { margin-left: auto; }
 #macros, #shared-games { display: grid; gap: 11px; }
 .preferences-body input[type="color"] { width: 54px; height: 37px; }
