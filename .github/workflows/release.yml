@@ -4,13 +4,31 @@ name: Build a release
 on:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release
 jobs:
-  build:
-    name: Test, build, and make a draft
+  # The tests run on a machine of their own, so that nothing in them can reach the build or the right to publish.
+  test:
+    name: Test
     if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run setup:voice
+      - run: npm test
+  build:
+    name: Build and make a draft
+    needs: test
+    permissions:
+      contents: write
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -32,7 +50,6 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run setup:voice
-      - run: npm test
       - run: npm run release
       - name: Make the draft
         env:

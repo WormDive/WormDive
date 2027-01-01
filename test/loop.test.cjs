@@ -6,10 +6,12 @@ const { BOT } = require('../.github/github.cjs');
 const ann = { login: 'ann', type: 'User' }, bob = { login: 'bob', type: 'User' }, bot = { login: BOT, type: 'Bot' }, DAY = 86_400_000, START = Date.parse('2027-01-01T00:00:00Z');
 // A pretend GitHub with these issues.
 function github(...list) {
-  const issues = new Map(list.map((one) => [one.number, { state: 'open', labels: [], assignees: [], user: ann, created_at: new Date(START).toISOString(), ...one }])), comments = new Map(), files = [];
+  const inside = new Map(), issues = new Map(list.map((one) => [one.number, { state: 'open', labels: [], assignees: [], user: ann, created_at: new Date(START).toISOString(), ...one }])), comments = new Map(), files = [];
   let now = START;
   const of = (number) => comments.get(number) ?? comments.set(number, []).get(number), put = (number, user, body) => of(number).push({ user, body, created_at: new Date(now).toISOString() });
   const api = async (method, path, body) => {
+    const extra = /^\/(?:pulls|issues)\/(\d+)\/(comments|reviews|events)/.exec(path);
+    if (extra && (path.startsWith('/pulls') || extra[2] === 'events')) return inside.get(extra[1] + extra[2]) ?? [];
     if (path.startsWith('/issues?')) { const who = /assignee=(\w+)/.exec(path)?.[1]; return [...issues.values()].filter((one) => one.state === 'open' && (!who || one.assignees.some(({ login }) => login === who))); }
     if (/^\/pulls\/\d+\/files/.test(path)) return files;
     const [, number, part, name] = /^\/issues\/(\d+)(?:\/(\w+))?(?:\/([^?]+))?/.exec(path), one = issues.get(Number(number));
@@ -20,7 +22,7 @@ function github(...list) {
     if (part === 'assignees') return one.assignees = method === 'POST' ? [...one.assignees, ...body.assignees.map((login) => ({ login }))] : one.assignees.filter(({ login }) => !body.assignees.includes(login));
   };
   const event = (more) => loop({ api, event: more, now });
-  return { files, one: (number) => issues.get(number), labels: (number) => issues.get(number).labels.map(({ name }) => name).sort(), last: (number) => of(number).at(-1)?.body ?? '', count: (number) => of(number).length,
+  return { files, inside, one: (number) => issues.get(number), labels: (number) => issues.get(number).labels.map(({ name }) => name).sort(), last: (number) => of(number).at(-1)?.body ?? '', count: (number) => of(number).length,
     open: (number) => event({ action: 'opened', issue: issues.get(number) }),
     label: async (number, name) => { const one = issues.get(number); if (!one.labels.some((old) => old.name === name)) one.labels.push({ name }); await event({ action: 'labeled', issue: one, label: { name } }); },
     comment: async (number, user, body) => { put(number, user, body); await event({ issue: issues.get(number), comment: { user, body } }); },
@@ -91,6 +93,7 @@ test('what nobody works on becomes free again, and a sent pull request keeps it'
 test('a pull request that waits for its author is closed in the end, and an answer stops that', async () => {
   const hub = github({ number: 5, pull_request: {}, user: bob, labels: [{ name: 'waiting for author' }] }, { number: 6, pull_request: {}, user: ann, labels: [{ name: 'waiting for author' }] });
   await hub.day(14);
+  await hub.comment(5, ann, 'I like this');
   await hub.comment(6, ann, 'I am on it');
   assert.deepEqual(hub.labels(6), []);
   await hub.day(21);
@@ -98,18 +101,32 @@ test('a pull request that waits for its author is closed in the end, and an answ
   assert.equal(hub.one(6).state, 'open');
 });
 
+test('the time counts from when it was sent back, and an answer inside the review is seen', async () => {
+  const at = (days) => new Date(START + days * DAY).toISOString(), marked = [{ event: 'labeled', label: { name: 'waiting for author' }, created_at: at(20) }];
+  const hub = github({ number: 5, pull_request: {}, user: bob, labels: [{ name: 'waiting for author' }] }, { number: 6, pull_request: {}, user: bob, labels: [{ name: 'waiting for author' }] });
+  hub.inside.set('5events', marked).set('6events', marked).set('6comments', [{ user: bob, created_at: at(22) }]);
+  await hub.day(30);
+  assert.equal(hub.count(5), 0);
+  assert.deepEqual(hub.labels(6), []);
+  await hub.day(34);
+  await hub.day(40);
+  assert.equal(hub.one(5).state, 'open');
+  await hub.day(41);
+  assert.equal(hub.one(5).state, 'closed');
+});
+
 test('a large change needs an approved issue, and risky files are marked', async () => {
   const pull = { number: 5, pull_request: {}, user: bob, author_association: 'NONE', additions: 900, deletions: 10 };
   const hub = github(pull, { number: 1, labels: [{ name: 'approved' }] }, { number: 2 });
-  hub.files.push({ filename: 'src/drawing.cjs' });
+  hub.files.push({ filename: 'src/drawing.cjs', patch: '+a' });
   await hub.pull(5, 'opened', { body: 'Fixes #2' });
   assert.deepEqual(hub.labels(5), ['needs decision']);
   const good = github(pull, { number: 1, labels: [{ name: 'approved' }] });
-  good.files.push({ filename: 'src/drawing.cjs' });
+  good.files.push({ filename: 'src/drawing.cjs', patch: '+a' });
   await good.pull(5, 'opened', { body: 'Fixes #1' });
   assert.deepEqual(good.labels(5), []);
   good.files.push({ filename: 'src/risk.cjs' });
-  await good.pull(5, 'synchronize');
+  await good.pull(5, 'reopened');
   assert.deepEqual(good.labels(5), ['sensitive']);
 });
 
@@ -117,8 +134,10 @@ test('the words and files are told apart', () => {
   assert.equal(command('/take'), 'take');
   for (const text of ['take', '/take it', 'please /take', '', null]) assert.equal(command(text), undefined);
   assert.deepEqual(solves('Fixes #12, closes: #3 and see #4. fixed #12'), [12, 3]);
-  const risky = ['.github/workflows/tests.yml', 'package.json', 'scripts/build-native.cjs', 'plugins/catalog.json', 'src/updater.cjs', 'src/update-swap.ps1', 'src/connect-mail.cjs', 'native/Desktop.cs', 'LICENSE', 'CLA.md', '.gitattributes', 'assets/x.exe'];
+  const risky = ['.github/workflows/tests.yml', 'package.json', 'scripts/build-native.cjs', 'plugins/catalog.json', 'src/updater.cjs', 'src/update-swap.ps1', 'src/connect-mail.cjs', 'native/desktop.cs', 'src/UI/card.js', 'src/controller.cjs', 'LICENSE', 'CLA.md', '.gitattributes', 'assets/x.exe'];
   assert.deepEqual(guarded(risky.map((filename) => ({ filename }))), risky);
-  assert.deepEqual(guarded(['src/drawing.cjs', 'src/ui/panel.js', 'test/drawing.test.cjs', 'native/Pilot.cs', 'training/requests.json'].map((filename) => ({ filename }))), []);
+  assert.deepEqual(guarded(['src/drawing.cjs', 'test/drawing.test.cjs', 'training/requests.json'].map((filename) => ({ filename, patch: '@@\n-fetch(a)\n+const b = 1;' }))), []);
+  for (const line of ["require('child_process')", 'await fetch(a)', 'fs.rmSync(a)', 'process.env.X', 'a\u202eb']) assert.equal(guarded([{ filename: 'src/drawing.cjs', patch: '+' + line }]).length, 1, line);
+  assert.equal(guarded([{ filename: 'src/drawing.cjs' }]).length, 1, 'Too large to be shown');
   assert.equal(guarded([{ filename: 'src/x.cjs', previous_filename: 'src/risk.cjs' }]).length, 1);
 });

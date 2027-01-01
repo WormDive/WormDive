@@ -65,7 +65,7 @@ Unknown fields are refused, so a spelling mistake shows up at once. The first fo
 
 Do not put passwords or keys in a plugin you share. WormDive hides `env` values on its screens, but anyone with the folder can read them.
 
-A whole plugin can have 2000 files and 50 MB. Shortcuts and links to other folders are refused, and so are hidden characters in names and descriptions.
+A whole plugin can have 2000 files and 50 MB, and a .zip 20 MB. Shortcuts and links to other folders are refused, and so are hidden characters in names and descriptions.
 
 ## Only a skill
 

@@ -7,12 +7,14 @@ How to run WormDive from source, where things are, and how to test a change. [CO
 You need 64-bit Windows 10 or 11, [Node.js](https://nodejs.org) 22.12 or newer, [Git](https://git-scm.com), and the .NET Framework 4 compiler that comes with Windows.
 
 ~~~powershell
+git clone https://github.com/WormDive/WormDive.git
+cd WormDive
 npm ci
 $env:WORMDIVE_HOME = "$env:TEMP\WormDive-test"
 npm start
 ~~~
 
-`npm ci` installs the packages and builds the Windows helper. The first `npm start` downloads the speech, voice, and word models, about 1 GB.
+To send a change later, clone your own fork instead. `npm ci` installs the packages and builds the Windows helper. The first `npm start` downloads the speech, voice, and word models, about 1 GB.
 
 `WORMDIVE_HOME` gives your copy its own settings and history. Without it, it shares the data of an installed WormDive, and only one of the two can run.
 
@@ -38,8 +40,8 @@ Most files begin with a comment that says what they are for.
 | --- | --- |
 | Start, windows, settings | `early`, `main`, `preload`, `ui-feed`, and the pages in `ui` |
 | Tasks and tools | `controller`, `desktop-plan`, `protocol`, `more-tools`, `tool-habits`, `tidy-input`, `side-tasks`, `ahead`, `commands` |
-| Finding and checking controls | `app-map`, `scene`, `other-ways`, `icons`, `icon-sense`, `picture-words`, `match`, `sight` |
-| Connecting an AI | `providers`, `provider-router`, `answer-stream`, `ai-clients`, `ai-acp`, `ai-ready`, `ai-setup`, `accounts`, `local-servers`, `local-model`, `model-guide` |
+| Finding and checking controls | `app-map`, `scene`, `other-ways`, `icons`, `icon-sense`, `picture-words`, `match` |
+| Connecting an AI | `providers`, `provider-router`, `answer-stream`, `ai-clients`, `ai-acp`, `ai-ready`, `ai-setup`, `accounts`, `local-servers`, `local-model`, `model-guide`, `sight` |
 | Requests without an AI | `local-commands`, `everyday`, `meaning`, `when`, `files`, `file-work` |
 | The PC | `pc` and `pc-words`, with a pair for each subject, such as `network` and `network-words` or `programs` and `program-words`. Also `installed`, `printers`, `displays`, `mixer`, `power`, `startup`, `openers`, `disk-use`, `pc-health` |
 | Voice | `voice-input`, `voice-worker`, `voice-watch`, `turn-end`, `echo`, `wake-phrase`, `aside`, `reply-voice`, `pronounce`, `live`, `live-talk` |
@@ -89,7 +91,7 @@ To try the real app with the real mouse and keyboard:
 npm run verify:desktop -- --settings-only
 ~~~
 
-Leave the PC alone while it runs. It starts a separate test profile, opens new windows of real apps, such as Notepad with its own temporary file, and leaves the windows you have open alone. It uses stand-in AI servers and costs nothing. Without an option it runs everything. For one part, use `--first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, `--voice`, `--messages`, `--drawing`, `--everyday`, `--recipes`, or `--settings-only`. Add `--packaged` to test the built app. `WORMDIVE_QA_PACKAGE` can name another `WormDive.exe`.
+Leave the PC alone while it runs. It starts a separate test profile, opens new windows of real apps, such as Notepad with its own temporary file, and leaves the windows you have open alone. It uses stand-in AI servers and costs nothing. Without an option it runs the basic checks: accounts, desktop control, games, and the bar. `--settings-only` is the shortest. Most other parts run only with an option of their own: `--first-use`, `--general`, `--games`, `--early`, `--follow-up`, `--hands-free`, `--voice-task`, `--voice-only`, `--talk-over`, `--again`, `--corrections`, `--local-tools`, `--meeting`, `--voice`, `--messages`, `--drawing`, `--everyday`, or `--recipes`. Add `--packaged` to test the built app. `WORMDIVE_QA_PACKAGE` can name another `WormDive.exe`.
 
 ## Build it
 

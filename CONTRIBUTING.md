@@ -42,8 +42,8 @@ A closed pull request is no judgment about you. You may always share your own ch
 4. **Keep it small.** A few hundred changed lines can be reviewed well. Split larger work and say what comes next.
 5. **Test it.** Run `npm test`. If you changed how WormDive uses the desktop, also run `npm run verify:desktop`, and try it in real apps.
 6. **Open a pull request** and fill in the form. Name any code that came from elsewhere, and any substantial part made with an AI tool.
-7. **Sign the [CLA](CLA.md)** once, with the comment that the **CLA** check asks for. Nothing is merged before that.
-8. **Answer the review.** Maintainers decide by the rules in [REVIEWING.md](REVIEWING.md), often with the help of an AI, and a person decides about everything sensitive. After three weeks without an answer, the pull request is closed. You can open it again when you have time.
+7. **Sign the [CLA](CLA.md)** once, with the comment that the **CLA** check asks for. Nothing is merged before that. If you are under 18, a parent or guardian also has to agree in writing.
+8. **Answer the review.** Maintainers decide by the rules in [REVIEWING.md](REVIEWING.md), often with the help of an AI, and a person decides about everything sensitive. After three weeks without an answer, the pull request is closed. Write a comment when you have time again, and a maintainer opens it. To answer, push a change or write a normal comment in the pull request.
 
 For a plugin or a trained game, name yourself in its `authors`. WormDive shows it next to the version.
 

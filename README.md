@@ -15,7 +15,7 @@ WormDive lets an AI see and control a Windows PC. Ask by voice or text, in your 
 - **Learns tasks.** Say “watch me”, do something once, and it can do it again with other words.
 - **Waits for you.** “Tell me when my download is done.”
 - **Plays games.** Your AI says what to go for. The PC reacts by itself and gets better with each round.
-- **Leaves you in control.** It stops when you touch the mouse, and asks before it sends, buys, or deletes something unless you turn that off.
+- **Leaves you in control.** It waits while you use the mouse or keyboard, and asks before it sends, buys, or deletes something unless you turn that off.
 
 Some parts are new and have been used little so far. The [release notes](https://github.com/WormDive/WormDive/releases) say which.
 

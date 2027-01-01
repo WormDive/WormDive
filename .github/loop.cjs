@@ -3,12 +3,18 @@
 const { BOT, everything, run } = require('./github.cjs');
 
 const WAITS = 'needs decision', APPROVED = 'approved', DECLINED = 'declined', OPEN = 'help wanted', AUTHOR = 'waiting for author', SENSITIVE = 'sensitive';
-const DAY = 86_400_000, REMIND = 14, GIVE_UP = 21, MOST = 2, LARGE = 200;
+const DAY = 86_400_000, REMIND = 14, GIVE_UP = 21, MOST = 2, LARGE = 200, TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 // A mistake or a bad intention here reaches every user, or the accounts and keys of one. A person decides about these, not only an AI.
-const GUARDED = [/^\.github\//, /^scripts\//, /^package(?:-lock)?\.json$/, /^(?:plugins|games)\//, /^extension\//, /^(?:LICENSE|[A-Z-]+\.md)$/, /(?:^|\/)\.[^/]+$/, /\.(?:exe|dll|node|wasm|bin|onnx|zip|ps1|bat|cmd)$/i,
-  /^src\/(?:main|preload|early|native|risk|commands|updater|bridge|mcp|tools-pipe|accounts|providers|ai-clients|ai-acp|plugins|plugin-store|model-download|needs|needs-windows|browser-link|installed|live|live-talk|watch-me|showing|problems|history|protocol)\.cjs$/,
-  /^src\/(?:connect|update)[^/]*$/, /^native\/(?:Desktop|Shown|BrowserHost|Installed)\.cs$/];
-const guarded = (files) => files.filter(({ filename, previous_filename: old }) => GUARDED.some((rule) => rule.test(filename) || old && rule.test(old))).map(({ filename }) => filename);
+// Windows knows no difference between small and large letters in file names, so neither do these.
+const GUARDED = [/^(?:\.github|scripts|plugins|games|extension|native|src\/ui)\//i, /^package(?:-lock)?\.json$/i, /^(?:LICENSE|[A-Z-]+\.md)$/i, /(?:^|\/)\.[^/]+$/, /\.(?:exe|dll|node|wasm|bin|onnx|zip|ps1|bat|cmd)$/i,
+  /^src\/(?:main|preload|early|native|controller|risk|commands|messages|memory|bridge|mcp|tools-pipe|accounts|providers|ai-[^/]*|local-[^/]*|plugins|plugin-store|model-download|needs|needs-windows|browser-link|web-pages|installed|live|live-talk|watch-me|showing|problems|history|protocol|file-work|pc|disk-use|sound-access)\.cjs$/i,
+  /^src\/(?:connect|update)[^/]*$/i];
+// Any other file can do harm too when it starts programs, reaches the network or the keys, hides something, or deletes files.
+const POWER = /child_process|\b(?:spawn|exec|execFile|fork|eval|Function|fetch|WebSocket|importScripts)\b|process\.(?:env|binding|dlopen)|\bhttps?\b|node:(?:net|tls|dgram|dns|vm|worker)|safeStorage|\b(?:rm|unlink|rmdir)(?:Sync)?\(|\\x[0-9a-f]{2}|\\u\{?[0-9a-f]{4}|fromCharCode|atob|base64|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/i;
+const added = (patch) => patch.split('\n').filter((line) => line.startsWith('+')).join('\n');
+const guarded = (files) => files.filter(({ filename, previous_filename: old, patch, status }) => GUARDED.some((rule) => rule.test(filename) || old && rule.test(old)) ||
+  // GitHub leaves out what is too large to show, so nobody has seen it.
+  /\.[cm]?js$/i.test(filename) && status !== 'removed' && (patch === undefined ? status !== 'renamed' : POWER.test(added(patch)))).map(({ filename }) => filename);
 const names = (issue) => issue.labels.map((label) => label.name ?? label);
 const command = (text) => /^\s*\/(take|drop)\s*$/i.exec(text ?? '')?.[1].toLowerCase();
 // The issues that a pull request says it solves
@@ -75,8 +81,8 @@ async function onPull({ hub, event: { action, pull_request: pull } }) {
   const files = await hub.all('/pulls/' + pull.number + '/files'), marked = names(pull).includes(SENSITIVE);
   // GitHub lists at most 3000 files. What was not seen is not harmless. The mark stays when a later change takes such a file out again.
   if (!marked && (guarded(files).length || files.length >= 3000)) await hub.add(pull.number, SENSITIVE);
-  if (action === 'synchronize') return names(pull).includes(AUTHOR) ? hub.remove(pull.number, AUTHOR) : undefined;
-  if (pull.user.type !== 'User' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pull.author_association)) return;
+  if (action !== 'opened') return names(pull).includes(AUTHOR) ? hub.remove(pull.number, AUTHOR) : undefined;
+  if (pull.user.type !== 'User' || TEAM.includes(pull.author_association)) return;
   const linked = await Promise.all(solves(pull.body).slice(0, 5).map((number) => hub.get(number).catch(() => null)));
   if (pull.additions + pull.deletions <= LARGE || linked.some((issue) => issue && !issue.pull_request && names(issue).includes(APPROVED))) return;
   await hub.add(pull.number, WAITS);
@@ -86,14 +92,15 @@ async function onPull({ hub, event: { action, pull_request: pull } }) {
 // Once a day: who has not been heard from?
 async function onDay({ hub, now = Date.now() }) {
   const open = await hub.all('/issues?state=open'), pulls = open.filter((one) => one.pull_request);
-  // When something was last said there by anybody but this helper. asked: when this helper asked whether it goes on.
-  const news = async (one) => {
-    const said = await hub.all('/issues/' + one.number + '/comments'), last = (list) => Math.max(0, ...list.map(({ created_at: at }) => Date.parse(at)));
-    return { said: Math.max(Date.parse(one.created_at), last(said.filter(({ user }) => user?.login !== BOT))), taken: last(said.filter(({ user, body }) => user?.login === BOT && /, it is yours\./.test(body))),
-      asked: last(said.filter(({ user, body }) => user?.login === BOT && body.includes('<!-- still there -->'))) };
+  const time = (list, field = 'created_at') => Math.max(0, ...list.map((one) => Date.parse(one[field]) || 0));
+  // When the people it is about, or a maintainer, last said something. asked: when this helper asked whether it goes on.
+  const news = async (one, people) => {
+    const said = await hub.all('/issues/' + one.number + '/comments'), ours = said.filter(({ user }) => user?.login === BOT);
+    return { said: Math.max(Date.parse(one.created_at), time(said.filter(({ user, author_association: role }) => people.includes(user?.login) || TEAM.includes(role)))),
+      taken: time(ours.filter(({ body }) => /, it is yours\./.test(body))), asked: time(ours.filter(({ body }) => body.includes('<!-- still there -->'))) };
   };
-  const late = async (one, ask, end) => {
-    const { said, taken, asked } = await news(one), since = Math.max(said, taken), days = (now - since) / DAY;
+  const late = async (one, people, from, ask, end) => {
+    const { said, taken, asked } = await news(one, people), since = Math.max(said, taken, from), days = (now - since) / DAY;
     if (asked > since) { if (days >= GIVE_UP && now - asked >= (GIVE_UP - REMIND - 1) * DAY) await end(); }
     else if (days >= REMIND) await hub.say(one.number, '<!-- still there -->\n' + ask);
   };
@@ -101,17 +108,24 @@ async function onDay({ hub, now = Date.now() }) {
     if (issue.pull_request || !issue.assignees.length || !names(issue).includes(APPROVED)) continue;
     const people = issue.assignees.map(({ login }) => login);
     // Somebody who has sent the work is waiting for us.
-    if (pulls.some((pull) => solves(pull.body).includes(issue.number))) continue;
-    await late(issue, people.map((login) => '@' + login).join(', ') + ', are you still on this? Any answer keeps it yours. Without one, it becomes free in a week.', async () => {
+    if (pulls.some((pull) => people.includes(pull.user.login) && solves(pull.body).includes(issue.number))) continue;
+    await late(issue, people, 0, people.map((login) => '@' + login).join(', ') + ', are you still on this? Any answer keeps it yours. Without one, it becomes free in a week.', async () => {
       await hub.release(issue.number, ...people);
       await hub.add(issue.number, OPEN);
       await hub.say(issue.number, 'This is free again. Write `/take` to take it.');
     });
   }
-  for (const pull of pulls) if (names(pull).includes(AUTHOR)) await late(pull, '@' + pull.user.login + ', this waits for you. Without an answer it will be closed in a week. You can open it again later.', async () => {
-    await hub.say(pull.number, 'Closed, because there was no answer. You are welcome to open it again when you have time.');
-    await hub.close(pull.number);
-  });
+  for (const pull of pulls) {
+    if (!names(pull).includes(AUTHOR)) continue;
+    const who = pull.user.login, set = time((await hub.all('/issues/' + pull.number + '/events')).filter(({ event, label }) => event === 'labeled' && label?.name === AUTHOR));
+    // An answer inside the review starts nothing by itself, so it is found here.
+    const inside = [...await hub.all('/pulls/' + pull.number + '/comments'), ...(await hub.all('/pulls/' + pull.number + '/reviews')).map((review) => ({ ...review, created_at: review.submitted_at }))];
+    if (time(inside.filter(({ user }) => user?.login === who)) > set) { await hub.remove(pull.number, AUTHOR); continue; }
+    await late(pull, [who], Math.max(set, time(inside.filter(({ author_association: role }) => TEAM.includes(role)))), '@' + who + ', this waits for you. Without an answer it will be closed in a week.', async () => {
+      await hub.say(pull.number, 'Closed, because there was no answer. Write a comment when you have time again, and a maintainer opens it.');
+      await hub.close(pull.number);
+    });
+  }
 }
 
 function loop({ api, event, now }) {

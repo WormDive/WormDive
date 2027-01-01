@@ -1,4 +1,4 @@
-**What problem does this solve?** Link the issue, such as "Fixes #12". Larger changes need one that a maintainer agreed to.
+**What problem does this solve?** If there is an issue, write `Fixes #` directly followed by its number. Changes of more than 200 lines need an approved one.
 
 **What did you change, and why this way?**
 

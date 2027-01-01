@@ -5,13 +5,14 @@ const { BOT } = require('../.github/github.cjs');
 
 const bot = { id: 1, login: BOT, type: 'Bot' }, ann = { id: 7, login: 'ann', type: 'User' }, bob = { id: 8, login: 'bob', type: 'User' };
 // A pretend GitHub with one pull request.
-function github({ commits = [{ sha: 'a'.repeat(40), author: ann }], opened = ann } = {}) {
+function github({ commits = [{ sha: 'a'.repeat(40), author: ann }], opened = ann, others = [] } = {}) {
   const issues = [], comments = { 5: [] }, statuses = [];
   let next = 100;
   const say = (number, user, body) => { const one = { id: next++, user, body, created_at: '2027-01-02T10:00:00Z', updated_at: '2027-01-02T10:00:00Z' }; comments[number].push(one); return one; };
   const api = async (method, path, body) => {
     const [, number] = /^\/issues\/(\d+)\/comments/.exec(path) ?? [];
     if (method === 'GET' && path === '/pulls/5') return { state: 'open', user: opened, head: { sha: 'f'.repeat(40) }, html_url: 'https://example.com/5' };
+    if (method === 'GET' && path.startsWith('/pulls?')) return [{ user: opened, head: { sha: 'f'.repeat(40) } }, ...others];
     if (method === 'GET' && path.startsWith('/pulls/5/commits')) return commits;
     if (method === 'GET' && number) return comments[number];
     if (method === 'GET' && path.startsWith('/issues?')) return issues;
@@ -57,6 +58,21 @@ test('a commit under the name of somebody who signed does not help whoever sends
   const hub = github({ opened: bob });
   assert.equal(await hub.comment(ann, SENTENCE), false);
   assert.match(hub.statuses.at(-1).description, /bob/);
+});
+
+test('co-authors sign too, and a program does not have to', async () => {
+  const by = (line) => github({ commits: [{ sha: 'a'.repeat(40), author: ann, commit: { message: 'Fix\n\nCo-authored-by: ' + line } }] });
+  const hub = by('Bob <8+bob@users.noreply.github.com>');
+  assert.equal(await hub.comment(ann, SENTENCE), false);
+  assert.equal(await hub.comment(bob, SENTENCE), true);
+  assert.equal(await by('Bob <bob@example.com>').comment(ann, SENTENCE), false);
+  assert.equal(await by('Tool <noreply@example.com>').comment(ann, SENTENCE), true);
+});
+
+test('the same commit in a pull request of somebody else does not pass for them', async () => {
+  const same = { user: bob, head: { sha: 'f'.repeat(40) } };
+  assert.equal(await github({ others: [same] }).comment(ann, SENTENCE), false);
+  assert.equal(await github({ others: [{ ...same, head: { sha: 'e'.repeat(40) } }] }).comment(ann, SENTENCE), true);
 });
 
 test('a comment that was changed into the sentence later is no signature', async () => {
