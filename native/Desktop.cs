@@ -194,6 +194,7 @@ internal static partial class Desktop
             case "playFor": return PlayFor(request);
             case "playing": return HowItGoes(NowPlaying());
             case "playStyle": return ChangeStyle(request);
+            case "playGain": return NoteGain(request);
             case "playShots": return ShotsOf();
             case "rehearse": return Rehearse(request);
             case "tellPlay": { Game played = NowPlaying(); if (played.Tell != null) played.Tell(request.ContainsKey("what") ? (string)request["what"] : null); return true; }

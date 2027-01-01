@@ -14,10 +14,12 @@ const NOTE = 'It plays on by these rules while you think. If the counts and the 
 const PROOF = 3500, GLANCE = 500, PATIENCE = 8;
 
 // What is wrong, in words that say what to change, or null. now: how it goes. since: seconds since it began.
-function trouble(now, { how, fire = 'tap', runs }) {
+function trouble(now, { how, fire = 'tap', runs, actions, round = 1 }) {
   // A replay or a menu is no mistake. The PC waits, and ends it by itself if that takes long.
   if (!now || now.resting) return null;
   if (runs) return now.seconds > 8 && !now.dodged ? 'Nothing was dodged yet. Check that the figure really runs forward, and give me at its feet.' : null;
+  // The end of a round also says something, so that is waited for.
+  if (actions && round < 2 && now.seconds > 120 && !now.rewards) return 'Nothing on the screen shows yet how well it goes, so it cannot learn which action helps. Give gauges, such as a bar that shows health, progress, or energy.';
   const { seconds, targetSeenPercent: seen, sinceTargetSeconds: gone, shots = 0, hits = 0 } = now;
   if (now.viewStuck) return 'The view does not turn when the mouse moves. The round may not have begun yet, a menu may be open, or this game turns the view with keys.';
   if (how === 'keys' && seconds > 2 && now.ownFigureSeenPercent < 20) return 'The own figure is hardly ever found. Give me by another color, by a learned object, or by atX,atY.';
@@ -57,7 +59,7 @@ class Playing {
       this.reading = false;
       return;
     }
-    const doubt = state.resting || state.scenes > this.scenes || state.sinceTargetSeconds > 2 || !!this.goal?.runs && Date.now() - this.readAt > 2500;
+    const doubt = state.resting || state.scenes > this.scenes || state.sinceTargetSeconds > 2 || !!(this.goal?.runs || this.goal?.actions) && Date.now() - this.readAt > 2500;
     if (!doubt && !this.told || Date.now() - this.readAt < 1400) return;
     this.readAt = Date.now();
     this.scenes = state.scenes ?? 0;
@@ -123,7 +125,7 @@ class Playing {
   finished(why) { return this.native.request('quit', { why }).catch(() => {}); }
 
   // The next round begins with new counts.
-  again() { Object.assign(this, { scenes: 0, told: '', readAt: 0 }); }
+  again() { Object.assign(this, { scenes: 0, told: '', readAt: 0 }); if (this.goal) this.goal.round = (this.goal.round ?? 0) + 1; }
 
   // Ends everything, also the rounds that would follow.
   stop(why = 'you stopped it') { this.stopped = why; this.halt?.abort(); return this.native.request('quit', { why }).catch(() => {}).then(() => this.done); }

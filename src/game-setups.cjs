@@ -15,7 +15,7 @@ function gameOf({ app, title }) {
 }
 
 // With keys, a place on the screen as the only goal: the figure just walked there. Older versions kept that as a way to play.
-const aimless = ({ how, runs, target = [], avoid = [] }) => how === 'keys' && !runs && !avoid.length && target.every((one) => one.atX !== undefined);
+const aimless = ({ how, runs, actions, target = [], avoid = [] }) => how === 'keys' && !runs && !actions && !avoid.length && target.every((one) => one.atX !== undefined);
 
 // Whether a round went well enough to do it the same way again.
 function worked({ how, fire, runs }, { seconds = 0, targetSeenPercent: seen = 0, shots, hits, onTargetPercent: on, ownFigureSeenPercent: own } = {}) {
@@ -27,7 +27,7 @@ function worked({ how, fire, runs }, { seconds = 0, targetSeenPercent: seen = 0,
 }
 
 // A picture of a target and a place in one frame mean nothing later. A color that was taken from a place is kept as that color.
-function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area, targetsFrom, runs, prefer }, colors = []) {
+function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area, targetsFrom, runs, actions, gauges, prefer }, colors = []) {
   let at = 0;
   const lasting = (one) => {
     const color = colors[at++], { object, atX, atY, tolerance } = one;
@@ -38,7 +38,7 @@ function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, heal
   };
   const kept = { how, target: target.map(lasting), avoid: avoid.map(lasting), me: me && lasting(me) };
   if ([...kept.target, ...kept.avoid, me ? kept.me : {}].includes(null)) return null;
-  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area, targetsFrom, runs, prefer }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
+  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area, targetsFrom, runs, actions, gauges, prefer }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
 }
 
 const wentHow = ({ seconds, shots, hits, onTargetPercent: on }) => Math.round(seconds) + ' s' + (shots ? ', ' + hits + ' of ' + shots + ' shots hit' : typeof on === 'number' ? ', ' + on + '% on target' : '');

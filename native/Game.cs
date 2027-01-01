@@ -23,6 +23,8 @@ internal static partial class Desktop
         // What the words on the screen say it is, or null when it goes on
         public Action<string> Tell;
         public PlayStyle Style;
+        // Points that were read from the screen: how many, and how long ago they may have come
+        public Action<double, double> Gain;
         // The pilot of a play with the mouse, for what is learned from its shots
         public Pilot Aims;
         public Rectangle Whole;

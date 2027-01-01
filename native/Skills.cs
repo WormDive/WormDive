@@ -265,6 +265,10 @@ internal static partial class Desktop
             if (lastRunner != null && lastRun == window && Instant - lastRunAt < 120000 && runner.Like(lastRunner)) { runner = lastRunner; runner.Lost(lastRunAt); }
             lastRunner = runner; lastRun = window;
         }
+        // Learns when which action helps. What it knows comes back with the next round.
+        Actor actor = null;
+        var actionKeys = new List<KeyValuePair<int, Rule>>();
+        if (keys && request.ContainsKey("actions")) actor = ActorOf(request, moves, actionKeys, bounds, area);
         double struckAt = -1e9;
         var lastRunKeys = new Walker.Keys();
         int attacks = 0;
@@ -298,6 +302,7 @@ internal static partial class Desktop
         double shownLast = -1, wantedLast = Instant;
         var held = new List<Rule>(moves.Values);
         held.Add(fireKeys);
+        foreach (var one in actionKeys) if (!held.Contains(one.Value)) held.Add(one.Value);
         timeBeginPeriod(1);
         var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
         Graphics reader = Graphics.FromImage(image);
@@ -313,6 +318,7 @@ internal static partial class Desktop
             ClearMoments();
             now.Tell = referee.Tell;
             now.Style = quick.Style;
+            if (actor != null) now.Gain = delegate(double gain, double late) { actor.Gain(gain, late, Instant); };
             if (!keys) { now.Aims = pilot; now.Whole = new Rectangle(0, 0, inner.right, inner.bottom); now.Way = way; now.Fire = kind; }
             now.Say = delegate
             {
@@ -321,6 +327,7 @@ internal static partial class Desktop
                     seconds = Math.Round(seconds, 1), looksPerSecond = (int)Math.Round(frames / seconds), targetSeenPercent = frames == 0 ? 0 : (int)(withTarget * 100 / frames),
                     ownFigureSeenPercent = keys && frames > 0 ? (int?)(withMe * 100 / frames) : null,
                     sinceTargetSeconds = Math.Round((Instant - wantedLast) / 1000, 1),
+                    actions = actor != null ? (int?)actor.Done : null, rewards = actor != null ? (int?)actor.Gains : null, bestAction = actor != null ? actor.Best() : null,
                     shots = kind == Pilot.Fire.Tap ? (int?)pilot.Shots : null, hits = kind == Pilot.Fire.Tap ? (int?)pilot.Hits : null, misses = kind == Pilot.Fire.Tap ? (int?)pilot.Misses : null,
                     onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
                     viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
@@ -329,7 +336,7 @@ internal static partial class Desktop
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
                     // For the next time in this game. The AI does not get it.
-                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure && !pilot.Unchecked ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag, wide = pilot.Wide, width = inner.right, height = inner.bottom } : null,
+                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, values = done && actor != null ? actor.Known : null, view = camera && pilot.Known && !pilot.Unsure && !pilot.Unchecked ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag, wide = pilot.Wide, width = inner.right, height = inner.bottom } : null,
                         // Whatever is here is kept for the game under its name and comes back in the request of the next round, also after a restart.
                         // What is null stays as it was. wrong: the names of what did not fit. What is large comes only once, at the end.
                         wrong = camera && pilot.Misled ? new[] { "view" } : null, looks = done && !keys ? pilot.KeepLooks() : null,
@@ -387,6 +394,7 @@ internal static partial class Desktop
                         foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else wanted = true; }
                         // Who runs wants to get on, so there is always something to do.
                         if (runner != null) wanted = true;
+                        if (actor != null && actor.Sees) wanted = true;
                         if (wanted) { withTarget++; wantedLast = Instant; }
                         if (me) withMe++;
                         seenNow = wanted;
@@ -428,7 +436,22 @@ internal static partial class Desktop
                             lastRunAt = time;
                         }
                         else if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
+                        if (actor != null)
+                        {
+                            if (things != null)
+                            {
+                                List<Actor.Thing> told = null;
+                                if (goals.Count + threats.Count > 0) { told = new List<Actor.Thing>(); foreach (Pilot.Course one in goals) told.Add(ThingOf(one, 0, area)); foreach (Pilot.Course one in threats) told.Add(ThingOf(one, 1, area)); }
+                                BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                                try { actor.Look(delegate(int x, int y) { return Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4); }, image.Width, image.Height, time, told, own.Count > 0 && !standing ? (Actor.Thing?)ThingOf(own[0], 2, area) : null); }
+                                finally { image.UnlockBits(data); }
+                            }
+                            int down = actor.Decide(time, (next.Left ? Actor.Left : 0) | (next.Right ? Actor.Right : 0) | (next.Up ? Actor.Up : 0) | (next.Down ? Actor.Down : 0));
+                            next.Left = (down & Actor.Left) != 0; next.Right = (down & Actor.Right) != 0; next.Up = (down & Actor.Up) != 0; next.Down = (down & Actor.Down) != 0;
+                        }
                         inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
+                        // After the directions, so that the game already finds those down.
+                        if (actor != null) foreach (var one in actionKeys) inputs += Set(one.Value, (actor.Held & one.Key) != 0);
                         Rule act = moves["act"];
                         if (act.Down && Clock.ElapsedMilliseconds >= act.Release) Press(act, false);
                         if (next.Act && act.Keys.Count > 0 && !act.Down) { Press(act, true); act.Release = Clock.ElapsedMilliseconds + (runner != null ? 120 : 70); acts++; }
@@ -505,7 +528,52 @@ internal static partial class Desktop
             timeEndPeriod(1);
         }
         done = true;
+        // The user or the AI ending it says nothing about how it went.
+        if (actor != null) actor.End(ended.StartsWith("the round stopped") || ended.StartsWith("the screen says"), Instant);
         return new { ended = ended, played = now.Say() };
+    }
+
+    private static Actor.Thing ThingOf(Pilot.Course one, int kind, Rectangle area) { return new Actor.Thing { X = one.X - area.Left, Y = one.Y - area.Top, VX = one.VX, VY = one.VY, W = one.W, H = one.H, Kind = kind }; }
+
+    private static Actor ActorOf(Dictionary<string, object> request, Dictionary<string, Rule> moves, List<KeyValuePair<int, Rule>> buttons, Rectangle bounds, Rectangle area)
+    {
+        var given = (Dictionary<string, object>)request["actions"];
+        int has = 0, flag = 1;
+        foreach (string name in new[] { "left", "right", "up", "down" }) { if (moves[name].Keys.Count > 0) has |= flag; flag *= 2; }
+        flag = Actor.Button;
+        foreach (object one in (System.Collections.IEnumerable)given["buttons"]) { buttons.Add(new KeyValuePair<int, Rule>(flag, new Rule { Keys = KeysOf(new Dictionary<string, object> { { "keys", one } }, "keys") })); flag *= 2; }
+        var list = new List<Hands.Named>();
+        foreach (object item in (System.Collections.IEnumerable)given["list"])
+        {
+            var source = (Dictionary<string, object>)item;
+            var steps = new List<Hands.Step>();
+            foreach (object step in (System.Collections.IEnumerable)source["steps"])
+            {
+                var pair = new List<int>();
+                foreach (object value in (System.Collections.IEnumerable)step) pair.Add(Convert.ToInt32(value));
+                steps.Add(new Hands.Step(pair[0], pair[1]));
+            }
+            list.Add(new Hands.Named { Name = (string)source["name"], Steps = steps });
+        }
+        var gauges = new List<Gauge>();
+        foreach (object item in (System.Collections.IEnumerable)given["gauges"])
+        {
+            var place = (Dictionary<string, object>)item;
+            Point first = PointAt(bounds, place, "x", "y"), last = PointAt(bounds, place, "toX", "toY");
+            Rectangle box = Rectangle.Intersect(area, Rectangle.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y), Math.Max(first.X, last.X) + 1, Math.Max(first.Y, last.Y) + 1));
+            if (Math.Max(box.Width, box.Height) < 12) throw new InvalidOperationException("A gauge is too small or not in the area of the game.");
+            gauges.Add(new Gauge((box.Left - area.Left) / (double)area.Width, (box.Top - area.Top) / (double)area.Height, (box.Right - area.Left) / (double)area.Width, (box.Bottom - area.Top) / (double)area.Height, Int(place, "better")));
+        }
+        bool goal = false;
+        foreach (object item in (System.Collections.IEnumerable)request["targets"]) if (Int((Dictionary<string, object>)item, "kind") != 2) goal = true;
+        return new Actor(has, list, goal && has != 0, request.ContainsKey("values") ? request["values"] as string : null, gauges, Environment.TickCount);
+    }
+
+    private static object NoteGain(Dictionary<string, object> request)
+    {
+        Game played = NowPlaying();
+        if (played.Gain != null) played.Gain(Number(request, "gain"), Number(request, "late"));
+        return true;
     }
 
     private static void SetStyle(PlayStyle style, Dictionary<string, object> wanted) { foreach (string name in wanted.Keys) style.Set(name, Number(wanted, name)); }

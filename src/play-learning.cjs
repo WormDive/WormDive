@@ -87,6 +87,7 @@ class Learner {
           reader ??= new GameReader(this.native, { number: this.number });
           const values = valuesAt(await reader.lines(this.window.handle, reader.numberArea), this.number);
           if (values.length) this.readings.push({ at, values });
+          await this.tellGain();
           await this.checkReach(at);
         } else {
           this.looked++;
@@ -102,6 +103,16 @@ class Learner {
       // At least two thirds of the time belong to the game.
       await this.wait(Math.max(this.number && !this.needsWords ? 400 : 700, (performance.now() - began) * 2));
     }
+  }
+
+  // Points that came since the last look, for what learns from them which action helps.
+  async tellGain() {
+    if (!this.goal.actions || !this.live) return;
+    const [before, now] = this.readings.filter(({ at, values }) => values && at >= this.started).slice(-2);
+    if (!now || now.at === this.gainAt) return;
+    this.gainAt = now.at;
+    const { total } = gainsOf([{ at: 0, values: before.values }, { at: now.at - before.at, values: now.values }], now.at - before.at + 1, { ...this.number, better: 'more' });
+    if (total) await this.native.request('playGain', { gain: Math.max(-5, Math.min(5, total / (this.number.usual || 1))), late: Math.min(1500, (now.at - before.at) * 1000 / RATE) }).catch(() => {});
   }
 
   // Ends a round that cannot reach any more what the user wants, so that no time is lost with it.
@@ -275,7 +286,7 @@ class Learner {
     }
   }
 
-  keyNames() { return this.keyed ??= [...new Set([...Object.values(this.goal.keys ?? {}).flat(), 'Space', 'Return'])]; }
+  keyNames() { return this.keyed ??= [...new Set([...Object.values(this.goal.keys ?? {}).flat(), ...this.actionKeys ?? [], 'Space', 'Return'])]; }
 
   // Once enough rounds were seen, a small net learns from them beside the play. Nothing waits for it.
   teach() {
