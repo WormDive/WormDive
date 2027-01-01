@@ -31,7 +31,7 @@ body:
     attributes:
       label: Version of WormDive and Windows
       description: WormDive shows its version under About.
-      placeholder: WormDive 0.1.8, Windows 11
+      placeholder: WormDive 0.1.9, Windows 11
     validations: { required: true }
   - type: input
     id: ai
