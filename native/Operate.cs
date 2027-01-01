@@ -86,7 +86,7 @@ internal static partial class Desktop
 
     private static AutomationElement TheControl(Dictionary<string, object> request, IntPtr window)
     {
-        string name = (string)request["name"], id = request.ContainsKey("id") ? request["id"] as string : null;
+        string name = (string)request["name"], id = request.ContainsKey("control") ? request["control"] as string : null;
         return name.Length == 0 && String.IsNullOrEmpty(id) ? null
             : Under(WithPopups(window), name, id, Int(request, "x") + Int(request, "width") / 2.0, Int(request, "y") + Int(request, "height") / 2.0);
     }

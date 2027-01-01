@@ -214,7 +214,7 @@ class Pc {
     const has = first && plain(wanted).split(/\W+/).filter(Boolean).every((word) => first.item.plain.split(/\W+/).includes(word));
     // Two that fit equally well are for the user or the AI to choose from.
     if (!has || second?.score === first.score) throw new Error('It is not clear which sound output is meant. There are: ' + devices.map(({ name }) => name).join('; ') + '.');
-    if (!first.item.current) await this.native.request('machine', { act: 'output', id: first.item.id });
+    if (!first.item.current) await this.native.request('machine', { act: 'output', output: first.item.id });
     return 'The sound comes from ' + first.item.name + ' now.';
   }
 

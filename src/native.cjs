@@ -106,7 +106,7 @@ class NativeDesktop extends EventEmitter {
         reject(new Error('Windows did not complete ' + method + ' in time.'));
       }, method === 'action' ? 60_000 : ['react', 'play'].includes(method) ? fields.duration + 10_000 : 15_000);
       this.pending.set(id, { resolve, reject, timer });
-      this.child.stdin.write(JSON.stringify({ id, method, ...fields }) + '\n');
+      this.child.stdin.write(JSON.stringify({ ...fields, id, method }) + '\n');
     });
   }
 

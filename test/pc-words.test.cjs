@@ -83,7 +83,7 @@ test('Power is only touched after a yes, and settings go to Windows', async () =
   await pc.do({ target: 'restart' }, async () => true);
   assert.deepEqual(ran, [['shutdown.exe', '/r', '/t', '3']]);
   assert.match(await pc.do({ target: 'speakers', text: 'headphones' }), /HyperX/);
-  assert.deepEqual(sent.at(-1), { act: 'output', id: 'b' });
+  assert.deepEqual(sent.at(-1), { act: 'output', output: 'b' });
   await assert.rejects(pc.do({ target: 'speakers', text: 'kitchen' }), /not clear/);
   assert.match(await pc.do({ target: 'brightness', change: 'down', amount: 20 }), /40%/);
   assert.deepEqual(sent.at(-1), { act: 'brightness', by: -20 });

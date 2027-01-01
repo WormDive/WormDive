@@ -44,7 +44,7 @@ internal static class Machine
             case "brightness": return new { level = Brightness(request) };
             case "volume": return SoundState.Volume(request.ContainsKey("microphone"), request.ContainsKey("to") ? request["to"] : null, request.ContainsKey("mute") ? request["mute"] : null);
             case "outputs": return SoundState.Outputs();
-            case "output": SoundState.Use((string)request["id"]); return true;
+            case "output": SoundState.Use((string)request["output"]); return true;
             case "busy": return Busy();
             case "network": return Network();
             case "startup": return Startup();

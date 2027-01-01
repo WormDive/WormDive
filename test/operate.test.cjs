@@ -7,6 +7,9 @@ const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { NativeDesktop } = require('../src/native.cjs');
+const { DesktopPlan } = require('../src/desktop-plan.cjs');
+
+const operate = (plan, ...rest) => DesktopPlan.prototype.operate.call(plan, ...rest);
 
 const root = path.resolve(__dirname, '..'), helper = path.join(root, 'build', 'WormDiveNative.exe');
 
@@ -23,9 +26,11 @@ test('controls are used directly, without the mouse and without the window in fr
   const at = (name) => { const [x, y, width, height] = places[['Gray', 'Notifications', 'Language', 'Ask'].indexOf(name)].split(',').map(Number); return { name, x, y, width, height }; };
   native.arm(1, true);
   // Somebody may be using this PC right now, and then it waits for them, as it should.
-  const use = async (fields) => {
+  // Asked for in the way that a plan does it, so that nothing it sends along can get in the way of the answer.
+  const use = async ({ how, name, x, y, width, height, ...fields }) => {
+    const control = { name, x, y, width, height };
     for (let i = 0; ; i++) {
-      try { return await native.request('operate', { window, generation: 1, ...fields }); }
+      try { return await operate({ native }, { generation: 1 }, { control: { ...control, id: 'numbered by the app' }, seen: { foreground: window } }, { how, window, ...fields }); }
       catch (error) { if (i > 40 || !/Paused for user input/.test(error.message)) throw error; await delay(700); }
     }
   };

@@ -518,7 +518,7 @@ class DesktopPlan {
 
   // Uses a control without the mouse. { offered: false } when the app does not let anybody do that.
   operate(session, { control, seen }, { how, ...fields }) {
-    return this.native.request('operate', { how, ...fields, name: control.called || control.looks ? '' : control.name ?? '', id: control.id ?? '', x: control.x, y: control.y, width: control.width, height: control.height,
+    return this.native.request('operate', { how, ...fields, name: control.called || control.looks ? '' : control.name ?? '', control: control.id ?? '', x: control.x, y: control.y, width: control.width, height: control.height,
       foreground: seen.foreground, generation: session.generation });
   }
 
