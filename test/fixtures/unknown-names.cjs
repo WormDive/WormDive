@@ -10,13 +10,7 @@ const KNOWN = new Set([...Object.getOwnPropertyNames(globalThis), 'require', 'mo
 
 function unknownIn(source, page, shared = []) {
   const declared = new Set(shared), used = new Map();
-  const declare = (pattern) => {
-    if (!pattern) return;
-    if (pattern.type === 'Identifier') declared.add(pattern.name);
-    else if (pattern.type === 'ObjectPattern') for (const one of pattern.properties) declare(one.value ?? one.argument);
-    else if (pattern.type === 'ArrayPattern') pattern.elements.forEach(declare);
-    else declare(pattern.left ?? pattern.argument);
-  };
+  const declare = (pattern) => { for (const name of namesOf(pattern)) declared.add(name); };
   const visit = (node, parent, key) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { for (const one of node) visit(one, parent, key); return; }
@@ -30,12 +24,14 @@ function unknownIn(source, page, shared = []) {
     if (node.type === 'Identifier' && !named && !(parent?.type === 'UnaryExpression' && parent.operator === 'typeof')) used.set(node.name, used.get(node.name) ?? node.loc.start.line);
     for (const [name, value] of Object.entries(node)) if (!['type', 'loc', 'start', 'end'].includes(name)) visit(value, node, name);
   };
-  visit(acorn.parse(source, { ecmaVersion: 'latest', sourceType: /^(?:import|export) /m.test(source) ? 'module' : 'script', locations: true, allowHashBang: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true }));
+  visit(parsed(source));
   return [...used].filter(([name]) => !declared.has(name) && !KNOWN.has(name) && !(page && PAGE.includes(name))).map(([name, line]) => name + ' in line ' + line);
 }
 
-// The scripts of a page see what the others declare outside of any function.
-const sharedIn = (sources) => sources.flatMap((source) => [...source.matchAll(/^(?:async )?(?:const|let|var|function\*?|class) +(?:(\w+)|\{([^}]*)\})/gm)].flatMap(([, name, several]) => name ? [name] : several.split(',').map((one) => one.split(':').at(-1).trim())));
+// The scripts of a page see what the others declare outside of any function or put on the window.
+const parsed = (source) => acorn.parse(source, { ecmaVersion: 'latest', sourceType: /^(?:import|export) /m.test(source) ? 'module' : 'script', locations: true, allowHashBang: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true });
+const namesOf = (pattern) => !pattern ? [] : pattern.type === 'Identifier' ? [pattern.name] : pattern.type === 'ObjectPattern' ? pattern.properties.flatMap((one) => namesOf(one.value ?? one.argument)) : pattern.type === 'ArrayPattern' ? pattern.elements.flatMap(namesOf) : namesOf(pattern.left ?? pattern.argument);
+const sharedIn = (sources) => sources.flatMap((source) => [...source.matchAll(/\bwindow\.(\w+) (?:\?\?)?= /g)].map(([, name]) => name).concat(parsed(source).body.flatMap((one) => one.declarations ? one.declarations.flatMap(({ id }) => namesOf(id)) : namesOf(one.id))));
 
 const root = join(__dirname, '..', '..'), found = [];
 for (const [folder, page] of [['src', false], ['src/ui', true], ['extension', true]]) {
