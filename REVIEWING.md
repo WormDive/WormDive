@@ -39,8 +39,9 @@ Read the whole change, and the code around it. Then answer each question with wh
 3. **General:** does it work for any app, game, or PC, with many wordings?
 4. **Safe:** does it touch approvals, keys, private data, or what leaves the PC? Is anything hidden, such as coded text, odd characters, or an address that does not belong there?
 5. **Proven:** is there a test that fails without the change? Did it remove or weaken another test?
-6. **Simple:** is it as small as it can be, and is everything in it needed? Does it follow the rules in [DEVELOPING.md](DEVELOPING.md)?
-7. **Theirs:** is the source of foreign code named, with a license that fits? Did they say what an AI made?
+6. **Fast:** does it add a call to the AI, a wait, or text to every request? Then it has to be worth that. Did it raise a limit in `test/speed.test.cjs`, and does it say why?
+7. **Simple:** is it as small as it can be, and is everything in it needed? Does it follow the rules in [DEVELOPING.md](DEVELOPING.md)?
+8. **Theirs:** is the source of foreign code named, with a license that fits? Did they say what an AI made?
 
 | Result | What to do |
 | --- | --- |

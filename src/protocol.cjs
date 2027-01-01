@@ -550,10 +550,10 @@ const lines = [
   { own: 'Playing a song or video on the site or app where it is offered is an ordinary click, so do it when asked.', work: true },
 ];
 const ownLines = (list) => list.map((line) => line.own ?? line).join(' ');
-const instructions = lines.map((line) => line.outside ?? line.own ?? line).join(' '), ownInstructions = ownLines(lines), talkInstructions = ownLines(lines.filter((line) => !line.work));
+const instructions = lines.map((line) => line.outside ?? line.own ?? line).join(' '), ownInstructions = ownLines(lines), talkInstructions = ownLines(lines.filter((line) => !line.work)), workInstructions = ownLines(lines.filter((line) => line.work));
 
 // What a task can use that runs without the screen, next to the one that has the mouse.
 const SIDE_TOOLS = new Set(['find_files', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'recent_screen', 'watch_for', 'confirm', 'read_web', 'use_web']);
 
-module.exports = { isButton, gameKey, SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, talkInstructions, special, older };
+module.exports = { isButton, gameKey, SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, talkInstructions, workInstructions, special, older };
 

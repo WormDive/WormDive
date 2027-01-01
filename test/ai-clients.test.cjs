@@ -39,6 +39,11 @@ for (const kind of ['codex', 'claude']) {
       const { thread, turn } = answer.input;
       assert.equal(answer.refused, true);
       assert.equal(thread.sandbox, 'read-only');
+      // Codex sorts tools and groups by name. What differs between requests comes last, so the AI can reuse what it has read of the rest.
+      const groups = thread.dynamicTools.map(({ name, tools }) => [name, tools.map((tool) => tool.name)]);
+      assert.deepEqual(groups.map(([name]) => name), ['wormdive', 'wormdive_more']);
+      assert.ok(groups[0][1].includes('click') && groups[1][1].includes('more_tools') && !groups[0][1].includes('more_tools'));
+      assert.deepEqual(thread.config['features.code_mode.direct_only_tool_namespaces'], groups.map(([name]) => name));
       // Otherwise the model believes that WormDive cannot save files either.
       assert.equal(thread.config.include_permissions_instructions, false);
       assert.equal(thread.config['features.shell_tool'], false);

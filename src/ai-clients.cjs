@@ -349,15 +349,20 @@ const codex = {
         setTimeout(() => { well ||= turn === turns.now; turn.resolve(last); }, 800).unref();
       };
       const config = await this.setup(call, webSearch);
-      const offered = tools.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema }));
+      const offer = (list) => list.map(({ name, description, schema }) => ({ type: 'function', name, description, inputSchema: schema })), offered = offer(tools);
+      // Codex sorts the tools of a group by name, and the groups too. The AI reads everything up to the first difference from its cache.
+      // So what differs from request to request has a group of its own, behind the tools that are always the same.
+      const differs = ({ name, now }) => now || name === 'more_tools';
+      const groups = [['wormdive', 'The user\'s desktop, apps, and files.', tools.filter((tool) => !differs(tool))], ['wormdive_more', 'More tools for the user\'s desktop, apps, and files.', tools.filter(differs)]]
+        .filter(([, , list]) => list.length).map(([name, description, list]) => ({ type: 'namespace', name, description, tools: offer(list) }));
       const begin = (dynamicTools, more) => call('thread/start', {
         cwd: options.folder, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', baseInstructions: system, config: { ...config, ...more },
         ...(options.model && { model: options.model }), dynamicTools,
       });
       // Newer models call tools from a script. A picture in a result reaches such a script as a very long text, which costs
       // more than ten times as much and shows the model nothing. Tools in this group are called directly instead.
-      const { thread } = await begin(offered.length ? [{ type: 'namespace', name: 'wormdive', description: 'The user\'s desktop, apps, and files.', tools: offered }] : [],
-        { 'features.code_mode.direct_only_tool_namespaces': ['wormdive'] }).catch((error) => {
+      const { thread } = await begin(groups,
+        { 'features.code_mode.direct_only_tool_namespaces': ['wormdive', 'wormdive_more'] }).catch((error) => {
         // An older Codex does not know such groups.
         if (link.signal?.aborted || !/namespace|code_mode|config|invalid|unknown|variant|deserialize|missing field/i.test(error.message)) throw error;
         return begin(offered);

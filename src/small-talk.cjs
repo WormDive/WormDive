@@ -123,6 +123,11 @@ const SMALL = String.raw`(?:um+|uh+|oh|ah|so|well|yeah|then|now|man|bro|dude|bud
 const NODS = new RegExp('^(?:' + SMALL + String.raw`[\s,.!]+)*` + NOD + String.raw`(?:[\s,.!]+(?:` + NOD + '|' + SMALL + String.raw`))*[\s,.!…]*$`, 'i');
 const nods = (text) => NODS.test(String(text).trim().replace(/[’‘]/g, "'"));
 
+// A question that may be about what this person has or sees here: “is my Wi-Fi on”, “how big is that folder”. Only a look can answer it,
+// so it must not lose the tools for that. Too often is fine, because then it only costs a little.
+const AROUND = /\b(?:my|mine|our|ours|this|these|that|those|here|there|it|its|they|them|he|she|his|her|now|right now|today|tonight|tomorrow|yesterday|next|latest|open|running|playing|online|unread|installed|tabs?|windows?|apps?|files?|folders?|screens?|pc|computer|laptop|e-?mails?|messages?|downloads?|calendar|battery|disk|wi-?fi)\b/i;
+const around = (request) => AROUND.test(request);
+
 // Whether words are the whole answer. Each sentence has to be a question or words to WormDive itself. One that wants something done is
 // enough for no, wherever it stands, and so is a plain statement, because “it should be louder” is an order too.
 const WANTS = /\b(?:(?:can|could|would|will) (?:you|we)|why don.?t (?:you|we)|(?:how|what) about|(?:want|need|like|love) you to|(?:do|did) me a (?:favou?r|solid)|let.?s|let us|go (?:ahead|on|back)|you (?:pick|choose|decide|should|need to|have to|gotta|can|could)|(?:are|aren.?t) you able to|please|gonna need|should (?:we|you))\b/i;
@@ -140,4 +145,4 @@ function chats(request) {
   return kind === 'question' || kind === 'talk' && (TO_IT.test(text) || TO_IT.test(request.trim()) || /^(?:i|my|we|they|he|she|our|his|her|people|everyone|today|yesterday|it (?:rained|snowed|was)|wow|haha|lol)\b/i.test(text) || nods(request));
 }
 
-module.exports = { nods, chats, onlyWords, hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };
+module.exports = { nods, chats, onlyWords, around, hello, kindOf, startWords, middleWords: (random) => pick(MIDDLE, random), endWords: (random) => pick(END, random), wanted, WAITS };

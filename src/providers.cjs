@@ -1,9 +1,9 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { desktopTools, jsonSchema, ownInstructions, talkInstructions, special, older } = require('./protocol.cjs');
+const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older } = require('./protocol.cjs');
 const { doubtIn, TELLS } = require('./remarks.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
-const { chats, onlyWords } = require('./small-talk.cjs');
+const { around, chats, kindOf, onlyWords } = require('./small-talk.cjs');
 const { mustLook } = require('./sight.cjs');
 const { inspectClient, runClient } = require('./ai-clients.cjs');
 const { about: aboutPictures } = require('./attached.cjs');
@@ -795,7 +795,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
 }
 
 // The user's own AI client keeps the conversation and calls the tools until it is done.
-async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, onResponse, onWords: tell = () => {} }) {
+async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, chats: talks = false, onResponse, onWords: tell = () => {} }) {
   const runner = (signal, shown) => toolRunner({ controller, session, signal, budget, tools, spare, extra, shown });
   const stop = new AbortController();
   let perform = runner(signal, first.image), current = signal, picture = first.image, said = '', failure, ended, early = null, trouble = '';
@@ -866,6 +866,11 @@ async function runWithClient({ config, controller, session, signal, budget, tool
           }
           trouble = '';
           const { reply, ...outcome } = await (begun ? begun.finish(args) : perform(name, () => typeof args === 'string' ? JSON.parse(args) : args));
+          // What began as a chat has become work.
+          if (talks && name === 'more_tools') {
+            talks = false;
+            outcome.text = 'How to work in apps, from WormDive: ' + workInstructions + '\n' + outcome.text;
+          }
           picture = outcome.image ?? picture;
           if (outcome.error) trouble = problem(outcome);
           if (!reply) return outcome;
@@ -918,8 +923,10 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const usable = [...(controller.side ? known.filter(({ name }) => controller.side.has(name)) : known), ...(extra?.tools ?? [])].filter(({ name, control }) => (!control || session.mode !== 'guide') && (name !== 'run_command' || controller.runsCommands) && (!special.web.tools.includes(name) || controller.web?.link.connected) && (name !== 'recent_sound' || controller.hearing?.on && !foreign) && (name !== 'recent_screen' || (controller.watcher?.on || MISSED.test(wanted)) && !foreign) && (name !== 'watch_for' || controller.watcher && !foreign) && (name !== 'use_connection' || controller.connections));
   // Words are the answer, so it does not need the tools for work. If it does after all, more_tools has them.
   const seen = sightOf(prompt, meaning?.sense), going = !!progress?.effects.length, plays = !!controller.playing?.(session);
-  // A program that keeps the conversation itself cannot get other tools later, so it starts with all of them.
-  const asks = onlyWords(wanted), canChat = asks && !seen.points && !seen.looks && !foreign && !going && !plays && !config.client;
+  // A program that keeps the conversation itself cannot get other tools or rules later. It reaches the tools through more_tools, and the rules come with the first result of that.
+  const asks = onlyWords(wanted);
+  // Words to WormDive itself, such as “how are you today”, are about nothing else.
+  let canChat = asks && (!around(wanted) || kindOf(wanted) === 'talk') && !seen.points && !seen.looks && !foreign && !going && !plays;
   // Old talk about a drawing or a page would bring those tools into every later call. So the request itself decides.
   const earlier = asks && !going ? [] : [...(context ?? '').matchAll(/^user: (.+)$/gm)].slice(-6).reverse().map(([, text]) => text);
   const inGame = session.mode === 'control' && !controller.side && !!await controller.gameInMind?.(wanted, { opens: seen.opens });
@@ -930,7 +937,10 @@ async function runProvider({ extra, config, controller, session, prompt, context
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
     { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [], inGame, chances, said: wanted, ...habits });
-  const { spare, note: about, kinds, ...chosen } = choose(config.blind);
+  let choice = choose(config.blind);
+  // “Tell me when it is done” sounds like a question and is work. What has just been heard or seen can be answered in words.
+  if (canChat && choice.kinds.some((kind) => !['hearing', 'diary'].includes(kind))) { canChat = false; choice = choose(config.blind); }
+  const { spare, note: about, kinds, ...chosen } = choice;
   session.kinds = kinds;
   let { tools } = chosen;
   const canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
@@ -982,7 +992,8 @@ async function runProvider({ extra, config, controller, session, prompt, context
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(systemFor(config.blind, canChat).join('')), request: tokensOf(history[0].text), model: config.model, ...(config.tier && { tier: config.tier }) };
   if (config.client) return learnt(clocked(budget, session, () => runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
-    system: systemFor(config.blind).join(''), tools })));
+    // Claude Code gets its rules when it starts, before the request is known. So they are the same for all, or it could not wait ready.
+    system: systemFor(config.blind, canChat && config.client === 'codex').join(''), tools, chats: canChat && config.client === 'codex' })));
   const task = { chats: canChat, config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };
   return learnt(clocked(budget, session, () => session.remarks ? session.remarks.follow(signal, (signal) => converse({ ...task, signal }, task), (remarks, answer) => hearRemarks(task, remarks, answer), doubting(session, budget)) : converse(task, task)));
 }
