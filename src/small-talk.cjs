@@ -24,6 +24,8 @@ function pick(list, random = Math.random) {
 
 const FILLER = /^(?:(?:um+|uh+|hmm+|oh|so|like|well|okay|ok|hey|yeah|alright|all right|please|just|actually)[\s,.]+)+/i;
 const ASKED = /^(?:(?:can|could|would|will) you|(?:why don.?t|how about) (?:you|we)(?! (?:like|love|know|have|want|think|feel|talk|answer|work|understand|hear|remember)\b)|i (?:want|need) you to)\s+(?:(?:please|maybe|just|like)\s+)*/i;
+// An order that sounds like a remark: “You could just do a quick match”, “We’re gonna play something else”.
+const TOLD = /^(?:you|we)(?:.re)? (?:could|can|should|might as well|need to|have to|got to|gotta|gonna|going to|better)(?: (?:just|also|maybe|now|please|then|probably))*(?! (?:like|love|know|have|want|think|feel|talk|understand|hear|be|see|imagine|say|tell|never|not|always|just|also|maybe|now|please|then|probably)\b) [a-z]/i;
 // Words to WormDive itself: a greeting, thanks, how it is, what it likes, or a joke.
 const TO_IT = new RegExp('^(?:' + [
   String.raw`(?:hi|hello|hey|bye|goodbye|thanks|thank you|good (?:morning|afternoon|evening|night)|nice to|what.?s up|never ?mind)\b`,
@@ -48,11 +50,12 @@ function kindOf(request, after = false) {
   if (TO_IT.test(said)) return 'talk';
   // About the speaker, unless it is a wish or a verdict.
   const own = /^(?:i|we|my)\b/i.test(text) && !WISH.test(text) && !VERDICT.test(text);
+  const told = TOLD.test(said) && !/\?\s*$/.test(said);
   if (WONDER.test(text)) return 'question';
   if (after && !own && DIFFERENT.test(text) && !/^(?:open|close|go|search|find|play|launch|start|show)\b/i.test(text)
     && (!QUESTION.test(text) || /^(?:(?:how|what) about|why)\b/i.test(text))) return 'change';
-  if (QUESTION.test(text)) return 'question';
-  if (STATEMENT.test(text) && !WISH.test(text)) return 'talk';
+  if (!told && QUESTION.test(text)) return 'question';
+  if (!told && STATEMENT.test(text) && !WISH.test(text)) return 'talk';
   return /\b(?:draw|paint|sketch|write|make|create|design|build|compose|plan)\b/i.test(text) ? 'make' : 'task';
 }
 

@@ -83,7 +83,8 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   const brief = known.filter((group) => !group.about && JSON.stringify(tools.filter(({ name }) => group.tools.includes(name))).length < SHORT);
   const named = known.filter((group) => naming(words).includes(group) || group.like && alike(group.like) || guides && group.guides);
   // “When the timer is gone” and “it says yes” are about the game too. Other work, such as a drawing, is not.
-  const own = inGame && !named.some((group) => large(group) && !AROUND_A_GAME.has(group.kind)) ? known.filter((group) => named.includes(group) || group.kind === 'games') : named;
+  // Only clear words lead away from the game: “do better” is close to changing how WormDive behaves, and is about the round.
+  const own = inGame && !naming(words).some((group) => large(group) && !AROUND_A_GAME.has(group.kind)) ? known.filter((group) => named.includes(group) || group.kind === 'games') : named;
   const before = own.some(large) ? [] : earlier.map((text) => naming(text).filter(large)).find((groups) => groups.length) ?? [];
   const fitting = [...own, ...before];
   // With a game or a chat, only these of the usual tools, and whole groups for whatever else the request names.

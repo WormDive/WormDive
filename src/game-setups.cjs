@@ -14,16 +14,20 @@ function gameOf({ app, title }) {
   return name + '/' + clean(title).replace(/\s[-–—|]\s(?:google chrome|microsoft.? edge|mozilla firefox|brave|opera|vivaldi)[^-–—|]*$/, '').replace(/[\d.,:%()]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// With keys, a place on the screen as the only goal: the figure just walked there. Older versions kept that as a way to play.
+const aimless = ({ how, runs, target = [], avoid = [] }) => how === 'keys' && !runs && !avoid.length && target.every((one) => one.atX !== undefined);
+
 // Whether a round went well enough to do it the same way again.
-function worked({ how, fire }, { seconds = 0, targetSeenPercent: seen = 0, shots, hits, onTargetPercent: on, ownFigureSeenPercent: own } = {}) {
+function worked({ how, fire, runs }, { seconds = 0, targetSeenPercent: seen = 0, shots, hits, onTargetPercent: on, ownFigureSeenPercent: own } = {}) {
   if (seconds < 20) return false;
+  if (runs) return true;
   if (how === 'keys') return own >= 50;
   if (seen < 30) return false;
   return fire === 'tap' ? hits >= 5 && hits >= shots * 0.4 : on === undefined || on === null || on >= 25;
 }
 
 // A picture of a target and a place in one frame mean nothing later. A color that was taken from a place is kept as that color.
-function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area, targetsFrom }, colors = []) {
+function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, health, area, targetsFrom, runs, prefer }, colors = []) {
   let at = 0;
   const lasting = (one) => {
     const color = colors[at++], { object, atX, atY, tolerance } = one;
@@ -34,7 +38,7 @@ function keepable({ how, target = [], avoid = [], me, fire, fireWith, keys, heal
   };
   const kept = { how, target: target.map(lasting), avoid: avoid.map(lasting), me: me && lasting(me) };
   if ([...kept.target, ...kept.avoid, me ? kept.me : {}].includes(null)) return null;
-  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area, targetsFrom }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
+  return Object.fromEntries(Object.entries({ ...kept, fire, fireWith, keys, health, area, targetsFrom, runs, prefer }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length)));
 }
 
 const wentHow = ({ seconds, shots, hits, onTargetPercent: on }) => Math.round(seconds) + ' s' + (shots ? ', ' + hits + ' of ' + shots + ' shots hit' : typeof on === 'number' ? ', ' + on + '% on target' : '');
@@ -42,7 +46,7 @@ const wentHow = ({ seconds, shots, hits, onTargetPercent: on }) => Math.round(se
 class GameSetups {
   constructor(file) {
     this.file = file;
-    try { this.items = JSON.parse(fs.readFileSync(file, 'utf8')).filter((one) => Number.isInteger(one?.id) && typeof one.game === 'string' && one.play?.how); } catch { this.items = []; }
+    try { this.items = JSON.parse(fs.readFileSync(file, 'utf8')).filter((one) => Number.isInteger(one?.id) && typeof one.game === 'string' && one.play?.how && !aimless(one.play)); } catch { this.items = []; }
   }
 
   save() {

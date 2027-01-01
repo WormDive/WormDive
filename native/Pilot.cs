@@ -624,17 +624,21 @@ internal sealed class Pilot
         return one.Kind == other.Kind && Math.Abs(one.X - other.X) < 1.5 && Math.Abs(one.Y - other.Y) < 1.5 && Math.Abs(one.W - other.W) < 3 && Math.Abs(one.H - other.H) < 3;
     }
 
+    // How many shots in a row it took at most until one went away
+    private int tough = 1;
+
     // A shot that made its target go away was a hit.
     private void Settle(Track track, bool gone)
     {
         if (track.Shots == 0 || fire != Fire.Tap) return;
         // A bar that got shorter was hit too.
         bool hit = gone || BarsOnly && track.ShotW > 0 && track.W < track.ShotW * 0.94;
-        if (hit) { Hits++; track.Wasted = 0; wastedBars = 0; }
+        if (hit) { Hits++; if (track.Wasted > 0) tough = Math.Max(tough, Math.Min(8, track.Wasted + 1)); track.Wasted = 0; wastedBars = 0; }
         else
         {
             Misses++; track.Wasted++;
-            if (track.Reacted) track.Wasted = 0; else Blame(track);
+            // Where some take several hits, the first ones without a sign say nothing against a target.
+            if (track.Reacted) track.Wasted = 0; else if (track.Wasted >= tough) Blame(track);
             if (BarsOnly && ++wastedBars >= 3) { wastedBars = 0; under = (under + 1) % Under.Length; }
         }
         if (track.Shots == 1) Keep(Log, new Shot { Lead = track.ShotLead, Off = track.ShotOff, Pace = track.ShotPace, Hit = hit }, 800);
@@ -731,8 +735,10 @@ internal sealed class Pilot
             if (track.Id == current) far = far * 0.4 - 20;
             // The large ones are the close ones.
             far -= Style.Big * middle * Math.Min(1, Math.Max(track.W, track.H) / middle);
+            // The user wants the nearest first, whatever it costs to turn there.
+            far -= Style.Closest * 8 * Math.Max(track.W, track.H);
             // What does not react to shots comes last. It may only have the color of a target.
-            if (track.Wasted >= 4) far += 1e6;
+            if (track.Wasted >= Math.Max(4, tough + 3)) far += 1e6;
             far += focal * (doubtful ? 4 : 1 - track.Worth);
             // Where the middle of it is shows only when all of it is in view.
             if (track.Look != null && Cut(track.RawX, track.RawY, track.W, track.H)) far += focal * 0.5;
@@ -1021,7 +1027,8 @@ internal sealed class PlayStyle
     // Room: how far it stays away from what must not touch it, in sizes of the figure. Calm: how slowly it changes its mind. Early: jumps earlier.
     public double Room = 0.4, Calm = 0.5, Early;
     // Vary: how much the aim changes from target to target, to learn from it. Big: takes the large targets first, or the small ones below 0.
-    public double Vary, Big;
+    // Closest: the nearest always comes first.
+    public double Vary, Big, Closest;
     // Field: the circle around the aim, as a part of half the width of the picture. When things come and go at once, what is outside of it
     // has to be there for a while before it counts. 1 turns that off. Smooth: how softly it follows what is close to the aim, in milliseconds.
     // 0 is at once. Patience: how long nothing has to be there before it looks elsewhere.
@@ -1042,6 +1049,7 @@ internal sealed class PlayStyle
         else if (name == "early") Early = Within(value, -150, 250);
         else if (name == "vary") Vary = Within(value, 0, 40);
         else if (name == "big") Big = Within(value, -1, 1);
+        else if (name == "closest") Closest = Within(value, 0, 1);
         else if (name == "field") Field = Within(value, 0.1, 1);
         else if (name == "smooth") Smooth = Within(value, 0, 120);
         else if (name == "patience") Patience = Within(value, 300, 8000);

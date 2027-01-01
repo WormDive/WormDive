@@ -210,3 +210,36 @@ test('a game is in mind while it is in front, named, or was just played', async 
   controller.playedAt = Date.now() - 3_600_000;
   assert.equal(await controller.gameInMind('do it'), false);
 });
+
+test('a figure that runs forward by itself needs only its keys', async () => {
+  const task = table({ seconds: 9, looksPerSecond: 60, targetSeenPercent: 100, sinceTargetSeconds: 0, dodged: 4 });
+  const text = await task.play({ how: 'keys', runs: true, target: [red], keys: { left: ['A'], right: ['D'], up: ['W'], down: ['S'] } });
+  const [sent] = task.sent('playFor');
+  assert.deepEqual([text.warning, sent.runs, sent.targets], [undefined, true, [{ atX: 500, atY: 720, kind: 2 }]]);
+  await task.controller.playing(task.session).stop();
+  assert.match(trouble({ seconds: 9, dodged: 0 }, { how: 'keys', runs: true }), /runs forward/);
+});
+
+test('a place on the screen is no goal for a figure, and too many keys are no mistake', async () => {
+  const task = table(), place = { atX: 700, atY: 500 }, keys = { left: ['A'], right: ['D'], quick: ['C', 'X', 'V'] };
+  await assert.rejects(task.play({ how: 'keys', target: [place], me: place, keys }), /runs: true/);
+  await task.play({ how: 'keys', target: [red], me: { color: '#00ff00' }, fire: 'tap', fireWith: 'J', keys });
+  const [sent] = task.sent('playFor');
+  assert.deepEqual([sent.act, sent.fire, sent.fireKeys], [['C', 'X'], 'tap', ['J']]);
+  await task.controller.playing(task.session).stop();
+  assert.equal(desktopTools.observe.schema.parse({ waitSeconds: 60 }).waitSeconds, 15);
+});
+
+test('a round that waits for a click is begun before the view turns', async () => {
+  const { beginsWith } = require('../src/round-words.cjs'), box = { x: 0.4, y: 0.4, width: 0.2, height: 0.1 };
+  for (const text of ['CLICK TO BEGIN', 'Tap anywhere to start', 'Click anywhere to play']) assert.deepEqual(beginsWith([{ text: 'Score', box }, { text, box }]), { click: { x: 500, y: 450 } }, text);
+  assert.deepEqual(beginsWith([{ text: 'Press SPACE to begin', box }]), { keys: ['Space'] });
+  for (const text of ['Press E to open', 'Play', 'Click the targets', 'Press F to pick up']) assert.equal(beginsWith([{ text, box }]), null, text);
+});
+
+test('the nearest comes first when the user wants that', async () => {
+  const task = table();
+  await task.play({ how: 'camera', target: [red], prefer: 'closest' });
+  assert.equal(task.sent('playFor')[0].style.closest, 1);
+  await task.controller.playing(task.session).stop();
+});

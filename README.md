@@ -267,6 +267,7 @@ While it plays by such a goal, WormDive looks after the round by itself:
 - When the view ends up at the sky, at the floor, or turned away, it looks around until it finds something to go for again.
 - It leaves out the bars that show the health of a figure, and things that belong to the screen and not to the game.
 - In games with jumps it learns how long a jump takes and when to begin it.
+- In endless runners and lane games it finds the free way by itself: whatever differs from the ground that the figure has run over is in the way, and it moves aside, jumps, or ducks. This is new and was only tried in a simulated runner so far.
 - When a round went well, it keeps how it was done and begins with that the next time in this game. **Games > What worked in your games** lists this. You can delete each one there. It stays in **game-setups.json** in the WormDive data folder.
 
 It also gets better by playing, with nothing to press and nobody to watch first:

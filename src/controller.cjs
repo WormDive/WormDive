@@ -2,7 +2,7 @@ const { Playing, beside, inputsOf, FIRST_LOOK, NOTE } = require('./playing.cjs')
 const { EventEmitter } = require('node:events');
 const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { whatItSays, restartIn } = require('./round-words.cjs');
+const { whatItSays, restartIn, beginsWith } = require('./round-words.cjs');
 const { linesOf } = require('./game-words.cjs');
 const { KEYS } = require('./trainer.cjs');
 const { moves: isMoving, paused, wordsIn } = require('./restarts.cjs');
@@ -613,7 +613,7 @@ class Controller extends EventEmitter {
     if (now?.foreground && !now.own && now.here !== false) {
       if (recent(last) && now.foreground === last.foreground && sameBounds(now.bounds, last.bounds) &&
         (!first || await this.native.request('samePlace', { display: this.display, x: first.x, y: first.y, ...pictureOf(last) }).catch(() => false))) return last;
-      const places = (value) => value && typeof value === 'object' && Object.entries(value).some(([name, part]) => /^(?:x|\w+X)$/.test(name) && part !== undefined || places(part));
+      const places = (value) => value && typeof value === 'object' && Object.entries(value).some(([name, part]) => /^(?:x|(?!at)\w+X)$/.test(name) && part !== undefined || places(part));
       if (!places(input) && [last?.foreground, session.focusedWindow].includes(now.foreground)) return { id: frameId, foreground: now.foreground, bounds: now.bounds, time: Date.now() };
     }
     return this.validateFrame(session, frameId);
@@ -919,8 +919,13 @@ class Controller extends EventEmitter {
     return this.playNow(session, frame, { ...before.play, ...given }, signal, before);
   }
 
-  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, first, begin, beat, seconds, idleSeconds, rounds }, signal, before) {
-    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom };
+  async playNow(session, frame, { how, target = [], avoid = [], me, fire = how === 'keys' ? 'none' : 'tap', fireWith = 'LButton', keys = {}, health, area, targetsFrom, runs, prefer, first, begin, beat, seconds, idleSeconds, rounds }, signal, before) {
+    if (runs && how === 'keys') {
+      // What stands in the way is seen without anybody saying what it looks like.
+      [target, avoid] = [[], []];
+      me ??= { atX: 500, atY: 720 };
+    } else runs = undefined;
+    const goal = { how, target, avoid, me, fire, fireWith, keys, health, area, targetsFrom, runs, prefer };
     if (!how) throw new Error('Give how: camera, cursor, or keys. Nothing was performed.');
     if (begin?.some(({ press, click }) => !press === !click)) throw new Error('Each step of begin needs either press or click. Nothing was performed.');
     this.playedAt = Date.now();
@@ -929,7 +934,9 @@ class Controller extends EventEmitter {
       const what = ['target', 'avoid', 'me'][kind], full = (...fields) => fields.every((field) => one[field] !== undefined);
       if (!(one.object || one.color || full('colorX', 'colorY') || full('imageX', 'imageY', 'imageToX', 'imageToY') || full('atX', 'atY'))) throw new Error(what + ' needs object, color, colorX and colorY, or a whole box for its image. Nothing was performed.');
     }
-    if (!target.length && !(how === 'keys' && avoid.length)) throw new Error('Give target, what to go for. Nothing was performed.');
+    // A place on the screen is no goal: the figure would only walk there, and maybe over an edge.
+    if (how === 'keys' && !runs && !avoid.length && target.every((one) => one.atX !== undefined && !one.object && !one.color)) throw new Error('With keys, target or avoid has to be something that can be recognized, by color, object, or image: the opponent, coins, obstacles. If the figure runs forward by itself and only has to dodge, set runs: true instead, with keys and me at its feet. Nothing was performed.');
+    if (!target.length && !(how === 'keys' && avoid.length) && !runs) throw new Error('Give target, what to go for. Nothing was performed.');
     if (how === 'keys' && !me) throw new Error('With keys, me has to say which figure is the own one. Nothing was performed.');
     if (how === 'keys' && !Object.keys(keys).length) throw new Error('With keys, give the keys that the game has. Nothing was performed.');
     if (how !== 'keys' && new Set(target.map(({ object }) => !!object)).size > 1) throw new Error('Give all targets as learned objects, or none of them. Nothing was performed.');
@@ -968,6 +975,7 @@ class Controller extends EventEmitter {
         });
         if (!clicked) { await finish?.(); return { performed: false, declined: true, reason: 'User declined. Do not retry the same action.' }; }
       }
+      if (!going || steps || first) await this.beginWaiting(session, frame, signal, window);
       const learner = front?.foreground === frame.foreground ? await this.learning?.begin(front, goal, window).catch(() => null) ?? null : null;
       if (learner) learner.session = session;
       // What was used in the middle of a round, or begins with a key, also works in the middle of the next one.
@@ -975,14 +983,14 @@ class Controller extends EventEmitter {
       if (learner && beat && midway && !rounds) Object.assign(learner, { midway, reach: new Reach(beat, learner.saved.clock) });
       const request = {
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
-        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
+        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(runs && { runs }), ...(prefer === 'closest' && { style: { closest: 1 } }), ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
       };
       const halt = new AbortController(), stops = AbortSignal.any([halt.signal, session.abort.signal]);
       // The rounds need the play, and the play needs its rounds.
       const run = Promise.resolve().then(() => this.playRounds({ session, frame, request, play, learner, first, rounds, seconds, signal: stops }));
-      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run, goal: { how, fire },
+      play = session.playing = new Playing({ native: this.native, allowed: new Set(), run, goal: { how, fire, runs },
         words: async () => (await this.native.request('view', { window: frame.foreground, read: 'some', keep: null, send: null })).text });
       Object.assign(play, { finish, halt, learner });
       play.done.then((result) => { this.playedAt = Date.now(); if (front?.foreground === frame.foreground) this.setups?.note(front, session.request, goal, result, play.learned ?? {}); }).catch((error) => this.emit('problem', error.message));
@@ -996,6 +1004,19 @@ class Controller extends EventEmitter {
       return { performed: true, ...play.result };
     }
     return { performed: true, playing: true, ...state, ...(wrong && { warning: wrong + ' It still plays. Call play again with what is better.' }) };
+  }
+
+  // “Click to begin” is still there, so nothing has begun. Turning the view around now would only lose the place where everything comes up.
+  async beginWaiting(session, frame, signal, window) {
+    const area = window?.area, { bounds } = frame;
+    for (let tries = 0; area && tries < 2; tries++) {
+      const way = beginsWith(linesOf(await this.native.request('view', { window: window.handle, read: 'some', keep: null, send: null, places: true }).catch(() => undefined)));
+      this.require(session, signal);
+      if (!way) return;
+      await this.input(session, frame, way.keys ? { type: 'press', keys: way.keys } : { type: 'click', button: 'left', count: 1,
+        x: Math.round((area.x + way.click.x * area.width / 1000 - bounds.x) * 1000 / (bounds.width - 1)), y: Math.round((area.y + way.click.y * area.height / 1000 - bounds.y) * 1000 / (bounds.height - 1)) }, signal, 0);
+      await delay(350, undefined, { signal: session.abort.signal });
+    }
   }
 
   // Round after round, for as long as the user wants. Without learning, or when one round was asked for, it is one.
@@ -1022,7 +1043,7 @@ class Controller extends EventEmitter {
           }
         } else {
           learner?.begin();
-          const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: learner.style() }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
+          const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: { ...request.style, ...learner.style() } }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
           result = { ...played, ended };
           // The view and the jumps need not be found out again in the next round.
           const { view, jump } = played?.learned ?? {};

@@ -117,7 +117,7 @@ test('The first words fit what was said', () => {
     question: ['What time is it in Tokyo', 'Could you tell me what time it is', 'I was wondering how tall Everest is', 'What should I cook tonight', 'Should I open Chrome or Edge'],
     make: ['Can you draw a fox', 'I need you to write a poem'],
     change: ['The ears are too big', 'A bit louder', 'You can do better', 'Make it blue', 'I don’t like the ears', 'I think it should be green', 'How about red', 'Do it again', 'Wrong tab'],
-    task: ['Open Discord', 'Send Sam a message'],
+    task: ['Open Discord', 'Send Sam a message', 'Uh, you could just do unranked 1v1s, pick whoever is best, and', 'We’re gonna play something else'],
   };
   for (const [kind, said] of Object.entries(kinds)) for (const text of said) {
     assert.equal(kindOf(text, true), kind, text);

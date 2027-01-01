@@ -213,6 +213,10 @@ internal static partial class Desktop
     // Which button a name stands for, as the flag for pressing it. The next flag lets go of it.
     private static uint ButtonOf(string name) { return name == "right" ? 8u : name == "middle" ? 32u : 2u; }
 
+    private static Runner lastRunner;
+    private static IntPtr lastRun;
+    private static double lastRunAt = -1e9;
+
     private static object PlayFor(Dictionary<string, object> request)
     {
         int version = Int(request, "generation");
@@ -253,6 +257,17 @@ internal static partial class Desktop
             var known = (Dictionary<string, object>)request["jump"];
             walker.Jump = new Jumper(Number(known, "air"), Number(known, "delay"), Number(known, "shift"));
         }
+        // A figure that runs forward by itself. What it learned about the way and the obstacles stays for the next round.
+        Runner runner = null;
+        if (keys && request.ContainsKey("runs"))
+        {
+            runner = new Runner(moves["left"].Keys.Count + moves["right"].Keys.Count > 0, moves["act"].Keys.Count + moves["up"].Keys.Count > 0, moves["down"].Keys.Count > 0);
+            if (lastRunner != null && lastRun == window && Instant - lastRunAt < 120000 && runner.Like(lastRunner)) { runner = lastRunner; runner.Lost(lastRunAt); }
+            lastRunner = runner; lastRun = window;
+        }
+        double struckAt = -1e9;
+        var lastRunKeys = new Walker.Keys();
+        int attacks = 0;
         slow.Style = quick.Style;
         if (walker != null) walker.Style = quick.Style;
         if (request.ContainsKey("style")) SetStyle(quick.Style, (Dictionary<string, object>)request["style"]);
@@ -308,7 +323,7 @@ internal static partial class Desktop
                     shots = kind == Pilot.Fire.Tap ? (int?)pilot.Shots : null, hits = kind == Pilot.Fire.Tap ? (int?)pilot.Hits : null, misses = kind == Pilot.Fire.Tap ? (int?)pilot.Misses : null,
                     onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
                     viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
-                    keyChanges = keys ? (int?)inputs : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
+                    keyChanges = keys ? (int?)inputs : null, attacks = keys && kind != Pilot.Fire.None ? (int?)attacks : null, dodged = runner != null ? (int?)(runner.Turns + runner.Jumps + runner.Ducks) : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
                     health = health.Share >= 0 ? (int?)Math.Round(health.Share * 100) : null, backedOff = feet.Backed > 0 ? (int?)feet.Backed : null, reloaded = feet.Reloads > 0 ? (int?)feet.Reloads : null,
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
@@ -365,6 +380,8 @@ internal static partial class Desktop
                         now.Checks = frames;
                         bool wanted = false, me = false;
                         foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else wanted = true; }
+                        // Who runs wants to get on, so there is always something to do.
+                        if (runner != null) wanted = true;
                         if (wanted) { withTarget++; wantedLast = Instant; }
                         if (me) withMe++;
                         seenNow = wanted;
@@ -391,11 +408,38 @@ internal static partial class Desktop
                             walker.Jump.Watch(own.Count > 0 ? (Pilot.Course?)own[0] : null, threats, standing, referee.Cuts > cutsSeen, time);
                             cutsSeen = referee.Cuts;
                         }
-                        if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
+                        if (runner != null)
+                        {
+                            if (things == null || own.Count == 0) next = lastRunKeys;
+                            else
+                            {
+                                BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                                try { next = runner.Look(delegate(int x, int y) { return Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4); }, image.Width, image.Height, own[0].X - area.Left, own[0].Y + (standing ? 0 : own[0].H / 2) - area.Top, time); }
+                                finally { image.UnlockBits(data); }
+                                // Many games have one key for jumping, whatever it is called here.
+                                if (moves["act"].Keys.Count == 0 && next.Act) { next.Up = true; next.Act = false; }
+                                lastRunKeys = next;
+                            }
+                            lastRunAt = time;
+                        }
+                        else if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
                         inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
                         Rule act = moves["act"];
                         if (act.Down && Clock.ElapsedMilliseconds >= act.Release) Press(act, false);
-                        if (next.Act && act.Keys.Count > 0 && !act.Down) { Press(act, true); act.Release = Clock.ElapsedMilliseconds + 70; acts++; }
+                        if (next.Act && act.Keys.Count > 0 && !act.Down) { Press(act, true); act.Release = Clock.ElapsedMilliseconds + (runner != null ? 120 : 70); acts++; }
+                        // It strikes when something to go for is within reach.
+                        bool near = false;
+                        if (kind != Pilot.Fire.None && own.Count > 0 && !standing) foreach (Pilot.Course one in goals)
+                            if (Math.Abs(one.X - own[0].X) < (one.W + own[0].W) / 2 + own[0].W * 0.8 && Math.Abs(one.Y - own[0].Y) < (one.H + own[0].H) / 2 + own[0].H * 0.3) near = true;
+                        if (kind == Pilot.Fire.Hold)
+                        {
+                            if (near != (byKey ? fireKeys.Down : weaponDown)) { if (near) attacks++; if (byKey) Press(fireKeys, near); else { Send(Mouse(0, 0, 0, near ? button : button << 1)); weaponDown = near; } }
+                        }
+                        else if (kind == Pilot.Fire.Tap)
+                        {
+                            if (byKey && fireKeys.Down && Clock.ElapsedMilliseconds >= fireKeys.Release) Press(fireKeys, false);
+                            if (near && time - struckAt > 220) { struckAt = time; attacks++; if (byKey) { Press(fireKeys, true); fireKeys.Release = Clock.ElapsedMilliseconds + 60; } else Send(Mouse(0, 0, 0, button), Mouse(0, 0, 0, button << 1)); }
+                        }
                     }
                     else
                     {
