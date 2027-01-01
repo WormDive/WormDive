@@ -13,6 +13,7 @@ const scene = require('./scene.cjs');
 const path = require('node:path');
 const { loadError, there, unsavedMark } = require('./proof.cjs');
 const { appOf, brief } = require('./setbacks.cjs');
+const { changed, counted, told: toldText } = require('./text-work.cjs');
 const { OtherWays, once, left, appsIn } = require('./other-ways.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
@@ -1439,6 +1440,7 @@ class DesktopPlan {
       case 'pc': {
         need('target');
         if (target === 'search') return this.searchHere(session, step.text, signal);
+        if (target === 'text') return this.changeText(session, step, signal);
         if (target === 'shape') return this.drawShape(session, step, signal);
         if (target === 'picture') return this.changePicture(session, step, signal);
         if (target === 'music') return this.playMusic(session, step, signal);
@@ -1469,6 +1471,19 @@ class DesktopPlan {
         return came === 'next' ? 'went on without ' + quote(target) + ', because ' + quote(this.after.target) + ' appeared' : quote(target) + ' appeared';
       default: throw new Error('Unknown plan step.');
     }
+  }
+
+  // Changes the selected text by a fixed rule, such as its capitals or the order of its lines.
+  async changeText(session, step, signal) {
+    const frame = await this.ready(session), text = await this.native.request('selection').catch(() => null);
+    this.controller.require(session, signal);
+    if (typeof text !== 'string' || !text) throw new Error('No text is selected, or this app does not say which.');
+    if (step.change === 'count') return 'It has ' + counted(text, step.what);
+    const made = changed(text, step.change);
+    if (made === text) return 'It was like that already.';
+    if (!FIELDS.has((await this.native.request('focused').catch(() => null))?.kind)) throw new Error('The selected text cannot be changed here.');
+    await this.press(session, frame, { type: 'type', text: made }, signal);
+    return toldText(step.change);
   }
 
   // Keys for text must not reach a list of files, and keys for files must not reach a text.

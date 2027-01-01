@@ -3450,7 +3450,7 @@ async function started() {
     live: (change, ask) => liveTalk.turn(change, ask),
     disk: new DiskUse({ executable: helper, home: app.getPath('home'), tell: (text) => tell(text, !!handsFree) }),
     installed: new Installed({ native, open: (page) => shell.openExternal(page), tell: (text) => ring({ title: 'Apps', text }), changed: () => void controller.plan.apps(true).catch(() => {}) }),
-    native, showing, reminders, copies, hearing: controller.hearing, interpret, record, moments, watcher, unread: () => controller.connections.unread(), files: new FileWork({ folder }), apps: () => controller.plan.apps(), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText,
+    native, showing, reminders, copies, hearing: controller.hearing, interpret, record, moments, watcher, unread: () => controller.connections.unread(), files: new FileWork({ folder }), apps: () => controller.plan.apps(), home: app.getPath('home'), downloads: app.getPath('downloads'), clipboard: clip.readText, emptyClipboard: () => clipboard.clear(),
     open: (page) => shell.openExternal(page), openFile: (file) => native.request('allowForeground', { any: true }).catch(() => {}).then(() => shell.openPath(file)),
     display: () => controller.display, copyPicture: clip.writePicture,
     blocker: require('electron').powerSaveBlocker, ownMicrophone: () => settings.microphone.id && settings.microphone.id !== 'default' ? settings.microphone.label : '',

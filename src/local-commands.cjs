@@ -109,6 +109,7 @@ function clause(raw) {
   const lettering = textOf(text);
   if (lettering === null) return null;
   if (lettering) return { do: 'pc', target: 'shape', ...lettering };
+  text = text.replace(/^(?:put|insert|add|paste) ((?:the )?(?:today['’]?s |current )?(?:date|time))(?: in)?(?: here| there)?(?=[.!?]*$)/i, 'type $1').replace(/^(type (?:the )?(?:today['’]?s |current )?(?:date|time)) here(?=[.!?]*$)/i, '$1');
   if ((match = /^(?:type|enter|write)\s+(?:(?:in|down|out)\s+)?(.+)$/is.exec(text))) {
     if (/^enter\b/i.test(text) && keysOf(text)) return { do: 'press', keys: keysOf(text) };
     const field = FIELD.exec(match[1].replace(/[.!]$/, ''));

@@ -37,6 +37,16 @@ const INSIDE = /\b(?:the|my|this|that|these|those|all|every|each|its|some|an?)\s
 const A_PART = /^(?:can you |could you |would you |i want you to )?(?:close|open|delete|remove|click|press|select|choose|use|read|rename|copy)\b.*\bon the (?:left|right)\b/i;
 // The deeds that move, size, or close a window.
 const OF_WINDOW = /\b(?:window|the app|\{app\})/i;
+// Somebody who asks how something is does not want it changed, and somebody who wants something done is not helped by being told about it.
+const QUESTION = /^(?:am i|is|are|was|were|did|does|what|which|when (?:is|are|was|were|do|does|did|will)|where|who|how (?:much|many|long|old|far))\b/i, TELLING = /^(?:what|which|when|why|is|do|does|how|did)\b/i, FETCH = /^(?:(?:get|take|bring) me (?:to|into|back)|go to|open|put|type|write|insert|paste|add)\b/i;
+// A day, a place, a number, or an older one needs more than the plain deed.
+const NARROWER = {
+  'what is the date': /\b(?:tomorrow|yesterday|next|last|until|till|ago|from|week|in|on|put|type|write|insert|here)\b/i, 'what time is it': /\b(?:in|at|until|till|for|put|type|write|insert|here)\b/i,
+  'take a screenshot': /\b(?:last|latest|previous|recent|old|open|find|taken|took)\b/i,
+  'next song': /\b(?:two|three|four|five|\d+)\b/i, 'previous song': /\b(?:two|three|four|five|\d+)\b/i,
+  'turn the volume down': /\b(?:quarter|third|half|percent|\d+)\b|%/i, 'turn the volume up': /\b(?:quarter|third|half|percent|\d+)\b|%/i,
+  'open sound settings': /^(?:use|switch|change)\b.*\b(?:speakers?|headphones|headset|earbuds|instead)\b/i,
+};
 const LEAD = /^(?:(?:um+|uh+|oh|hey|hi|okay|ok|so|well|yo|yeah|alright|all right|please|just|now|like|man|bro|dude)[\s,.!]+)+/i;
 const TAIL = /(?:[\s,]+(?:please|thanks|thank you|for me|bro|man|dude))+$/i;
 
@@ -153,6 +163,7 @@ class Meaning {
       const deed = learned ? this.deeds.find((item) => item.do === learned.deed) : this.deeds[top - 1], chance = learned ? 1 : chances[top];
       // A download in an app of its own is none of the browser.
       if (deed && (!!deed.later !== later || later && !deed.app && readings.length > 1)) continue;
+      if (deed && !learned && (QUESTION.test(text) && !TELLING.test(deed.do) || FETCH.test(text) && TELLING.test(deed.do) || NARROWER[deed.do]?.test(text))) continue;
       if (deed && !learned && OF_WINDOW.test(deed.do) && (INSIDE.test(reading.text) || A_PART.test(reading.text))) continue;
       if (deed && chance >= (deed.care ? CAREFUL : SURE) && !(best?.chance >= chance)) best = { deed, chance, app: reading.app };
     }

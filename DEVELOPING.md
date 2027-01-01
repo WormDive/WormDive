@@ -27,7 +27,7 @@ To send a change later, clone your own fork instead. `npm ci` installs the packa
 ## How a request runs
 
 1. **The words come in**, typed or spoken. `main.cjs` takes them, `voice-worker.cjs` turns speech into text, and `wake-phrase.cjs` decides whether they were meant for WormDive.
-2. **Can the PC do it alone?** `local-commands.cjs`, `everyday.cjs`, and `pc-words.cjs` know plain requests, `meaning.cjs` finds the same wish in other words, `recipes.cjs` repeats steps that worked, and `app-map.cjs` finds a button in the open app. Most everyday requests end here.
+2. **Can the PC do it alone?** `local-commands.cjs`, `everyday.cjs`, and `pc-words.cjs` know plain requests, `meaning.cjs` finds the same wish in other words, `recipes.cjs` repeats steps that worked, and `app-map.cjs` finds a button in the open app. Most everyday requests end here. `reckon.cjs` works out numbers, units, dates, and times elsewhere, and `text-work.cjs` changes selected text by fixed rules. Both answer only when the whole sentence fits, and leave the rest to the AI.
 3. **Otherwise the AI decides.** `providers.cjs` talks to companies with an API, and `ai-clients.cjs` to programs such as Codex or Claude Code. `protocol.cjs` describes the tools that the AI gets.
 4. **The steps are done.** `controller.cjs` runs the tools and asks for approval, `risk.cjs` says what needs one, and `desktop-plan.cjs` finds the controls and uses them. `scene.cjs` tells what has changed.
 5. **Windows does it.** `native.cjs` sends one line of JSON to the helper `WormDiveNative.exe`, which is made from `native`.

@@ -13,6 +13,8 @@ const { displayWork, displayFact } = require('./display-words.cjs');
 const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
 const { WORDS: STARTING } = require('./startup.cjs');
 const { TELLS, CHANGED } = require('./openers.cjs');
+const { reckon, digits } = require('./reckon.cjs');
+const { textWork } = require('./text-work.cjs');
 
 // Windows 11 has the notifications on another key.
 const NEWER = Number(require('node:os').release().split('.')[2]) >= 22000;
@@ -22,7 +24,7 @@ const NEWER = Number(require('node:os').release().split('.')[2]) >= 22000;
 const MY = '(?:the |my |this )?';
 const PC = '(?:computer|pc|laptop|machine|system|windows|desktop computer)';
 const pc = (target, more) => ({ do: 'pc', target, ...more });
-const TENS = { ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 50, 'half way': 50, halfway: 50, zero: 0, minimum: 0, min: 0, max: 100, maximum: 100, full: 100, 'a hundred': 100, 'one hundred': 100 };
+const TENS = { ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 50, 'a half': 50, 'a quarter': 25, 'a third': 33, 'three quarters': 75, 'half way': 50, halfway: 50, zero: 0, minimum: 0, min: 0, max: 100, maximum: 100, full: 100, 'a hundred': 100, 'one hundred': 100 };
 const LEVEL = `(\\d{1,3}|${Object.keys(TENS).join('|')}) ?(?:%|percent)?`;
 const level = (target, said) => { const amount = TENS[said] ?? Number(said); return amount <= 100 && pc(target, { amount }); };
 const press = (...keys) => ({ do: 'press', keys });
@@ -129,7 +131,8 @@ const FACTS = [
     (_, a, b, c, d) => pc('calendar', { text: (a ?? b ?? c ?? d ?? 'today').replace('this ', '') })],
   [/^(?:do i have|are there) (?:any )?(?:new|unread) (?:e-?mails?|mail)$|^(?:check|summari[sz]e) (?:my )?(?:new |unread |latest )?(?:e-?mails?|mail|inbox)$|^what(?:.?s| is) (?:new )?in my inbox$|^how many (?:new|unread) e-?mails do i have$/, () => pc('mail')],
   [/^(?:what|which) (?:timers?|alarms?|reminders?|timers and reminders) (?:do i have|are (?:set|on|running))(?: set)?$|^(?:list|show|read)(?: me)? (?:all )?(?:my |the )?(?:timers?|alarms?|reminders?)$|^how (?:much time|long) (?:is )?(?:left|remaining)?(?: ?(?:is left)?)(?: on (?:the |my )?timer)$/, () => pc('reminders')],
-  [/^(?:what(?:.?s| is) the (?:current )?volume(?: (?:at|level|set to))?|how loud is it)$/, () => pc('volume')],
+  [/^(?:what(?:.?s| is) (?:the|my) (?:current )?volume(?: (?:at|level|set to|now))?|how (?:loud|high) is (?:it|(?:the|my) volume)(?: set)?)$/, () => pc('volume')],
+  [/^(?:am i|is my (?:mic|mike|microphone)|is the (?:mic|microphone)) (?:still |currently )?(?:muted|unmuted|on mute|on|off|live)(?: (?:right )?now)?$|^(?:can|could) (?:they|people|others|anyone|anybody) hear me(?: (?:right )?now)?$/, (said) => /^is /.test(said) && /\bmuted\b/.test(said) ? undefined : pc('mic state')],
   [/^what (?:song|track|music) is (?:this|playing|that)(?: (?:right )?now)?$|^what(?:.?s| is) (?:this song|playing(?: (?:right )?now)?|the name of (?:this|the) song)$/, () => pc('song')],
   [new RegExp(`^how much (?:ram|memory) (?:do i have|does ${MY}${PC} have|is free|is left)$`), () => pc('memory')],
   [new RegExp(`^(?:what|which) (?:cpu|processor) (?:do i have|does ${MY}${PC} have|is in ${MY}${PC})$`), () => pc('processor')],
@@ -151,7 +154,7 @@ const RULES = [
   [/^(un)?mute (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (on|off) (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (?:my |the )?(?:mic|microphone) (?:back )?(on|off)$/, (_, un, a, b) => pc('microphone', { change: un || (a ?? b) === 'on' ? 'on' : 'off' })],
   [/^(?:pause|stop)(?: the| my| this)? (?:music|songs?|video|track|media|movie|podcast|playback)$|^pause(?: (?:it|this|that))?$/, () => pc('pause')],
   [/^(?:play|resume|unpause|continue)(?: the| my| this)? (?:music|song|video|track|media|movie|podcast|playback)$|^(?:play|unpause)(?: (?:it|this|that))?$|^keep playing$|^play some music$/, () => pc('play')],
-  [new RegExp(`^(?:set|turn|put) ${MY}(?:volume|sound) (?:up |down )?(?:to|at) ${LEVEL}$|^(?:the )?(?:volume|sound) (?:to |at )?${LEVEL}$|^${LEVEL} volume$`), (_, a, b, c) => level('volume', a ?? b ?? c)],
+  [new RegExp(`^(?:set|turn|put|drop|lower|bring|raise|take|change) ${MY}(?:volume|sound) (?:up |down )?(?:to|at) ${LEVEL}$|^(?:the )?(?:volume|sound) (?:to |at )?${LEVEL}$|^${LEVEL} volume$`), (_, a, b, c) => level('volume', a ?? b ?? c)],
   [new RegExp(`^(?:turn|crank) (?:it|that|${MY}(?:music|volume|sound)) all the way (up|down)$|^(?:the )?volume all the way (up|down)$`), (_, a, b) => pc('volume', { amount: (a ?? b) === 'up' ? 100 : 0 })],
   [new RegExp(`^(raise|increase|lower|decrease|reduce) ${MY}(volume|sound|(?:screen )?brightness)(?: (a (?:bit|little|little bit)|slightly)| (a lot))?$`), (_, verb, what, little, lot) => {
     const up = /raise|increase/.test(verb);
@@ -221,6 +224,14 @@ const RULES = [
     pc((b ?? c ?? f).replace('-', '') === 'wifi' ? 'wifi' : 'bluetooth', { change: (a ?? d ?? (e === 'enable' ? 'on' : 'off')) })],
   [/^(?:switch|change|set) (?:the |my )?(?:sound|audio|speakers?|output|sound output|audio output) (?:over )?to (?:the |my )?(?!(?:\d|high|low|loud|quiet|max|min|full|half|mute|zero|off|on)\w*\b)(.{2,40})$|^play (?:the |my )?(?:sound|audio) (?:through|over) (?:the |my )?(.{2,40})$|^(?:switch|change) to (?:the |my )?(headphones?|headset|speakers?|earbuds?|airpods?)$|^use (?:the |my )?(headphones?|headset|speakers?|earbuds?|airpods?)$/,
     (_, a, b, c, d) => pc('speakers', { text: a ?? b ?? c ?? d })],
+  [/^(?:clear|empty|wipe|erase) (?:the |my )?clipboard$/, () => pc('clear clipboard')],
+  [/^(?:copy|grab) (?:the |this )?(?:whole|entire|full) (?:page|text|document|thing|article)$|^copy (?:everything|all of (?:it|this)|all the text)(?: on (?:the|this) page)?$/, () => [press('ControlKey', 'A'), press('ControlKey', 'C')]],
+  [/^(?:skip|jump|go) (?:ahead |forward )?(two|three|four|five|[2-9]) (?:songs?|tracks?)(?: ahead| forward)?$/, (_, count) => ({ ...press('MediaNextTrack'), count: { two: 2, three: 3, four: 4, five: 5 }[count] ?? Number(count) })],
+  [/^open (?:the |my )?(?:latest|last|newest|most recent) (pdf|picture|image|photo|video|document|song|zip)(?: file)? (?:that )?i (?:just |last )?(?:downloaded|got)$/, (_, kind) => pc('download', { text: kind })],
+  [/^(?:open|show(?: me)?|pull up|bring up|let me see) (?:the |my )?(?:latest|last|newest|most recent) (screen ?shot|screen grab)(?: (?:that )?i took)?$/, () => pc('download', { text: 'screenshot' })],
+  [/^(?:open (?:up )?|show me )?(?:youtube (?:and )?search (?:for )?|youtube and (?:search|look) for )(.{2,100})$/, (_, words) => ({ do: 'open_site', target: SITES.youtube + encodeURIComponent(words) })],
+  [/^is (?!(?:it|this|that|the|my|a|an|he|she|there|anything|anyone|someone|everything|something)\b)([\w.+-]+(?: [\w.+-]+){0,2}) (?:still |currently )?running(?: (?:right )?now)?$/, (_, name) => pc('running', { text: name })],
+  [/^(?:use|switch to|change to|go back to) (?:the |my )?(speakers?|headphones?|headset|ear ?buds|ear ?phones)(?: instead| again| now)?$/, (_, name) => pc('speakers', { text: name })],
   [/^open (?:the |my )?(?:latest|last|newest|most recent) download(?:ed file)?$|^open (?:the )?(?:last )?(?:file|thing) i (?:just |last )?downloaded(?: last)?$|^open what i (?:just |last )?downloaded$/, () => pc('download')],
   [/^(?:cancel|stop|delete|remove|clear|turn off) (?:(all)(?: (?:of )?(?:the|my))?|the|my|that|this) (timers?|alarms?|reminders?)$/, (_, all, kind) => pc('cancel', { text: kind.replace(/s$/, ''), ...((all || /s$/.test(kind)) && { every: true }) })],
 ];
@@ -252,15 +263,15 @@ function search(text) {
 
 // Arithmetic with plain numbers. Anything with words in it is for the AI.
 function sum(text) {
-  const said = text.toLowerCase().replace(/^(?:what(?:.s| is)|how much is|calculate|work out)\s+/, '');
-  if (said === text.toLowerCase() && !/^[\d(]/.test(said)) return undefined;
+  const whole = digits(text.toLowerCase()), said = whole.replace(/^(?:what(?:.s| is)|how much is|calculate|work out)\s+/, '');
+  if (said === whole && !/^[\d(]/.test(said)) return undefined;
   const plain = said.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(\d+(?:\.\d+)?)\s*(?:%|percent) of\s*(\d+(?:\.\d+)?)/g, '(($1/100)*$2)').replace(/\bhalf of\s*(\d+(?:\.\d+)?)/g, '(0.5*$1)')
     .replace(/\bdivided by\b|\bover\b|÷/g, '/').replace(/\b(?:multiplied by|times)\b|×|(?<=\d)\s*x\s*(?=\d)/g, '*').replace(/\bplus\b/g, '+').replace(/\bminus\b/g, '-').replace(/\bsquared\b/g, '^2').replace(/\s+/g, '');
   if (!/^[\d.+\-*/()^]+$/.test(plain) || !/\d[)]?[+\-*/^]/.test(plain) || plain.length > 80) return undefined;
   // Phone numbers, and a blood pressure
-  if (/^\(?\d{3}\)?[\s-]+\d{3}[\s-]+\d{4}$/.test(said) || said === text.toLowerCase() && /\bover\b/.test(said)) return undefined;
+  if (/^\(?\d{3}\)?[\s-]+\d{3}[\s-]+\d{4}$/.test(said) || said === whole && /\bover\b/.test(said)) return undefined;
   // 9-11 and 24/7 are names or dates.
-  if (said === text.toLowerCase() && !/\s/.test(text.trim()) || /^\d+(?:[-/]\d+)+$/.test(said) || /^\d{1,2} ?\/ ?\d{1,2} ?\/ ?\d{2,4}$/.test(said)) return undefined;
+  if (said === whole && !/\s/.test(text.trim()) || /^\d+(?:[-/]\d+)+$/.test(said) || /^\d{1,2} ?\/ ?\d{1,2} ?\/ ?\d{2,4}$/.test(said)) return undefined;
   return pc('sum', { text: plain });
 }
 
@@ -316,7 +327,7 @@ const match = (rules, text) => {
 };
 
 // A question that this PC knows the answer to.
-const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); const app = installedWords(plain); return showingWords(text) ?? clipWords(plain) ?? match(FACTS, plain) ?? programWords(plain) ?? mixerFact(plain) ?? powerFact(plain) ?? displayFact(plain) ?? printerFact(plain) ?? (['installed', 'app sizes', 'updates'].includes(app?.target) ? app : undefined) ?? sum(plain); };
+const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); const app = installedWords(plain); return showingWords(text) ?? clipWords(plain) ?? match(FACTS, plain) ?? programWords(plain) ?? mixerFact(plain) ?? powerFact(plain) ?? displayFact(plain) ?? printerFact(plain) ?? (['installed', 'app sizes', 'updates'].includes(app?.target) ? app : undefined) ?? sum(plain) ?? (reckon(plain) ? pc('answer', { text: plain }) : undefined); };
 
 // "Play Thriller by Michael Jackson". Without "by", "song", or the name of a player it could be a game or something of the user's.
 const NOT_NAMED = /^(?:some|any|something|anything|it|this|that|these|those|one|another|more)\b|\b(?:my|best|good|favou?rite|new(?:est)?|latest|like|similar|next|last|again|random|top|or|then|game|and (?:then|turn|open|make|set))\b/i;
@@ -333,7 +344,8 @@ function pcWords(text) {
   if (shape) return pc('shape', shape);
   const picture = pictureWork(text);
   if (picture) return pc('picture', picture);
-  const found = files ? pc('files', { work: files }) : fact(text) ?? printerWork(text) ?? displayWork(text) ?? match(RULES, text) ?? mixerWords(text) ?? powerWords(text) ?? installedWords(text) ?? music(text) ?? search(text);
+  const work = files ? null : textWork(text);
+  const found = files ? pc('files', { work: files }) : work ? pc('text', work) : fact(text) ?? printerWork(text) ?? displayWork(text) ?? match(RULES, text) ?? mixerWords(text) ?? powerWords(text) ?? installedWords(text) ?? music(text) ?? search(text);
   if (found) return found;
   const page = /^(?:open|show(?: me)?|go to|bring up|pull up) (?:the |my )?(.+?)s? settings$/i.exec(text) ?? /^(?:open|show(?: me)?|go to) settings for (?:the |my )?(.+?)s?$/i.exec(text);
   const name = page?.[1].toLowerCase().replace(/^windows (?!update)/, '');
@@ -343,7 +355,7 @@ function pcWords(text) {
 // What an AI may ask for by the same names.
 const ACTS = ['screenshot', 'clip', 'screens', 'display', 'installed', 'app sizes', 'updates', 'install', 'uninstall', 'update', 'busy', 'disk use', 'graphics card', 'windows version', 'windows updates', 'disk health', 'temperature', 'battery wear', 'programs', 'running', 'service', 'end program', 'relaunch', 'close others', 'priority', 'taskbar', 'frozen', 'network', 'printers', 'print queue', 'printer problem', 'default printer', 'cancel prints', 'print', ...NETWORK_ACTS, 'startup', 'opener', 'default app', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'app sound', 'microphone', 'input', 'power', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'busy', 'programs', 'running', 'service', 'disk use', 'graphics card', 'windows version', 'windows updates', 'disk health', 'temperature', 'battery wear', 'screens', 'installed', 'network', 'printers', 'print queue', 'printer problem', ...NETWORK_QUIET, 'startup', 'opener', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'showing', 'screenshot', 'live', 'mixer', 'microphones', 'power plan', 'awake']);
+const QUIET = new Set(['time', 'date', 'sum', 'answer', 'mic state', 'clear clipboard', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'busy', 'programs', 'running', 'service', 'disk use', 'graphics card', 'windows version', 'windows updates', 'disk health', 'temperature', 'battery wear', 'screens', 'installed', 'network', 'printers', 'print queue', 'printer problem', ...NETWORK_QUIET, 'startup', 'opener', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'showing', 'screenshot', 'live', 'mixer', 'microphones', 'power plan', 'awake']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // A game or another app can have a timer, an alarm, or a recording too. "The timer" is ours only when one is set here, or when the words

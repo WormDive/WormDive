@@ -28,8 +28,8 @@ const RULES = [
   [/^paste (?:(?:it|that|this) )?(?:here|in|in here|right here|in there|there)$/, () => key('ControlKey', 'V')],
   [/^paste (?:(?:it|that|this) )?(?:without (?:the )?formatting|as plain text|as text)$/, () => key('ControlKey', 'ShiftKey', 'V')],
   [/^(?:delete|erase|clear|remove|get rid of) (?:everything|it all|all(?: of (?:it|this|that))?|all (?:of )?the text|the whole (?:thing|text))$/, () => [inField('ControlKey', 'A'), inField('Back')]],
-  [/^(?:delete|erase|remove) (?:the |that )?last (?:(\w+) )?words?$/, (_, count) => (!count || number(count) > 1 || NUMBERS[count]) && { ...inField('ControlKey', 'Back'), ...(number(count) > 1 && { count: number(count) }) }],
-  [/^(?:delete|erase|remove|clear) (?:the |that |this )?(?:last |current |whole )?line$/, () => [inField('End'), inField('ShiftKey', 'Home'), inField('Back')]],
+  [/^(?:delete|erase|remove|get rid of|take out) (?:the |that )?last (?:(\w+) )?words?$/, (_, count) => (!count || number(count) > 1 || NUMBERS[count]) && { ...inField('ControlKey', 'Back'), ...(number(count) > 1 && { count: number(count) }) }],
+  [/^(?:delete|erase|remove|clear|get rid of|take out) (?:the |that |this )?(?:last |current |whole )?line$/, () => [inField('End'), inField('ShiftKey', 'Home'), inField('Back')]],
   [/^(?:delete|erase|clear|remove) (?:the )?(?:selection|selected text|what i (?:have )?selected|what.s selected)$/, () => inField('Delete')],
   [/^(?:delete|erase|remove) (?:it|this|that)$/, () => ({ ...key('Delete'), field: true, selected: true })],
   [/^(?:scratch|strike) (?:that|it|this)$/, () => ({ do: 'undo' })],
@@ -42,7 +42,7 @@ const RULES = [
   [new RegExp('^' + GOING + String.raw`to (?:the )?(?:very )?(end|beginning|start)(?: of (?:it|this|the (?:text|document|page|file|doc|note)))?$`), (_, side) => key('ControlKey', side === 'end' ? 'End' : 'Home')],
   // Moving through a page
   [new RegExp('^' + GOING + String.raw`(?:to )?(?:the )?(?:very )?(top|bottom)(?: of (?:it|this|the) ?(?:text|document|page|file|doc|list|chat|note|window|screen)?)?$`), (_, side) => ({ do: 'scroll', to: side })],
-  [/^scroll (?:all the way|completely) (up|down)$|^scroll (up|down) all the way$/, (_, a, b) => ({ do: 'scroll', to: (a ?? b) === 'up' ? 'top' : 'bottom' })],
+  [/^scroll (?:all the way )?(up|down) (?:to|till|until) the (?:very )?(?:end|top|bottom|beginning|start)$|^scroll (?:all the way|completely) (up|down)$|^scroll (up|down) all the way$/, (_, a, b, c) => ({ do: 'scroll', to: (a ?? b ?? c) === 'up' ? 'top' : 'bottom' })],
   [/^(?:keep (?:scrolling|going down)|scroll)(?: (up|down))?(?: (?:some more|more|further|again|(?:a |one )(?:page|screen)))?$/, (_, way) => ({ do: 'scroll', amount: way === 'up' ? 6 : -6 })],
   [/^scroll (up|down) (?:just )?(?:a (?:bit|little|tiny bit|little bit|touch)|slightly|some)(?: more)?$/, (_, way) => ({ do: 'scroll', amount: way === 'up' ? 3 : -3 })],
   [/^scroll (up|down) (?:a lot|way more|a bunch|a ton)(?: more)?$/, (_, way) => ({ do: 'scroll', amount: way === 'up' ? 12 : -12 })],
@@ -63,6 +63,7 @@ const RULES = [
   [/^go forward (?:a|one) page$/, () => key('Menu', 'Right')],
   [/^make (?:the|this) page (bigger|larger|smaller)$/, (_, size) => key('ControlKey', size === 'smaller' ? 'OemMinus' : 'Oemplus')],
   // Sound and media
+  [/^(?:shut|turn|switch|cut) (?:the |my |this )?(?:music|song|video|podcast|movie) off$|^(?:shut|turn|switch|cut) off (?:the |my |this )?(?:music|song|video|podcast|movie)$|^no more music$/, () => ({ do: 'pc', target: 'pause' })],
   [/^start (?:the |my |this )?(?:music|song|video|track|media|movie|podcast)$/, () => ({ do: 'pc', target: 'play' })],
   [/^(?:turn (?:it|that|this|the music|the volume|the sound)|(?:the )?volume|crank it) (up|down)(?: (?:(?:just )?(a (?:bit|little|little bit|tiny bit|touch)|slightly)|(a lot|way (?:up|down))))?(?: more)?$|^(?:a (?:bit|little) )?(louder|quieter)$/, (_, way, little, lot, word) =>
     ({ ...key((way ?? word) === 'up' || word === 'louder' ? 'VolumeUp' : 'VolumeDown'), count: lot ? 15 : little ? 2 : 5 })],
@@ -116,6 +117,10 @@ function everyday(text, { vague, words }) {
   if ((match = /^cent(?:er|re)\s+(.+)$/i.exec(text)) && !PRONOUN.test(match[1])) return change(match[1], 'center');
   if ((match = /^(?:move|nudge|shift|scoot)\s+(.*?\bwindow)\s+(?:over\s+)?(?:to the\s+)?(left|right|up|down)\s+(?:(?:just\s+)?a (?:bit|little|little bit|lot|tiny bit)|slightly|some)(?:\s+more)?$/i.exec(text))) return change(match[1], 'shift ' + match[2].toLowerCase());
   // Two apps next to each other
+  if ((match = /^(?:put|place|snap|move|set)\s+(.+?)\s+(?:right )?(?:next to|beside|alongside)\s+(.+)$/i.exec(text)) && !PRONOUN.test(match[1]) && !PRONOUN.test(match[2])) {
+    const [left, right] = [change(match[1], 'left'), change(match[2], 'right')];
+    return left && right && [left, right];
+  }
   if ((match = /^(?:put|snap|place|show|open|have)\s+(.+?)\s+(?:and|next to|beside|with)\s+(.+?)\s+side by side$/i.exec(text) ?? /^split (?:the |my )?screen (?:with|between|for)\s+(.+?)\s+(?:and|with)\s+(.+)$/i.exec(text) ??
       /^(?:put|snap|place|move)\s+(.+?)\s+on (?:the\s+)?left(?: side)?,?\s+and\s+(.+?)\s+on (?:the\s+)?right(?: side)?$/i.exec(text))) {
     const [left, right] = [change(match[1], 'left'), change(match[2], 'right')];
@@ -151,8 +156,11 @@ function everyday(text, { vague, words }) {
   }
 
   // Files and folders, only in the file manager of Windows
-  if ((match = /^(?:make|create|add)?\s*(?:me\s+)?(?:a\s+|another\s+)?(new\s+)?folder(?:\s+(?:here|in here))?(?:\s+(?:and\s+)?(?:called|named|call it|name it)\s+(.+))?$/i.exec(text)) && (match[1] || match[2] || /^(?:make|create|add)\b/i.test(text)))
+  if ((match = /^(?:make|create|add)?\s*(?:me\s+)?(?:a\s+|another\s+)?(new\s+)?folder(?:\s+(?:here|in here))?(?:\s+(?:and\s+)?(?:called|named|call it|name it)\s+(.+))?$/i.exec(text)) && (match[1] || match[2] || /^(?:make|create|add)\b/i.test(text))) {
+    // Where it is to be belongs to no name.
+    if (/\s(?:on|in|inside|under) (?:my|the)\s/i.test(match[2] ?? '') && !/^["“]/.test(match[2])) return null;
     return [inFiles('ControlKey', 'ShiftKey', 'N'), ...(match[2] ? [{ do: 'type', text: match[2].replace(/^["“]|["”]$/g, ''), joined: true }, key('Return')] : [])];
+  }
   if ((match = /^rename\s+(.+?)\s+(?:to|as)\s+(.+)$/i.exec(text))) {
     const selected = /^(?:it|this|that|(?:this|that|the) (?:file|folder|one))$/i.test(match[1]), target = !selected && thing(match[1]);
     return selected || target ? [...(target ? [{ do: 'click', target, files: true }] : []), inFiles('F2'), { do: 'type', text: match[2].replace(/^["“]|["”]$/g, '').replace(/\s+dot\s+/gi, '.'), joined: true }, key('Return')] : null;

@@ -20,7 +20,9 @@ test('every entry of the plugin leads to something that needs no AI', (t) => {
   const fill = ({ say, means }, text) => text.replace('*', /volume|crank it/.test(say) ? '40' : means.startsWith('press') ? 'escape' : means.startsWith('draw') ? 'a circle' : 'Discord');
   for (const entry of words) {
     const said = fill(entry, entry.say);
-    assert.equal(parseCommand(said), null, said + ' is understood without the dictionary');
+    // Older versions still need an entry that the app has learned since. It has to mean the same there.
+    const known = parseCommand(said);
+    if (known) assert.deepEqual(known, parseCommand(fill(entry, entry.means)), said + ' means something else without the dictionary');
     assert.ok(made.understand(said, parseCommand), said);
     assert.ok(made.understand('Hey, can you ' + said + ' please?', parseCommand) || made.understand(said + ' please', parseCommand), said + ' in a polite sentence');
   }

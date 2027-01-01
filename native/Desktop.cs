@@ -192,6 +192,7 @@ internal static partial class Desktop
             case "cursor": return Cursor();
             case "copied": return GetClipboardSequenceNumber();
             case "selected": return Timed(delegate { return (object)HasSelection(); }, 1500, false);
+            case "selection": return Timed(delegate { return (object)SelectedText(); }, 2500, false);
             case "written": return Timed(delegate { return Written(AutomationElement.FocusedElement); }, 1500, false);
             case "focused": return Timed(delegate { return Describe(AutomationElement.FocusedElement); }, 1500, false);
             case "locate": if (IsSlow(ReadableWindow())) return new { foreground = ReadableWindow().ToInt64().ToString(), areas = new object[0], index = 0 };
@@ -783,6 +784,18 @@ internal static partial class Desktop
         if (element == null || element.Current.ProcessId == appProcess || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return false;
         foreach (System.Windows.Automation.Text.TextPatternRange range in ((TextPattern)pattern).GetSelection()) if (range.GetText(1).Length > 0) return true;
         return false;
+    }
+
+    // The text that is selected in the field at work, or null. The clipboard of the user is left alone.
+    private static string SelectedText()
+    {
+        AutomationElement element = AutomationElement.FocusedElement;
+        object pattern;
+        if (element == null || element.Current.ProcessId == appProcess || element.Current.IsPassword || !element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return null;
+        // Several separate parts cannot be written back in one go.
+        System.Windows.Automation.Text.TextPatternRange[] ranges = ((TextPattern)pattern).GetSelection();
+        string text = ranges.Length == 1 ? ranges[0].GetText(100001) : "";
+        return text.Length > 0 && text.Length <= 100000 ? text : null;
     }
 
     // Keep the window's relative place, and never let it be larger than the display it goes to.

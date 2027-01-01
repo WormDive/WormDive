@@ -4,6 +4,7 @@ const { execFile } = require('node:child_process');
 const os = require('node:os');
 const { lasting } = require('./when.cjs');
 const { runs } = require('./files.cjs');
+const { reckon } = require('./reckon.cjs');
 const { fileWork } = require('./file-work.cjs');
 const { calendar, mail, unread } = require('./outlook.cjs');
 const { rank } = require('./match.cjs');
@@ -68,6 +69,8 @@ function calculate(text) {
   return value;
 }
 
+const PICTURES = /\.(?:png|jpe?g|gif|webp|bmp|heic|avif|tiff?)$/i;
+const KINDS = { pdf: /\.pdf$/i, picture: PICTURES, image: PICTURES, photo: PICTURES, video: /\.(?:mp4|mkv|mov|avi|webm|wmv|m4v)$/i, song: /\.(?:mp3|wav|flac|m4a|ogg|aac|wma)$/i, zip: /\.(?:zip|7z|rar|tar|gz)$/i, document: /\.(?:pdf|docx?|odt|rtf|txt|md|xlsx?|ods|csv|pptx?|odp)$/i };
 class Pc {
   // installed: the apps on this PC. files and copies: many files and older copies. watcher: waits for what happens later. apps: () => the installed apps, reminders, clipboard: () => text, open: opens an address of Windows, downloads: the folder, folder: name => path, openFile
   constructor(options) {
@@ -90,6 +93,16 @@ class Pc {
       case 'time': return 'It’s ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
       case 'date': return 'It’s ' + now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) + '.';
       case 'sum': return 'That’s ' + calculate(text).toLocaleString('en-US', { maximumFractionDigits: 6 }) + '.';
+      case 'answer': {
+        const answer = reckon(text, { now: this.now() });
+        if (!answer) throw new Error('That cannot be worked out on this PC.');
+        return answer;
+      }
+      case 'mic state': {
+        const now = await this.native.request('machine', { act: 'volume', microphone: true });
+        if (!now) return 'No microphone was found.';
+        return now.muted ? 'Your microphone is muted in Windows.' : 'Your microphone is on in Windows. An app can still have you muted.';
+      }
       case 'battery': {
         const { percent, plugged } = await this.native.request('machine', { act: 'battery' });
         return percent === null ? 'This PC has no battery.' : 'The battery is at ' + percent + '%' + (plugged ? ' and plugged in.' : '.');
@@ -102,11 +115,12 @@ class Pc {
         const copied = (await this.clipboard()).trim();
         return !copied ? 'There is no text on your clipboard.' : 'Your clipboard says: ' + (copied.length > 600 ? copied.slice(0, 600) + '… It goes on after that.' : copied);
       }
+      case 'clear clipboard': await this.emptyClipboard(); return 'Your clipboard is empty now.';
       case 'remind': return this.reminders.add(step);
       case 'reminders': return this.reminders.list();
       case 'cancel': return this.reminders.cancel(text, step.every);
       case 'settings': await this.open('ms-settings:' + text); return 'Opened that page in Windows Settings.';
-      case 'download': return this.lastDownload();
+      case 'download': return this.lastFile(text);
       case 'restart': case 'shutdown':
         // Without force, so an app with unsaved work can still ask.
         await this.run(path.join(SYSTEM, 'shutdown.exe'), [target === 'restart' ? '/r' : '/s', '/t', '3']);
@@ -256,13 +270,15 @@ class Pc {
     return 'The sound comes from ' + first.item.name + ' now.';
   }
 
-  async lastDownload() {
-    const entries = (await fs.readdir(this.downloads, { withFileTypes: true })).filter((entry) => entry.isFile() && !/\.(?:crdownload|part|partial|tmp|download|ini|lnk)$/i.test(entry.name) && !entry.name.startsWith('.'));
-    const files = await Promise.all(entries.map(async ({ name }) => { const { mtimeMs, birthtimeMs } = await fs.stat(path.join(this.downloads, name)); return { name, time: Math.max(mtimeMs, birthtimeMs) }; }));
+  // Opens the newest download, or the newest one of a kind, or the newest screenshot.
+  async lastFile(kind = '') {
+    const shot = kind === 'screenshot', place = shot ? this.folder('screenshots') : this.downloads, fits = shot ? KINDS.picture : KINDS[kind];
+    const entries = (await fs.readdir(place, { withFileTypes: true })).filter((entry) => entry.isFile() && !/\.(?:crdownload|part|partial|tmp|download|ini|lnk)$/i.test(entry.name) && !entry.name.startsWith('.') && (!fits || fits.test(entry.name)));
+    const files = await Promise.all(entries.map(async ({ name }) => { const { mtimeMs, birthtimeMs } = await fs.stat(path.join(place, name)); return { name, time: Math.max(mtimeMs, birthtimeMs) }; }));
     const last = files.sort((a, b) => b.time - a.time)[0];
-    if (!last) return 'Your Downloads folder has no files.';
+    if (!last) return shot ? 'There are no screenshots yet.' : 'Your Downloads folder has no ' + (kind ? kind + ' ' : '') + 'files.';
     if (runs(last.name)) throw new Error('The latest download, “' + last.name + '”, is a program or an unknown kind of file, so it was not opened.');
-    const problem = await this.openFile(path.join(this.downloads, last.name));
+    const problem = await this.openFile(path.join(place, last.name));
     if (problem) throw new Error(problem);
     return 'Opened “' + last.name + '”.';
   }
