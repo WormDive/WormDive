@@ -1,0 +1,32 @@
+name: Tests
+# Runs for each pull request and each change on main. Code from a fork gets no secrets and can only read.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: Tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # This also builds the Windows helper.
+      - run: npm ci
+      - name: The lists of plugins and games are up to date
+        shell: bash
+        run: npm run catalog && git diff --exit-code -- plugins games
+      - name: Prepare the words
+        run: node scripts/setup-meaning.cjs
+      - run: npm test

@@ -284,7 +284,7 @@ function access({ features, macros, words = [], skills, mcpServers, kind, progra
   return lines.length ? lines : ['Nothing.'];
 }
 
-// Closing returns early when a start fails, so wait until Windows has really ended the program.
+// Closing can return a moment early, so wait until Windows has really ended the program.
 async function ended(pid) {
   for (let i = 0; pid && i < 100; i++) {
     try { process.kill(pid, 0); } catch { return; }
@@ -321,6 +321,8 @@ async function connectServer({ server, cwd, signal, timeout, output = () => {} }
   }
   try { await client.connect(transport, { signal, timeout }); }
   catch (error) { await client.close().catch(() => {}); await transport.close().catch(() => {}); await ended(pid); throw error; }
+  const close = client.close.bind(client);
+  client.close = async () => { try { await close(); } finally { await ended(pid); } };
   return client;
 }
 

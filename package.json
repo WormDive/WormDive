@@ -53,7 +53,7 @@
     "files": [
       "src/**/*",
       "package.json",
-      "README.md",
+      "GUIDE.md",
       "!node_modules/chart.js/**",
       "node_modules/chart.js/dist/chart.umd.min.js",
       "node_modules/chart.js/LICENSE.md",

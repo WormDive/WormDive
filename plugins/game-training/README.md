@@ -14,8 +14,6 @@ This plugin teaches WormDive to play a game. It adds training to **Games**. Play
 
 Games played with the mouse, and games seen through the eyes of their figure, cannot be learned yet.
 
-Use it for single-player games only. Most online games forbid programs that play for you and may close your account.
-
 ## What it keeps
 
 While it watches, WormDive looks at the game about 30 times a second as a gray picture of at most 32 by 32 points, and notes which game keys are held. It does so only while the game is in front. The recording stays on this PC, and **Delete recording** removes it. Nothing is sent to an AI.

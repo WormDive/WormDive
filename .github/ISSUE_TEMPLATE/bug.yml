@@ -1,0 +1,45 @@
+name: Something does not work
+description: WormDive did the wrong thing, or nothing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everything here is public. Leave out names, keys, messages, and private files.
+  - type: textarea
+    id: asked
+    attributes:
+      label: What did you ask for?
+      description: The exact words, and whether you typed or said them.
+    validations: { required: true }
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what should have happened?
+    validations: { required: true }
+  - type: input
+    id: app
+    attributes:
+      label: In which app, website, or game?
+  - type: dropdown
+    id: often
+    attributes:
+      label: Does it happen again?
+      options: [Every time, Sometimes, Only once so far]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version of WormDive and Windows
+      description: WormDive shows its version under About.
+      placeholder: WormDive 0.1.6, Windows 11
+    validations: { required: true }
+  - type: input
+    id: ai
+    attributes:
+      label: Which AI, and how is it connected?
+      placeholder: ChatGPT plan through Codex, or none
+  - type: textarea
+    id: errors
+    attributes:
+      label: Errors
+      description: From About, then Troubleshooting. Look through them first, because they can name files and apps.

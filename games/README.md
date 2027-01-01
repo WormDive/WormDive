@@ -11,4 +11,4 @@ A file holds the name of the game and its app, how well it plays, how a new roun
 3. Run `npm run catalog`. It checks the file and adds it to the list.
 4. Open a pull request with both changes.
 
-Share single-player games only. When a game is already here, a new file should play better than the old one.
+When a game is already here, a new file should play better than the old one.

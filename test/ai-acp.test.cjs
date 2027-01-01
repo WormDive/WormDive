@@ -8,6 +8,8 @@ const { runClient, inspectClient, closeClients, clients } = require('../src/ai-c
 const { isOwn } = require('../src/ai-acp.cjs');
 const { configFor, testProvider } = require('../src/providers.cjs');
 
+// A program only waits for the next task when there is memory to spare. That must not depend on what else runs on this PC.
+os.freemem = () => 8 * 1024 ** 3;
 const program = path.join(__dirname, 'fixtures', 'acp-agent.cjs');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-acp-'));
 // Windows holds the files of a program that has just ended for a moment.

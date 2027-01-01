@@ -1,0 +1,11 @@
+# How GitHub sorts the changes in the notes of a release
+changelog:
+  exclude:
+    labels: [no notes]
+  categories:
+    - title: New
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: More
+      labels: ['*']

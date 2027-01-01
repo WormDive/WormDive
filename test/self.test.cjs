@@ -8,19 +8,19 @@ const { useSense } = require('../src/nearest.cjs');
 const { wantsSetup } = require('../src/ai-setup.cjs');
 
 const root = path.join(__dirname, '..'), read = (...file) => readFileSync(path.join(root, ...file), 'utf8');
-const self = new Self({ guide: read('README.md'), window: read('src', 'ui', 'index.html') });
+const self = new Self({ guide: read('GUIDE.md'), window: read('src', 'ui', 'index.html') });
 const sense = existsSync(path.join(root, 'build', 'meaning', 'words.bin'));
 if (sense) useSense(new WordSense(path.join(root, 'build', 'meaning')));
 
 test('its guide and its window are read as they are, and both come with the app', () => {
   assert.ok(self.guide.length > 100 && self.places.length > 150);
   assert.ok(self.guide.some(({ text }) => /Company: Grok/.test(text)));
-  assert.ok(!self.guide.some(({ section, text }) => section === 'Develop' || /\]\(|\*\*/.test(text)));
+  assert.ok(!self.guide.some(({ text }) => /\]\(|\*\*/.test(text)));
   for (const { tab, part, id } of self.places) {
     assert.ok(tab);
     if (id) assert.ok(read('src', 'ui', 'index.html').includes('id="' + id + '"'), part + ' ' + id);
   }
-  assert.ok(JSON.parse(read('package.json')).build.files.includes('README.md'));
+  assert.ok(JSON.parse(read('package.json')).build.files.includes('GUIDE.md'));
 });
 
 test('a question about WormDive is told apart from the rest', () => {

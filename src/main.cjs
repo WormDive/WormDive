@@ -3079,7 +3079,7 @@ const clientFile = (id) => activeAccount(id, settings.profiles).base || undefine
 const openedApp = async (name) => (await controller.plan.apps().catch(() => [])).find((app) => app.name.toLowerCase() === name?.toLowerCase());
 // What WormDive knows about itself, from its own guide and window.
 let itself;
-const self = () => itself ??= new Self({ guide: readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8'), window: readFileSync(path.join(__dirname, 'ui', 'index.html'), 'utf8') });
+const self = () => itself ??= new Self({ guide: readFileSync(path.join(__dirname, '..', 'GUIDE.md'), 'utf8'), window: readFileSync(path.join(__dirname, 'ui', 'index.html'), 'utf8') });
 // Right after the start, the page may still be loading and would miss what it is told.
 async function openPanel() {
   await showPanel();

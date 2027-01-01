@@ -9,6 +9,8 @@ const { Ready } = require('../src/ai-ready.cjs');
 const { configFor, listModels, runProvider } = require('../src/providers.cjs');
 const { ProviderRouter } = require('../src/provider-router.cjs');
 
+// A program only waits for the next task when there is memory to spare. That must not depend on what else runs on this PC.
+os.freemem = () => 8 * 1024 ** 3;
 const program = path.join(__dirname, 'fixtures', 'fake-client.cjs');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wormdive-clients-'));
 // Windows holds the folder of a program that has just ended for a moment.

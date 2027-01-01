@@ -1,0 +1,29 @@
+name: Issues and tasks
+# Moves issues and pull requests along. See .github/loop.cjs. It only reads what GitHub says about a pull request and never loads its code.
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, synchronize]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  loop:
+    name: Move it along
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - run: node .github/loop.cjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

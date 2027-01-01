@@ -1,23 +1,20 @@
 const { search, closenessOf, meant, theSense } = require('./nearest.cjs');
 
-// What WormDive knows about itself: its guide (README.md) and its own window (ui/index.html), read as they are.
+// What WormDive knows about itself: its guide (GUIDE.md) and its own window (ui/index.html), read as they are.
 // So a new feature or setting is known as soon as it is written there, and nothing has to be kept up twice.
 
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' };
 const clean = (html) => html.replace(/<(small|span)\b[^>]*>[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&(\w+);/g, (all, name) => entities[name] ?? all).replace(/\s+/g, ' ').trim();
 const unmarked = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').trim();
 
-// How it is built and licensed is for people who change the program.
-const NOT_FOR_USE = /^Develop$/;
-
 // One entry for each point of the guide: { section, name, text }
 function readGuide(markdown) {
   const found = [];
-  let section = '', skip = false, columns = null;
+  let section = '', columns = null;
   for (const line of String(markdown).split(/\r?\n/)) {
     const heading = /^(#+)\s+(.+)/.exec(line);
-    if (heading) { if (heading[1].length < 3) skip = NOT_FOR_USE.test(heading[2]); section = heading[2]; continue; }
-    if (skip || !line.trim() || /^\s*(?:```|\|[\s|:-]+$)/.test(line)) continue;
+    if (heading) { section = heading[2]; continue; }
+    if (!line.trim() || /^\s*(?:```|\|[\s|:-]+$)/.test(line)) continue;
     const row = /^\s*\|(.+)\|\s*$/.exec(line)?.[1].split('|').map((cell) => cell.trim());
     // The first row of a table says what stands in each column.
     if (!row) columns = null;
