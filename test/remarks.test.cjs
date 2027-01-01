@@ -85,3 +85,56 @@ test('another account hears the remarks too', async () => {
   await task.result;
   assert.match(texts(task.requests[0]), /added this later.*Use the blue one/);
 });
+
+test('an answer without work after a correction is asked for once more, and talk is not', async () => {
+  const first = [(_signal, session) => { queueMicrotask(() => session.remarks.add({ text: 'Always take the closest first', tone: 'change' })); return says('I’m on it.'); }, () => says('Okay, I’ll keep that in mind.')];
+  const task = run([...first, () => call('click', { x: 1, y: 1, frameId: 'f1' }), () => says('It takes the closest now.')]);
+  assert.equal(await task.result, 'It takes the closest now.');
+  assert.match(texts(task.requests[1]), /carry it out now with a tool/);
+  assert.match(texts(task.requests[2]), /You only answered/);
+  assert.equal(task.requests.length, 4);
+  // Only once, and a question to the user stays.
+  const again = run([...first, () => says('There is nothing to do.')]);
+  assert.equal(await again.result, 'There is nothing to do.');
+  const asks = run([first[0], () => says('Which one do you mean?')]);
+  assert.equal(await asks.result, 'Which one do you mean?');
+  const talk = run([(_signal, session) => { queueMicrotask(() => session.remarks.add({ text: 'Nice work', tone: '' })); return says('I’m on it.'); }, () => says('Thanks!')]);
+  assert.equal(await talk.result, 'Thanks!');
+  assert.deepEqual([again.requests.length, asks.requests.length, talk.requests.length], [3, 2, 2]);
+});
+
+test('an answer may only claim what was done', async () => {
+  const nothing = run([() => says('Okay, I opened it.'), () => call('click', { x: 1, y: 1, frameId: 'f1' }), () => says('I opened it.')]);
+  assert.equal(await nothing.result, 'I opened it.');
+  assert.match(texts(nothing.requests[1]), /have not done anything/);
+  const failed = run([() => call('click', { x: 1, y: 1, frameId: 'f1' }), () => says('I saved the page.'), () => says('I couldn’t save it.')], { runTool: async () => { throw new Error('The button is gone.'); } });
+  assert.equal(await failed.result, 'I couldn’t save it.');
+  assert.match(texts(failed.requests[2]), /your last step did not: The button is gone/);
+  const honest = run([() => says('I looked at it, and the bar is blue.')]);
+  await honest.result;
+  assert.equal(honest.requests.length, 1);
+});
+
+test('a window that asks back means that it is not done yet', async () => {
+  const plan = { state: async () => ({ foreground: '1' }), read: async () => ({ window: 'App', controls: ['button “Yes” 400,500', 'button “No” 600,500'] }) };
+  let frames = 0;
+  const requests = [], session = { mode: 'control', log: [], remarks: new Remarks() };
+  const result = await runProvider({ config, session, prompt: 'Click Restart', signal: new AbortController().signal, progress: { remaining: 48, effects: [] },
+    controller: { plan, message() {}, observe: async () => ({ text: { frameId: 'f' + ++frames }, image: 'image-' + frames }), runTool: async () => ({ text: { performed: true } }) },
+    fetcher: async (_url, { body }) => { requests.push(body); return requests.length === 1 ? call('click', { x: 1, y: 1, frameId: 'f1', reply: 'I restarted it.' }) : says('It asks first. Shall I press Yes?'); } });
+  assert.equal(result, 'It asks first. Shall I press Yes?');
+  assert.match(requests[1], /“Yes” or “No”/);
+});
+
+test('corrections are told from talk in many words', { skip: !require('node:fs').existsSync(require('node:path').join(__dirname, '../build/meaning/deeds.bin')) }, () => {
+  const path = require('node:path'), { Meaning } = require('../src/meaning.cjs'), { useSense } = require('../src/nearest.cjs'), { toneOf } = require('../src/remarks.cjs');
+  useSense(new Meaning(path.join(__dirname, '../build/meaning'), path.join(require('node:os').tmpdir(), 'wormdive-none.json')).sense);
+  const kinds = {
+    wrong: ['No, you didn’t', 'You’re not typing anything', 'It still isn’t there', 'That’s the wrong folder', 'nope, it did not send', 'You never saved the file'],
+    change: ['You gotta press Next again', 'Always use the left column', 'keep going', 'Don’t touch the other tabs', 'Yeah, hit Enter and then type it again', 'You should go a bit slower'],
+    '': ['That looks great', 'Thanks a lot', 'What color is it?', 'I like that song', 'How long does it take?', 'You don’t have to say sorry'],
+  };
+  for (const [kind, said] of Object.entries(kinds)) for (const text of said) assert.equal(toneOf(text, ['open the page']), kind, text);
+  assert.equal(toneOf('Open my invoices folder', ['open my invoices folder']), 'again');
+  useSense(null);
+});

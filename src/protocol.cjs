@@ -24,8 +24,24 @@ const SAME_KEY = {
   pgup: 'PageUp', pgdn: 'PageDown', arrowleft: 'Left', arrowright: 'Right', arrowup: 'Up', arrowdown: 'Down', '-': 'OemMinus', '=': 'Oemplus', '+': 'Oemplus', ',': 'OemComma', '.': 'OemPeriod', '/': 'OemQuestion', ';': 'OemSemicolon',
   "'": 'OemQuotes', '[': 'OemOpenBrackets', ']': 'OemCloseBrackets', '\\': 'OemPipe', '`': 'Oemtilde', ' ': 'Space',
 };
+// Without spaces and signs: page_down, Arrow Up, and “the Enter key” are the same keys in other words.
+const MORE_KEYS = {
+  lctrl: 'ControlKey', rctrl: 'ControlKey', leftctrl: 'ControlKey', rightctrl: 'ControlKey', leftcontrol: 'ControlKey', rightcontrol: 'ControlKey', controlleft: 'ControlKey', controlright: 'ControlKey', lcontrolkey: 'ControlKey', rcontrolkey: 'ControlKey',
+  lshift: 'ShiftKey', rshift: 'ShiftKey', leftshift: 'ShiftKey', rightshift: 'ShiftKey', shiftleft: 'ShiftKey', shiftright: 'ShiftKey', lshiftkey: 'ShiftKey', rshiftkey: 'ShiftKey', lalt: 'Menu', ralt: 'Menu', leftalt: 'Menu', rightalt: 'Menu', altleft: 'Menu', altright: 'Menu', option: 'Menu',
+  super: 'LWin', command: 'LWin', rwin: 'LWin', leftwin: 'LWin', leftwindows: 'LWin', metaleft: 'LWin', pageup: 'PageUp', pagedown: 'PageDown', pgdown: 'PageDown', leftarrow: 'Left', rightarrow: 'Right', uparrow: 'Up', downarrow: 'Down', space: 'Space', bksp: 'Back', numpadenter: 'Return',
+  minus: 'OemMinus', hyphen: 'OemMinus', dash: 'OemMinus', plus: 'Oemplus', equals: 'Oemplus', equal: 'Oemplus', comma: 'OemComma', period: 'OemPeriod', dot: 'OemPeriod', slash: 'OemQuestion', semicolon: 'OemSemicolon', quote: 'OemQuotes', apostrophe: 'OemQuotes', backslash: 'OemPipe', backquote: 'Oemtilde', backtick: 'Oemtilde', tilde: 'Oemtilde', bracketleft: 'OemOpenBrackets', bracketright: 'OemCloseBrackets',
+  prtsc: 'PrintScreen', prtscn: 'PrintScreen', contextmenu: 'Apps', volumemute: 'VolumeMute', mute: 'VolumeMute', playpause: 'MediaPlayPause', nexttrack: 'MediaNextTrack', previoustrack: 'MediaPreviousTrack', prevtrack: 'MediaPreviousTrack', mediatracknext: 'MediaNextTrack', mediatrackprevious: 'MediaPreviousTrack',
+};
 const keyNames = new Map(KEYS.map((name) => [name.toLowerCase(), name]));
-const key = z.string().max(30).transform((name) => keyNames.get(name.toLowerCase()) ?? SAME_KEY[name.toLowerCase()] ?? (/^\d$/.test(name) ? 'D' + name : name)).pipe(z.enum(KEYS));
+function keyOf(name) {
+  const said = name.toLowerCase(), plain = said.replace(/^the\b/, '').replace(/[\s_-]+/g, ''), short = plain.replace(/^(?:key|digit)(?=[a-z\d]$)|(?<=.)key$/g, '');
+  for (const one of [said, plain, short]) {
+    const found = keyNames.get(one) ?? SAME_KEY[one] ?? MORE_KEYS[one] ?? (/^\d$/.test(one) ? 'D' + one : undefined);
+    if (found) return found;
+  }
+  return name;
+}
+const key = z.string().max(30).transform(keyOf).pipe(z.enum(KEYS));
 const keyList = (most) => z.array(key).min(1).max(most);
 // In games a button of the mouse is a key like any other.
 const BUTTONS = {
@@ -38,8 +54,7 @@ const buttonOf = (name) => Object.keys(BUTTONS).find((button) => BUTTONS[button]
 const gameKey = z.string().max(30).transform((name) => buttonOf(name) ?? name).pipe(z.union([z.enum(Object.keys(BUTTONS)), key]));
 // Left alone is an arrow key when a figure walks, and a button of the mouse when something shoots.
 const fireKey = z.string().max(30).transform((name) => /^(?:left|right|middle)$/i.test(name.trim()) ? name.trim() + ' mouse' : name).pipe(gameKey);
-// Too many are no reason to refuse a call in the middle of a round. The first ones count.
-const gameKeys = (most) => z.array(gameKey).min(1).describe('At most ' + most).transform((keys) => keys.slice(0, most));
+const gameKeys = (most) => z.array(gameKey).min(1).max(most);
 // Saves a whole turn at the end of a task.
 const reply = z.string().trim().min(1).max(400).optional().describe('Set it on every call that can be the last one, also when you cannot be sure yet that it works: your short final reply. It is only said when WormDive sees that all of it worked, and the task ends with it. Otherwise you are called again. Leave it out only when you need something from the result.');
 const more = (words) => z.boolean().optional().describe('For long work in parts: set it when you will send another part right after this one. WormDive starts this part at once and works on it while you write the next, so the user does not wait for all of it to be written. ' + words);
@@ -69,7 +84,7 @@ const box = { x: coordinate, y: coordinate, toX: coordinate, toY: coordinate };
 const desktopTools = {
   observe: tool('Get an image of the shared display. Coordinates go from 0 to 1000, from the upper left to the lower right of the whole image. Set waitSeconds when something needs time to load, instead of observing repeatedly.', {
     display: z.string().trim().min(1).max(100).optional().describe('Another display to switch to: an id or position from displays.'),
-    waitSeconds: z.number().int().min(0).describe('At most 15').transform((seconds) => Math.min(15, seconds)).optional(),
+    waitSeconds: z.number().int().min(0).max(15).optional(),
   }),
   run_plan: tool('Carry out a whole plan in one call, the fastest way to work. Use it first, with every step you can predict. Targets are names, so later steps can use apps, pages, and controls that are not open yet. For something that may or may not come up, such as a dialog, a sign-in note, or a cookie notice, give the steps for it if with its words, and those for the other case unless with the same words. When the last step has a result that can be seen, such as a new page or a saved note, end with a wait for its words and set reply: WormDive checks it, and you need no further turn. Each click and field waits for its control to appear. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead. Steps:\n' +
     'open_app: any installed app or open window, also a game from Steam or another store: open the game itself and not the store, even if the user talks about its library. What the user already has open is left alone; new false means a window that is already open, new true another one.\n' +

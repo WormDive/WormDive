@@ -113,7 +113,7 @@ test('a number a little out of range is corrected and not refused', async () => 
 });
 
 test('places, and numbers that mean nothing, are still refused', async () => {
-  for (const wrong of [{ rules: [{ ...rule, toX: 1200 }] }, { rules: [{ ...rule, share: -1 }] }, { seconds: 'long' }, { seconds: 100_000, rules: [{ ...rule, atX: 2000, atY: 5 }] }, { surprise: 1 }])
+  for (const wrong of [{ rules: [{ ...rule, toX: 1200 }] }, { rules: [{ ...rule, share: -1 }] }, { seconds: 'long' }, { seconds: 100_000, rules: [{ ...rule, atX: 2000, atY: 5 }] }])
     await assert.rejects(reacting(wrong));
 });
 

@@ -33,7 +33,7 @@ function desktop(t, { lines = [], controls = titleBar, text = '', hidden = null,
           assert.equal(fields.window, '5');
           looks.push(fields);
           if (!fields.read) return { inside: INSIDE, words: [] };
-          const all = typeof lines === 'function' ? lines(looks.filter(({ read }) => read).length) : lines, { area } = fields;
+          const all = typeof lines === 'function' ? lines(looks.filter(({ read }) => read).length, fields) : lines, { area } = fields;
           const x = INSIDE.x + (area?.x ?? 0) * INSIDE.width, y = INSIDE.y + (area?.y ?? 0) * INSIDE.height;
           return { inside: INSIDE, words: all.filter((entry) => !area || entry.x + entry.width > x && entry.x < x + area.width * INSIDE.width && entry.y >= y && entry.y < y + area.height * INSIDE.height) };
         }
@@ -86,14 +86,46 @@ test('Nothing is clicked when it is not clear, gone again, or not there', async 
   assert.equal(twins.log.length, 0);
   assert.equal((await twins.plan([{ do: 'click', target: 'Open', which: 2 }])).performed, true);
   assert.equal(twins.log[0].y, 410);
-  let looks = 0;
-  const gone = desktop(t, { lines: () => looks++ % 2 ? [] : [line('Start game', 300, 300)] });
+  const gone = desktop(t, { lines: (_, { area }) => area ? [] : [line('Start game', 300, 300)] });
   gone.controller.plan.find = ((find) => function (session, target, options, signal) { return find.call(this, session, target, { ...options, seconds: 1 }, signal); })(gone.controller.plan.find);
   assert.equal((await gone.plan([{ do: 'click', target: 'Start game' }])).performed, false);
   assert.equal(gone.log.length, 0);
   const other = desktop(t, { lines: [line('Quit', 300, 300)] });
   other.controller.plan.find = gone.controller.plan.find;
   assert.match((await other.plan([{ do: 'click', target: 'Start game' }])).stopped, /does not describe its controls\. Words read in its picture: “Quit”/);
+});
+
+test('What is hard to read is read more closely, and only when it is missing', async (t) => {
+  const easy = desktop(t, { lines: [line('Start game', 300, 300)] });
+  await easy.plan([{ do: 'click', target: 'Start game' }]);
+  assert.ok(easy.looks.every(({ read }) => read !== 'deep'));
+  const hard = desktop(t, { lines: (_, { read }) => [line('Quit', 300, 400), ...(read === 'deep' ? [line('OK', 300, 300)] : [])] });
+  assert.deepEqual((await hard.plan([{ do: 'click', target: 'OK' }])).completed, ['clicked “OK”']);
+  assert.deepEqual(hard.log.map(({ y }) => y), [310]);
+});
+
+test('A button that an app draws beside what it describes is clicked, and its plain text is not', async (t) => {
+  const button = { name: 'Next', kind: 'button', x: 300, y: 500, width: 100, height: 20, hidden: false };
+  const run = (text) => {
+    const made = desktop(t, { controls: [...titleBar, button], text, lines: [line('Other ways', 300, 300)] }), { find } = made.controller.plan;
+    made.controller.plan.find = function (session, target, options, signal) { return find.call(this, session, target, { ...options, seconds: 1 }, signal); };
+    return made;
+  };
+  const drawn = run('Next');
+  assert.deepEqual((await drawn.plan([{ do: 'click', target: 'Other ways' }])).completed, ['clicked “Other ways”']);
+  const said = run('There are other ways to do this');
+  assert.match((await said.plan([{ do: 'click', target: 'Other ways' }])).stopped, /No control named/);
+  assert.equal(said.log.length, 0);
+});
+
+test('A click that nothing heard is made once more, but never for what sends or buys, or in a picture that moves', async (t) => {
+  for (const [word, change, clicks] of [['Start', () => 'same', 2], ['Start', (count) => String(count), 1], ['Buy now', () => 'same', 1]]) {
+    const run = desktop(t, { lines: [line(word, 300, 300)], approvals: 'never' }), { request } = run.controller.native;
+    let count = 0;
+    run.controller.native.request = async (method, fields) => { const answer = await request.call(run.controller.native, method, fields); return method === 'view' ? { ...answer, sign: change(count++) } : answer; };
+    await run.plan([{ do: 'click', target: word }]);
+    assert.equal(run.log.length, clicks, word + clicks);
+  }
 });
 
 test('A risky word in a picture waits for the user like a button with that name', async (t) => {

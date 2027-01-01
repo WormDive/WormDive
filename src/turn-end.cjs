@@ -33,6 +33,8 @@ const ORDERED = new RegExp(String.raw`\b(?:(?:why don.?t|how about|can|could|wou
 const DANGLING = either(String.raw`\b(?:and|or|but|because|cause|if|while|unless|until|the|an?|my|your|our|their|than|except|into|onto|between|gonna|wanna|every|the next|not only|[a-z]+['’](?:re|m|ll|ve))`,
   String.raw`\b(?:it|that|there|here|what|who|where|how|he|she|let|one)['’]s`, String.raw`\blet me`, String.raw`\bhow (?:many|much)`,
   // "Tell me what", "Open Discord and send"
+  // "The title should be", but not "what it should be"
+  String.raw`(?<!\b(?:what|how|where|who|than|as|way|like|everything)\b.*)\b(?:should|must|has to|needs to) (?:be|say|read)`,
   String.raw`\b(?:tell|ask|show|know|out)(?: (?:me|him|her|them|us))? (?:what|who|which|whether)|\bout how`, String.raw`\b(?:and|then) (?:send|open|type|write|tell|find|put|make|click|search)`);
 // These need one too, but a sentence or a question can also end in them.
 const LOOSE = either(String.raw`\b(?:so|then|when|his|her|to|with|without|of|by|for|from|at|about|as|like|has|i|i.?m|i.?ll|we.?re|he.?s|want|need|just|also|maybe|really|very|some|any|named|called|saying|says)`,

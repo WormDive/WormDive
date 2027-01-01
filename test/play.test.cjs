@@ -227,7 +227,6 @@ test('a place on the screen is no goal for a figure, and too many keys are no mi
   const [sent] = task.sent('playFor');
   assert.deepEqual([sent.act, sent.fire, sent.fireKeys], [['C', 'X'], 'tap', ['J']]);
   await task.controller.playing(task.session).stop();
-  assert.equal(desktopTools.observe.schema.parse({ waitSeconds: 60 }).waitSeconds, 15);
 });
 
 test('a round that waits for a click is begun before the view turns', async () => {

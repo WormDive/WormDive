@@ -1963,12 +1963,12 @@ internal static partial class Desktop
         if (kind == "click")
         {
             int count = action.ContainsKey("count") ? Int(action, "count") : 1;
-            Send(Mouse(0, 0, 0, down), Mouse(0, 0, 0, down << 1));
+            Click(down);
             if (count == 2)
             {
                 Thread.Sleep(55);
                 CheckControl(version);
-                Send(Mouse(0, 0, 0, down), Mouse(0, 0, 0, down << 1));
+                Click(down);
             }
             return;
         }
@@ -2314,6 +2314,16 @@ internal static partial class Desktop
     }
 
     // Follows the clock, so a late step never makes the whole move slower. Strokes keep one pace. Other moves start and stop gently.
+    // Apps that draw themselves, such as games, look at the mouse once for each of their pictures. One that arrives, presses, and lets go
+    // between two of them was never there.
+    private static void Click(uint down)
+    {
+        Thread.Sleep(18);
+        Send(Mouse(0, 0, 0, down));
+        try { Thread.Sleep(36); }
+        finally { Send(Mouse(0, 0, 0, down << 1)); }
+    }
+
     private static void Move(Point target, int duration, int version, bool even = false)
     {
         Point start;

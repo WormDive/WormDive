@@ -25,7 +25,7 @@ internal static partial class Desktop
     private sealed class Viewed
     {
         public uint Process;
-        public bool Clear = true, Whole, CanRead = true;
+        public bool Clear = true, Whole, Deep, CanRead = true;
         public int Turn;
         public ulong Print;
         public string Text;
@@ -58,7 +58,7 @@ internal static partial class Desktop
 
     // The request "view":
     //   window: its number as text. Or picture: a picture in base64 with a name for what it shows.
-    //   read: "all" (every way of reading, on several cores), "some" or any other text (two ways, cheaper), or null for no reading.
+    //   read: "deep" (also single words that are hard to read, for when something was not found), "all" (every way of reading, on several cores), "some" or any other text (two ways, cheaper), or null for no reading.
     //   area: optional { x, y, width, height } as shares from 0 to 1 of the inside of the window. Only that part is looked at, read,
     //     kept, and sent. Small parts are enlarged more. What was read is remembered for each area on its own.
     //   places: true adds "words" and "inside" to the answer.
@@ -121,7 +121,7 @@ internal static partial class Desktop
                         answer["sign"] = Sign(picture);
                         if (read != null)
                         {
-                            answer["text"] = ReadPicture(picture, viewed, read == "all", whole.Height, part != null);
+                            answer["text"] = ReadPicture(picture, viewed, read == "all" || read == "deep", whole.Height, part != null, read == "deep");
                             if (!viewed.CanRead) answer["ocr"] = false;
                         }
                         if (places) { answer["inside"] = Bounds(area); answer["words"] = Placed(read == null ? null : viewed, area.X + cut.X, area.Y + cut.Y); }
@@ -213,7 +213,7 @@ internal static partial class Desktop
                     answer["sign"] = Sign(picture);
                     if (read != null)
                     {
-                        answer["text"] = ReadPicture(picture, viewed, read == "all", sent.Height, part != null);
+                        answer["text"] = ReadPicture(picture, viewed, read == "all" || read == "deep", sent.Height, part != null, read == "deep");
                         if (!viewed.CanRead) answer["ocr"] = false;
                     }
                     if (places) { answer["inside"] = Bounds(new Rectangle(Point.Empty, sent.Size)); answer["words"] = Placed(read == null ? null : viewed, cut.X, cut.Y); }
@@ -535,7 +535,7 @@ internal static partial class Desktop
 
     // Everything: all ways of reading, on several cores. Otherwise the best one and one of the others in turn, which is much cheaper.
     // tall: the height of the whole window, which tells how large its letters can be. part: only a piece of it, which can be enlarged more.
-    private static string ReadPicture(Bitmap picture, Viewed viewed, bool everything, int tall, bool part)
+    private static string ReadPicture(Bitmap picture, Viewed viewed, bool everything, int tall, bool part, bool deep)
     {
         int width = picture.Width, height = picture.Height;
         var points = new int[width * height];
@@ -545,10 +545,10 @@ internal static partial class Desktop
         // The sign is too coarse for this: another number in a corner does not change it.
         ulong print = 14695981039346656037;
         unchecked { foreach (int point in points) print = (print ^ (uint)point & 0xFFFFFF) * 1099511628211; print = print * 31 + (ulong)width; }
-        if (viewed.Text != null && viewed.Print == print && (viewed.Whole || !everything)) return viewed.Text;
+        if (viewed.Text != null && viewed.Print == print && (viewed.Whole || !everything) && (viewed.Deep || !deep)) return viewed.Text;
         List<Line> lines;
         int[] before = everything && viewed.Before != null && viewed.Before.Length == points.Length && Clock.ElapsedMilliseconds - viewed.BeforeAt < 6000 ? viewed.Before : null;
-        try { lines = Words(points, before, width, height, everything, viewed.Turn, tall, part ? 3 : 2); viewed.CanRead = true; }
+        try { lines = Words(points, before, width, height, everything, viewed.Turn, tall, part ? 3 : 2, deep); viewed.CanRead = true; }
         // Also a Windows without this reader, or one that has no language for it.
         catch (Exception) { viewed.CanRead = false; lines = new List<Line>(); }
         if (!everything) viewed.Turn++;
@@ -556,6 +556,7 @@ internal static partial class Desktop
         viewed.BeforeAt = Clock.ElapsedMilliseconds;
         viewed.Print = print;
         viewed.Whole = everything;
+        viewed.Deep = deep;
         viewed.Lines = lines;
         var known = new HashSet<string>();
         var text = new StringBuilder();
@@ -566,7 +567,12 @@ internal static partial class Desktop
 
     // Kept apart, so that a Windows where these parts are missing only fails here.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static List<Line> Words(int[] points, int[] before, int width, int height, bool everything, int turn, int tall, int most) { return Reader.Read(points, before, width, height, everything, turn, tall, most); }
+    private static List<Line> Words(int[] points, int[] before, int width, int height, bool everything, int turn, int tall, int most, bool deep)
+    {
+        List<Line> lines = Reader.Read(points, before, width, height, everything, turn, tall, most);
+        if (deep) lines.AddRange(Reader.Single(points, width, height));
+        return lines;
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static object ReadNotices() { return Notifications.Read(); }
@@ -623,7 +629,7 @@ internal static partial class Desktop
     }
 
     // Reads words with the reader that comes with Windows. It was made for paper, so a busy game picture is first turned into black letters on white.
-    private static class Reader
+    private static partial class Reader
     {
         // What makes a point part of a letter. Untouched is for plain text and very large letters. Still is for words that stay
         // in place while everything behind them moves, whatever their color. Large is Dark for titles with a
@@ -679,9 +685,16 @@ internal static partial class Desktop
                     using (SoftwareBitmap image = SoftwareBitmap.CreateCopyFromBuffer(memory, BitmapPixelFormat.Gray8, size.Width, size.Height))
                         result = Later.Wait(engine.RecognizeAsync(image), 9000);
                 }
+                // The reader turns a picture that looks askew to it, also by mistake, and then gives the places in the turned picture.
+                double turned = (result.TextAngle ?? 0) * Math.PI / 180;
                 foreach (OcrLine line in result.Lines)
                 {
                     Line words = Together(line, across, down);
+                    if (turned != 0)
+                    {
+                        words.Place = Back(words.Place, turned, size.Width * across / 2, size.Height * down / 2);
+                        foreach (Line part in words.Parts) part.Place = Back(part.Place, turned, size.Width * across / 2, size.Height * down / 2);
+                    }
                     // Patterns in the background are often taken for dots and dashes.
                     foreach (char letter in words.Text) if (char.IsLetterOrDigit(letter)) { lines.Add(words); break; }
                 }
@@ -689,6 +702,13 @@ internal static partial class Desktop
             // Several megabytes that would otherwise stay until the next cleanup.
             finally { Marshal.ReleaseComObject(memory); }
             return lines;
+        }
+
+        // Where a place in the turned picture is in the picture as it was
+        private static RectangleF Back(RectangleF place, double turned, float middleX, float middleY)
+        {
+            double x = place.X + place.Width / 2 - middleX, y = place.Y + place.Height / 2 - middleY, sine = Math.Sin(turned), cosine = Math.Cos(turned);
+            return new RectangleF((float)(middleX + x * cosine - y * sine - place.Width / 2), (float)(middleY + x * sine + y * cosine - place.Height / 2), place.Width, place.Height);
         }
 
         // Titles are often written as V I C T O R Y. The gaps tell where one word ends.

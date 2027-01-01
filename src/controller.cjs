@@ -3,6 +3,7 @@ const { EventEmitter } = require('node:events');
 const { randomInt, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { whatItSays, restartIn, beginsWith } = require('./round-words.cjs');
+const { fitted, plainly } = require('./tidy-input.cjs');
 const { linesOf } = require('./game-words.cjs');
 const { KEYS } = require('./trainer.cjs');
 const { moves: isMoving, paused, wordsIn } = require('./restarts.cjs');
@@ -42,41 +43,6 @@ function checkRules(rules) {
           (rule.atX === undefined) !== (rule.atY === undefined) ? 'needs both atX and atY' : null;
     if (problem) throw new Error('Rule ' + (index + 1) + ' ' + problem + '. Nothing was performed.');
   }
-}
-
-// A number a little out of range is not worth another call of the AI, which costs seconds and tokens. The nearest one that is allowed
-// does what was meant, and the result says so. Places on the screen and numbers that pick something are never moved.
-// Colors by name or in a short form, and fields left empty, mean something clear. Refusing them would only cost another call of the AI.
-const NAMED = { red: '#ff0000', green: '#00c000', blue: '#0060ff', yellow: '#ffe000', orange: '#ff8c00', purple: '#8000ff', pink: '#ff60b0', white: '#ffffff', black: '#000000', gray: '#808080', grey: '#808080', cyan: '#00e0ff', brown: '#8b5a2b', gold: '#ffc800', lime: '#80ff00', magenta: '#ff00ff' };
-function tidied(value, name) {
-  if (Array.isArray(value)) return value.map((one) => tidied(one));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key, one]) => one !== null && !(one === '' && /^(?:frameId|reply|note|color|background|object)$/.test(key))).map(([key, one]) => [key, tidied(one, key)]));
-  if (!/^(?:color|background)$/.test(name) || typeof value !== 'string') return value;
-  const said = value.trim().toLowerCase(), hex = /^#?([\da-f]{3}|[\da-f]{6})(?:ff)?$/.exec(said)?.[1] ?? /(?:#|\b0x)([\da-f]{6})\b/.exec(said)?.[1];
-  if (hex) return '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex);
-  const parts = /^(?:rgba?)?\s*\(?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\b/.exec(said)?.slice(1).map(Number);
-  return parts?.every((part) => part < 256) ? '#' + parts.map((part) => part.toString(16).padStart(2, '0')).join('') : NAMED[said] ?? NAMED[/^(?:bright|pure|solid|plain) (\w+)$/.exec(said)?.[1]] ?? value;
-}
-
-// One target without a list around it, or only its color, is as clear.
-function listed(input) {
-  const whole = (one) => typeof one === 'string' ? { color: one } : one, list = (value) => value === undefined ? value : [value].flat().map(whole);
-  return input && typeof input === 'object' ? Object.fromEntries(Object.entries(input).map(([name, value]) => [name, ['target', 'avoid'].includes(name) ? list(value) : name === 'me' ? whole(value) : value])) : input;
-}
-
-function fitted({ schema, type }, given) {
-  const raw = schema.safeParse(given).success ? given : tidied(type === 'play' ? listed(given) : given);
-  const first = schema.safeParse(raw);
-  if (first.success || !type) return { input: schema.parse(raw), changed: [] };
-  const input = structuredClone(raw), changed = [];
-  for (const { code, origin, path, maximum, minimum } of first.error.issues) {
-    const limit = code === 'too_big' ? maximum : code === 'too_small' ? minimum : undefined, name = path.at(-1);
-    const holder = path.slice(0, -1).reduce((part, key) => part?.[key], input), value = holder?.[name];
-    if (origin !== 'number' || limit === undefined || !(value > 0) || !Number.isFinite(value) || /^(?:x|y|\w*[XY]|id|tab|index|nth|frameId)$/.test(String(name))) return { input: schema.parse(raw), changed: [] };
-    holder[name] = limit;
-    changed.push(path.join('.') + ' was ' + value + ', and ' + limit + ' is the ' + (code === 'too_big' ? 'most' : 'least'));
-  }
-  return { input: schema.parse(input), changed };
 }
 
 // Turn the model's few points into the full line the mouse follows.
@@ -597,11 +563,28 @@ class Controller extends EventEmitter {
 
   pausedDuring(began) { return (this.session?.pausedAt ?? 0) >= began; }
 
+  // The look that is meant when the AI names none: the one it got last. Who clicks or draws by position has to say on which picture.
+  meantFrame({ frame }, name, given) {
+    const recent = frame && Date.now() - frame.time <= 180_000, places = (value) => !!value && typeof value === 'object' && Object.entries(value).some(([key, part]) => /^(?:x|\w*X)$/.test(key) && part !== undefined || places(part));
+    return recent && (['play', 'react', 'turn_view'].includes(name) || !places(given)) ? frame.id : null;
+  }
+
   validateFrame(session, id) {
     if (!session.frame || session.frame.id !== id || Date.now() - session.frame.time > 180_000) {
       throw new Error('The frame is stale. Call observe again.');
     }
     return session.frame;
+  }
+
+  // The picture before the last input still counts for one place that looks exactly as it did, in the same window at the same place.
+  async frameToAct(session, name, { frameId, x, y }) {
+    const { frame, lastFrame: last } = session;
+    if (!frame && ['click', 'scroll', 'move'].includes(name) && last?.id === frameId && pictureOf(last).picture && Date.now() - last.time <= 180_000) {
+      const now = await this.native.request('state', { display: this.display }).catch(() => null);
+      if (now?.foreground && !now.own && now.here !== false && now.foreground === last.foreground && sameBounds(now.bounds, last.bounds) &&
+        await this.native.request('samePlace', { display: this.display, x, y, ...pictureOf(last) }).catch(() => false) === true) return last;
+    }
+    return this.validateFrame(session, frameId);
   }
 
   // To play, the last look stays good after an input, while the same window is in front: colors come from the picture that the AI had. Only
@@ -1862,7 +1845,7 @@ class Controller extends EventEmitter {
     const tool = !sure && Object.hasOwn(desktopTools, name) && desktopTools[name];
     if (!tool || feed) return this.carryOut(session, name, raw, signal, sure, feed);
     this.require(session, signal);
-    const { input, changed } = fitted(tool, raw ?? {}), result = await this.carryOut(session, name, input, signal);
+    const { input, changed } = fitted(tool, raw ?? {}, name, (given) => this.meantFrame(session, name, given)), result = await this.carryOut(session, name, input, signal);
     if (changed.length && result.text && typeof result.text === 'object') result.text.adjusted = changed;
     return result;
   }
@@ -1873,7 +1856,9 @@ class Controller extends EventEmitter {
     if (!tool) throw new Error('Unknown desktop tool.');
     // WormDive's own steps, which are sure, can say more than those of a model.
     // The reply is for whoever runs the tool, not part of an input.
-    const { reply: _reply, ...input } = sure ? raw : tool.schema.parse(raw ?? {});
+    const parsed = sure ? { data: raw } : tool.schema.safeParse(raw ?? {});
+    if (parsed.error) throw new Error(plainly(parsed.error.issues, raw));
+    const { reply: _reply, ...input } = parsed.data;
     if (session.paused || (session.mode === 'control' && (tool.type || name === 'observe'))) await this.waitForFollowUp(session, signal, { looking: name === 'observe' });
     if (!['say', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'recent_screen', 'watch_for', 'make_picture', 'read_web', 'use_web'].includes(name)) this.see(session);
     if (name === 'observe') {
@@ -2023,7 +2008,7 @@ class Controller extends EventEmitter {
     const steps = tool.type === 'steps' ? input.steps.map(inputStep) : null;
     const target = tool.type === 'focus' ? session.windowTargets?.get(input.windowId) : undefined;
     if (tool.type === 'focus' && !target) throw new Error('Find the target window again before focusing it.');
-    const frame = target || tool.type === 'plan' ? null : name === 'play' ? await this.frameToPlay(session, input) : this.validateFrame(session, input.frameId);
+    const frame = target || tool.type === 'plan' ? null : name === 'play' ? await this.frameToPlay(session, input) : await this.frameToAct(session, name, input);
     if (name === 'annotate') {
       if (input.shape === 'stroke' && !input.points) throw new Error('A stroke needs at least two points.');
       if (input.shape === 'note' && !input.text) throw new Error('A note needs text.');

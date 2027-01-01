@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { parseCommand, openingStep, leadingSteps } = require('../src/local-commands.cjs');
-const { kindOf, startWords } = require('../src/small-talk.cjs');
-const { configFor, runProvider } = require('../src/providers.cjs');
+const { chats, kindOf, onlyWords, startWords } = require('../src/small-talk.cjs');
+const { chooseTools, configFor, runProvider } = require('../src/providers.cjs');
+const { desktopTools, jsonSchema } = require('../src/protocol.cjs');
 
 const lines = (text) => text.trim().split('\n').map((line) => line.trim());
 
@@ -162,4 +163,28 @@ test('The steps before the hard part run while the AI thinks', () => {
   assert.deepEqual(targets('Open Notepad and click Save and close'), ['Notepad'], 'Only going somewhere is done early');
   assert.deepEqual(targets('What is Discord? Go to my DMs'), []);
   assert.deepEqual(targets('Why don’t you like Discord?'), []);
+});
+
+// Nobody knows before what somebody will say. So these stand for forms of sentences, in any kind of work.
+const WORK = ['The letter looks fine. Could you print it?', 'No, in the other folder.', 'You missed the last row.', 'When the page loads, you have to accept the cookies first', 'What I’m asking for is a shorter title', 'Why are you still scrolling?', 'The sidebar is in the way', 'Alright, the file is open now. Sort it by date.', 'How come you didn’t attach the invoice?', 'You have to sign in before you can download it', 'We’re gonna rename these photos', 'That’s great. Next, crop the left side.', 'No, I said the blue one', 'Perfect, and now mail it to my sister', 'It keeps closing the tab', 'If it asks for a name, put Rita', 'Once you are in the settings, turn on dark mode', 'Yes.', 'to the left of the logo', 'You might as well close the spreadsheet too', 'There is a button for that at the bottom', 'I already logged in for you, so finish the order form', 'Good. Could you also translate the second paragraph?', 'Nope, the folder above that one.', 'You forgot the attachment.', 'After it has installed, open the readme', 'What I need is a chart with two lines', 'What are you waiting for?', 'The popup is still there', 'Okay, I plugged in the drive. Copy the music over.', 'Why did you delete my comment?', 'You should save it under a new name', 'We need to cancel the two o’clock meeting', 'Nice work. Then make the heading bigger.', 'I meant the second tab', 'Great, so upload it to the shared drive', 'It’s not scrolling', 'As soon as you see the price, write it down', 'If you can’t find it, try the search box', 'No.', 'under the picture on the right', 'You can just leave the rest', 'There’s a menu in the top right', 'I fixed the password, so try again', 'How come it’s taking forever?', 'Don’t touch the footer', 'The numbers don’t add up in column C', 'Hey, would you mute the video', 'Wait, that’s my old address', 'You skipped the intro', 'Once the export is over, zip the folder', 'All I want is the total at the end', 'Where are you going?', 'The window is stuck', 'The printer is on now, so print it again', 'Why won’t you open the link?', 'You can drop the last paragraph', 'We have to leave a bigger margin', 'Okay cool. Now email it.', 'I said Tuesday, not Thursday', 'Then mute the other tab', 'It didn’t save', 'When you get to the form, leave the phone number empty', 'in the second column', 'You need to log out first', 'There are two of them on the left', 'I renamed the file, so look for the new one', 'What’s taking so long?', 'Not that one', 'Keep the background plain', 'Could you undo that?', 'Somebody else already answered, so close the ticket', 'That’s wrong, the tax is missing'];
+const WORDS = ['Who wrote Hamlet?', 'I had a long day at work', 'My sister is visiting tomorrow', 'What is the boiling point of water?', 'Why is the sky blue?', 'How are you?', 'Do you like jazz?', 'Where were you made?', 'Thanks a lot', 'Is a tomato a fruit?', 'When did the war end?', 'We went hiking yesterday', 'Why are you called WormDive?', 'What’s the difference between a virus and a worm?', 'Nice, I love that song', 'When do cherries bloom, and for how long?', 'How do I boil an egg?', 'He said he would be late', 'What does GPU mean?', 'I’m pretty tired', 'Who painted the Mona Lisa?', 'I slept badly last night', 'Our dog is twelve years old', 'How far away is the moon?', 'Why do cats purr?', 'How’s it going?', 'Do you dream?', 'Can you hear me?', 'Thank you so much', 'Are whales mammals?', 'When was the telephone invented?', 'We had pasta for dinner', 'What’s your favorite color?', 'Which is older, Rome or Athens?', 'I love this weather', 'What should I wear to a wedding?', 'How do vaccines work?', 'She told me about it yesterday', 'What is a mortgage?', 'I was thinking about my vacation', 'Who discovered penicillin?', 'I’m going to bed soon', 'My neighbor bought a boat', 'How many legs does a spider have?', 'Why do leaves turn red?', 'Good morning', 'What do you think about pineapple on pizza?', 'Is Lisbon in Spain?', 'We had a great time last weekend', 'What’s a good name for a cat?', 'When is the next leap year?', 'I love rainy days', 'How does a fridge work?', 'They moved to Canada last year', 'Tell me a joke', 'Does garlic keep mosquitoes away?', 'I can’t sleep', 'Which planet is the largest?', 'It rained the whole day', 'Why are bananas curved?'];
+
+test('Orders, remarks about the work, and half sentences are never taken for a chat', () => {
+  for (const text of WORK) assert.deepEqual([onlyWords(text), chats(text)], [false, false], text);
+  for (const text of ['You missed the last row.', 'No, in the other folder.', 'I think you’re going too fast', 'I don’t know why it stopped']) assert.equal(kindOf(text, true), 'change', text);
+});
+
+test('Real questions and chat start no work', () => {
+  for (const text of WORDS) assert.ok(chats(text) && ['talk', 'question'].includes(kindOf(text, true)), text);
+});
+
+test('A remark keeps the tools of the work it is about', () => {
+  const tools = Object.entries(desktopTools).map(([name, { description, schema }]) => ({ name, description, schema: jsonSchema(schema) }));
+  const kinds = (text, ...earlier) => chooseTools(tools, text, undefined, { earlier }).kinds;
+  for (const [before, kind] of [['Draw me a castle', 'drawing'], ['Beat this level for me in the game', 'games']])
+    for (const text of ['When you do it again, make it bigger', 'And once it is done, move it to the left', 'Say when you are ready and do it better', 'A bit faster']) assert.ok(kinds(text, before).includes(kind), kind + ': ' + text);
+  // Other work that is named clearly takes its place.
+  assert.ok(!kinds('Draw me a castle', 'Beat this level for me in the game').includes('games'));
+  // What was only played before leaves every usual tool for what comes next.
+  assert.ok(chooseTools(tools, 'Put the total into the last cell', undefined, { earlier: ['Beat this level for me in the game'] }).tools.some(({ name }) => name === 'type_text'));
 });

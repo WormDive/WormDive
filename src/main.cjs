@@ -59,7 +59,7 @@ const { IconSense } = require('./icon-sense.cjs');
 const { authors, authorPage } = require('./authors.cjs');
 const { sendToAi } = require('./ai-apps.cjs');
 const { Feed } = require('./ui-feed.cjs');
-const { Remarks } = require('./remarks.cjs');
+const { Remarks, toneOf, TELLS } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
 const { ENDED } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
@@ -1472,7 +1472,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   }
   // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
   if (spoken) taken = existing ? { said, at: Date.now(), session, instruction, request: session.request, standing: session.standing } : unsure ? { said, at: Date.now(), session, began: true } : null;
-  if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given })) {
+  if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given, tone: later || unsure ? '' : toneOf(text, existing.request.split('\n').slice(-3)) })) {
     session.approval = null;
     session.standing = standing.heldBy(text, session.standing);
     renewControl(session);
@@ -1526,6 +1526,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   const opening = !existing && !local && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? leadingSteps(text).slice(early ? 1 : 0) : [];
   run = attempt;
   session.remarks = new Remarks();
+  // What is said right after a task, or while its work runs on by itself, can be about how that went.
+  const earlier = existing ? existing.request.split('\n').slice(-3) : lastTask && Date.now() - lastTask.ended < 120_000 ? lastTask.request.split('\n').slice(-1) : null;
+  session.remarks.first = earlier && !local && !unsure && !later ? toneOf(text, earlier) : '';
   // What holds from the last task may be about something else now, so the AI judges that.
   const held = existing ? null : standing.still(standing.heldBy(text, lastTask?.standing));
   session.standing = standing.heldBy(text, session.standing ?? null);
@@ -1598,7 +1601,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, othersNote(), wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and play with stop ends it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and play with stop ends it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {

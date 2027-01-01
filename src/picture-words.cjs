@@ -83,4 +83,7 @@ function listed(words) {
     .map(({ name, x, y, width, height }) => ({ name, x, y, width, height }));
 }
 
-module.exports = { matches, shows, listed, together, plain };
+// All of it as one text, to see whether anything has changed.
+const textOf = (words) => words.map(({ text }) => plain(text)).sort().join('\n');
+
+module.exports = { textOf, matches, shows, listed, together, plain };
