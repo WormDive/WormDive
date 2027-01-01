@@ -222,6 +222,10 @@ internal static partial class Desktop
             case "setValue":
                 CheckControl(Int(request, "generation"));
                 return Timed(delegate { return SetValue(request); }, 4000, false);
+            case "operate":
+                CheckControl(Int(request, "generation"));
+                return Operate(request);
+            case "table": return Timed(delegate { return Table(request); }, 7000, false);
             case "burst": return Burst(request);
             case "calm": return Calm(request);
             case "ready": return Ready(request);

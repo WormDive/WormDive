@@ -111,12 +111,16 @@ const FACTS = [
   [new RegExp(`^how much (?:ram|memory) (?:do i have|does ${MY}${PC} have|is free|is left)$`), () => pc('memory')],
   [new RegExp(`^(?:what|which) (?:cpu|processor) (?:do i have|does ${MY}${PC} have|is in ${MY}${PC})$`), () => pc('processor')],
   [new RegExp(`^what(?:.?s| is) ${MY}${PC}(?:.?s)? name$|^what(?:.?s| is) the name of ${MY}${PC}$`), () => pc('name')],
+  [new RegExp(`^(?:what(?:.?s| is) (?:slowing (?:down )?${MY}${PC}(?: down)?|making ${MY}${PC} (?:so )?(?:slow|laggy|loud|hot)|(?:using|taking(?: up)?|eating(?: up)?|hogging) (?:all |so much |up )*(?:of )?${MY}(?:cpu|processor|ram|memory))|why is ${MY}${PC} (?:so |being )*(?:slow|laggy|loud|hot)(?: (?:right )?now)?|(?:what|which) (?:apps?|programs?) (?:use|uses|is using|are using) the most (?:cpu|processor|ram|memory))$`), () => pc('busy')],
+  [new RegExp(`^(?:what(?:.?s| is) ${MY}(?:${PC}(?:.?s)? )?(?:local )?ip(?: address)?|am i (?:connected to (?:the |a )?(?:internet|network|wi-?fi)|on (?:wi-?fi|ethernet|cable))|is ${MY}${PC} (?:connected|online)(?: to (?:the |a )?(?:internet|network))?)$`), () => pc('network')],
+  [new RegExp(`^(?:(?:what|which) (?:apps?|programs?) (?:start|starts|open|opens|run|runs|launch|launches) (?:with windows|(?:at|on) (?:startup|start|boot)|when ${MY}${PC} starts|automatically)|(?:show|list)(?: me)? (?:my |the )?(?:startup|autostart) (?:apps?|programs?))$`), () => pc('startup')],
   [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
   [/^what are you (?:still )?(?:watching|waiting|looking out|keeping an eye on|monitoring)(?: for)?(?: (?:right now|now|at the moment))?$|^are you (?:still )?(?:watching|monitoring|looking out)(?: for)? (?:something|anything)(?: (?:right now|now|at the moment))?$/, () => pc('diary', { act: 'list' })],
 ];
 
 const TAKE = '(?:take|grab|get|make|snap|do)(?: me)? (?:a |another )?(?:quick |new |full )?', SHOT = '(?:screen ?shot|screen ?cap(?:ture)?|screen ?grab|print ?screen)';
 const RULES = [
+  [/^(?:close|kill|end|quit|force (?:close|quit)) (?:the |that |this )?(?:frozen|stuck|hung|hanging|unresponsive|crashed) (?:app|program|window|game)$|^(?:close|kill|end|quit|force (?:close|quit)) (?:the |whatever |what |the (?:app|program|window|game) )(?:that )?(?:is(?: not|n.?t) responding|is (?:frozen|stuck|hanging)|(?:froze|hangs))$|^(?:the |an |my )?(?:app|program|window|game) (?:is frozen|froze|is(?: not|n.?t) responding|is hanging)$/, () => pc('frozen')],
   // Said as they are meant: the keys for these only switch to the other state.
   [new RegExp(`^(un)?mute(?: (?:it|this|that|everything|${MY}(?:sound|volume|audio|speakers?|${PC})))?$|^(?:turn|switch) (?:the |my )?(?:sound|audio) (?:back )?(on|off)$|^(?:turn|switch) (?:back )?(on|off) (?:the |my )?(?:sound|audio)$|^(?:the )?sound (on|off)$`), (_, un, a, b, c) => pc('mute', { change: un || [a, b, c].includes('on') ? 'off' : 'on' })],
   [/^(un)?mute (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (on|off) (?:my |the )?(?:mic|microphone)$|^(?:turn|switch) (?:my |the )?(?:mic|microphone) (?:back )?(on|off)$/, (_, un, a, b) => pc('microphone', { change: un || (a ?? b) === 'on' ? 'on' : 'off' })],
@@ -310,9 +314,9 @@ function pcWords(text) {
 }
 
 // What an AI may ask for by the same names.
-const ACTS = ['screenshot', 'clip', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
+const ACTS = ['screenshot', 'clip', 'busy', 'frozen', 'network', 'startup', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'screenshot']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'busy', 'network', 'startup', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'screenshot']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // A game or another app can have a timer, an alarm, or a recording too. "The timer" is ours only when one is set here, or when the words

@@ -4125,6 +4125,62 @@
     "say something if {app} closes",
     "let me know when somebody closes {app}"
    ]
+  },
+  {
+   "do": "what is slowing down my pc",
+   "like": [
+    "my computer is crawling, what is causing it",
+    "why is everything lagging on this machine",
+    "which program is hogging my processor",
+    "something is eating all my memory",
+    "the fan is going crazy, what is running",
+    "find out what makes the pc so sluggish",
+    "my laptop got really slow all of a sudden",
+    "what is taking up all the ram",
+    "is some app using a lot of cpu",
+    "see what is overloading the computer",
+    "what program is bogging this thing down",
+    "tell me what is chewing through my memory"
+   ]
+  },
+  {
+   "do": "what is my ip address",
+   "like": [
+    "give me the ip of this machine",
+    "what network address does this computer have",
+    "which ip did my router give me",
+    "tell me this pc's ip",
+    "look up my local ip",
+    "am I hooked up to the network",
+    "is this thing online at all",
+    "do I have an internet connection right now",
+    "am I on wifi or on the cable"
+   ]
+  },
+  {
+   "do": "which apps start with windows",
+   "like": [
+    "what launches by itself when I boot up",
+    "show what runs at startup",
+    "which programs come up when I turn the computer on",
+    "list everything that auto starts",
+    "what opens on its own after I log in",
+    "tell me which software starts automatically",
+    "what is in my autostart"
+   ]
+  },
+  {
+   "do": "close the frozen app",
+   "like": [
+    "this program stopped responding, shut it down",
+    "get rid of the window that hangs",
+    "the app locked up, force it to close",
+    "something is stuck, end it",
+    "kill whatever is hanging",
+    "the game crashed and will not go away",
+    "force quit the thing that is not responding",
+    "the window froze up, close it for me"
+   ]
   }
  ],
  "other": [

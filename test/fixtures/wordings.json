@@ -1187,6 +1187,42 @@
   {
    "say": "i don't want them to hear me",
    "deed": "mute my microphone"
+  },
+  {
+   "say": "why has my machine become so slow",
+   "deed": "what is slowing down my pc"
+  },
+  {
+   "say": "figure out which software is using up the processor",
+   "deed": "what is slowing down my pc"
+  },
+  {
+   "say": "what is hogging all of my ram",
+   "deed": "what is slowing down my pc"
+  },
+  {
+   "say": "what ip does this laptop have",
+   "deed": "what is my ip address"
+  },
+  {
+   "say": "am I connected to the network at the moment",
+   "deed": "what is my ip address"
+  },
+  {
+   "say": "which programs launch on boot",
+   "deed": "which apps start with windows"
+  },
+  {
+   "say": "what starts up on its own with the pc",
+   "deed": "which apps start with windows"
+  },
+  {
+   "say": "the program is hanging, kill it",
+   "deed": "close the frozen app"
+  },
+  {
+   "say": "shut down the app that stopped responding",
+   "deed": "close the frozen app"
   }
  ],
  "others": [
@@ -1293,6 +1329,10 @@
   "lock my computer in ten minutes",
   "the window in my bedroom won't close properly",
   "take a screenshot and email it to maria",
-  "hi there how are you"
+  "hi there how are you",
+  "why is my internet bill so high",
+  "my car won't start in the cold",
+  "the lake is frozen, can I skate on it",
+  "write an app that starts with windows"
  ]
 }

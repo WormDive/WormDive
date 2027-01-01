@@ -24,6 +24,7 @@ const { compact } = require('./match.cjs');
 const { Activity } = require('./activity.cjs');
 const { AppChoice, kindOf, workOf, KINDS } = require('./app-choice.cjs');
 const { Ways } = require('./ways.cjs');
+const { AppWords } = require('./scene.cjs');
 const { PictureMaker, pictureChoice } = require('./make-picture.cjs');
 const { drawWithClient, hasClient } = require('./ai-clients.cjs');
 const { FileWork } = require('./file-work.cjs');
@@ -1375,6 +1376,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     if (replayed.meant) meaning.wrong(replayed.meant);
     else recipes.result(replayed.match, false).catch(() => {});
   }
+  // “No, the other one”: what is clicked instead is what those words mean in that app from now on.
+  if (!later && mode === 'control' && (corrects(text) || !unsure && toneOf(text) === 'wrong')) controller.plan.words?.wrong(text);
   replayed = null;
   const recipe = later || given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
@@ -2018,7 +2021,7 @@ async function manageRecipes(raw) {
   if (what === 'remove' && say) meaning?.drop(say);
   else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.icons?.clear(); }
+  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.words.clear(); await controller.plan.icons?.clear(); }
   if (what !== 'list') await skills.save();
   return [...recipes.list(), ...meaning?.list() ?? []];
 }
@@ -3112,6 +3115,7 @@ async function started() {
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
   controller.plan.maps = new AppMaps(path.join(app.getPath('userData'), 'app-maps.json'), { on: () => settings.useRecipes });
   controller.plan.maps.load();
+  controller.plan.words = new AppWords(path.join(app.getPath('userData'), 'app-words.json'), { on: () => settings.useRecipes });
   try { controller.plan.icons = new Icons({ native, sense: new IconSense(), file: path.join(app.getPath('userData'), 'app-icons.json'), on: () => settings.useRecipes }); }
   catch (error) { problems.note('app', 'Recognizing icons is off: ' + error.message); }
   voiceWatch = new VoiceWatch(modelDir, (text) => { problems.note('app', text); });

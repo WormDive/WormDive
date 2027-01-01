@@ -148,6 +148,27 @@ class Pc {
       case 'mail': { const own = await this.unread?.(); return own ? unread(own) : mail((script) => this.shell(script)); }
       case 'memory': return 'This PC has ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory, and ' + Math.round(os.freemem() / 2 ** 30) + ' GB of it is free.';
       case 'processor': return 'The processor is ' + os.cpus()[0].model.trim().replace(/\s+/g, ' ') + '.';
+      case 'busy': {
+        const { percent, processor, memory } = await this.native.request('machine', { act: 'busy' }), told = (list, unit) => list.map(({ name, amount }) => name + ' (' + unit(amount) + ')').join(', ');
+        const size = (amount) => amount >= 1000 ? (amount / 1024).toFixed(1) + ' GB' : Math.round(amount) + ' MB';
+        return 'The processor is at ' + percent + '%' + (processor.length ? ', mostly for ' + told(processor, (amount) => amount + '%') : '') + '. ' + Math.round(os.freemem() / 2 ** 30) + ' of ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory is free' + (memory.length ? ', and the most is used by ' + told(memory, size) : '') + '.';
+      }
+      case 'network': {
+        const { wireless, address, speed } = await this.native.request('machine', { act: 'network' });
+        return !address ? 'This PC is not connected to a network.' : 'You’re connected by ' + (wireless ? 'Wi-Fi' : 'cable') + (speed > 0 ? ' at ' + (speed >= 1000 ? speed / 1000 + ' gigabits' : speed + ' megabits') + ' a second' : '') + '. This PC’s address in your network is ' + address + '.';
+      }
+      case 'startup': {
+        const names = await this.native.request('machine', { act: 'startup' });
+        return names.length ? names.length + (names.length === 1 ? ' app starts' : ' apps start') + ' with Windows: ' + names.slice(0, 15).join(', ') + (names.length > 15 ? ', and ' + (names.length - 15) + ' more' : '') + '.' : 'No app starts with Windows.';
+      }
+      case 'frozen': {
+        const [stuck] = await this.native.request('machine', { act: 'frozen' });
+        if (!stuck) return 'Every app is answering, so nothing was closed.';
+        const name = '“' + (stuck.title || stuck.app).slice(0, 80) + '”';
+        if (!await ask(name + ' is not responding. Close it? What is not saved there is lost.', true)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+        const closed = await this.native.request('machine', { act: 'end', process: stuck.process });
+        return closed.length ? 'Closed ' + name + '.' : name + ' is answering again, so it stays open.';
+      }
       case 'name': return 'This PC is called ' + os.hostname() + '.';
       case 'uptime': return 'This PC has been on for ' + lasting(os.uptime() * 1000) + '.';
       case 'wifi': case 'bluetooth': {

@@ -8,11 +8,12 @@ const appMap = require('./app-map.cjs');
 const { likely } = require('./icons.cjs');
 const { sees, BROWSERS } = require('./watcher.cjs');
 const { controlRisk } = require('./risk.cjs');
+const scene = require('./scene.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
-const ASKS_ITSELF = new Set(['hand', 'use', 'click', 'drag', 'press', 'wait', 'send']);
+const ASKS_ITSELF = new Set(['hand', 'use', 'click', 'turn', 'choose', 'drag', 'press', 'wait', 'send']);
 // Search boxes that search the web, and pages of search engines.
 const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
@@ -33,7 +34,7 @@ function stepText({ do: what, target, text, keys, amount, change, to }) {
   const on = target ? ' ' + quote(target.slice(0, 60)) : '';
   return {
     open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
-    send: 'Send ' + quote((text ?? '').slice(0, 60)), press: 'Press ' + keyLabel(keys ?? []), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
+    send: 'Send ' + quote((text ?? '').slice(0, 60)), press: 'Press ' + keyLabel(keys ?? []), turn: 'Turn ' + text + on, choose: 'Choose ' + quote(text ?? '') + (on && ' in' + on), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
     pc: what === 'pc' && ('Use the PC for ' + quote([target, change ?? text ?? amount].filter((part) => part !== undefined && part !== '').join(' ').slice(0, 80))),
     undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
     window: ({ minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move', bigger: 'Enlarge', smaller: 'Shrink' }[change ?? 'move'] ?? 'Move') + (on || ' the active window'),
@@ -253,6 +254,9 @@ class DesktopPlan {
   async place(wanted, seen, probe = true) {
     const every = [...visible(seen.controls), ...(seen.rest ?? [])], sense = this.meaning?.sense, web = this.isWeb(seen);
     const clear = (found) => found && !found.several && !found.off;
+    // What the user calls it, from an earlier correction, beats every guess.
+    const called = !wanted.where && !wanted.near && this.words?.find(seen.app, wanted.words, every);
+    if (called) return called.off ? { control: called, off: true } : { control: called, ...(wanted.sign && typeof called.on === 'boolean' && (called.on ? 1 : -1) === wanted.sign && { already: true }) };
     let found = appMap.pick(wanted, every, sense);
     if (clear(found) || !this.icons || !wanted.topics.length || this.controller.watcher?.hidden?.(seen)) return found ?? this.maps?.find(wanted, { ...seen, controls: every }, sense) ?? null;
     if (!found) {
@@ -356,7 +360,7 @@ class DesktopPlan {
       }
       if (found?.off) throw new Error(quote(appMap.nameOf(found.control)) + ' is grayed out right now.');
       if (found?.already) return [...done, quote(appMap.nameOf(found.control)) + ' was already ' + (found.control.on ? 'on' : 'off')].join(', then ');
-      if (found?.control) return [...done, await this.clickOn(session, { do: 'click' }, { control: { ...found.control, name: appMap.nameOf(found.control) || 'a button without a name' }, seen: here.seen }, signal)].join(', then ');
+      if (found?.control) return [...done, await this.clickOn(session, { do: 'click', said: here.wanted.words }, { control: { ...found.control, name: appMap.nameOf(found.control) || 'a button without a name' }, seen: here.seen }, signal)].join(', then ');
       if (found?.path && done.length < 5) {
         const step = [...visible(here.seen.controls), ...(here.seen.rest ?? [])].find((control) => appMap.nameOf(control) === found.path[0]);
         done.push(await this.clickOn(session, { do: 'click' }, { control: { ...step, name: found.path[0] }, seen: here.seen }, signal));
@@ -471,7 +475,12 @@ class DesktopPlan {
     await this.uncover(session, { control, seen }, signal);
     this.maps?.click(seen, control);
     await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
-    await this.settled(session, signal);
+    const answered = await this.settled(session, signal);
+    if (!control.read) {
+      const said = step.said ?? appMap.understand(session.request ?? '')?.words;
+      this.words?.clicked({ app: seen.app, said, control, task: session, web: this.isWeb(seen) || !!this.controller.watcher?.hidden?.(seen) });
+      if (!step.button && !(step.count > 1)) await this.secondWay(session, { control, seen, answered }, signal);
+    }
     const lost = control.read && !step.button && !(step.count > 1) && !controlRisk(control) && await this.unheard(seen, control.read).catch(() => false);
     if (lost) {
       this.controller.require(session, signal);
@@ -483,6 +492,42 @@ class DesktopPlan {
       }
     }
     return (step.button === 'right' ? 'right-clicked ' : step.count > 1 ? 'double-clicked ' : 'clicked ') + quote(control.name);
+  }
+
+  // A click that a control did not take is done once more without the mouse, by asking the app itself. Only when it is certain that nothing
+  // happened: a switch that still stands as before, or a window in which nothing at all is different. What sends, buys, or deletes is never repeated.
+  async secondWay(session, { control, seen, answered }, signal) {
+    const switches = typeof control.on === 'boolean' && ['button', 'checkbox'].includes(control.kind), web = this.isWeb(seen);
+    if (!switches && answered?.changed !== false || FIELDS.has(control.kind) || control.on === true && !switches || web && !switches || controlRisk(control)) return;
+    const unmoved = async () => {
+      const now = await this.controls(false, false).catch(() => null);
+      if (!now || now.foreground !== seen.foreground || now.slow) return false;
+      const same = scene.again(control, now);
+      return switches ? !!same && same.on === control.on : scene.nothing(scene.changes(seen, now));
+    };
+    // Some apps take a moment.
+    for (const wait of [0, web ? 1500 : 400]) {
+      if (wait) await this.pause(session, signal, wait);
+      if (!await unmoved()) return;
+    }
+    // A page can still be waiting for its server, so there a second press could do it twice.
+    const used = web ? null : await this.operate(session, { control, seen }, switches ? { how: 'switch', on: !control.on } : { how: 'press' }).catch((error) => { this.controller.require(session, signal); if (/Paused for user input|stopped/.test(error.message)) throw error; return null; });
+    if (used?.sent) await this.settled(session, signal);
+    if (!used?.sent || await unmoved()) this.doubt = switches ? 'clicked ' + quote(control.name) + ', but it is still ' + (control.on ? 'on' : 'off') : 'clicked ' + quote(control.name) + ', but nothing in the window changed';
+  }
+
+  // Uses a control without the mouse. { offered: false } when the app does not let anybody do that.
+  operate(session, { control, seen }, { how, ...fields }) {
+    return this.native.request('operate', { how, ...fields, name: control.called || control.looks ? '' : control.name ?? '', id: control.id ?? '', x: control.x, y: control.y, width: control.width, height: control.height,
+      foreground: seen.foreground, generation: session.generation });
+  }
+
+  // Asks where a click would ask.
+  async allowed(session, { control, seen }, signal) {
+    if (!await this.controller.guard(session, seen, { type: 'click', ...at(control, seen.bounds), control }, signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+    this.controller.require(session, signal);
+    // One yes is enough, also when the mouse has to do it after all.
+    session.granted = true;
   }
 
   async openApp(session, name, step, signal) {
@@ -849,7 +894,8 @@ class DesktopPlan {
       this.controller.require(session, signal);
       seen = await this.controls(false, !across);
       const usable = seen.controls.filter((control) => (fields ? FIELDS.has(control.kind) : control.kind !== 'document') && (!kind || control.kind === kind));
-      const shown = visible(usable);
+      const shown = visible(usable), called = !fields && !kind && !near && !which && this.words?.find(seen.app, target, shown);
+      if (called) { this.hit = called.kind; return { control: called, seen }; }
       let found = rank(target, shown);
       // “Note field” is the field called Note, unless something really has the longer name.
       const short = target.replace(/^the\s+|\s+(?:(?:text|input|search|check) ?)?(?:field|box|button|link|tab|checkbox|option|dropdown|menu)$/gi, '');
@@ -1001,9 +1047,10 @@ class DesktopPlan {
   // Goes on as soon as the window has answered and stands still. The time is the longest it can take, for a screen that never rests.
   async calm(session, signal, time, quiet = 90) {
     const began = Date.now();
-    await this.native.request('calm', { limit: time, quiet }).catch(() => this.pause(session, signal, Math.max(0, time - (Date.now() - began))));
+    const answer = await this.native.request('calm', { limit: time, quiet }).catch(() => this.pause(session, signal, Math.max(0, time - (Date.now() - began))));
     signal?.throwIfAborted();
     this.controller.require(session, signal);
+    return answer;
   }
 
   // Waits until the window in front shows something new, at most for the time given. Until then it would read the same again.
@@ -1062,6 +1109,32 @@ class DesktopPlan {
         await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
         if (this.controller.unseen) this.doubt = 'typed the text, but could not see it in the field. Look for it before you tell the user that it is there, and do not type it again if it is';
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
+      }
+      case 'turn': {
+        need('target', 'text');
+        if (!/^(?:on|off)$/i.test(step.text)) throw new Error('A turn step needs text on or off.');
+        const on = /^on$/i.test(step.text), spot = await this.find(session, target, step, signal), { control } = spot, name = quote(control.name);
+        if (typeof control.on !== 'boolean') throw new Error(name + ' does not say whether it is on. Look at it, and click it if it is the wrong way.');
+        if (control.on === on) return name + ' was already ' + step.text;
+        await this.allowed(session, spot, signal);
+        const used = await this.operate(session, spot, { how: 'switch', on });
+        if (used?.sent) { this.presses++; await this.settled(session, signal); if (used.on === on) return 'turned ' + step.text + ' ' + name; }
+        else await this.clickOn(session, { do: 'click' }, spot, signal);
+        const now = scene.again(control, await this.controls(false, false));
+        if (now && now.on !== on) throw new Error(name + ' is still ' + (on ? 'off' : 'on') + '.');
+        return 'turned ' + step.text + ' ' + name;
+      }
+      case 'choose': {
+        need('target', 'text');
+        const spot = await this.find(session, target, step, signal), { control, seen } = spot, entry = { ...spot, control: { ...control, kind: 'button', name: step.text } };
+        await this.allowed(session, entry, signal);
+        const used = await this.operate(session, spot, { how: 'choose', option: step.text });
+        if (used?.sent) { this.presses++; await this.settled(session, signal); return 'chose ' + quote(used.chosen ?? step.text) + ' in ' + quote(control.name); }
+        if (used?.options?.length) throw new Error(quote(control.name) + ' has no ' + quote(step.text) + '. It has: ' + used.options.slice(0, 40).map(quote).join(', ') + '.');
+        await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
+        await this.settled(session, signal);
+        await this.clickOn(session, { do: 'click' }, await this.find(session, step.text, { picture: true, sure: step.sure }, signal), signal);
+        return 'chose ' + quote(step.text) + ' in ' + quote(control.name);
       }
       // Only WormDive itself uses this.
       case 'use': return this.use(session, step, signal);
@@ -1490,12 +1563,12 @@ class DesktopPlan {
 
   // A click may open a dialog or another window. Keys must still go to the app this plan is using.
   async settled(session, signal) {
-    await this.calm(session, signal, 250);
-    const now = await this.state();
-    if (now.own || now.foreground === '0') return;
+    const answer = await this.calm(session, signal, 250), now = await this.state();
+    if (now.own || now.foreground === '0') return answer;
     session.focusedWindow = now.foreground;
     session.focusedProcess = now.process;
     await this.follow(session, now);
+    return answer;
   }
 
   async sameApp(session, frame) {
@@ -1637,7 +1710,14 @@ class DesktopPlan {
 
   // A text description costs a small fraction of a screenshot.
   // brief: only the beginning of long lists.
-  async read({ query, includeText, offset = 0, find, links, brief }) {
+  // told: the AI gets this and keeps it, so the next time it hears only what is different since then.
+  async read({ query, includeText, offset = 0, find, links, brief, table, told }) {
+    if (table) {
+      const { title: window, app } = await this.state(), rows = await this.native.request('table', { from: offset });
+      if (!rows) throw new Error('No table in this window says what is in its cells. includeText can still have it.');
+      const { lines, next, columns, ...rest } = rows;
+      return { window, app, ...rest, ...(columns.length && { columns: columns.join(' | ') }), table: lines.map((line) => line.join(' | ')).join('\n'), ...(next && { nextOffset: next }) };
+    }
     const wantText = !!includeText || !!find || offset > 0;
     const seen = await this.controls(wantText, true, !!links);
     const window = { window: seen.title, app: seen.app };
@@ -1669,6 +1749,10 @@ class DesktopPlan {
       if (includeText && read.length > 60 || offset) return { ...window, ...(!offset && { controls: own.slice(0, 120) }), ...textPart(text, offset), note };
       return { ...window, controls: [...own.slice(0, 60), ...chosen.slice(0, 120).map((item) => { const { x, y } = at(item, seen.bounds); return 'words ' + quote(item.name.slice(0, 80)) + ' ' + x + ',' + y; })], ...(chosen.length > 120 && { more: chosen.length - 120 }), note };
     }
+    const last = this.told, whole = told ? { ...seen, controls: shown, rest: [] } : null;
+    if (told) this.told = { session: this.controller.session, seen: whole, text: seen.text };
+    const news = told && last?.session === this.controller.session && last.seen.foreground === seen.foreground ? scene.told(last.seen, whole, { at }) : null;
+    if (news) return { ...window, sinceLastList: news, ...(includeText && seen.text !== last.text && textPart(seen.text, 0)) };
     if (find) return { ...window, ...findText(seen.text, find) };
     if (offset) return { ...window, ...textPart(seen.text, offset) };
     return {

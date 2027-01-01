@@ -90,6 +90,8 @@ const desktopTools = {
     'open_app: any installed app or open window, also a game from Steam or another store: open the game itself and not the store, even if the user talks about its library. What the user already has open is left alone; new false means a window that is already open, new true another one.\n' +
     'open_site: a web address. search_web: with the search engine of the browser; if the user names a search engine or a site to search, use open_site with its search address. Both use the default browser; give browser only when the user names one.\n' +
     'click: the visible name of a button, link, tab, menu, or item. count 2 is a double click, button right opens its menu.\n' +
+    'turn: the switch, checkbox, or toggle button target on or off, text says which. It is left alone when it is that way already, so use this and not click.\n' +
+    'choose: the entry text in the dropdown or list target, also one that is not in view, in one step.\n' +
     'type: text into the field target, or into the focused one. replace clears it first.\n' +
     'send: the only way to send a chat message, reply, comment, or e-mail body; never type and press Return. It types text into the message field in view, or into target, shows the user the exact words, sends them, and looks whether they arrived. Give person, the name as the app shows it. replace overwrites a draft. It asks the user itself, so do not call confirm for it.\n' +
     'press: keys, count times; also volume and media keys.\n' +
@@ -101,9 +103,9 @@ const desktopTools = {
     'unsaved: answers the question about unsaved changes that is open now; text is save or discard.\n' +
     'save: the active document; target is the file name if the app asks for one.\n' +
     'wait: until target appears; with optional the plan goes on without it.\n' +
-    'pc: Windows itself, without Settings. target is one of ' + ACTS.join(', ') + '. text is on or off for wifi and bluetooth, up or down for brightness, or amount for a level; the device name for speakers; window or all for screenshot, which else takes the screen in use, and saves, copies, and opens it; amount in seconds for clip, which saves what was just on the screen as a video, or only the sound with text sound; a sentence for files, such as move all pdfs from downloads to documents, zip the pictures on my desktop, sort my downloads by type, or rename the screenshots in pictures to Trip; the name for music; today, tomorrow, or week for calendar; for remind what to say, with when as a local time like 2027-01-31T17:00.', {
+    'pc: Windows itself, without Settings. target is one of ' + ACTS.join(', ') + '. busy tells what uses the processor and memory, frozen closes an app that does not respond, startup lists what starts with Windows. text is on or off for wifi and bluetooth, up or down for brightness, or amount for a level; the device name for speakers; window or all for screenshot, which else takes the screen in use, and saves, copies, and opens it; amount in seconds for clip, which saves what was just on the screen as a video, or only the sound with text sound; a sentence for files, such as move all pdfs from downloads to documents, zip the pictures on my desktop, sort my downloads by type, or rename the screenshots in pictures to Trip; the name for music; today, tomorrow, or week for calendar; for remind what to say, with when as a local time like 2027-01-31T17:00.', {
     steps: z.array(z.strictObject({
-      do: z.enum(['open_app', 'open_site', 'search_web', 'click', 'type', 'press', 'scroll', 'send', 'drag', 'set', 'color', 'undo', 'redo', 'unsaved', 'window', 'save', 'wait', 'pc']),
+      do: z.enum(['open_app', 'open_site', 'search_web', 'click', 'turn', 'choose', 'type', 'press', 'scroll', 'send', 'drag', 'set', 'color', 'undo', 'redo', 'unsaved', 'window', 'save', 'wait', 'pc']),
       target: z.string().trim().min(1).max(500).optional(),
       onto: z.string().trim().min(1).max(500).optional(),
       near: z.string().trim().min(1).max(200).optional().describe('When several things may have the target name: the words or name of what it belongs to, such as the row, person, or file'),
@@ -139,6 +141,7 @@ const desktopTools = {
     includeText: z.boolean().optional(),
     find: z.string().trim().min(1).max(200).optional(),
     links: z.boolean().optional(),
+    table: z.boolean().optional().describe('All rows and columns of the largest table or list in the window, also those not in view. offset is then the row to go on from.'),
     offset: z.number().int().min(0).max(300_000).optional().describe('The nextOffset of the part before.'),
   }),
   find_windows: tool('Find open Windows apps or windows on any display by their title or app name. It can find minimized windows. Search for the app named by the user.', {

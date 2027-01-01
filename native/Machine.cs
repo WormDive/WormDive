@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -43,10 +45,115 @@ internal static class Machine
             case "volume": return SoundState.Volume(request.ContainsKey("microphone"), request.ContainsKey("to") ? request["to"] : null, request.ContainsKey("mute") ? request["mute"] : null);
             case "outputs": return SoundState.Outputs();
             case "output": SoundState.Use((string)request["id"]); return true;
+            case "busy": return Busy();
+            case "network": return Network();
+            case "startup": return Startup();
+            case "frozen": return Frozen(0);
+            // Only one that still does not answer. An app that has come back keeps its work.
+            case "end": return Frozen(Convert.ToInt32(request["process"]));
             case "handlers": return Handlers((System.Collections.IEnumerable)request["types"]);
             default: throw new InvalidOperationException("Unknown request.");
         }
     }
+
+    // What takes the most of the processor right now and of the memory. The parts of one app count together.
+    private static object Busy()
+    {
+        var first = new Dictionary<int, double>();
+        foreach (Process one in Process.GetProcesses()) using (one) try { first[one.Id] = one.TotalProcessorTime.TotalMilliseconds; } catch (Exception) { }
+        var clock = Stopwatch.StartNew();
+        System.Threading.Thread.Sleep(700);
+        double span = clock.Elapsed.TotalMilliseconds * Environment.ProcessorCount, all = 0;
+        var work = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var memory = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Process one in Process.GetProcesses())
+            using (one)
+                try
+                {
+                    if (one.Id == 0) continue;
+                    string name = one.ProcessName;
+                    double size;
+                    memory.TryGetValue(name, out size);
+                    memory[name] = size + one.PrivateMemorySize64 / 1048576.0;
+                    if (!names.ContainsKey(name)) { string title = null; try { title = one.MainModule.FileVersionInfo.FileDescription; } catch (Exception) { } if (!String.IsNullOrEmpty(title)) names[name] = title.Trim(); }
+                    double before, sum;
+                    if (!first.TryGetValue(one.Id, out before)) continue;
+                    double used = Math.Max(0, one.TotalProcessorTime.TotalMilliseconds - before) * 100 / span;
+                    work.TryGetValue(name, out sum);
+                    work[name] = sum + used;
+                    all += used;
+                }
+                catch (Exception) { }
+        return new { percent = (int)Math.Round(Math.Min(100, all)), processor = Top(work, names, 1), memory = Top(memory, names, 100) };
+    }
+
+    private static List<object> Top(Dictionary<string, double> all, Dictionary<string, string> names, double least)
+    {
+        var order = new List<KeyValuePair<string, double>>(all);
+        order.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b) { return b.Value.CompareTo(a.Value); });
+        var top = new List<object>();
+        foreach (KeyValuePair<string, double> one in order)
+        {
+            if (top.Count == 3 || one.Value < least) break;
+            top.Add(new { name = names.ContainsKey(one.Key) ? names[one.Key] : one.Key, amount = Math.Round(one.Value) });
+        }
+        return top;
+    }
+
+    private static object Network()
+    {
+        foreach (NetworkInterface one in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (one.OperationalStatus != OperationalStatus.Up || one.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            IPInterfaceProperties about = one.GetIPProperties();
+            // The one that leads out of the house. Others belong to programs.
+            if (about.GatewayAddresses.Count == 0) continue;
+            foreach (UnicastIPAddressInformation address in about.UnicastAddresses)
+                if (address.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    return new { wireless = one.NetworkInterfaceType == NetworkInterfaceType.Wireless80211, address = address.Address.ToString(), speed = one.Speed / 1000000 };
+        }
+        return new { wireless = false, address = (string)null, speed = 0 };
+    }
+
+    // What starts with Windows and is not switched off in the Task Manager.
+    private static object Startup()
+    {
+        const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run", Said = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+        var names = new List<string>();
+        // Programs for older versions of Windows have a place of their own.
+        foreach (string[] place in new[] { new[] { Run, "Run" }, new[] { Run.Replace(@"Software\", @"Software\WOW6432Node\"), "Run32" } })
+        foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            using (RegistryKey key = root.OpenSubKey(place[0]))
+            using (RegistryKey said = root.OpenSubKey(Said + place[1]))
+                if (key != null) foreach (string name in key.GetValueNames()) if (name.Length > 0 && Starts(said, name) && !names.Contains(name)) names.Add(name);
+        using (RegistryKey said = Registry.CurrentUser.OpenSubKey(Said + "StartupFolder"))
+            foreach (string file in System.IO.Directory.GetFiles(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "*.lnk"))
+                if (Starts(said, System.IO.Path.GetFileName(file))) names.Add(System.IO.Path.GetFileNameWithoutExtension(file));
+        return names;
+    }
+
+    private static bool Starts(RegistryKey said, string name)
+    {
+        var state = said == null ? null : said.GetValue(name) as byte[];
+        return state == null || state.Length == 0 || (state[0] & 1) == 0;
+    }
+
+    private static object Frozen(int end)
+    {
+        var found = new List<object>();
+        foreach (Process one in Process.GetProcesses())
+            using (one)
+                try
+                {
+                    if (one.MainWindowHandle == IntPtr.Zero || one.Id == Process.GetCurrentProcess().Id || end != 0 && one.Id != end || !IsHungAppWindow(one.MainWindowHandle)) continue;
+                    found.Add(new { process = one.Id, title = one.MainWindowTitle, app = one.ProcessName });
+                    if (end != 0) one.Kill();
+                }
+                catch (Exception) { if (end != 0) throw new InvalidOperationException("Windows did not let WormDive close it."); }
+        return found;
+    }
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr window);
 
     // The apps that say they work with these types of files, and the one the user has chosen to open them.
     private static object Handlers(System.Collections.IEnumerable types)
