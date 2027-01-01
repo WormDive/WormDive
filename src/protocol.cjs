@@ -60,6 +60,21 @@ const reply = z.string().trim().min(1).max(400).optional().describe('Set it on e
 const more = (words) => z.boolean().optional().describe('For long work in parts: set it when you will send another part right after this one. WormDive starts this part at once and works on it while you write the next, so the user does not wait for all of it to be written. ' + words);
 const tool = (description, fields = {}, type) => ({ description, schema: z.strictObject(fields), type });
 
+// Single inputs by position, for a tool that carries out several of them from one picture.
+const inputs = {
+  action: z.enum(['click', 'type', 'press', 'scroll']),
+  x: coordinate.optional(), y: coordinate.optional(), name: clickName, button,
+  count: z.number().int().min(1).max(2).optional(),
+  text: z.string().min(1).max(4000).optional(),
+  keys: keyList(5).optional(),
+  vertical: z.number().int().min(-20).max(20).optional(),
+  horizontal: z.number().int().min(-20).max(20).optional(),
+};
+const goOn = {
+  then: z.array(z.strictObject(inputs)).min(1).max(8).optional().describe('What comes right after it, from the same picture: more places to click, text, keys. Give all you can already see in one call. It stops when a place looks different by then'),
+  until: z.string().trim().min(1).max(200).optional().describe('Words or a control that show when it has loaded. WormDive waits for them before it takes the new picture, so you need no look of your own'),
+};
+
 const SHAPE = z.strictObject({
   path: z.string().min(3).max(3000).optional().describe('SVG path data, for example M10 80C40 10 65 10 95 80Z'),
   text: z.string().trim().min(1).max(120).optional().describe('Instead of path: words to write, centered in box. They are written with the text tool of the app when it has one, in the font, size, and styles you give'),
@@ -152,7 +167,7 @@ const desktopTools = {
   }, 'focus'),
   move: tool('Move the Windows cursor to a point in the observed screen.', point, 'move'),
   click: tool('Click a visible control by position. Give its name too whenever it has one: WormDive then makes sure that the click lands on it. If the result names something else, the click missed. count 2 is a double click.', {
-    ...point, name: clickName, button, count: z.number().int().min(1).max(2).optional(), reply,
+    ...point, name: clickName, button, count: z.number().int().min(1).max(2).optional(), ...goOn, reply,
   }, 'click'),
   drag: tool('Hold a mouse button and drag from x,y to toX,toY.', {
     ...point, toX: coordinate, toY: coordinate, button,
@@ -275,7 +290,7 @@ const desktopTools = {
   }, 'type'),
   press_keys: tool('Press one key or a chord. Put modifiers first, for example ["Ctrl","A"].', {
     frameId: frame, keys: keyList(5),
-    holdMs: z.number().int().min(0).max(5000).optional().describe('Keep the keys down this long. Games usually need 60 or more.'), reply,
+    holdMs: z.number().int().min(0).max(5000).optional().describe('Keep the keys down this long. Games usually need 60 or more.'), ...goOn, reply,
   }, 'press'),
   write_file: tool('Save finished text straight to a new file of any text type, such as notes as Markdown or source files. Missing folders are created, so call it once per file to build a whole project. An existing file is never replaced: a number is added to the name. Set open to show a document in its usual app afterwards.', {
     name: z.string().trim().min(1).max(240).describe('File name with its extension. It can include new folders, for example "my-game/src/main.py".'),
@@ -347,15 +362,7 @@ const desktopTools = {
   }),
   perform_steps: tool('Run 2 to 6 inputs in order from one frame, for example click a field, type, then press Return. Prefer this over separate calls when every target is already visible and no earlier step moves a later target or opens another window. It stops at the first problem. Do not include a step that needs approval.', {
     frameId: frame,
-    steps: z.array(z.strictObject({
-      action: z.enum(['click', 'type', 'press', 'scroll']),
-      x: coordinate.optional(), y: coordinate.optional(), name: clickName, button,
-      count: z.number().int().min(1).max(2).optional(),
-      text: z.string().min(1).max(4000).optional(),
-      keys: keyList(5).optional(),
-      vertical: z.number().int().min(-20).max(20).optional(),
-      horizontal: z.number().int().min(-20).max(20).optional(),
-    })).min(2).max(6), reply,
+    steps: z.array(z.strictObject(inputs)).min(2).max(6), reply,
   }, 'steps'),
   highlight: tool('Mark things for the user right where they are in the active window, when you show, find, compare, or explain something. Name them by the words on the page or the name of a control. marker colors words like a highlighter pen, box draws a line around something. Without style, words get a marker and controls get a box. It scrolls to the first one, stays on it while the page moves, and changes nothing in the app. Mark only what matters. It replaces earlier highlights.', {
     items: z.array(z.strictObject({

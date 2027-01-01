@@ -2005,7 +2005,8 @@ class Controller extends EventEmitter {
       return { text: { cleared: true } };
     }
 
-    const steps = tool.type === 'steps' ? input.steps.map(inputStep) : null;
+    const { then, until, ...first } = input;
+    const steps = tool.type === 'steps' ? input.steps.map(inputStep) : then ? [{ ...first, type: tool.type }, ...then.map((step, index) => inputStep(step, index + 1))] : null;
     const target = tool.type === 'focus' ? session.windowTargets?.get(input.windowId) : undefined;
     if (tool.type === 'focus' && !target) throw new Error('Find the target window again before focusing it.');
     const frame = target || tool.type === 'plan' ? null : name === 'play' ? await this.frameToPlay(session, input) : await this.frameToAct(session, name, input);
@@ -2096,10 +2097,17 @@ class Controller extends EventEmitter {
         else session.byHand = true;
         return { text };
       }
-      const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...input, type: tool.type }];
+      const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...first, type: tool.type }];
       const clicked = [];
       for (const [index, planned] of actions.entries()) {
         try {
+          // An earlier step can have moved things or covered them. What was clicked before looks different for that reason alone.
+          if (then && index && planned.x !== undefined && !actions.slice(0, index).some(({ x, y }) => x !== undefined && Math.abs(x - planned.x) <= 8 && Math.abs(y - planned.y) <= 8)) {
+            await this.native.request('calm', { limit: 320, quiet: 90 }).catch(() => {});
+            this.require(session, signal);
+            if (await this.native.request('samePlace', { display: this.display, x: planned.x, y: planned.y, ...pictureOf(frame) }).catch(() => true) === false) throw new Error('That place looks different now, so nothing was done there. Go on from the new picture.');
+            this.require(session, signal);
+          }
           const { action, control, moved } = await this.aim(planned, frame);
           this.require(session, signal);
           const left = action.type === 'click' && (action.button ?? 'left') === 'left' && this.plan?.icons && !this.playing(session);
@@ -2127,7 +2135,9 @@ class Controller extends EventEmitter {
         }
       }
       const unseen = actions.at(-1)?.type === 'type' && this.unseen;
-      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }), ...(unseen && { note: 'The text could not be seen in the field. Look for it before you tell the user that it is there, and do not type it again if it is.' }) } };
+      // Waiting here saves the AI a look of its own, for which it would have to think again.
+      const absent = until && await this.plan.waitFor(session, until, 10, signal).then(() => '', (error) => { if (!error.absent) throw error; return error.message; });
+      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }), ...(absent && { note: absent }), ...(unseen && { note: 'The text could not be seen in the field. Look for it before you tell the user that it is there, and do not type it again if it is.' }) } };
     } catch (error) {
       if (this.session !== session) throw error;
       if (this.layoutChangedDuring(began)) throw new Error('A display was connected, removed, or changed, so this was interrupted. Look again before you continue. ' + error.message);

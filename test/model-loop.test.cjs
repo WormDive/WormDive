@@ -92,6 +92,35 @@ function desktop(action) {
 }
 const steps = [{ action: 'click', x: 10, y: 20 }, { action: 'type', text: 'hi' }, { action: 'press', keys: ['Return'] }];
 
+test('one click can go on with what is already in view, and stops when a place has changed', async () => {
+  const inputs = ({ calls }) => calls.filter(({ method }) => method === 'action').map(({ fields }) => fields.action.type), first = { frameId: 'f', x: 100, y: 100 };
+  const then = [{ action: 'click', x: 102, y: 100 }, { action: 'click', x: 500, y: 500 }, { action: 'type', text: 'hi' }];
+  const good = desktop();
+  assert.equal((await good.controller.runTool(good.session, 'click', { ...first, then })).text.performed, true);
+  assert.deepEqual(inputs(good), ['click', 'click', 'click', 'type']);
+  assert.deepEqual(good.calls.filter(({ method }) => method === 'samePlace').map(({ fields }) => fields.x), [500], 'Only a place that was not clicked yet is compared');
+
+  const covered = desktop(), request = covered.controller.native.request;
+  covered.controller.native.request = async (method, fields) => method === 'samePlace' ? false : request(method, fields);
+  await assert.rejects(covered.controller.runTool(covered.session, 'click', { ...first, then }), /Step 3 of 4 stopped.*looks different/);
+  assert.deepEqual(inputs(covered), ['click', 'click']);
+
+  const wrong = desktop();
+  await assert.rejects(wrong.controller.runTool(wrong.session, 'click', { ...first, then: [{ action: 'type' }] }), /Step 2 \(type\) needs text/);
+  assert.equal(wrong.calls.length, 0);
+});
+
+test('a click waits for what has to load, and says when it did not come', async () => {
+  for (const comes of [true, false]) {
+    const { controller, session, calls } = desktop(), waited = [];
+    controller.plan.waitFor = async (_, target, seconds) => { waited.push(target, seconds, calls.filter(({ method }) => method === 'action').length); if (!comes) throw Object.assign(new Error('“Inbox” did not appear within 10 seconds.'), { absent: true }); };
+    const { text } = await controller.runTool(session, 'click', { frameId: 'f', x: 10, y: 20, until: 'Inbox' });
+    assert.deepEqual(waited, ['Inbox', 10, 1]);
+    assert.equal(text.performed, true);
+    assert.equal(text.note, comes ? undefined : '“Inbox” did not appear within 10 seconds.');
+  }
+});
+
 test('steps run in order, are checked before any run, and stop at the first failure', async () => {
   const good = desktop();
   assert.equal((await good.controller.runTool(good.session, 'perform_steps', { frameId: 'f', steps })).text.performed, true);

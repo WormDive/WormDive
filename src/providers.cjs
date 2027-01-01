@@ -930,7 +930,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const history = [{ text: [notes && 'Notes from WormDive for this request:\n' + notes, context, prompt, session.remarks?.said.length && 'The user added this later, oldest to newest:\n' + session.remarks.said.join('\n'), today, programs, connected, session.pictures && (config.blind ? 'The user put a picture into this request, but you cannot see it. Say so.' : aboutPictures(session.pictures)), observation].filter(Boolean).join('\n\n'), image: (ready ?? initial)?.image, pictures: session.pictures }];
   // What every request has, then what changes now and then. What only this request needs stands in its own text above.
   const steady = [ownInstructions + (session.mode === 'control'
-    ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : ''),
+    ? ' The result of each input by position includes a new screen image and frameId taken just after it. Use that frame directly. When you already see the next places too, give them in then of the same click, and until when something has to load. run_plan returns text instead, unless you set look. Call observe only when you need a picture or to wait for something to load.' : ''),
   (extra?.steady ?? extra?.note ?? '') + (controller.settings?.approvals === 'never' && !foreign
     ? '\nThe user turned on full access and does not want to be asked for approval. Do what the request needs without confirm, and nothing beyond it.' : '')];
   const systemFor = (blind) => blind ? [steady[0] + BLIND_NOTE, steady[1]] : steady;
