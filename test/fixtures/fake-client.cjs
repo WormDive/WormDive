@@ -23,6 +23,13 @@ async function codexTurn(input) {
     if (mode !== 'picture') send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
     return;
   }
+  if (mode.startsWith('busy')) {
+    // As Codex reports it: 429 for too many requests, and no number for a short break in the connection.
+    send({ method: 'error', params: { willRetry: true, error: { message: 'Reconnecting... 1/5', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: mode === 'busy-line' ? null : 429 } } } } });
+    await new Promise((resolve) => setTimeout(resolve, mode === 'busy-short' ? 300 : 2600));
+    send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Here now.' } } });
+    return send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+  }
   if (mode === 'last') { ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { reply: 'All done.' }, callId: 'c', threadId: 't', turnId: 'u' } })).then(() => send({ method: 'error-answered' })); return; }
   const result = await ask((id) => ({ id, method: 'item/tool/call', params: { tool: 'click', arguments: { x: 5, y: 6 }, callId: 'c', threadId: input.turn.threadId, turnId: 'u' } }));
   const refused = await ask((id) => ({ id, method: 'item/commandExecution/requestApproval', params: {} }));

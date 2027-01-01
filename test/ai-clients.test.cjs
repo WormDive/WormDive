@@ -27,6 +27,28 @@ function task(mode = '') {
   return { ran, options: { controller, session: { mode: 'control' }, prompt: 'Click it', context: '', progress: { remaining: 48, effects: [] }, signal: new AbortController().signal } };
 }
 
+test('an AI with too many requests is not waited for in silence, and another account takes over at once', async () => {
+  const wait = async (mode) => {
+    const { options } = task(mode), told = [];
+    options.controller.message = (role, text) => told.push(text);
+    const answer = await runProvider({ ...options, config: config('codex'), waitForRate: true });
+    return [answer, told.filter((text) => /too many requests/.test(text)).length];
+  };
+  assert.deepEqual(await wait('busy'), ['Here now.', 1]);
+  assert.deepEqual(await wait('busy-short'), ['Here now.', 0], 'What goes on right away is not worth a word');
+  assert.deepEqual(await wait('busy-line'), ['Here now.', 0]);
+  const { options } = task('busy'), used = [], began = Date.now();
+  const answer = await new ProviderRouter().run({
+    ...options, onAccount: (account, previous) => used.push([account.provider, previous?.limit]),
+    pool: { provider: 'codex', fallbackEnabled: true, accounts: [{ id: 'default', provider: 'codex' }, { id: 'default', provider: 'openai' }],
+      resolve: ({ provider }) => provider === 'codex' ? config('codex') : configFor('openai', { model: 'm' }, 'k') },
+    fetcher: async () => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done with the key' }] }] }),
+  });
+  assert.equal(answer, 'Done with the key');
+  assert.deepEqual(used, [['codex', undefined], ['openai', 'rate']]);
+  assert.ok(Date.now() - began < 2400);
+});
+
 for (const kind of ['codex', 'claude']) {
   test(kind + ' runs a task with WormDive tools, returns the new screen, and reports use', async () => {
     const { ran, options } = task();

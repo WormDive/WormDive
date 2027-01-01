@@ -806,7 +806,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
 }
 
 // The user's own AI client keeps the conversation and calls the tools until it is done.
-async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, chats: talks = false, onResponse, onWords: tell = () => {} }) {
+async function runWithClient({ config, controller, session, signal, budget, tools, spare, extra, system, first, chats: talks = false, waitForRate, onResponse, onWords: tell = () => {} }) {
   const runner = (signal, shown) => toolRunner({ controller, session, signal, budget, tools, spare, extra, shown });
   const stop = new AbortController();
   let perform = runner(signal, first.image), current = signal, picture = first.image, said = '', failure, ended, early = null, trouble = '';
@@ -852,7 +852,8 @@ async function runWithClient({ config, controller, session, signal, budget, tool
   });
   try {
     const answer = await runClient(config.client, { ...config, signal: AbortSignal.any([signal, stop.signal]) }, {
-      system, tools, talk, text: first.text, pictures: first.pictures, image: first.image, webSearch: config.webSearch,
+      system, tools, talk, text: first.text, pictures: first.pictures, image: first.image, webSearch: config.webSearch, handsOver: !waitForRate,
+      onBusy: () => controller.message('model', 'The AI has too many requests right now. It tries again by itself, which can take a minute.'),
       onEvent(event) {
         if (event?.type === 'message_start') {
           // The answer before broke off after its plan had started, and the program asks again by itself.
@@ -1003,7 +1004,7 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const sent = (history[0].image ? 1 : 0) + (config.blind ? 0 : history[0].pictures?.length ?? 0);
   if (sent) budget.pictures = (budget.pictures ?? 0) + sent;
   budget.each = { tools: tokensOf(tools), instructions: tokensOf(systemFor(config.blind, canChat).join('')), request: tokensOf(history[0].text), model: config.model, ...(config.tier && { tier: config.tier }) };
-  if (config.client) return learnt(clocked(budget, session, () => runWithClient({ config, controller, session, signal, budget, spare, extra, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
+  if (config.client) return learnt(clocked(budget, session, () => runWithClient({ config, controller, session, signal, budget, spare, extra, waitForRate, first: config.blind ? { ...history[0], image: undefined, pictures: undefined } : history[0], onResponse, onWords,
     // Claude Code gets its rules when it starts, before the request is known. So they are the same for all, or it could not wait ready.
     system: systemFor(config.blind, canChat && config.client === 'codex').join(''), tools, chats: canChat && config.client === 'codex' })));
   const task = { chats: canChat, config, controller, session, signal, budget, tools, spare, extra, history, systemFor, choose, fetcher, waitForRate, onResponse, onWords };

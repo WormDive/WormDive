@@ -204,6 +204,9 @@ const fastTier = ({ serviceTiers = [], defaultServiceTier: usual }) => {
   return tier && { fast: { id: tier.id, about: tier.description ?? '' } };
 };
 
+// Codex reports that it will try again, which can take a minute. Whether that is because the AI has too much to do, and not a short break in the connection.
+const tooMany = ({ codexErrorInfo: info } = {}) => typeof info === 'string' ? /^(?:rateLimit|serverOverloaded)/i.test(info) : [429, 503, 529].includes(Object.values(info ?? {})[0]?.httpStatusCode);
+
 // Codex speaks JSON-RPC and can call tools that this app provides.
 const codex = {
   // What belongs to no conversation of the task at hand goes nowhere: one from before can still say something.
@@ -308,10 +311,17 @@ const codex = {
     } finally { link.close(); }
   },
   // talk(turn): what the conversation is made of. turn(input, signal) gives the answer to one input. Without it, there is one turn.
-  async run(options, { system, tools, onTool, onText, onWords, onUsage, webSearch, talk, ...first }) {
-    let last = '', writing = {}, well = false, call;
+  // onBusy: the AI has too much to do, and the answer will be late. handsOver: another account can take over at once, so nobody waits for this one.
+  async run(options, { system, tools, onTool, onText, onWords, onUsage, onBusy, handsOver, webSearch, talk, ...first }) {
+    let last = '', writing = {}, well = false, call, late;
     const turns = new Turns((turn) => { if (turn.id) call('turn/interrupt', { threadId: link.work.thread, turnId: turn.id }).catch(() => {}); });
     const link = this.open(options, (method, params) => {
+      if (method === 'error' && params.willRetry && tooMany(params.error) && turns.now && !turns.now.over && (!turns.now.id || params.turnId === turns.now.id)) {
+        if (handsOver) return turns.ended()?.reject(problem('The AI has too many requests right now.', 'rate'));
+        // Often it goes on right away.
+        late ??= setTimeout(() => onBusy?.(), 2000);
+      }
+      if (['item/started', 'item/agentMessage/delta', 'turn/completed'].includes(method)) { clearTimeout(late); late = undefined; }
       if (method === 'turn/started' && turns.now && !turns.now.over) turns.now.id ??= params.turn?.id;
       if (method === 'item/started' && params.item?.type === 'agentMessage') writing = { id: params.item.id, phase: params.item.phase, text: '' };
       if (method === 'item/agentMessage/delta') {
@@ -380,7 +390,7 @@ const codex = {
         if (turn.left && !turn.over) turns.stop(turn);
       }, signal);
       return await Promise.race([talk ? talk(turn) : turn(first), link.closed]);
-    } finally { link.done(well); }
+    } finally { clearTimeout(late); link.done(well); }
   },
 };
 
