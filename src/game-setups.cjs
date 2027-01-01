@@ -84,6 +84,13 @@ class GameSetups {
     return found.length ? { setups: found.map(({ id, asked, play, result, when }) => ({ asBefore: id, asked, how: play.how, result, when })), next: 'If it is the same game and goal, call play with asBefore and the number right away, with first if a button begins the round. Everything else is known.' } : null;
   }
 
+  // How far the view turns is measured again. games: as gameOf() names them, or all without it.
+  forgetView(games) {
+    const known = this.items.filter(({ game, view }) => view && (!games || games.includes(game)));
+    for (const one of known) one.view = null;
+    if (known.length) this.save();
+  }
+
   get(id) { return this.items.find((one) => one.id === id) ?? null; }
   list() { return this.items.map(({ id, name, asked, result, when }) => ({ id, name, asked, result, when })); }
   remove(id) { this.items = id === undefined ? [] : this.items.filter((one) => one.id !== id); this.save(); }

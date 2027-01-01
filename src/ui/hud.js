@@ -52,7 +52,7 @@ function render(value) {
   count.title = (others === 1 ? '1 more task: ' : others + ' more tasks: ') + (state.tasks ?? []).map(({ title }) => title).join(', ');
   count.setAttribute('aria-label', count.title + '. Open WormDive.');
   byId('hud-stop').hidden = !state.session && !others && state.voicePhase !== 'transcribing' && !request;
-  byId('hide').hidden = active;
+  byId('hide').hidden = active || !!state.showing && !state.showing.ended;
   const open = byId('open');
   open.querySelector('.badge').hidden = !state.updateReady;
   open.title = state.updateReady ? 'Open WormDive. A new version is ready.' : 'Open WormDive';

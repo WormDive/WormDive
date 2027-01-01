@@ -3,6 +3,7 @@
   const rate = 16000;
   let capture;
   let blocked = false;
+  let live = false;
   // Until the words are known, a pause can be a moment to think. Talk in the room without the name is not waited for that long.
   const THINKING = 4, ROOM = 2.4, LONGEST = 60;
   let patience = THINKING;
@@ -42,6 +43,8 @@
         if (capture !== current) return;
         if (blocked) { segmenter.reset(); watch.restart(); nods?.take(); return; }
         watch.hear(samples);
+        // Live talk gets every moment of it. The same words are still understood here, to stop it at once.
+        if (live) api.call('live-sound', samples.slice().buffer).catch(() => {});
         segmenter.silence = patience;
         const speech = segmenter.push(samples, watch.voice);
         if (segmenter.speaking) nods?.hear(samples.length / rate, segmenter.quiet === 0);
@@ -73,6 +76,7 @@
   function apply(state) {
     // Talk owns the microphone while it records.
     blocked = state.voicePhase !== 'idle';
+    live = ['connecting', 'open'].includes(state.live?.phase);
     patience = state.needName && !state.awake && !state.followListening ? ROOM : THINKING;
     if (state.handsFree && !capture) start();
     if (!state.handsFree && capture) stop();

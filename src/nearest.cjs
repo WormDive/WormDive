@@ -180,4 +180,4 @@ function search(request, entries) {
   return found.filter(({ score }) => score >= found[0].score * WITHIN).slice(0, MOST_FOUND);
 }
 
-module.exports = { useSense, theSense, prepare, nearest, search, direction, showsNames, meant, closeness, closenessOf, opposed, mended };
+module.exports = { useSense, theSense, prepare, nearest, search, direction, showsNames, meant, closenessOf, opposed, mended };

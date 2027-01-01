@@ -81,4 +81,4 @@ class ShotLearner {
   state() { return { sure: this.sure, count: this.count }; }
 }
 
-module.exports = { ShotLearner, leadFrom, leadSeen, nearFrom };
+module.exports = { ShotLearner, nearFrom };

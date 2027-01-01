@@ -8,12 +8,14 @@ const appMap = require('./app-map.cjs');
 const { likely } = require('./icons.cjs');
 const { sees, BROWSERS } = require('./watcher.cjs');
 const { controlRisk } = require('./risk.cjs');
+const { knowApps } = require('./mixer.cjs');
 const scene = require('./scene.cjs');
+const { OtherWays, once, left, appsIn } = require('./other-ways.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
 // With "always ask", these ask where they press. Looking and waiting change nothing.
-const ASKS_ITSELF = new Set(['hand', 'use', 'click', 'turn', 'choose', 'drag', 'press', 'wait', 'send']);
+const ASKS_ITSELF = new Set(['yours', 'hand', 'use', 'click', 'turn', 'choose', 'drag', 'press', 'wait', 'send']);
 // Search boxes that search the web, and pages of search engines.
 const WEB_BOX = /address|google|bing|duckduckgo|the web/i, ENGINE = /(?:^|\/\/|\.)(?:google|bing|duckduckgo|ecosia|startpage|yahoo|brave)\.[a-z.]+\/(?:search|\?q)/i;
 const PLACED = /^(?:left|right|top|bottom|center|bigger|smaller|shift)\b/;
@@ -35,7 +37,7 @@ function stepText({ do: what, target, text, keys, amount, change, to }) {
   return {
     open_app: 'Open' + on, open_site: 'Open' + on, search_web: 'Search the web for' + on, type: 'Type ' + quote((text ?? '').slice(0, 60) + ((text ?? '').length > 60 ? '…' : '')) + (target ? ' in' + on : ''),
     send: 'Send ' + quote((text ?? '').slice(0, 60)), press: 'Press ' + keyLabel(keys ?? []), turn: 'Turn ' + text + on, choose: 'Choose ' + quote(text ?? '') + (on && ' in' + on), scroll: 'Scroll ' + (to ? 'to the ' + to : amount > 0 ? 'up' : 'down'), set: 'Set' + on + ' to ' + amount + '%', color: 'Set the color to ' + quote(text ?? ''),
-    pc: what === 'pc' && ('Use the PC for ' + quote([target, change ?? text ?? amount].filter((part) => part !== undefined && part !== '').join(' ').slice(0, 80))),
+    pc: what === 'pc' && ('Use the PC for ' + quote([target, change ?? text ?? amount, change && text].filter((part) => part !== undefined && part !== '').join(' ').slice(0, 80))),
     undo: 'Undo the last change', redo: 'Redo the last change', save: 'Save' + (target ? ' as' + on : ' this document'), unsaved: text === 'save' ? 'Save the changes' : 'Close without saving',
     window: ({ minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', move: 'Move', bigger: 'Enlarge', smaller: 'Shrink' }[change ?? 'move'] ?? 'Move') + (on || ' the active window'),
   }[what] ?? 'Do the next step';
@@ -374,6 +376,28 @@ class DesktopPlan {
     }
   }
 
+  // What an app shows that the request names and that is not in front. With its real names, the first plan can open it and go on, instead of
+  // opening it only to see them. { app, now, names }, or null. front: also when it is in front by now. now: read from its window. Otherwise from what it had the last time.
+  async knownIn(request, front = false) {
+    const [installed, windows, now] = await Promise.all([this.apps(), this.allWindows(), this.state()]);
+    const known = (name) => installed.some((app) => score(name, app.name) >= 88) || windows.some((window) => score(name, window.app) >= 88);
+    for (const app of appsIn(request, known)) {
+      const full = (await this.resolveApp(app)).best?.item.name ?? app, [window] = await this.openWindows(full);
+      if (window && (!front && window.handle === now.foreground || this.isWeb(window))) continue;
+      if (window) {
+        const { watcher } = this.controller, look = watcher ? await this.native.request('peek', { window: window.handle, text: false }) : {};
+        if (look.gone || look.own || look.stuck || watcher?.hidden(look)) continue;
+        const seen = await this.native.request('controls', { display: window.display ?? this.controller.display, window: window.handle, text: false, links: false });
+        const named = visible(seen.foreground === window.handle ? seen.controls : []).filter(({ name, kind }) => name && kind !== 'document');
+        // The places are left out. They count only once it is in front.
+        if (named.length) return { app: full, now: true, names: appMap.listed(named, { at, bounds: seen.bounds, most: 60, brief: true }).lines.map((line) => line.replace(/” -?\d+,-?\d+/, '”')) };
+      }
+      const names = this.maps?.names(window?.app ?? full) ?? [];
+      if (names.length) return { app: full, now: false, names };
+    }
+    return null;
+  }
+
   async follow(session, frame) {
     return !frame.own && await this.controller.followDisplay(session, frame.display) ? this.state() : frame;
   }
@@ -397,6 +421,7 @@ class DesktopPlan {
   async apps(refresh) {
     if (!this.installed || refresh || Date.now() - this.listed > 600_000) {
       this.installed = await this.native.request('apps');
+      if (Array.isArray(this.installed)) knowApps(this.installed.map(({ name }) => name));
       this.listed = Date.now();
     }
     return this.installed;
@@ -499,19 +524,23 @@ class DesktopPlan {
   async secondWay(session, { control, seen, answered }, signal) {
     const switches = typeof control.on === 'boolean' && ['button', 'checkbox'].includes(control.kind), web = this.isWeb(seen);
     if (!switches && answered?.changed !== false || FIELDS.has(control.kind) || control.on === true && !switches || web && !switches || controlRisk(control)) return;
+    let news = null;
     const unmoved = async () => {
       const now = await this.controls(false, false).catch(() => null);
       if (!now || now.foreground !== seen.foreground || now.slow) return false;
       const same = scene.again(control, now);
-      return switches ? !!same && same.on === control.on : scene.nothing(scene.changes(seen, now));
+      news = scene.changes(seen, now);
+      return switches ? !!same && same.on === control.on : scene.nothing(news);
     };
-    // Some apps take a moment.
-    for (const wait of [0, web ? 1500 : 400]) {
+    // Some apps take a moment, above all when something in the picture has moved.
+    for (const wait of [0, web || answered?.changed !== false ? 1500 : 400]) {
       if (wait) await this.pause(session, signal, wait);
       if (!await unmoved()) return;
     }
-    // A page can still be waiting for its server, so there a second press could do it twice.
-    const used = web ? null : await this.operate(session, { control, seen }, switches ? { how: 'switch', on: !control.on } : { how: 'press' }).catch((error) => { this.controller.require(session, signal); if (/Paused for user input|stopped/.test(error.message)) throw error; return null; });
+    // A page can still be waiting for its server, so there a second press could do it twice. So could one on a button that lies open under the
+    // mouse, because “Next song” and “Copy” show nothing, and one on a switch whose app asks something first.
+    const top = switches || web ? null : await this.controller.under(at(control, seen.bounds), seen).catch(() => null), reached = !!top && !elsewhere(top, control);
+    const used = web || reached || switches && news?.came.length ? null : await this.operate(session, { control, seen }, switches ? { how: 'switch', on: !control.on } : { how: 'press' }).catch((error) => { this.controller.require(session, signal); if (/Paused for user input|stopped/.test(error.message)) throw error; return null; });
     if (used?.sent) await this.settled(session, signal);
     if (!used?.sent || await unmoved()) this.doubt = switches ? 'clicked ' + quote(control.name) + ', but it is still ' + (control.on ? 'on' : 'off') : 'clicked ' + quote(control.name) + ', but nothing in the window changed';
   }
@@ -729,7 +758,7 @@ class DesktopPlan {
         if (!left?.length || outlines.length !== shapes.length) throw new Error(app + ' has no usable tool for that shape.');
         drawn = await draw(left);
       }
-      if (drawn.warning) throw new Error(drawn.warning);
+      if (drawn.warning || drawn.leftOut) throw new Error(drawn.warning ?? drawn.note);
       for (const { after, box: part } of shapes) if (after) await this.turnPart(session, frame, { x: box.x + part.x, y: box.y + part.y, toX: box.x + part.toX, toY: box.y + part.toY }, after, signal);
       this.shape = { items: step.items, app, box, window: frame.foreground, request: session.request, at: Date.now() };
       return (step.again ? 'changed the drawing to ' : 'drew ') + told(step) + ' in ' + app;
@@ -887,14 +916,18 @@ class DesktopPlan {
   }
 
   // picture: words in the picture of the window count too, when the app describes nothing. Null: not even to say what is there.
-  async find(session, target, { kind, fields, sure, near, which, picture = false, seconds = 5 }, signal) {
+  // or: other names it may have. do: the step it is for. Only the steps of an AI try other ways, because what was understood without one goes to the AI instead.
+  async find(session, target, { do: what, or, optional, if: when, kind, fields, sure, near, which, picture = false, seconds = 5 }, signal) {
+    const names = [target, ...(or ?? [])], others = what && !sure && picture !== null ? new OtherWays(this, session, { names, what, kind, fields, near, which, optional, if: when }, signal) : null;
     const least = !sure ? 60 : sure === true ? 84 : sure;
     let revealed = false, across = false, behind = false, seen;
-    for (const began = Date.now(), until = began + seconds * 1000; ;) {
+    for (let began = Date.now(), until = began + seconds * 1000; ;) {
       this.controller.require(session, signal);
       seen = await this.controls(false, !across);
       const usable = seen.controls.filter((control) => (fields ? FIELDS.has(control.kind) : control.kind !== 'document') && (!kind || control.kind === kind));
-      const shown = visible(usable), called = !fields && !kind && !near && !which && this.words?.find(seen.app, target, shown);
+      const shown = visible(usable);
+      if (or) target = names.find((name) => rank(name, shown)[0]?.score >= (Date.now() < until ? 84 : least)) ?? names[0];
+      const called = !fields && !kind && !near && !which && this.words?.find(seen.app, target, shown);
       if (called) { this.hit = called.kind; return { control: called, seen }; }
       let found = rank(target, shown);
       // “Note field” is the field called Note, unless something really has the longer name.
@@ -918,6 +951,7 @@ class DesktopPlan {
       const top = found.filter((entry) => entry.score === found[0].score);
       const solid = top.filter(({ item }) => !['image', 'field', 'dropdown'].includes(item.kind));
       let best = !fields && solid.length ? solid : top;
+      if (best.length > 1 && !which) best = once(best);
       if (best.length > 1 && best[0].score >= least && (near || which)) {
         const all = best;
         best = oneOf(all, seen.controls, near, which);
@@ -947,11 +981,19 @@ class DesktopPlan {
         const now = await this.state(), main = (await this.allWindows()).find((window) => window.process === now.process && window.title && !window.minimized && window.handle !== now.foreground);
         if (main && !now.own) { await this.controller.focusWindow(session, main, signal); continue; }
       }
+      const other = await others?.next(seen, Date.now() - began);
+      if (other) {
+        if (other.control) { this.hit = other.control.kind; return other; }
+        // Something has changed, so what is wanted gets a moment to appear.
+        until = Math.max(until, Date.now() + 1500);
+        continue;
+      }
       const last = Date.now() >= until, looked = Date.now();
       let read = null;
       if (picture !== null && last || picture && this.isStill(seen, began)) {
         read = await this.picture(seen).catch(() => null);
         this.controller.require(session, signal);
+        if (read && or) target = names.find((name) => pictureWords.matches(name, read.words).length) ?? names[0];
         const control = read && picture && !FIELDS.has(kind) ? await this.spot(target, read, seen, { near, which }) : null;
         if (control) { this.hit = control.kind; return { control, seen }; }
         // Some apps describe most of what they show, and only draw the rest. What they do describe is no button just because it stands there.
@@ -968,7 +1010,7 @@ class DesktopPlan {
         const names = near.length ? near : shown.filter((control) => control.name && (!fields || FIELDS.has(control.kind)));
         throw new Error('No ' + (fields ? 'field' : 'control') + ' named ' + quote(target) + ' is on screen in ' + quote(seen.title.slice(0, 60)) + '.' +
           (read?.words.length ? ' This app does not describe its controls. ' + (fields ? 'Click where the text belongs, then type without a target. ' : '') + 'Words read in its picture: ' + listNames(pictureWords.listed(read.words), 20) + '.' :
-            names.length ? ' Visible: ' + listNames(names, 12) + '.' : ' This app does not describe its controls, and no words could be read in its picture. Only the screen image shows more.'));
+            names.length ? ' Visible: ' + listNames(names, 12) + '.' : ' This app does not describe its controls, and no words could be read in its picture. Only the screen image shows more.') + (others?.report ?? ''));
       }
       if (read) await this.pause(session, signal, Math.max(350, (Date.now() - looked) * 2));
       else await this.news(session, signal, 350);
@@ -1118,8 +1160,10 @@ class DesktopPlan {
         if (control.on === on) return name + ' was already ' + step.text;
         await this.allowed(session, spot, signal);
         const used = await this.operate(session, spot, { how: 'switch', on });
-        if (used?.sent) { this.presses++; await this.settled(session, signal); if (used.on === on) return 'turned ' + step.text + ' ' + name; }
-        else await this.clickOn(session, { do: 'click' }, spot, signal);
+        if (used?.sent) { this.presses++; await this.settled(session, signal); }
+        // It can have changed since it was read, and a click would turn it the wrong way then.
+        if (used?.offered && used.on === on) return used.sent ? 'turned ' + step.text + ' ' + name : name + ' was already ' + step.text;
+        if (!used?.sent) await this.clickOn(session, { do: 'click' }, spot, signal);
         const now = scene.again(control, await this.controls(false, false));
         if (now && now.on !== on) throw new Error(name + ' is still ' + (on ? 'off' : 'on') + '.');
         return 'turned ' + step.text + ' ' + name;
@@ -1128,8 +1172,19 @@ class DesktopPlan {
         need('target', 'text');
         const spot = await this.find(session, target, step, signal), { control, seen } = spot, entry = { ...spot, control: { ...control, kind: 'button', name: step.text } };
         await this.allowed(session, entry, signal);
-        const used = await this.operate(session, spot, { how: 'choose', option: step.text });
-        if (used?.sent) { this.presses++; await this.settled(session, signal); return 'chose ' + quote(used.chosen ?? step.text) + ' in ' + quote(control.name); }
+        let used = await this.operate(session, spot, { how: 'choose', option: step.text });
+        if (used?.like) {
+          // Its whole name can be one that has to be asked about.
+          const whole = { ...entry, control: { ...entry.control, name: used.like } };
+          if (controlRisk(whole.control)?.kind !== controlRisk(entry.control)?.kind) await this.allowed(session, whole, signal);
+          used = await this.operate(session, spot, { how: 'choose', option: used.like });
+        }
+        if (used?.sent) {
+          this.presses++;
+          await this.settled(session, signal);
+          if (used.failed || used.on === false) this.doubt = 'asked for ' + quote(used.chosen ?? step.text) + ' in ' + quote(control.name) + ', but the app does not say that it is chosen. Look before you go on';
+          return 'chose ' + quote(used.chosen ?? step.text) + ' in ' + quote(control.name);
+        }
         if (used?.options?.length) throw new Error(quote(control.name) + ' has no ' + quote(step.text) + '. It has: ' + used.options.slice(0, 40).map(quote).join(', ') + '.');
         await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
         await this.settled(session, signal);
@@ -1138,6 +1193,14 @@ class DesktopPlan {
       }
       // Only WormDive itself uses this.
       case 'use': return this.use(session, step, signal);
+      // A password or a code is never kept. The user enters it, and says when to go on.
+      case 'yours': {
+        const what = !target ? 'what belongs here' : target === 'code' ? 'the code' : quote(target.slice(0, 60));
+        this.controller.pauseTask();
+        this.controller.message('model', 'Enter ' + what + ' yourself, then say “continue”.');
+        await this.controller.waitForFollowUp(session, signal);
+        return 'let the user enter ' + what;
+      }
       case 'hand': return this.controller.byHand.again(this, session, step, signal);
       case 'send': {
         need('text');
@@ -1240,6 +1303,9 @@ class DesktopPlan {
             const [first, second] = rank(target, await this.allWindows(), (entry) => entry.title);
             if (first && !(second?.score === first.score) && (!step.sure || first.score >= 72)) window = first.item;
           }
+          // What has no window can still run in the background.
+          const ended = !window && change === 'close' && await this.pc?.programs?.end(target, (question, must) => this.controller.askReview(session, question, signal, { must }), { maybe: true });
+          if (ended) return ended;
           if (!window) throw new Error('No open window matches ' + quote(target) + '.');
         } else {
           const now = await this.state();
@@ -1315,13 +1381,17 @@ class DesktopPlan {
         if (target === 'shape') return this.drawShape(session, step, signal);
         if (target === 'picture') return this.changePicture(session, step, signal);
         if (target === 'music') return this.playMusic(session, step, signal);
+        if (target === 'relaunch') return this.pc.programs.relaunch(this, session, step, signal);
+        if (target === 'close others') return this.everyWindow(session, { change: 'close', except: step.text ?? '' }, signal);
+        // A program with a window is closed the normal way, so that it can ask about unsaved work.
+        if (target === 'end program' && step.text && (await this.openWindows((await this.resolveApp(step.text)).best?.item.name ?? step.text)).length) return this.step(session, { do: 'window', change: 'close', target: step.text, sure: step.sure }, signal);
         if (target === 'earlier') {
           await this.pc.copies.use(step.amount ?? 1);
           await this.press(session, await this.ready(session), { type: 'press', keys: ['ControlKey', 'V'] }, signal);
           return 'pasted what you copied before';
         }
         if (target === 'heard' && session.source === 'MCP client') throw new Error('What was said on this PC is not given to other apps.');
-        const ask = (question, must) => this.controller.askReview(session, question, signal, { must });
+        const ask = (question, must, { choices, signal: late } = {}) => this.controller.askReview(session, question, late ? AbortSignal.any([late, ...(signal ? [signal] : [])]) : signal, { must, ...(choices && { choices }) });
         // An AI names these with the few fields it has.
         const wanted = step.sure || step.change ? step : { ...step, ...(/^(?:on|off|up|down)$/i.test(step.text ?? '') && { change: step.text.toLowerCase(), amount: step.amount ?? 20 }) };
         if (target === 'remind' && !step.sure) {
@@ -1333,8 +1403,9 @@ class DesktopPlan {
       }
       case 'wait':
         if (!target) { await this.pause(session, signal, (step.seconds ?? 2) * 1000); return 'waited'; }
-        await this.waitFor(session, target, step.seconds ?? 10, signal).catch((error) => { throw error.absent ? Object.assign(new Error(error.message + this.controller.laterHint(session)), { absent: true }) : error; });
-        return quote(target) + ' appeared';
+        const next = this.after?.target && ['click', 'type', 'turn', 'choose', 'set'].includes(this.after.do) && !controlRisk({ kind: 'button', name: this.after.target }) ? [this.after.target, ...(this.after.or ?? [])] : null;
+        const came = await this.waitFor(session, target, step.seconds ?? 10, signal, { or: step.or, next }).catch((error) => { throw error.absent ? Object.assign(new Error(error.message + this.controller.laterHint(session)), { absent: true }) : error; });
+        return came === 'next' ? 'went on without ' + quote(target) + ', because ' + quote(this.after.target) + ' appeared' : quote(target) + ' appeared';
       default: throw new Error('Unknown plan step.');
     }
   }
@@ -1352,7 +1423,16 @@ class DesktopPlan {
 
   async everyWindow(session, { change, target, except }, signal) {
     const front = await this.state();
-    const handles = async (name) => new Set((await this.openWindows((await this.resolveApp(name)).best?.item.name ?? name)).map(({ handle }) => handle));
+    const handles = async (name) => {
+      const { best } = await this.resolveApp(name), names = name.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).filter(Boolean);
+      // “Chrome and Discord” are two, and “Command and Conquer” is one when it is installed. Each of them must be found, or one that should stay would close.
+      if (names.length > 1 && !(best?.score >= 88)) {
+        const all = [];
+        for (const one of names) { const found = await handles(one); if (!found.size) throw new Error('No open window matches ' + quote(one) + ', so nothing was ' + (change === 'close' ? 'closed' : 'minimized') + '.'); all.push(...found); }
+        return new Set(all);
+      }
+      return new Set((await this.openWindows(best?.item.name ?? name)).map(({ handle }) => handle));
+    };
     const only = target ? await handles(target) : null;
     // "Close everything else" keeps the window in front.
     const kept = except === undefined ? new Set() : except ? await handles(except) : new Set([front.foreground]);
@@ -1364,12 +1444,18 @@ class DesktopPlan {
       if (!await this.controller.askReview(session, 'Close ' + windows.length + ' windows? ' + names.slice(0, 6).join(', ') + (names.length > 6 ? ', and more' : ''), signal, { must: true })) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
       this.controller.require(session, signal);
     }
+    const left = [];
     for (const window of windows) {
-      if (change === 'close') await this.close(session, window, await this.allWindows(), undefined, signal);
-      else await this.native.request('window', { window: window.handle, change, generation: session.generation });
+      if (change === 'close') {
+        const now = await this.allWindows();
+        // Some apps close all of their windows with the first one.
+        if (!now.some(({ handle, process }) => handle === window.handle && process === window.process)) continue;
+        // One that stays open is no reason to keep the others.
+        await this.close(session, window, now, undefined, signal).catch((error) => { if (windows.length < 2 || !/chose to keep it open|is still open\./.test(error.message)) throw error; left.push(window); });
+      } else await this.native.request('window', { window: window.handle, change, generation: session.generation });
     }
     await this.calm(session, signal, 300);
-    return (change === 'close' ? 'closed ' : 'minimized ') + (windows.length === 1 ? quote(windows[0].title.slice(0, 60)) : windows.length + ' windows');
+    return (change === 'close' ? 'closed ' : 'minimized ') + (windows.length === 1 ? quote(windows[0].title.slice(0, 60)) : windows.length - left.length + ' windows') + (left.length ? ' and left ' + left.slice(0, 4).map(({ title }) => quote(title.slice(0, 40))).join(', ') + (left.length > 4 ? ', and more' : '') + ' open' : '');
   }
 
   async sideBySide(session, signal) {
@@ -1522,17 +1608,25 @@ class DesktopPlan {
     return area?.width > 0 && area.height > 0 ? at(area, frame.bounds) : { x: 500, y: 550 };
   }
 
-  async waitFor(session, target, seconds, signal) {
-    const wanted = compact(target);
+  // or: other words that will do. next: what comes after it. When that was not there and has come to stay, the words were only guessed wrong.
+  async waitFor(session, target, seconds, signal, { or = [], next = null } = {}) {
+    const all = [target, ...or], wanted = all.map(compact), has = (text) => wanted.some((one) => compact(text).includes(one));
+    let before = null, came = 0;
     for (const began = Date.now(), until = began + seconds * 1000; ;) {
       this.controller.require(session, signal);
       const seen = await this.controls(true);
-      if (compact(seen.title + ' ' + seen.text).includes(wanted) || visible(seen.controls).some(({ name }) => compact(name).includes(wanted))) return;
+      if (has(seen.title + ' ' + seen.text) || visible(seen.controls).some(({ name }) => has(name))) return;
+      if (next) {
+        const there = next.some((name) => rank(name, visible(seen.controls))[0]?.score >= 84);
+        before ??= there;
+        came = there && !before ? came || Date.now() : 0;
+        if (came && Date.now() - came > 2500) return 'next';
+      }
       const last = Date.now() >= until, looked = Date.now();
       const picture = last || this.isStill(seen, began) ? await this.picture(seen, true).catch(() => null) : null;
       this.controller.require(session, signal);
-      if (picture && pictureWords.shows(picture.words, target)) return;
-      if (last && picture?.deeper) { await picture.deeper(); if (pictureWords.shows(picture.words, target)) return; }
+      if (picture && all.some((text) => pictureWords.shows(picture.words, text))) return;
+      if (last && picture?.deeper) { await picture.deeper(); if (all.some((text) => pictureWords.shows(picture.words, text))) return; }
       if (last) throw Object.assign(new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.' + (picture?.words.length ? ' Words read in the picture of the window: ' + listNames(pictureWords.listed(picture.words), 20) + '.' : '')), { absent: true });
       // Reading a picture is work for the PC, so it rests longer than that took.
       if (picture) await this.pause(session, signal, Math.max(400, (Date.now() - looked) * 2));
@@ -1590,7 +1684,7 @@ class DesktopPlan {
     if (step.do === 'send') return this.sending ? null : step;
     const typed = Number(/Characters typed: (\d+)/.exec(error.message)?.[1] ?? 0);
     if (typed) return { ...step, text: (this.lead + step.text).slice(typed), target: undefined, replace: false, joined: true };
-    if (['type', 'scroll', 'open_app', 'open_site', 'window', 'wait'].includes(step.do)) return step;
+    if (['type', 'scroll', 'open_app', 'open_site', 'window', 'wait'].includes(step.do) || step.target === 'relaunch') return step;
     return this.presses || !/Nothing was sent|came forward|is active|stopped|display is unavailable/.test(error.message) ? null : step;
   }
 
@@ -1643,7 +1737,7 @@ class DesktopPlan {
       await this.controller.waitForFollowUp(session, signal, { looking: step.do === 'wait' });
       this.presses = 0;
       this.lead = '';
-      const after = plan[1]?.step ?? feed?.peek();
+      const after = this.after = plan[1]?.step ?? feed?.peek();
       this.answersNext = ['click', 'unsaved', 'press'].includes(after?.do);
       this.typesNext = after?.do === 'type' && !after.target;
       this.looksNext = ['click', 'type', 'wait'].includes(after?.do) && !!after.target;
@@ -1655,6 +1749,13 @@ class DesktopPlan {
           session.done?.push({ step: whole, kind: null });
           plan.shift();
           continue;
+        }
+        // A step that the user showed once asks before it sends, pays, or deletes, whatever the setting says. send asks itself, unless nothing else does.
+        if (whole.ask && !whole.allowed && (step.do !== 'send' || this.controller.settings?.approvals === 'never')) {
+          if (!await this.controller.askReview(session, (step.do === 'send' ? 'Send ' + quote(step.text) + (step.person ? ' to ' + step.person : '') : stepText(step)) + '? This may ' + whole.ask + '.', signal, { must: true })) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
+          whole.allowed = true;
+          session.approval = { reason: whole.ask, until: Date.now() + 20_000 };
+          await this.pause(session, signal, 200);
         }
         if (this.controller.settings?.approvals === 'always' && !ASKS_ITSELF.has(step.do) && !whole.allowed) {
           if (!await this.controller.askReview(session, stepText(step) + '?', signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
@@ -1701,7 +1802,7 @@ class DesktopPlan {
         // What follows may contain a wrong turn, so it is no recipe until the same steps worked twice.
         session.detourAt ??= session.done?.length;
         if (error.declined) session.refused = true;
-        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined && { declined: true }), ...(error.question && { question: error.question }) };
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined ? { declined: true } : left(plan, completed.length)), ...(error.question && { question: error.question }) };
       }
     }
     if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };

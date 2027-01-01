@@ -71,12 +71,12 @@ const PERSONALITY_TOOL = {
 };
 // Only when somebody asks about WormDive itself.
 const SELF_TOOL = {
-  name: 'show_own_page', description: 'Open a page of the WormDive window for the user and mark a setting there. Use it when they want to see or change something about you and it is listed under your window.',
+  name: 'show_own_page', now: true, description: 'Open a page of the WormDive window for the user and mark a setting there. Use it when they want to see or change something about you and it is listed under your window.',
   schema: { type: 'object', properties: { place: { type: 'string', description: 'What it is called, with its page, such as: Voice > Speaking, Voice' } }, required: ['place'], additionalProperties: false }, readOnly: true,
 };
 // Only when a request is about a macro.
 const MACRO_TOOL = {
-  name: 'start_macro_when', description: 'Let a macro of the user start by itself each time something happens, until they pause it. The user is asked first. For only the next time, use watch_for with then: run my … macro.',
+  name: 'start_macro_when', now: true, description: 'Let a macro of the user start by itself each time something happens, until they pause it. The user is asked first. For only the next time, use watch_for with then: run my … macro.',
   schema: { type: 'object', properties: {
     macro: { type: 'string', description: 'Its name' }, until: { type: 'string', enum: STARTS },
     window: { type: 'string', description: 'The app, for app_starts, app_ends, and notified' }, text: { type: 'string', description: 'For notified: words in it' }, level: { type: 'integer', description: 'Percent of the battery' },

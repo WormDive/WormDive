@@ -8,7 +8,7 @@ let state, preferences, displaySignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble', 'bind-clip': 'clip' };
 const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart', 'push-to-talk': 'pushToTalk',
-  'local-first': 'localFirst', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
+  'local-first': 'localFirst', 'quick-model': 'quickModel', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
 let openedTab = 'overview';
 // Whether something on the pages was changed and not saved yet.
@@ -156,6 +156,7 @@ function renderPrefs(next, editingProvider = next.provider) {
   byId('personality').value = savedPersonality = next.personality;
   document.querySelector('input[name=approvals][value=' + next.approvals + ']').checked = true;
   for (const [id, name] of Object.entries(switches)) byId(id).checked = !!next[name];
+  byId('quick-model-note').textContent = next.quickModelNote;
   renderAccounts();
 }
 

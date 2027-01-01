@@ -97,7 +97,8 @@ function everyday(text, { vague, words }) {
   // All of them, or all of one app, or all but one.
   if ((match = /^(close|exit|quit|minimi[sz]e|hide)\s+(?:down\s+|out of\s+)?(?:everything(?<else> else)?|every (?:window|app|program)|all(?: of)?(?: (?:the|my|these|those|open))*(?<others> other)?(?:\s+(?<app>.+?))?\s*(?:windows?|apps?|programs?))(?:\s+(?:except|but|other than|besides)(?: for)?\s+(?<but>.+))?$/i.exec(text))) {
     const { app, but } = match.groups, only = match.groups.else || match.groups.others;
-    const kept = but && window(but), meant = app && window(app);
+    // “Except Chrome and Discord”
+    const keeps = but?.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).filter(Boolean).map(window), kept = keeps?.every((one) => one && (one.target || keeps.length === 1)) && (keeps.length > 1 ? { target: keeps.map(({ target }) => target).join(' and ') } : keeps[0]), meant = app && window(app);
     if (but && !kept || app && !meant?.target) return null;
     const what = /^(?:close|exit|quit)$/i.test(match[1]) ? 'close' : 'minimize';
     if (what === 'minimize' && !app && !but && !only) return key('LWin', 'M');

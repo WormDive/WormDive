@@ -18,7 +18,7 @@ const DIALS = {
   strafe: { least: 0, most: 1, step: 0.4, start: 0 }, close: { least: 0, most: 0.7, step: 0.15, start: 0 }, big: { least: -1, most: 1, step: 0.4, start: 0 }, retreat: { least: 0, most: 0.9, step: 0.3, start: 0 }, reload: { least: 200, most: 4000, step: 600, start: 1200 },
   field: { least: 0.1, most: 1, step: 0.3, start: 0.35 }, smooth: { least: 0, most: 120, step: 20, start: 20 }, patience: { least: 300, most: 8000, step: 600, start: 600 },
 };
-const RATE = 30, STRETCH = 10, LONGEST = 40, LOOKS = 40, MOST = 80, ROUNDS_KEPT = 12, TURN = 90, HISTORY = 120;
+const RATE = 30, STRETCH = 10, LONGEST = 40, LOOKS = 40, MOST = 80, ROUNDS_KEPT = 12, TURN = 90, HISTORY = 120, LARGEST = 20_000;
 // When the coach is asked: after so many rounds, or so many seconds of play in a game without rounds.
 const COACH_ROUNDS = 10, COACH_TIME = 600, REHEARSE = 60;
 
@@ -43,6 +43,24 @@ class Learner {
 
   style() { return this.styled(this.improver.next()); }
   styled(way) { return this.hands ? { ...way, vary: this.shots.vary } : way; }
+  // What earlier rounds found out about this game, each under its name: the view, looks, jumps, and whatever else native says in learned.
+  // It goes to native under the same names, is only a beginning there, and is checked at once.
+  known() {
+    const kept = this.saved.kept ?? {}, view = this.goal.how === 'camera' ? kept.view ?? this.owner.viewOf(this.saved) : null;
+    return { ...kept, ...(view && { view }) };
+  }
+
+  // What this round found out. What it says nothing about stays as it was. wrong: the names of what did not fit any more.
+  saw({ counts: _, colors: __, wrong, ...found } = {}) {
+    if (this.forgotten) return;
+    const kept = { ...this.saved.kept };
+    for (const name of wrong ?? []) delete kept[name];
+    // The view was noted for another way to play this game too.
+    if (wrong?.includes('view')) this.owner.dropViews(this.saved);
+    for (const [name, value] of Object.entries(found)) if (value !== null && value !== undefined && JSON.stringify(value).length < LARGEST) kept[name] = value;
+    if (Object.keys(kept).length) this.saved.kept = kept; else delete this.saved.kept;
+  }
+
   // In moments of a thirtieth of a second. clock: how much faster everything goes in a test.
   tick() { return Math.round((performance.now() - this.began) * this.owner.clock * RATE / 1000); }
   wait(time) { return delay(time / this.owner.clock); }
@@ -370,6 +388,11 @@ class PlayLearning {
     return (Array.isArray(list) ? list : list?.matches ?? []).find((window) => window.handle === handle);
   }
 
+  // The view of a game is the same however it is played.
+  sameGame({ key }) { const game = key.split('|').slice(0, -2).join('|'); return this.items.filter((one) => one.key.split('|').slice(0, -2).join('|') === game); }
+  viewOf(saved) { return this.sameGame(saved).find(({ kept }) => kept?.view)?.kept.view ?? null; }
+  dropViews(saved) { for (const { kept } of this.sameGame(saved)) delete kept?.view; }
+
   // Whether this game was played before.
   knows(front) { const game = gameOf(front); return !!game && this.items.some(({ key }) => key.startsWith(game + '|')); }
 
@@ -392,7 +415,7 @@ class PlayLearning {
   }
 
   view() {
-    return { on: this.on(), items: this.items.filter(({ improver, stretches }) => improver && stretches).map(({ id, name, improver, rounds = 0, history = [], player, fromShots, advice }) => ({
+    return { on: this.on(), items: this.items.filter(({ improver, stretches, kept }) => improver && (stretches || kept)).map(({ id, name, improver, rounds = 0, history = [], player, fromShots, advice }) => ({
       id, name, rounds, history, unit: UNITS[improver.unit] ?? '', advice: advice?.why ? { why: advice.why, better: advice.better } : null, text: describe({ player, fromShots }, improver).text, versions: improver.versions.length })) };
   }
 
@@ -403,7 +426,16 @@ class PlayLearning {
     this.save();
   }
 
-  remove(id) { this.items = id === undefined ? [] : this.items.filter((one) => one.id !== id); this.save(); }
+  // Gives back the names of the games that are forgotten, because the setups keep the view too. Undefined: all games.
+  remove(id) {
+    const gone = id === undefined ? undefined : this.items.filter((one) => one.id === id).map(({ key }) => key.split('|').slice(0, -2).join('|'));
+    // A play that still runs must not hand it on either.
+    for (const one of this.items) if (id === undefined || one.id === id) { delete one.kept; if (one.learner) one.learner.forgotten = true; }
+    if (gone?.length) this.dropViews({ key: gone[0] + '||' });
+    this.items = id === undefined ? [] : this.items.filter((one) => one.id !== id);
+    this.save();
+    return gone;
+  }
 }
 
 const dialsIn = (saved) => Object.fromEntries(Object.keys(saved?.best ?? {}).filter((name) => DIALS[name]).map((name) => [name, DIALS[name]]));

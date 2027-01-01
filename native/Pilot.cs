@@ -49,6 +49,10 @@ internal sealed class Pilot
     public double GainX { get { return gainX; } }
     public double GainY { get { return gainY; } }
     public double Lag { get { return lag; } }
+    // Half of the width of the picture to the distance at which it is seen, as the same number in every size of the window. 1 is 90 degrees.
+    public double Wide { get { return focal / middle; } }
+    // Known from before, but not seen to be right yet
+    public bool Unchecked { get { return checkX || checkY; } }
     public int Shots, Hits, Misses, Frames, Tries;
     public double OnTarget, Aiming, SeenLast = -1e9, Error;
     public bool Stuck;
@@ -78,16 +82,17 @@ internal sealed class Pilot
 
     private static void Keep<T>(List<T> list, T one, int most) { if (list.Count >= most) list.RemoveRange(0, most / 4); list.Add(one); }
 
-    public Pilot(Way way, Fire fire, double width, double cooldown, double gainX = 0, double gainY = 0, double lag = 0)
+    public Pilot(Way way, Fire fire, double width, double cooldown, double gainX = 0, double gainY = 0, double lag = 0, double wide = 0)
     {
         this.way = way; this.fire = fire; this.cooldown = cooldown;
         // Most games show about 90 degrees from side to side. Learn() finds out how it really is.
         focal = middle = Math.Max(1, width / 2);
+        if (way == Way.Camera && wide > 0) focal = middle * Math.Max(0.5, Math.Min(4, wide));
         if (way == Way.Camera) { this.gainX = gainX; this.gainY = gainY; }
         else { this.gainX = this.gainY = 1; trust = 1; }
         if (lag > 0) this.lag = lag;
         lagFirst = this.lag;
-        if (way == Way.Camera) { knownX = this.gainX; knownY = this.gainY; }
+        if (way == Way.Camera) { knownX = this.gainX; knownY = this.gainY; checkX = checkY = knownX != 0; }
         turns.Add(new Turned { At = -1e9 });
     }
 
@@ -287,7 +292,7 @@ internal sealed class Pilot
             // Up and down can be turned around in the settings of a game, and a thing that moves can blur it. Then it is taken as wide as sideways.
             gainY = Math.Sign(foundY) == Math.Sign(gy) && Math.Abs(high / wide) > 0.3 && Math.Abs(high / wide) < 3 ? high : Math.Abs(wide);
             lag = lagFirst = Math.Max(8, Math.Min(200, Math.Min(foundLag, half - probeAt)));
-            Stuck = false;
+            Stuck = checkX = checkY = false;
             tracks.Clear(); swings.Clear();
             taken = TurnedAt(shown - lag);
             return act;
@@ -299,8 +304,136 @@ internal sealed class Pilot
         stage = 0; early = null;
         act = Push(back, now);
         waitUntil = now + 90;
+        // How far the view turns was known, and this turn would have shown. So what is in view belongs to the screen, such as the own health,
+        // and the targets are somewhere else.
+        if (moved == 0 && knownX != 0 && was * Math.Abs(knownX) > Math.Max(120, 3 * rough))
+        {
+            foreach (Seen thing in things) if (before.Exists(delegate(Spot one) { return Same(one.At, thing); })) still.Add(thing);
+            gainX = knownX; gainY = knownY; trust = 0; probe = 30;
+            return act;
+        }
         if (moved == 0) { deaf = true; if (was < 300) probe *= 3; else { probe = 30; Stuck = true; waitUntil = now + 400; } }
         else probe = Math.Max(20, probe * 2 / 3);
+        return act;
+    }
+
+    // What is known from an earlier round is only believed for the first turn, which goes to a target anyway. If the picture then shows
+    // something else, such as after another speed of the mouse, another size, or a zoom, that turn is the new measure.
+    private bool checkX, checkY;
+    private double checkAt = -1;
+    private double metY, wentY, sentUp;
+    private int checkDx, checkDy, went, corrected;
+    // Whether the view of the earlier round was wrong
+    public bool Misled;
+
+    // True when this turn has to wait, because the picture does not stand still yet.
+    private bool Check(Track goal, int dx, int dy, double now)
+    {
+        double large = 0, x = Math.Abs(dx * gainX), y = Math.Abs(dy * gainY);
+        foreach (Track track in tracks) if (track.At == lastShown) large = Math.Max(large, Math.Min(track.W, track.H));
+        // Too short a way shows nothing, and neither does what the edge cuts.
+        double least = Math.Max(40, 2.5 * Math.Max(7, 0.25 * large));
+        if (Cut(goal.RawX, goal.RawY, goal.W, goal.H) || !checkX || Math.Max(x, y) < least) return false;
+        if (goal.Seen < 3 || goal.At != lastShown || Math.Abs((sentX - taken.X) * gainX) + Math.Abs((sentY - taken.Y) * gainY) > 8) return true;
+        before.Clear();
+        foreach (Track track in tracks) if (track.At == lastShown && !Cut(track.RawX, track.RawY, track.W, track.H)) before.Add(new Spot { At = new Seen { X = track.RawX, Y = track.RawY, W = track.W, H = track.H, Kind = track.Kind }, VX = track.Seen < 3 ? 0 : track.VX * gainX, VY = track.Seen < 3 ? 0 : track.VY * gainY });
+        beforeAt = lastShown; checkAt = now; checkDx = dx; checkDy = dy; went = -1; half = -1; sameX = sameY = 1e9;
+        return false;
+    }
+
+    // Whether most things are where a turn would have brought them that moves the picture so far
+    private bool Went(List<Seen> things, double shown, double x, double y)
+    {
+        double passed = shown - beforeAt, large = 0;
+        int inside = 0, there = 0;
+        metY = 0;
+        foreach (Spot a in before) large = Math.Max(large, Math.Min(a.At.W, a.At.H));
+        double near = Math.Max(7, 0.25 * large) + 0.12 * (Math.Abs(x) + Math.Abs(y)) + 0.08 * passed;
+        foreach (Spot a in before)
+        {
+            double toX = AngleX(a.At.X + a.VX * passed) + x, toY = AngleY(a.At.X + a.VX * passed, a.At.Y + a.VY * passed) + y;
+            if (Math.Abs(toX) > AngleX(middle * 0.9) || High > 0 && Math.Abs(toY) > AngleY(0, High * 0.45)) continue;
+            inside++;
+            int i = things.FindIndex(delegate(Seen b) { return Alike(a.At, b) && Math.Abs(AngleX(b.X) - toX) + Math.Abs(AngleY(b.X, b.Y) - toY) < near; });
+            if (i >= 0) { there++; metY += AngleY(things[i].X, things[i].Y) - toY + y; }
+        }
+        metY /= Math.Max(1, there);
+        return there > 0 && there * 2 > inside;
+    }
+
+    // What a picture after that turn says. False while it is not clear yet.
+    private bool Checked(List<Seen> things, double shown)
+    {
+        double was = checkAt, wasX = Math.Abs(checkDx * gainX), wasY = Math.Abs(checkDy * gainY), x, y;
+        if (Went(things, shown, -checkDx * gainX, -checkDy * gainY)) 
+        {
+            checkAt = -1;
+            Stayed(things, shown, -checkDx * gainX, -checkDy * gainY);
+            if (wasX >= 30) checkX = false;
+            if (wasY < 8) return true;
+            checkY = false;
+            // Up and down was turned around in the settings of the game. That shows already in a short way.
+            if (metY * checkDy * gainY <= 0.3 * wasY * wasY) return true;
+            Upside(TurnedAt(shown - lag));
+            return true;
+        }
+        // The screen does not show the turn yet. Things that look the same could be taken for each other here.
+        if (Went(things, shown, 0, 0)) { went = 0; return false; }
+        went = Shift(things, shown, out x, out y);
+        if (went <= 0) return false;
+        if (half < 0) half = shown;
+        bool still = Math.Abs(x - sameX) + Math.Abs(y - sameY) < rough * 0.6 + 0.05 * (Math.Abs(x) + Math.Abs(y));
+        sameX = x; sameY = y;
+        if (!still || Math.Abs(x) + Math.Abs(y) < 3 * rough) return false;
+        double byX = wasX >= 30 ? -x / (checkDx * gainX) : 0, byY = wasY >= 30 ? -y / (checkDy * gainY) : 0;
+        // Only one of them was long enough. The other one most likely changed as much.
+        if (byX == 0) byX = Math.Abs(byY);
+        // Which way is up shows already in a short one.
+        if (byY == 0) byY = Math.Abs(byX) * (wasY >= 10 && Math.Abs(y) >= 10 && y * checkDy * gainY > 0 ? -1 : 1);
+        if (Math.Abs(byX) < 0.02 || Math.Abs(byY) < 0.02) return false;
+        // The next turn checks the new measure the same way. If that is wrong too, it is measured from the beginning.
+        if (++corrected > 2) return false;
+        checkAt = -1; Misled = true; trust = 0; proved = false;
+        Stayed(things, shown, x, y);
+        gainX *= byX; gainY *= byY; knownX = gainX; knownY = gainY;
+        lag = lagFirst = Math.Max(8, Math.Min(200, half - was));
+        tracks.Clear(); swings.Clear();
+        taken = TurnedAt(shown - lag);
+        return true;
+    }
+
+    // What is where it was belongs to the screen, as in Judge(). One target can also have come to where another one was.
+    private void Stayed(List<Seen> things, double shown, double x, double y)
+    {
+        double passed = shown - beforeAt;
+        foreach (Spot a in before) foreach (Seen b in things)
+        {
+            if (!Alike(a.At, b) || Math.Abs(a.At.X - b.X) >= 1.5 || Math.Abs(a.At.Y - b.Y) >= 1.5) continue;
+            double near = Math.Max(12, 0.5 * Math.Max(b.W, b.H)) + 0.12 * (Math.Abs(x) + Math.Abs(y));
+            if (!before.Exists(delegate(Spot c) { return Alike(c.At, b) && Math.Abs(AcrossX(c, b, passed) - x) + Math.Abs(AcrossY(c, b, passed) - y) < near; })) still.Add(b);
+            break;
+        }
+    }
+
+    private void Upside(Turned then)
+    {
+        gainY = -gainY; knownY = gainY; Misled = true; checkY = false; trust = 0;
+        tracks.Clear(); swings.Clear();
+        taken = then;
+    }
+
+    // Nothing in the picture explained the turn, so it is taken back and measured like the first time.
+    private Act Recheck(double now)
+    {
+        var act = new Act { Dx = -checkDx, Dy = -checkDy, Move = true };
+        Turn(act.Dx, act.Dy, now);
+        int far = Math.Max(Math.Abs(checkDx), Math.Abs(checkDy));
+        checkAt = -1; corrected = 0;
+        // Nothing moved: the round may not have begun. Otherwise everything went out of the picture, so the turn was much too long.
+        if (went != 0) { Misled = true; knownX = knownY = 0; probe = Math.Max(8, Math.Min(30, far / 6)); }
+        else probe = Math.Max(30, Math.Min(600, far * 3));
+        gainX = 0; trust = 0; proved = false; stage = 0; early = null; tracks.Clear(); forgotAt = now; deaf = false;
+        waitUntil = now + 90;
         return act;
     }
 
@@ -415,7 +548,7 @@ internal sealed class Pilot
         things = Figures(things);
         Frames++;
         if (things.Count > 0) SeenLast = shown;
-        if (gainX == 0) { lastShown = shown; return; }
+        if (gainX == 0 || checkAt >= 0 && shown > checkAt && !Checked(things, shown)) { lastShown = shown; return; }
         Turned was = taken, then = taken = Taken(things, shown);
         Sight(things, shown);
         double turnedX = (then.X - was.X) * gainX, turnedY = (then.Y - was.Y) * gainY, turned = Math.Abs(turnedX) + Math.Abs(turnedY);
@@ -460,6 +593,7 @@ internal sealed class Pilot
             // How far the view really went, from things whose movement is known already
             if (way == Way.Camera && !cut && !grew && Math.Abs(turnedX) > 24 && track.Seen > 2) { wrongX += -offX / (then.X - was.X); wrongWeight++; }
             if (way == Way.Camera && !cut && !grew && Math.Abs(turnedY) > 24 && track.Seen > 2) { wrongY += -offY / (then.Y - was.Y); weightY++; if (Math.Abs(offY / (then.Y - was.Y)) > 0.15) trust = 0; }
+            if (checkY && !cut && !grew && track.Seen > 2 && turnedY != 0) { wentY -= turnedY * (AngleY(thing.X, thing.Y) - AngleY(track.RawX, track.RawY)); sentUp += turnedY * turnedY; }
             double size = Math.Max(track.W, track.H);
             // The first sights give the speed. Later ones correct it slowly, because a place is only known to a point or two, and quickly
             // when the target has turned around.
@@ -511,11 +645,13 @@ internal sealed class Pilot
         {
             double part = wrongX / wrongWeight;
             // The turn went a little further or less far than believed. The rest is noise or the target itself.
-            if (Math.Abs(part) < 0.4) { double better = 1 + 0.2 * part; Rescale(better, 1, then); trust = Math.Min(1, trust + (Math.Abs(part) < 0.06 ? 0.34 : -0.2)); }
+            if (Math.Abs(part) < 0.4) { checkX = false; double better = 1 + 0.2 * part; Rescale(better, 1, then); trust = Math.Min(1, trust + (Math.Abs(part) < 0.06 ? 0.34 : -0.2)); }
             trust = Math.Max(0, trust);
         }
         // Up and down has a measure of its own. A game can have another speed there, and the first measure is often rough.
         if (weightY > 0 && Math.Abs(wrongY / weightY) < 0.4) Rescale(1, 1 + 0.2 * wrongY / weightY, then);
+        // Many short ways up and down also show which way is up. Turned around, it would run away from every target.
+        if (checkY && sentUp > 150 && Math.Abs(wentY) > 0.3 * sentUp) { if (wentY < 0) { Upside(then); lastShown = shown; return; } checkY = false; }
         // It turned toward the target right after measuring, and that was gone each time: the measure was wrong, or even the wrong way around.
         if (trust > 0.6) proved = true;
         if (way == Way.Camera && !proved && turned > 60)
@@ -546,7 +682,9 @@ internal sealed class Pilot
     // The measure is wrong and is taken again. For looking around it is still good enough, or nothing would ever come into view again.
     private void Forget()
     {
-        if (knownX == 0) { knownX = gainX; knownY = gainY; }
+        // Never seen to be right in this round, so not even good enough for that
+        if (checkX || checkY) { Misled = true; checkX = checkY = false; knownX = knownY = 0; }
+        else if (knownX == 0) { knownX = gainX; knownY = gainY; }
         astray = 0; proved = false;
         forgotAt = lastShown; deaf = false;
         lastBad = -1; trust = 0; gainX = 0; stage = 0; early = null; tracks.Clear();
@@ -554,6 +692,24 @@ internal sealed class Pilot
 
     // What the targets of this game look like is learned from what the shots do. Until they did something, every look is as good as another.
     private readonly LookMemory memory = new LookMemory();
+    public List<double[]> KeepLooks() { return memory.Keep(); }
+    // What belongs to the screen is at the same place in the next round.
+    public List<double[]> KeepStill()
+    {
+        var rows = new List<double[]>();
+        for (int i = 0; i < still.Count && rows.Count < 16; i++)
+        {
+            Seen one = still[i];
+            if (still.FindIndex(delegate(Seen other) { return Same(one, other); }) == i) rows.Add(new[] { one.Kind, one.X, one.Y, one.W, one.H });
+        }
+        return rows;
+    }
+    public void TakeStill(List<double[]> rows)
+    {
+        // What is in the middle is told from the sight again, or a target that the view turns to would not be seen.
+        foreach (double[] row in rows) if (row.Length == 5 && still.Count < 16 && Math.Abs(row[1]) + Math.Abs(row[2]) > middle * 0.3) still.Add(new Seen { Kind = (int)row[0], X = row[1], Y = row[2], W = row[3], H = row[4] });
+    }
+    public void TakeLooks(List<double[]> looks) { memory.Take(looks); }
     private List<Seen> shownBefore = new List<Seen>();
     private double accuracy = 0.3, goodAt = -1e9;
     private double PaceOf(Track track) { return track.Seen < 6 ? 0 : Math.Min(1, Math.Sqrt(Math.Pow(track.VX * gainX, 2) + Math.Pow(track.VY * gainY, 2)) / 0.15); }
@@ -561,6 +717,7 @@ internal sealed class Pilot
     private void Praise(Track track, double weight)
     {
         if (track.Look == null || track.Kind != 0) return;
+        if (weight >= 1) memory.Prove(track.Look, true);
         // The shots before this one were not wasted: it only takes several.
         memory.Learn(track.Look, weight + track.Blamed, 0);
         accuracy += 0.1 * (1 - accuracy);
@@ -574,6 +731,7 @@ internal sealed class Pilot
         // Who misses often cannot tell much from a miss.
         double weight = Math.Min(1, -Math.Log(1 - Math.Min(0.63, accuracy)));
         memory.Learn(track.Look, 0, weight);
+        if (track.Blamed == 0) memory.Prove(track.Look, false);
         track.Blamed += weight;
     }
 
@@ -719,7 +877,8 @@ internal sealed class Pilot
         // What looks like nothing that was ever hit is left alone while there may be something better, and tried again after a while.
         bool good = tracks.Exists(delegate(Track one) { return one.Kind == 0 && now - one.At < 120 + lag && !Doubtful(one); });
         if (good || goodAt < 0) goodAt = now;
-        bool any = now - goodAt >= 4000;
+        // What is only known from an earlier round is believed for a shorter time.
+        bool any = now - goodAt >= (memory.Unproved ? 1000 : 4000);
         foreach (Track track in tracks)
         {
             if (track.Kind != 0 || track.Seen < 2 || now - track.At > 120 + lag) continue;
@@ -773,6 +932,8 @@ internal sealed class Pilot
             gainX = knownX; gainY = knownY; trust = 0; stage = 0; early = null;
         }
         if (way == Way.Camera && trust > 0.6) { knownX = gainX; knownY = gainY; }
+        // The first turn by what was known before is still on its way to the screen.
+        if (checkAt >= 0) { act.Down = down = false; lastBad = lastDecided = now; return now - checkAt > 200 + lag ? Recheck(now) : act; }
         double atX = way == Way.Camera ? sentX : cursorX, atY = way == Way.Camera ? sentY : cursorY;
         // Many games first turn by all that came in since the last picture and shoot then. A turn right after a shot would take it along.
         if (way == Way.Camera && fire == Fire.Tap && now - lastShot < Math.Min(50, every * 1.1 + 2)) { lastDecided = now; return act; }
@@ -826,8 +987,10 @@ internal sealed class Pilot
             if (off > (part < 1 ? 0 : 0.7))
             {
                 act.Dx = (int)Math.Max(-3000, Math.Min(3000, Math.Round(offX))); act.Dy = (int)Math.Max(-3000, Math.Min(3000, Math.Round(offY)));
+                if ((checkX || checkY) && Check(track, act.Dx, act.Dy, now)) return new Act();
                 act.Move = act.Dx != 0 || act.Dy != 0;
                 Turn(act.Dx, act.Dy, now);
+                if (checkAt == now) return act;
             }
         }
         else if (way == Way.Cursor) { act.X = goX; act.Y = goY; act.Move = off > (part < 1 ? 0.2 : 0.7); }
@@ -837,7 +1000,7 @@ internal sealed class Pilot
         bool sure = track.Off < Math.Max(2, 0.55 * half), seenOn = shownOff < 0.75 * half * Style.Near + 1, on = sure && left < 0.6 * half * Style.Near && (seenOn && open < half * Style.Near || trust >= 0.99 && track.Seen > 2 && (open + off) * 0.05 < 0.4 * half * Style.Near);
         // If it does not get there, the measure is wrong, for example because the game zoomed in.
         if (seenOn || lastBad < 0 || now - lastBad > 3000) lastBad = now;
-        else if (way == Way.Camera && now - lastBad > 1200 + 4 * lag) { Forget(); act.Down = down = false; return act; }
+        else if (way == Way.Camera && now - lastBad > (checkX || checkY ? 600 : 1200) + 4 * lag) { Forget(); act.Down = down = false; return act; }
         Error = Error == 0 ? shownOff : Error + 0.05 * (shownOff - Error);
         if (shownOff < half) OnTarget += step;
         if (fire == Fire.Hold)
@@ -1219,7 +1382,8 @@ internal sealed class Look
 // Looks that were hit, and looks that shots did not change. What is like neither of them counts as neither, such as the figures of the next level.
 internal sealed class LookMemory
 {
-    private sealed class Known { public Look Look; public double Right, Wrong; public int Used; }
+    // Old: from an earlier round
+    private sealed class Known { public Look Look; public double Right, Wrong; public int Used; public bool Old; }
     private readonly List<Known> all = new List<Known>();
     private const double Sharp = 1.5;
     private int turn;
@@ -1242,10 +1406,56 @@ internal sealed class LookMemory
         if (sum > 5) { best.Right *= 5 / sum; best.Wrong *= 5 / sum; }
     }
 
-    public double Worth(Look look)
+    // For the next round: what counts most, each as numbers in a row
+    public List<double[]> Keep()
+    {
+        var best = all.FindAll(delegate(Known one) { return one.Right + one.Wrong >= 0.5; });
+        best.Sort(delegate(Known a, Known b) { return (b.Right + b.Wrong).CompareTo(a.Right + a.Wrong); });
+        if (best.Count > 12) best.RemoveRange(12, best.Count - 12);
+        return best.ConvertAll(delegate(Known one)
+        {
+            var row = new List<double> { one.Right, one.Wrong, one.Look.Across, one.Look.Size, one.Look.Full, one.Look.Pace };
+            foreach (float[] part in new[] { one.Look.Parts, one.Look.Colors, one.Look.Around }) foreach (float value in part) row.Add(value);
+            return row.ConvertAll(delegate(double value) { return Math.Round(value, 3); }).ToArray();
+        });
+    }
+
+    public void Take(List<double[]> rows)
+    {
+        foreach (double[] row in rows)
+        {
+            if (row.Length != Row || all.Count >= 12 || Array.Exists(row, delegate(double value) { return double.IsNaN(value) || Math.Abs(value) > 100; }) || row[0] < 0 || row[1] < 0) continue;
+            var look = new Look { Across = row[2], Size = row[3], Full = row[4], Pace = row[5] };
+            for (int i = 0; i < 9; i++) look.Parts[i] = (float)row[6 + i];
+            for (int i = 0; i < Look.Shades; i++) { look.Colors[i] = (float)row[15 + i]; look.Around[i] = (float)row[15 + Look.Shades + i]; }
+            // It counts less than what this round shows, so that a few shots can change it.
+            double less = Math.Min(1, 2.5 / Math.Max(0.01, row[0] + row[1]));
+            all.Add(new Known { Look = look, Right = row[0] * less, Wrong = row[1] * less, Old = true });
+            Hits += row[0] * less;
+        }
+    }
+    private const int Row = 15 + 2 * Look.Shades;
+
+    // Whether what a shot did fits the earlier round. Another level or other figures: then all of it is forgotten at once.
+    private int fits, against;
+    public bool Unproved { get { return fits == 0 && all.Exists(delegate(Known one) { return one.Old; }); } }
+    public void Prove(Look look, bool hit)
+    {
+        if (!all.Exists(delegate(Known one) { return one.Old; })) return;
+        double worth = Worth(look, true);
+        if (hit && worth > 0.3) { fits++; against = Math.Max(0, against - 1); }
+        // A hit on what looks like nothing that was hit before says a little, and one on what never was a target says it clearly.
+        else if (hit || worth > 0.4) against += hit && worth < -0.1 ? 3 : 1;
+        if (against < 3 + Math.Min(3, fits)) return;
+        all.RemoveAll(delegate(Known one) { return one.Old; });
+        Hits = 0;
+        foreach (Known one in all) Hits += one.Right;
+    }
+
+    public double Worth(Look look, bool old = false)
     {
         double right = 0, wrong = 0;
-        foreach (Known one in all) { double like = Math.Exp(-Sharp * one.Look.From(look)); right += one.Right * like; wrong += one.Wrong * like; }
+        foreach (Known one in all) if (!old || one.Old) { double like = Math.Exp(-Sharp * one.Look.From(look)); right += one.Right * like; wrong += one.Wrong * like; }
         return (right - wrong) / (right + wrong + 1);
     }
 }

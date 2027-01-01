@@ -38,6 +38,9 @@ internal static partial class Desktop
     private static int Main(string[] args)
     {
         if (BrowserHost.Wanted(args)) return BrowserHost.Run();
+        if (Space.Wanted(args)) return Space.Run(args);
+        // Before the hooks: the checks of what is shown never get near the real mouse and keyboard.
+        if (args.Length > 0 && args[0] == "shown") return ShownScenes();
         appProcess = UInt32.Parse(args[0]);
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
@@ -110,7 +113,7 @@ internal static partial class Desktop
                     {
                         object result;
                         if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
-                            method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices")
+                            method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices" || method == "about")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
                         Emit(new { id = id, result = result });
@@ -119,7 +122,7 @@ internal static partial class Desktop
                 });
             }
         }
-        finally { KeepAwake(false); Environment.Exit(0); }
+        finally { KeepAwake(false); Displays.Leave(); Environment.Exit(0); }
     }
 
     private static object Run(string method, Dictionary<string, object> request)
@@ -222,9 +225,8 @@ internal static partial class Desktop
             case "setValue":
                 CheckControl(Int(request, "generation"));
                 return Timed(delegate { return SetValue(request); }, 4000, false);
-            case "operate":
-                CheckControl(Int(request, "generation"));
-                return Operate(request);
+            case "operate": return Operate(request);
+            case "show": return Show(request);
             case "table": return Timed(delegate { return Table(request); }, 7000, false);
             case "burst": return Burst(request);
             case "calm": return Calm(request);
@@ -240,6 +242,7 @@ internal static partial class Desktop
                 bindings = next.ToArray();
                 return true;
             case "machine": return Timed(delegate { return Machine.Do(request); }, 10000, true);
+            case "about": return Timed(delegate { return Health.Do(request); }, 12000, false);
             case "findFiles": return Timed(delegate { return FindFiles(request); }, 12000, false);
             default: throw new InvalidOperationException("Unknown Windows command.");
         }
@@ -442,9 +445,15 @@ internal static partial class Desktop
         }
     }
 
+    // window: one that is not in front, to know its names before it is opened.
+    private static IntPtr AskedWindow(Dictionary<string, object> request)
+    {
+        return request.ContainsKey("window") ? new IntPtr(Convert.ToInt64((string)request["window"])) : ReadableWindow();
+    }
+
     private static object ControlsInTime(Dictionary<string, object> request)
     {
-        IntPtr window = ReadableWindow();
+        IntPtr window = AskedWindow(request);
         uint process;
         GetWindowThreadProcessId(window, out process);
         if (!IsSlow(window))
@@ -462,7 +471,8 @@ internal static partial class Desktop
                 lock (SlowWindows) SlowWindows.Remove(window);
                 return result;
             }
-            lock (SlowWindows)
+            // One behind others can just be asleep. It gets a fresh start when it comes to the front.
+            if (!request.ContainsKey("window")) lock (SlowWindows)
             {
                 Slow known;
                 int times = SlowWindows.TryGetValue(window, out known) && known.Process == process ? known.Times + 1 : 0;
@@ -477,7 +487,7 @@ internal static partial class Desktop
 
     private static object Controls(Dictionary<string, object> request)
     {
-        IntPtr window = ReadableWindow();
+        IntPtr window = AskedWindow(request);
         bool wantText = request.ContainsKey("text") && (bool)request["text"];
         string shown = (string)request["display"];
         Rectangle screen = Display(shown).Bounds;
@@ -2291,6 +2301,7 @@ internal static partial class Desktop
     private static void OnForeground(IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time)
     {
         RememberForeground(window);
+        ShownFront(window);
     }
 
     private static void RememberForeground(IntPtr window)
@@ -2408,6 +2419,7 @@ internal static partial class Desktop
 
     private static void Tell(string name, bool down)
     {
+        ShownTaken();
         ThreadPool.QueueUserWorkItem(delegate { Emit(new { @event = "binding", name = name, down = down }); });
     }
 
@@ -2423,6 +2435,7 @@ internal static partial class Desktop
             if (input.extra.ToUInt64() != Marker && !still)
             {
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
+                ShownMouse(kind, input.point.X, input.point.Y, input.data);
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && kind != 0x201 && kind != 0x204) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
@@ -2447,6 +2460,7 @@ internal static partial class Desktop
             if (input.extra.ToUInt64() != Marker)
             {
                 if (OnBinding(input.key, (input.flags & 0x80) == 0)) return new IntPtr(1);
+                ShownKey(input.key, input.scan, (input.flags & 0x80) != 0);
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && (input.flags & 0x80) != 0) Interlocked.Exchange(ref forgiven, now);
                 Interlocked.Exchange(ref lastHumanInput, now);
@@ -2624,7 +2638,7 @@ internal static class Browsers
 }
 
 // Reads the state of microphones and speakers through Windows Core Audio, and changes what a request names.
-internal static class SoundState
+internal static partial class SoundState
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class DeviceEnumerator { }
 

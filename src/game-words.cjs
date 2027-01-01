@@ -419,4 +419,4 @@ class GameReader {
   }
 }
 
-module.exports = { GameReader, pointsAmong, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, phraseIn, timesOf, gainsOf, rowOf, valuesAt, resultOf, lettersOf };
+module.exports = { GameReader, pointsAmong, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, gainsOf, rowOf, valuesAt, resultOf };

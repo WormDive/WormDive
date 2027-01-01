@@ -18,21 +18,47 @@ internal static partial class Desktop
         private static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
         private const int Wide = 1600, High = 900;
         private const double Focal = 800, Until = 20000, Step = 1000.0 / 60;
+        private static double start;
         private static readonly int[] pixels = new int[Wide * High];
         private const int Red = 0xD02020, Shade = 0xA01818, White = 0xF0F0F0, Skin = 0xE0B090, Dark = 0x202028, Blue = 0x304878, Yellow = 0xE0C020;
 
         internal static int Main(string[] args)
         {
-            string only = null;
+            string only = null, then = null;
             int seeds = 3;
-            foreach (string arg in args) if (arg.StartsWith("seeds=")) seeds = int.Parse(arg.Substring(6)); else if (arg != "bare" && arg != "time") only = arg;
+            foreach (string arg in args) if (arg.StartsWith("seeds=")) seeds = int.Parse(arg.Substring(6)); else if (arg.StartsWith("then=")) then = arg.Substring(5); else if (arg != "bare" && arg != "time") only = arg;
 #if !OLD
             if (Array.IndexOf(args, "time") >= 0) { Timed(); return 0; }
+#endif
+#if !OLD
+            // A second round in another place, once from the beginning and once with what the first one left. then: what the second one is like.
+            if (then != null)
+            {
+                for (int seed = 0; seed < seeds; seed++) foreach (bool kept in new[] { false, true })
+                {
+                    Pilot first = Play(only, false, seed, false, null, true);
+                    Play(then, false, seed + 100, false, kept ? first : null);
+                    if (!kept || seed > 0) continue;
+                    Pilot small = Again(first, Pilot.Fire.Tap, 600);
+                    Console.WriteLine(string.Format(Plain, "{{\"kind\":\"size\",\"x\":{0:0.000},\"y\":{1:0.000},\"wide\":{2:0.000},\"looks\":{3}}}", small.GainX / first.GainX, small.GainY / first.GainY, small.Wide / first.Wide, small.KeepLooks().Count));
+                }
+                return 0;
+            }
 #endif
             foreach (string kind in new[] { "clean", "sight", "health", "signs", "sky", "all", "change", "tough", "swap", "hold" })
                 if (only == null || only == kind) foreach (bool known in new[] { false, true }) for (int seed = 0; seed < seeds; seed++) Play(kind, known, seed, Array.IndexOf(args, "bare") >= 0);
             return 0;
         }
+
+#if !OLD
+        // What a round leaves, written down and read again as between two starts of the app. high: how high the window was then.
+        private static Pilot Again(Pilot from, Pilot.Fire fire, double high)
+        {
+            var words = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string kept = words.Serialize(new { view = new { x = from.GainX * high / High, y = from.GainY * high / High, lag = from.Lag, wide = from.Wide, width = Wide * high / High, height = high }, looks = from.KeepLooks(), still = new { width = Wide, height = high, places = from.KeepStill() } });
+            return PilotOf((Dictionary<string, object>)words.DeserializeObject(kept), Pilot.Way.Camera, fire, new Rect { right = Wide, bottom = High }, 90);
+        }
+#endif
 
         private static List<Target> Wanted()
         {
@@ -41,23 +67,29 @@ internal static partial class Desktop
         }
 
         // known: how the view turns is known from the last time, so nothing is measured at first. bare: the look of things is left out.
-        private static void Play(string kind, bool known, int seed, bool bare)
+        private static Pilot Play(string kind, bool known, int seed, bool bare, Pilot from = null, bool quiet = false)
         {
             var random = new Random(seed * 77 + 5);
+            start = 0;
             const double speed = 0.002, delay = 30;
             double viewX = 0, viewY = 0, tick = 0;
             var things = new List<Thing>();
-            bool all = kind == "all" || kind == "change" || kind == "swap" || kind == "hold";
+            bool all = kind == "all" || kind.StartsWith("change") || kind.StartsWith("swap") || kind == "hold";
             if (all || kind == "sky") things.Add(new Thing { What = "sky", X = 0.1, Y = 0.44, Size = 110 });
             if (all || kind == "signs") for (int i = 0; i < 4; i++) things.Add(new Thing { What = "sign", X = i * 0.4 - 0.6, Y = 0.1 - i % 2 * 0.22, Size = 34 + 12 * i });
             for (int i = 0; i < 2; i++) things.Add(Figure(kind, random, 0));
             // Walls that cover a part of who walks behind them
             for (int i = 0; i < 2; i++) things.Add(new Thing { What = "wall", X = i * 0.7 - 0.35, Y = -0.06, Size = 60 });
             var pilot = new Pilot(Pilot.Way.Camera, kind == "hold" ? Pilot.Fire.Hold : Pilot.Fire.Tap, Wide, 90, known ? speed * Focal : 0, known ? speed * Focal : 0, known ? 45 : 0) { High = High };
+#if !OLD
+            if (from != null) pilot = Again(from, kind == "hold" ? Pilot.Fire.Hold : Pilot.Fire.Tap, High);
+            // Different from the first moment on
+            if (kind == "swapped" || kind == "changed") { start = -Until; kind = kind == "swapped" ? "swap" : "change"; }
+#endif
             var screen = new Queue<Shown>();
             var inputs = new Queue<Tuple<double, int, int, bool>>();
             var targets = Wanted();
-            double nextShot = 0;
+            double nextShot = 0, third = Until, tenth = Until;
             int shots = 0, kills = 0, wrong = 0, late = 0, lateWrong = 0, first = 0, lastPart = 0;
             using (var image = new Bitmap(Wide, High, PixelFormat.Format32bppRgb))
                 for (double time = 0; time < Until; time += 2)
@@ -78,7 +110,7 @@ internal static partial class Desktop
                             if (met == null) { bool near = false; foreach (Thing thing in things) near |= thing.What == "figure" && time >= thing.From && Math.Abs(Side(thing, viewX)) * Focal < thing.Size * 0.6 && Math.Abs(thing.Y - viewY) * Focal < thing.Size * 0.9; if (!near) { wrong++; if (time > Until / 2) lateWrong++; } continue; }
                             met.Flashed = time;
                             if (--met.Life > 0) continue;
-                            kills++; if (time < 4000) first++; if (time > Until / 2) lastPart++;
+                            kills++; if (kills == 3) third = time; if (kills == 10) tenth = time; if (time < 4000) first++; if (time > Until / 2) lastPart++;
                             things[things.IndexOf(met)] = Figure(kind, random, time);
                         }
                         foreach (Thing thing in things) if (thing.What == "figure") { thing.X += thing.VX * Step / 1000; if (Math.Abs(thing.X) > 0.65) thing.VX = -Math.Sign(thing.X) * Math.Abs(thing.VX); }
@@ -99,7 +131,9 @@ internal static partial class Desktop
                     if (act.Down && time >= nextShot) { act.Shoot = true; nextShot = time + 100; }
                     if (act.Dx != 0 || act.Dy != 0 || act.Shoot) inputs.Enqueue(Tuple.Create(time + 1, act.Dx, act.Dy, act.Shoot));
                 }
-            Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"known\":{1},\"seed\":{2},\"shots\":{3},\"kills\":{4},\"wrong\":{5},\"first\":{6},\"late\":{7},\"lateKills\":{8},\"lateWrong\":{9}}}", kind, known ? "true" : "false", seed, shots, kills, wrong, first, late, lastPart, lateWrong));
+            if (quiet) return pilot;
+            Console.WriteLine(string.Format(Plain, "{{\"kind\":\"{0}\",\"known\":{1},\"seed\":{2},\"shots\":{3},\"kills\":{4},\"wrong\":{5},\"first\":{6},\"late\":{7},\"lateKills\":{8},\"lateWrong\":{9},\"third\":{10:0},\"tenth\":{11:0}}}", kind, known || from != null ? "true" : "false", seed, shots, kills, wrong, first, late, lastPart, lateWrong, third, tenth));
+            return pilot;
         }
 
         private static double Side(Thing thing, double viewX) { return Math.IEEERemainder(thing.X - viewX, 2 * Math.PI); }
@@ -123,7 +157,7 @@ internal static partial class Desktop
                 int color = y < horizon ? 0x7090B0 : 0x586050;
                 for (int x = y * Wide, end = x + Wide; x < end; x++) pixels[x] = color;
             }
-            bool all = kind == "all" || kind == "change" || kind == "swap" || kind == "hold", other = kind == "change" && time > Until / 2, swap = kind == "swap" && time > Until / 2;
+            bool all = kind == "all" || kind == "change" || kind == "swap" || kind == "hold", other = kind == "change" && time - start > Until / 2, swap = kind == "swap" && time - start > Until / 2;
             foreach (Thing thing in things)
             {
                 double side = Side(thing, viewX), up = thing.Y - viewY;

@@ -122,7 +122,7 @@ class ByHand {
     const { area: room, palette, ...picture } = step.picture;
     plan.presses++;
     const result = await controller.drawPicture(session, frame, { ...picture, area: corners(out, room), ...(palette && { palette: corners(out, palette) }) }, signal);
-    if (result.performed === false) throw new Error(result.reason ?? 'The picture could not be drawn.');
+    if (result.performed === false || result.leftOut) throw new Error(result.reason ?? result.note ?? 'The picture could not be drawn.');
     return 'drew the picture';
   }
 }

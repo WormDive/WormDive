@@ -215,6 +215,9 @@ const YES = answers(AGREE), FINE = answers(AGREE + '|ok|okay|sure|sure thing|fin
 const NO = /^(?:no|nope|nah|no way|no thanks?(?: you)?|deny|decline|don.?t|do not|cancel|stop|never ?mind|not now|no need|i.?d rather not|skip (?:it|that)|leave (?:it|that))(?:[\s,.!]+(?:it|do|run|allow|that|this|please|thanks|don.?t|cancel|stop|decline|never ?mind|not now|no need|no|leave|skip))*\W*$/i;
 const parseAnswer = (text, typed = false) => (typed ? FINE : YES).test(text.trim()) ? true : NO.test(text.trim()) ? false : null;
 
+const KEEPS = /^(?:(?:yes|yeah|yep|ok|okay|sure|please|no)[\s,.!]+)*(?:(?:i(?:.?ll| will| want to|.?d like to) |let.?s |you can )?(?:keep|leave)(?: (?:it|that|this))?(?: (?:like (?:that|this)|as it is|so|that way|this way|please))*|(?:it|that|this)(?:.?s| is| looks) (?:good|great|fine|perfect|better|ok|okay|nice)|looks (?:good|great|fine|better|right)|perfect|(?:much )?better)[\s.!]*$/i;
+const REVERTS = /^(?:(?:no|nope|nah|oh|please|ok|okay)[\s,.!]+)*(?:(?:go|put it|change it|turn it|switch it|switch|take it|bring it) back(?: (?:to (?:how|what|the way) it was|again|please))*|undo(?: (?:it|that|this))?|revert(?: (?:it|that|this))?|(?:don.?t|do not) (?:keep|leave)(?: (?:it|that|this))?(?: like (?:that|this))?|as it was|(?:it|that|this)(?:.?s| is| looks) (?:bad|worse|wrong|awful|terrible))[\s.!]*$/i;
+
 // The answer to a question with buttons, in the user's words. Null when it is something else.
 function parseChoice(raw, choices) {
   const plain = (text) => text.toLowerCase().replace(/[’']/g, '').replace(/\bdo not\b/g, 'dont').replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -223,6 +226,11 @@ function parseChoice(raw, choices) {
   const bare = (text) => text.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\b(?:please|just)\b/g, ' ').replace(/\s+/g, ' ').trim();
   const literal = choices.find((choice) => bare(choice) === bare(raw));
   if (literal) return literal;
+  // A change that goes back by itself. "Leave it" keeps it here.
+  if (choices[0] === 'Keep it') {
+    if (KEEPS.test(raw.trim())) return choices[0];
+    return REVERTS.test(raw.trim()) || parseAnswer(raw) === false ? choices[1] : parseAnswer(raw) ? choices[0] : null;
+  }
   const said = plain(raw).replace(/^(?:no|nope) (?=.)/, '');
   if (!said) return null;
   return choices.find((choice) => plain(choice) === said) ??

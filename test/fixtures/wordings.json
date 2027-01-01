@@ -237,6 +237,146 @@
    "deed": "turn down the brightness"
   },
   {
+   "say": "could you silence Spotify",
+   "deed": "mute the app {app}"
+  },
+  {
+   "say": "Discord needs to be quiet, mute it",
+   "deed": "mute the app {app}"
+  },
+  {
+   "say": "I don't want any sound from Slack",
+   "deed": "mute the app {app}"
+  },
+  {
+   "say": "take away the sound of Spotify",
+   "deed": "mute the app {app}"
+  },
+  {
+   "say": "stop Discord making noise",
+   "deed": "mute the app {app}"
+  },
+  {
+   "say": "let Spotify make sound again",
+   "deed": "unmute the app {app}"
+  },
+  {
+   "say": "give me the sound of Discord back",
+   "deed": "unmute the app {app}"
+  },
+  {
+   "say": "take Slack off of mute please",
+   "deed": "unmute the app {app}"
+  },
+  {
+   "say": "I want Spotify to be heard again",
+   "deed": "unmute the app {app}"
+  },
+  {
+   "say": "Spotify is much too loud for me",
+   "deed": "turn the app {app} down"
+  },
+  {
+   "say": "make Discord a little softer",
+   "deed": "turn the app {app} down"
+  },
+  {
+   "say": "lower the sound on Spotify",
+   "deed": "turn the app {app} down"
+  },
+  {
+   "say": "bring the volume of Slack down",
+   "deed": "turn the app {app} down"
+  },
+  {
+   "say": "Discord is killing my ears",
+   "deed": "turn the app {app} down"
+  },
+  {
+   "say": "make Spotify a bit louder would you",
+   "deed": "turn the app {app} up"
+  },
+  {
+   "say": "I can barely hear what comes from Discord",
+   "deed": "turn the app {app} up"
+  },
+  {
+   "say": "raise the sound of Spotify",
+   "deed": "turn the app {app} up"
+  },
+  {
+   "say": "Slack is too soft, turn it up",
+   "deed": "turn the app {app} up"
+  },
+  {
+   "say": "more sound from Discord",
+   "deed": "turn the app {app} up"
+  },
+  {
+   "say": "which app is this noise coming from",
+   "deed": "which apps are making sound"
+  },
+  {
+   "say": "tell me what program is playing that sound",
+   "deed": "which apps are making sound"
+  },
+  {
+   "say": "what is making this racket",
+   "deed": "which apps are making sound"
+  },
+  {
+   "say": "tell me which mic is being used",
+   "deed": "which microphone is in use"
+  },
+  {
+   "say": "which microphone do you listen to",
+   "deed": "which microphone is in use"
+  },
+  {
+   "say": "what mic is on right now",
+   "deed": "which microphone is in use"
+  },
+  {
+   "say": "tell me what power plan I am on",
+   "deed": "which power plan is on"
+  },
+  {
+   "say": "is my laptop in high performance",
+   "deed": "which power plan is on"
+  },
+  {
+   "say": "what is the power mode set to",
+   "deed": "which power plan is on"
+  },
+  {
+   "say": "make sure my laptop does not fall asleep",
+   "deed": "keep my pc awake"
+  },
+  {
+   "say": "don't let this machine go into standby",
+   "deed": "keep my pc awake"
+  },
+  {
+   "say": "the pc should not sleep for now",
+   "deed": "keep my pc awake"
+  },
+  {
+   "say": "stop this computer going to sleep",
+   "deed": "keep my pc awake"
+  },
+  {
+   "say": "you don't need to keep the pc up any more",
+   "deed": "let my pc sleep again"
+  },
+  {
+   "say": "the laptop is allowed to sleep again",
+   "deed": "let my pc sleep again"
+  },
+  {
+   "say": "it is okay for the computer to go to sleep again",
+   "deed": "let my pc sleep again"
+  },
+  {
    "say": "page frozen, reload",
    "deed": "refresh the page"
   },
@@ -645,6 +785,82 @@
    "deed": "turn on dark mode"
   },
   {
+   "say": "what wireless networks does this pc pick up",
+   "deed": "show the wifi networks"
+  },
+  {
+   "say": "are there any wifi hotspots around me",
+   "deed": "show the wifi networks"
+  },
+  {
+   "say": "how strong is the wifi here",
+   "deed": "show the wifi networks"
+  },
+  {
+   "say": "tell me which wifi networks are close",
+   "deed": "show the wifi networks"
+  },
+  {
+   "say": "get the laptop back on the wifi",
+   "deed": "connect to the wifi"
+  },
+  {
+   "say": "join our wifi again",
+   "deed": "connect to the wifi"
+  },
+  {
+   "say": "we dropped off the wifi, reconnect",
+   "deed": "connect to the wifi"
+  },
+  {
+   "say": "take this pc off the wifi",
+   "deed": "disconnect from the wifi"
+  },
+  {
+   "say": "get off this wireless network",
+   "deed": "disconnect from the wifi"
+  },
+  {
+   "say": "web pages stopped loading, what is wrong",
+   "deed": "why is my internet not working"
+  },
+  {
+   "say": "find out why there is no internet",
+   "deed": "why is my internet not working"
+  },
+  {
+   "say": "the internet quit on me again",
+   "deed": "why is my internet not working"
+  },
+  {
+   "say": "no site opens, check the connection",
+   "deed": "why is my internet not working"
+  },
+  {
+   "say": "is something wrong with my internet connection",
+   "deed": "why is my internet not working"
+  },
+  {
+   "say": "how bad is my latency",
+   "deed": "what is my ping"
+  },
+  {
+   "say": "give me a ping test",
+   "deed": "what is my ping"
+  },
+  {
+   "say": "how laggy is my internet",
+   "deed": "what is my ping"
+  },
+  {
+   "say": "please flush out the dns",
+   "deed": "clear the dns cache"
+  },
+  {
+   "say": "dump the dns cache on this machine",
+   "deed": "clear the dns cache"
+  },
+  {
    "say": "wifi options please",
    "deed": "open wifi settings"
   },
@@ -779,6 +995,14 @@
   {
    "say": "get the printer to spit this out",
    "deed": "print this"
+  },
+  {
+   "say": "let's chat out loud in real time, you and me",
+   "deed": "start live talk"
+  },
+  {
+   "say": "that's enough live talking for today",
+   "deed": "stop live talk"
   },
   {
    "say": "i need to cough, don't let the call hear it",
@@ -1018,7 +1242,7 @@
   },
   {
    "say": "what networks are around here",
-   "deed": "open wifi settings"
+   "deed": "show the wifi networks"
   },
   {
    "say": "cancel my last change",
@@ -1086,7 +1310,7 @@
   },
   {
    "say": "show me the wifi list",
-   "deed": "open wifi settings"
+   "deed": "show the wifi networks"
   },
   {
    "say": "stash this window in the taskbar",
@@ -1189,6 +1413,70 @@
    "deed": "mute my microphone"
   },
   {
+   "say": "what on earth is filling my drive",
+   "deed": "what takes up my disk space"
+  },
+  {
+   "say": "tell me which folders are so big on this computer",
+   "deed": "what takes up my disk space"
+  },
+  {
+   "say": "something used up all my storage, what was it",
+   "deed": "what takes up my disk space"
+  },
+  {
+   "say": "which video card is in this thing",
+   "deed": "what graphics card do I have"
+  },
+  {
+   "say": "is my gpu doing much right now",
+   "deed": "what graphics card do I have"
+  },
+  {
+   "say": "do I have windows 10 or windows 11",
+   "deed": "what version of windows do I have"
+  },
+  {
+   "say": "which version of windows is this pc on",
+   "deed": "what version of windows do I have"
+  },
+  {
+   "say": "when did windows update the last time",
+   "deed": "when was windows last updated"
+  },
+  {
+   "say": "was there a windows update recently",
+   "deed": "when was windows last updated"
+  },
+  {
+   "say": "does this computer have to reboot for an update",
+   "deed": "does my pc need a restart"
+  },
+  {
+   "say": "is my hard drive dying",
+   "deed": "is my disk healthy"
+  },
+  {
+   "say": "what shape is my ssd in",
+   "deed": "is my disk healthy"
+  },
+  {
+   "say": "is my pc running too hot",
+   "deed": "how hot is my pc"
+  },
+  {
+   "say": "tell me the temperature of the processor",
+   "deed": "how hot is my pc"
+  },
+  {
+   "say": "how bad has my laptop battery become",
+   "deed": "how worn is my battery"
+  },
+  {
+   "say": "is this battery worn",
+   "deed": "how worn is my battery"
+  },
+  {
    "say": "why has my machine become so slow",
    "deed": "what is slowing down my pc"
   },
@@ -1217,15 +1505,408 @@
    "deed": "which apps start with windows"
   },
   {
+   "say": "i want spotify to just be there on boot",
+   "deed": "start {app} with windows"
+  },
+  {
+   "say": "get discord going automatically at startup",
+   "deed": "start {app} with windows"
+  },
+  {
+   "say": "set up slack so it launches at login",
+   "deed": "start {app} with windows"
+  },
+  {
+   "say": "spotify does not have to start with my laptop",
+   "deed": "stop {app} from starting with windows"
+  },
+  {
+   "say": "ban discord from my startup programs",
+   "deed": "stop {app} from starting with windows"
+  },
+  {
+   "say": "enough of slack opening itself at boot",
+   "deed": "stop {app} from starting with windows"
+  },
+  {
+   "say": "have slack open when i log on to the computer",
+   "deed": "start {app} when the pc starts"
+  },
+  {
+   "say": "discord always shows up when i turn the pc on, stop it",
+   "deed": "stop {app} from starting when the pc starts"
+  },
+  {
+   "say": "what browser do web links go to",
+   "deed": "what is my default browser"
+  },
+  {
+   "say": "which program do pdf files open up in",
+   "deed": "which app opens pdf files"
+  },
+  {
+   "say": "i would like a different standard browser",
+   "deed": "change my default browser"
+  },
+  {
+   "say": "which printers can this computer use",
+   "deed": "which printers do I have"
+  },
+  {
+   "say": "tell me what printers are available here",
+   "deed": "which printers do I have"
+  },
+  {
+   "say": "list all the printers you can find",
+   "deed": "which printers do I have"
+  },
+  {
+   "say": "is anything left in the printer queue",
+   "deed": "what is in the print queue"
+  },
+  {
+   "say": "which documents are waiting for the printer",
+   "deed": "what is in the print queue"
+  },
+  {
+   "say": "has my print job finished yet",
+   "deed": "what is in the print queue"
+  },
+  {
+   "say": "the printer refuses to do anything",
+   "deed": "why is my printer not printing"
+  },
+  {
+   "say": "nothing comes out when I print",
+   "deed": "why is my printer not printing"
+  },
+  {
+   "say": "find out why the printer is offline",
+   "deed": "why is my printer not printing"
+  },
+  {
+   "say": "my printer quit working, what is the problem",
+   "deed": "why is my printer not printing"
+  },
+  {
+   "say": "remove all jobs from the printer",
+   "deed": "cancel all print jobs"
+  },
+  {
+   "say": "the queue is stuck, clear all the print jobs",
+   "deed": "cancel all print jobs"
+  },
+  {
+   "say": "halt the printer and drop all its jobs",
+   "deed": "cancel all print jobs"
+  },
+  {
    "say": "the program is hanging, kill it",
    "deed": "close the frozen app"
   },
   {
    "say": "shut down the app that stopped responding",
    "deed": "close the frozen app"
+  },
+  {
+   "say": "what programs did I leave running",
+   "deed": "which programs are running"
+  },
+  {
+   "say": "show me which apps are on right now",
+   "deed": "which programs are running"
+  },
+  {
+   "say": "everything that is open at the moment please",
+   "deed": "which programs are running"
+  },
+  {
+   "say": "is spotify on",
+   "deed": "is the app {app} running"
+  },
+  {
+   "say": "can you see if slack is still running",
+   "deed": "is the app {app} running"
+  },
+  {
+   "say": "did i leave blender running",
+   "deed": "is the app {app} running"
+  },
+  {
+   "say": "shut discord and start it again",
+   "deed": "relaunch the app {app}"
+  },
+  {
+   "say": "slack is acting up, reopen it",
+   "deed": "relaunch the app {app}"
+  },
+  {
+   "say": "switch obs studio off and on again",
+   "deed": "relaunch the app {app}"
+  },
+  {
+   "say": "my windows taskbar hangs",
+   "deed": "restart the taskbar"
+  },
+  {
+   "say": "the taskbar will not respond any more",
+   "deed": "restart the taskbar"
+  },
+  {
+   "say": "blender should get more of the processor",
+   "deed": "raise the priority of the app {app}"
+  },
+  {
+   "say": "up the priority for blender",
+   "deed": "raise the priority of the app {app}"
+  },
+  {
+   "say": "let spotify have a lower priority",
+   "deed": "lower the priority of the app {app}"
+  },
+  {
+   "say": "shut all the other programs",
+   "deed": "close all the other windows"
+  },
+  {
+   "say": "close the rest and keep this one",
+   "deed": "close all the other windows"
+  },
+  {
+   "say": "what res is my display at the moment",
+   "deed": "what is my screen resolution"
+  },
+  {
+   "say": "how many pixels does this monitor show",
+   "deed": "what is my screen resolution"
+  },
+  {
+   "say": "how many hertz does this display run",
+   "deed": "what is my refresh rate"
+  },
+  {
+   "say": "tell me my current hz",
+   "deed": "what is my refresh rate"
+  },
+  {
+   "say": "how many displays are hooked up",
+   "deed": "how many monitors do i have"
+  },
+  {
+   "say": "does windows detect my other monitor",
+   "deed": "how many monitors do i have"
+  },
+  {
+   "say": "is high dynamic range turned on",
+   "deed": "is hdr on"
+  },
+  {
+   "say": "can my display do hdr",
+   "deed": "is hdr on"
+  },
+  {
+   "say": "stretch my desktop over the two monitors",
+   "deed": "extend my displays"
+  },
+  {
+   "say": "i want both monitors to be separate, not the same",
+   "deed": "extend my displays"
+  },
+  {
+   "say": "put the same image on both displays",
+   "deed": "duplicate my displays"
+  },
+  {
+   "say": "let the tv mirror my monitor",
+   "deed": "duplicate my displays"
+  },
+  {
+   "say": "just use the primary monitor and nothing else",
+   "deed": "use only the main display"
+  },
+  {
+   "say": "one monitor only, my main",
+   "deed": "use only the main display"
+  },
+  {
+   "say": "turn my monitor picture on its side",
+   "deed": "rotate my screen"
+  },
+  {
+   "say": "i stood my monitor upright so rotate the display",
+   "deed": "rotate my screen"
+  },
+  {
+   "say": "the screen got flipped upside down, put it right",
+   "deed": "set my screen to landscape"
+  },
+  {
+   "say": "my desktop is sideways, turn it back",
+   "deed": "set my screen to landscape"
+  },
+  {
+   "say": "this monitor should be the primary one",
+   "deed": "make this my main display"
+  },
+  {
+   "say": "run the display at its top refresh rate",
+   "deed": "set my refresh rate to the highest"
+  },
+  {
+   "say": "bring the resolution back to normal",
+   "deed": "use the recommended resolution"
+  },
+  {
+   "say": "everything is blurry, go to the native res",
+   "deed": "use the recommended resolution"
+  },
+  {
+   "say": "what software have I got on this computer",
+   "deed": "what apps do I have installed"
+  },
+  {
+   "say": "show me a list of the programs I installed",
+   "deed": "what apps do I have installed"
+  },
+  {
+   "say": "which applications exist on this laptop",
+   "deed": "what apps do I have installed"
+  },
+  {
+   "say": "which of my programs takes up the most disk space",
+   "deed": "which apps are the biggest"
+  },
+  {
+   "say": "what software is filling up my drive",
+   "deed": "which apps are the biggest"
+  },
+  {
+   "say": "show me the largest programs on my pc",
+   "deed": "which apps are the biggest"
+  },
+  {
+   "say": "are any of my programs outdated",
+   "deed": "do my apps need updates"
+  },
+  {
+   "say": "is there newer software for anything I have installed",
+   "deed": "do my apps need updates"
+  },
+  {
+   "say": "get all of my programs on the newest version",
+   "deed": "update my apps"
+  },
+  {
+   "say": "upgrade all the software on this computer",
+   "deed": "update my apps"
+  },
+  {
+   "say": "remove Slack from this machine",
+   "deed": "uninstall {app}"
+  },
+  {
+   "say": "I do not need Blender on this pc anymore, uninstall it",
+   "deed": "uninstall {app}"
+  },
+  {
+   "say": "completely delete Spotify from my laptop",
+   "deed": "uninstall {app}"
+  },
+  {
+   "say": "please deinstall OBS Studio",
+   "deed": "uninstall {app}"
+  },
+  {
+   "say": "upgrade Blender",
+   "deed": "update the app {app}"
+  },
+  {
+   "say": "get Discord up to date",
+   "deed": "update the app {app}"
+  },
+  {
+   "say": "please install the newest version of Slack, mine is old, update it",
+   "deed": "update the app {app}"
+  },
+  {
+   "say": "is my Spotify outdated",
+   "deed": "is {app} up to date"
+  },
+  {
+   "say": "is there anything newer than my Blender version, check for an update",
+   "deed": "is {app} up to date"
+  },
+  {
+   "say": "does OBS Studio have a new version",
+   "deed": "is {app} up to date"
+  },
+  {
+   "say": "have I installed Slack",
+   "deed": "is {app} installed"
+  },
+  {
+   "say": "is Blender on this computer",
+   "deed": "is {app} installed"
+  }
+ ,
+  {
+   "say": "I'm going to demonstrate something, learn it",
+   "deed": "watch me do a task"
+  },
+  {
+   "say": "see how I do my expenses and remember the steps",
+   "deed": "watch me do a task"
+  },
+  {
+   "say": "let me train you on this",
+   "deed": "watch me do a task"
+  },
+  {
+   "say": "I'll do it once by hand and you copy me",
+   "deed": "watch me do a task"
+  },
+  {
+   "say": "keep looking at what I click so you learn it",
+   "deed": "watch me do a task"
+  },
+  {
+   "say": "which tasks did I demonstrate to you",
+   "deed": "what have I shown you"
   }
  ],
  "others": [
+  "teach me how to fold a shirt",
+  "show me how you would do it",
+  "watch this trailer with me",
+  "help me learn the piano",
+  "walk me through this contract",
+  "watch the price of this laptop",
+  "is the washing machine still running",
+  "is the ferry service running this weekend",
+  "this homework has a high priority",
+  "what should my top priority be",
+  "start the story again from the beginning",
+  "is the pharmacy still open",
+  "hide the taskbar in full screen",
+  "why does slack use so much battery",
+  "is photoshop open source",
+  "what are background programs",
+  "give excel a try",
+  "the other windows in the house need cleaning",
+  "what resolution should i export my video in",
+  "rotate this photo to the left",
+  "my new year resolution is to run more",
+  "which monitor should i buy for gaming",
+  "mirror my phone to the tv",
+  "extend my subscription by a month",
+  "duplicate this slide",
+  "use only the main ingredients",
+  "i only have one monitor at work",
+  "make this my main account",
+  "the video is upside down, can you fix the file",
+  "how does hdr work",
+  "what does refresh rate mean",
+  "turn the page sideways in word",
   "what's the best font for print",
   "what does serendipity mean",
   "i'll be back in a minute",
@@ -1293,7 +1974,27 @@
   "who is at the top of the premier league",
   "save the date cards wording for a june wedding",
   "delete old files to free up space",
-  "uninstall discord",
+  "what is the best graphics card for the money",
+  "postpone the windows update until friday",
+  "how hot does a pizza oven get",
+  "is peanut butter healthy",
+  "buy a bigger hard drive",
+  "what is the largest animal on earth",
+  "recommend a quiet pc case",
+  "how long does a phone battery live",
+  "how do I uninstall discord",
+  "remove discord from the taskbar",
+  "delete my spotify account",
+  "update my slack status",
+  "update the chart in excel",
+  "which app is best for editing videos",
+  "is there an update on the delivery",
+  "install the new shelf in the garage",
+  "delete the discord icon from my desktop",
+  "is the document up to date",
+  "which programs are open at the moment",
+  "update the title of this slide",
+  "uninstall the printer driver",
   "minimize the risk in this plan and rewrite it",
   "play a trick on my brother with me",
   "don't stop the music when i leave",
@@ -1301,6 +2002,16 @@
   "find me a plumber in leeds",
   "send an email to anna about the invoice",
   "our wifi was down all weekend",
+  "ping Dana about lunch",
+  "our provider raised the price of the internet",
+  "connect the tv to the wifi",
+  "why is this button not working",
+  "clear the cache in chrome",
+  "leave the group chat",
+  "what is a wireless charger",
+  "which dns server is the fastest",
+  "leave my wifi switched on",
+  "keep the laptop on the wifi",
   "turn it up at five when the news starts",
   "what does the tab key do in excel",
   "which printer should i buy for home",
@@ -1333,6 +2044,39 @@
   "why is my internet bill so high",
   "my car won't start in the cold",
   "the lake is frozen, can I skate on it",
+  "mute him on Discord",
+  "mute the channel in Slack",
+  "mute Spotify for five minutes",
+  "how can I mute Discord",
+  "turn down the job offer",
+  "the music at the party was too loud",
+  "which microphone is good for singing",
+  "what is the best power plan for a laptop",
+  "help me stay awake tonight",
+  "let the kids sleep again",
+  "keep the pc awake until the render is finished",
+  "my dog is making a strange noise",
+  "keep the window open",
+  "make a plan for the power outage",
+  "open slack when my meeting is over",
+  "why does spotify keep starting with windows",
+  "my startup is called spotify killer",
+  "remove discord from my phone",
+  "stop slack from sending me emails",
+  "which browser is best for privacy",
+  "how do i edit a pdf",
+  "change the browser tab color",
+  "start blender on the second screen",
+  "how do laser printers work",
+  "the printer ink at the store is too expensive",
+  "print a for loop in python",
+  "the line for the ride was endless",
+  "my sister sells art prints",
+  "cancel my magazine subscription",
+  "queue up some jazz",
+  "what printer would you buy for photos",
+  "set the printer up on my new network",
+  "order printer paper",
   "write an app that starts with windows"
  ]
 }

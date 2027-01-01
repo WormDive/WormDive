@@ -253,7 +253,7 @@ function inside(before, step, part) {
 }
 
 // Apps have these too, so after an app is named they are not about Windows.
-const OF_AN_APP = new Set(['settings', 'search', 'dark mode', 'light mode', 'brightness', 'cancel', 'speakers', 'microphone', 'play', 'pause', 'folder', 'music', 'files', 'mail', 'calendar']);
+const OF_AN_APP = new Set(['display', 'screens', 'print', 'settings', 'search', 'dark mode', 'light mode', 'brightness', 'cancel', 'speakers', 'microphone', 'input', 'play', 'pause', 'folder', 'music', 'files', 'mail', 'calendar']);
 
 function parseCommand(raw) {
   let text = begin(raw);

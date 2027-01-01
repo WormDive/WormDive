@@ -16,6 +16,8 @@ const HINT = 0.002;
 // How close two names have to be to mean the same, and how much closer than the next one.
 const LIKE = 0.55, APART = 0.2;
 const REPEATS = 90_000;
+// Where a longer request goes on with something else. A part alone is less certain than the whole.
+const PARTED = /[.!?;:,\n]+\s*|\s(?:and|then|so|but|because)\s/i, IN_PART = 0.3;
 // A second request, a condition, a number, somebody's exact words, or the end of all work need more than one known action.
 const MORE = /\b(?:and then|then|unless|until|whenever|as soon as|except|instead of|but (?:not|don.?t|leave|keep)|(?:power|shut|turn)(?:ing)? (?:it |this |everything )?(?:off|down) (?:in|at|later|after|when|tonight)|power(?:ing)? (?:off|down)|restart|reboot|shutdown|log ?(?:off|out))\b|["“”\d]|\n|^(?:please\s+)?(?:do not|don.?t|never)\b/i;
 // Something that is to happen only later is not to be done now: "lock the PC when nobody uses it".
@@ -78,6 +80,21 @@ class Meaning {
     if (data.length !== (deeds.length + 1) * SIZE || starts.length !== deeds.length + 1) throw new Error('The trained numbers do not belong to these deeds.');
     Object.assign(this, { deeds, starts, sizes, file, numbers: new Int8Array(data.buffer, data.byteOffset, data.length), last: null });
     this.items = this.read();
+    // The same for the kinds of work that need tools of their own. Without these numbers only key words decide about that.
+    try {
+      const { kinds, starts, sizes } = JSON.parse(readFileSync(path.join(folder, 'groups.json'), 'utf8')), data = readFileSync(path.join(folder, 'groups.bin'));
+      if (data.length === (kinds.length + 1) * SIZE && starts.length === kinds.length + 1) this.groups = { kinds, starts, sizes, numbers: new Int8Array(data.buffer, data.byteOffset, data.length) };
+    } catch { /* An older folder has none. */ }
+  }
+
+  // How likely a request needs each kind of work, such as { web: 0.9, games: 0.01 }. Null when that cannot be told.
+  // In a long one a single part often says it: “I have a day off, so book us a table, somewhere near”.
+  groupsOf(raw) {
+    const text = plain(raw), { groups } = this;
+    if (!groups || !text || !this.sense.of(text)) return null;
+    const chances = (part) => likely(features(this.sense, part), groups.numbers, groups.starts, groups.sizes);
+    const parts = text.split(PARTED).map((part) => plain(part)).filter((part) => words(part).length > 2).slice(0, 12), whole = chances(text), each = parts.length > 1 ? parts.map(chances) : [];
+    return Object.fromEntries(groups.kinds.map((kind, i) => [kind, Math.max(whole[i + 1], ...each.map((part) => part[i + 1] * IN_PART))]));
   }
 
   read() {
@@ -186,7 +203,11 @@ class Meaning {
 
   deedOf(steps, parse) {
     if (!steps?.length || steps.length > 2) return null;
-    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate, step.act, step.source, step.until]));
+    const kind = (list) => JSON.stringify(list?.map((step) => [step.do, step.keys, step.do === 'open_app' ? !!step.new === step.new && step.new : step.target, step.change ?? Math.sign(step.amount ?? 0), step.to, step.translate, step.act, step.source, step.until,
+      // “Spotify off” is not the whole list, and the browser is not the app for pictures.
+      ['startup', 'opener', 'default app'].includes(step.target) && step.text,
+      // A named network or website is more than the plain deed.
+      ['join wifi', 'ping'].includes(step.target) && !!step.text]));
     this.kinds ??= this.deeds.filter((deed) => !['again', 'less'].includes(deed.do)).map((deed) => ({ deed, kind: kind(parse(deed.do.replace('{app}', 'Blender'))) }));
     const own = kind(steps);
     return this.kinds.find((entry) => entry.kind === own)?.deed ?? null;
@@ -200,7 +221,8 @@ class Meaning {
     const text = plain(raw), deed = this.deedOf(steps, parse);
     if (!deed || !text || MORE.test(text) || LATER.test(text) || words(text).length < 2 || words(text).length > 18) return null;
     if (!deed.app) return this.speaksOf(text, deed) && this.keep(text, deed.do) ? deed.do : null;
-    const reading = this.readings(text, [steps[0].target]).find(({ app }) => app);
+    // What Windows itself does for an app has its name in the text.
+    const reading = this.readings(text, [steps[0].do === 'pc' ? steps[0].text ?? '' : steps[0].target]).find(({ app }) => app);
     return reading && this.speaksOf(reading.text, deed) && this.keep(reading.text, deed.do) ? deed.do : null;
   }
 
@@ -208,4 +230,4 @@ class Meaning {
   wrong(text) { this.keep(text, null); }
 }
 
-module.exports = { Meaning, LATER, features, likely, plain, SIZE, HASHED };
+module.exports = { Meaning, LATER, features, likely, plain, SIZE };

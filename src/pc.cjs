@@ -7,6 +7,16 @@ const { runs } = require('./files.cjs');
 const { fileWork } = require('./file-work.cjs');
 const { calendar, mail, unread } = require('./outlook.cjs');
 const { rank } = require('./match.cjs');
+const { Programs } = require('./programs.cjs');
+const { health } = require('./pc-health.cjs');
+const { Mixer } = require('./mixer.cjs');
+const { Power } = require('./power.cjs');
+const { Startup } = require('./startup.cjs');
+const { Openers } = require('./openers.cjs');
+const { displayText } = require('./display-words.cjs');
+const { Displays } = require('./displays.cjs');
+const { Network } = require('./network.cjs');
+const { Printers } = require('./printers.cjs');
 
 // What the PC itself can do, without a click and without an AI.
 // Each answer starts with a capital letter and is said to the user as it is.
@@ -59,8 +69,17 @@ function calculate(text) {
 }
 
 class Pc {
-  // files and copies: many files and older copies. watcher: waits for what happens later. reminders, clipboard: () => text, open: opens an address of Windows, downloads: the folder, folder: name => path, openFile
-  constructor(options) { Object.assign(this, { run: call, now: Date.now }, options); }
+  // installed: the apps on this PC. files and copies: many files and older copies. watcher: waits for what happens later. apps: () => the installed apps, reminders, clipboard: () => text, open: opens an address of Windows, downloads: the folder, folder: name => path, openFile
+  constructor(options) {
+    Object.assign(this, { run: call, now: Date.now }, options);
+    this.mixer ??= new Mixer(this);
+    this.power ??= new Power(this);
+    this.displays ??= new Displays({ native: this.native, current: () => this.display?.() });
+    this.programs ??= new Programs({ native: this.native, apps: this.apps });
+    this.startup = new Startup(this);
+    // Windows 11 has a page for each app among the default apps.
+    this.openers = new Openers({ native: this.native, open: this.open, newer: Number(os.release().split('.')[2]) >= 22000 });
+  }
 
   async do(step, ask) {
     const { target, text = '', amount, change } = step;
@@ -140,11 +159,13 @@ class Pc {
       case 'heard': return this.hearing.answer(step);
       case 'record': return this.record(step.act, step.source);
       case 'diary': return this.watcher.do(step.act);
+      case 'showing': case 'unlearn': return this.showing.do(step, (question) => ask(question, false));
       case 'moments': return this.moments.do(step.act, step);
       // An AI can only save, and only while the user keeps the moments.
       case 'clip': return this.moments.do('save', { seconds: amount, sound: text === 'sound' });
       case 'screenshot': return this.screenshot(/^(?:window|all)$/.test(text) ? text : 'screen', !!step.meanwhile);
       case 'translate': return this.interpret(step.to);
+      case 'live': return this.live(change, (question) => ask(question, true));
       case 'mail': { const own = await this.unread?.(); return own ? unread(own) : mail((script) => this.shell(script)); }
       case 'memory': return 'This PC has ' + Math.round(os.totalmem() / 2 ** 30) + ' GB of memory, and ' + Math.round(os.freemem() / 2 ** 30) + ' GB of it is free.';
       case 'processor': return 'The processor is ' + os.cpus()[0].model.trim().replace(/\s+/g, ' ') + '.';
@@ -157,10 +178,18 @@ class Pc {
         const { wireless, address, speed } = await this.native.request('machine', { act: 'network' });
         return !address ? 'This PC is not connected to a network.' : 'You’re connected by ' + (wireless ? 'Wi-Fi' : 'cable') + (speed > 0 ? ' at ' + (speed >= 1000 ? speed / 1000 + ' gigabits' : speed + ' megabits') + ' a second' : '') + '. This PC’s address in your network is ' + address + '.';
       }
-      case 'startup': {
-        const names = await this.native.request('machine', { act: 'startup' });
-        return names.length ? names.length + (names.length === 1 ? ' app starts' : ' apps start') + ' with Windows: ' + names.slice(0, 15).join(', ') + (names.length > 15 ? ', and ' + (names.length - 15) + ' more' : '') + '.' : 'No app starts with Windows.';
+      case 'networks': case 'join wifi': case 'leave wifi': case 'internet': case 'ping': case 'clear dns': return (this.network ??= new Network(this)).do(target, text);
+      case 'startup': return this.startup.do(step, ask);
+      case 'opener': return this.openers.tell(text);
+      case 'default app': return this.openers.change(step);
+      case 'installed': case 'app sizes': case 'updates': case 'install': case 'uninstall': case 'update': return this.installed.do(step, ask);
+      case 'screens': return this.displays.tell(step);
+      case 'display': {
+        const wanted = step.act ? step : displayText(text, step.display);
+        if (!wanted) throw new Error('Name what to change: a resolution such as 1920x1080, a rate such as 144 Hz, portrait or landscape, main, only, off, extend, or duplicate.');
+        return this.displays.do(wanted, ask);
       }
+      case 'programs': case 'running': case 'service': case 'end program': case 'priority': case 'taskbar': return this.programs.do(step, ask);
       case 'frozen': {
         const [stuck] = await this.native.request('machine', { act: 'frozen' });
         if (!stuck) return 'Every app is answering, so nothing was closed.';
@@ -169,6 +198,10 @@ class Pc {
         const closed = await this.native.request('machine', { act: 'end', process: stuck.process });
         return closed.length ? 'Closed ' + name + '.' : name + ' is answering again, so it stays open.';
       }
+      case 'printers': case 'print queue': case 'printer problem': case 'default printer': case 'cancel prints': case 'print':
+        return (this.printing ??= new Printers({ native: this.native, folder: this.folder })).do(step, ask);
+      case 'graphics card': case 'windows version': case 'windows updates': case 'disk health': case 'temperature': case 'battery wear': return health(this.native, target, text);
+      case 'disk use': return this.disk.do(step, this.folder);
       case 'name': return 'This PC is called ' + os.hostname() + '.';
       case 'uptime': return 'This PC has been on for ' + lasting(os.uptime() * 1000) + '.';
       case 'wifi': case 'bluetooth': {
@@ -176,6 +209,8 @@ class Pc {
         return this.radio(target, change === 'off' ? 'Off' : 'On');
       }
       case 'speakers': return this.speakers(text);
+      case 'app sound': case 'mixer': case 'input': case 'microphones': return this.mixer.run(step);
+      case 'power': case 'power plan': case 'awake': return this.power.run(step);
       default: throw new Error('Unknown request to the PC.');
     }
   }

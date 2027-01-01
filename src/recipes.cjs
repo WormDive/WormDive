@@ -4,6 +4,7 @@ const { desktopTools } = require('./protocol.cjs');
 const { ByHand } = require('./by-hand.cjs');
 const { distance } = require('./match.cjs');
 const { nearest } = require('./nearest.cjs');
+const watchMe = require('./watch-me.cjs');
 
 const STEP = desktopTools.run_plan.schema.shape.steps.element;
 const FIELDS = Object.keys(STEP.shape);
@@ -131,6 +132,8 @@ const MAYBE = '(?:(?:' + [...LOOSE].join('|') + ') )*';
 
 function valid(item) {
   if (item.kind !== 'recipe') return true;
+  // What the user showed has blanks of its own.
+  if (item.watched) return watchMe.checkWatched(item);
   try {
     const { say, steps, fills, slots } = item;
     if (![say, steps, fills, slots].every(Array.isArray) || !steps.length || steps.length > 20 || !say.every((part) => typeof part === 'string' || slots[part])) return false;
@@ -196,14 +199,16 @@ class Recipes {
   constructor(skills) { this.skills = skills; }
 
   list() {
-    return this.skills.list('recipe').map((item) => ({ id: item.id, name: wording(item), steps: item.steps.length, ready: item.ready && item.score.fails < 2, ...item.score, earlier: item.versions?.length ?? 0 }));
+    return this.skills.list('recipe').map((item) => ({ id: item.id, name: item.watched?.name ?? wording(item), steps: item.steps.length, ...(item.shown && { shown: true }), ready: item.ready && item.score.fails < 2, ...item.score, earlier: item.versions?.length ?? 0 }));
   }
 
   match(request, name) {
     if (request.length > 1500 || /\n/.test(request.trim())) return null;
     const list = ask(request, name);
     if (!list.length) return null;
-    const found = this.skills.list('recipe').filter(({ ready, score }) => ready && score.fails < 2)
+    const shown = watchMe.match(this.skills.list('recipe'), request.slice(list[0].from));
+    if (shown) return shown;
+    const found = this.skills.list('recipe').filter(({ ready, score, watched }) => ready && score.fails < 2 && !watched)
       .map((recipe) => ({ recipe, ...(fit(recipe, request, list) ?? fitTurned(recipe, request, list)) })).filter(({ steps }) => steps)
       .map((entry) => ({ ...entry, fixed: entry.recipe.say.filter((part) => typeof part === 'string').length })).sort((a, b) => b.fixed - a.fixed || b.recipe.score.wins - a.recipe.score.wins);
     if (!found.length || found[1]?.fixed === found[0].fixed && !same(found[0].steps, found[1].steps)) return null;
@@ -214,7 +219,7 @@ class Recipes {
     const made = recipeFrom(task);
     if (!made) return null;
     const { skills } = this, shape = (slots) => slots.map(({ text }) => !!text);
-    const old = skills.list('recipe').find((item) => same(item.say, made.say) && same(shape(item.slots), shape(made.slots)));
+    const old = skills.list('recipe').find((item) => !item.watched && same(item.say, made.say) && same(shape(item.slots), shape(made.slots)));
     if (!old) {
       const item = skills.add('recipe', made);
       await skills.save();
@@ -254,6 +259,7 @@ class Recipes {
     const found = near ? near.slice(0, 2).map(({ entry }) => entry) : this.sharing(request, all, (recipe) => fixed(recipe) + ' ' + appsOf(recipe));
     if (!found.length) return '';
     return 'Steps for run_plan that worked before for similar requests on this PC. Use what fits, fill in the blanks, and trust what the app shows now:\n' + found.map(({ recipe }) => {
+      if (recipe.watched) return watchMe.outline(recipe);
       const steps = recipe.steps.map((step) => ({ ...step }));
       for (const { step, field, slot } of recipe.fills) steps[step][field] = recipe.slots[slot].text ? '{text}' : '{name}';
       // What was done by position means nothing to the AI, apart from the names in it.

@@ -328,6 +328,12 @@ class AppMaps {
     return found;
   }
 
+  // What an app had the last times it was in front, newest first.
+  names(app, most = 60) {
+    const key = this.on() && [...this.apps.keys()].find((name) => score(app, name) >= 88 || score(name, app) >= 88);
+    return key ? [...this.apps.get(key)].reverse().slice(0, most).map(([name, { kind, by }]) => kind + ' “' + name + '”' + (by ? ' by “' + by + '”' : '')) : [];
+  }
+
   clear() { this.apps.clear(); this.clicked = null; return this.write(); }
 
   save() {

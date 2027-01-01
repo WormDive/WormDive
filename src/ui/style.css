@@ -165,8 +165,11 @@ article.card:not(.tab-head), #macro-editor { display: grid; gap: 9px; }
 .bubble-controls svg, .mic-stop svg { width: 15px; height: 15px; }
 .bubble-controls button:hover:not(:disabled), .bubble-controls button[aria-expanded=true] { background: #393033; }
 .bubble-controls button[aria-pressed=true] { background: #552c31; color: #ffd0cb; }
-.bubble-controls #hud-record[aria-pressed=true] { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bubble-controls #hud-live:not([hidden]), .bubble-controls #hud-record[aria-pressed=true] { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .bubble-controls #hud-record[aria-pressed=true] circle:last-child { fill: #ff6f68; }
+.bubble-controls #hud-showing:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 9px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bubble-controls #hud-showing.looks-away { background: #393033; color: #b9aaac; }
+.bubble-controls #hud-showing.looks-away circle { display: none; }
 .bubble-controls .danger { background: #60292e; color: #ffe0dc; }
 .hud-request, .hud-composer { padding: 8px 13px 11px; border-top: 1px solid #3b3538; }
 .hud-request p { max-height: 58px; white-space: pre-line; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; }

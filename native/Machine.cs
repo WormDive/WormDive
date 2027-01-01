@@ -45,9 +45,22 @@ internal static class Machine
             case "volume": return SoundState.Volume(request.ContainsKey("microphone"), request.ContainsKey("to") ? request["to"] : null, request.ContainsKey("mute") ? request["mute"] : null);
             case "outputs": return SoundState.Outputs();
             case "output": SoundState.Use((string)request["output"]); return true;
+            case "display": return Displays.Do(request);
             case "busy": return Busy();
             case "network": return Network();
-            case "startup": return Startup();
+            case "wireless": return Wireless.Do(request);
+            case "line": return Line.Do(request);
+            case "printers": case "default printer": case "cancel prints": case "printable": case "print": case "printing": return Printers.Do(request);
+            case "startup": return Startup.Do(request);
+            case "mixer": return SoundState.Mixer(request);
+            case "inputs": return SoundState.Inputs();
+            case "power": return Power.Do(request);
+            case "programs": case "endProgram": case "priority": case "taskbar": case "services": return Programs.Do(request);
+            case "opener": return Openers.Of((System.Collections.IEnumerable)request["types"]);
+            case "registered": return Openers.Registered();
+            case "installed": return Installed.List((bool)request["sizes"]);
+            case "uninstall": return Installed.Remove((string)request["id"]);
+            case "uninstalled": return Installed.Removed((string)request["id"]);
             case "frozen": return Frozen(0);
             // Only one that still does not answer. An app that has come back keeps its work.
             case "end": return Frozen(Convert.ToInt32(request["process"]));
@@ -59,14 +72,18 @@ internal static class Machine
     // What takes the most of the processor right now and of the memory. The parts of one app count together.
     private static object Busy()
     {
-        var first = new Dictionary<int, double>();
-        foreach (Process one in Process.GetProcesses()) using (one) try { first[one.Id] = one.TotalProcessorTime.TotalMilliseconds; } catch (Exception) { }
+        // Reading hundreds of them takes a while, so each one has its own span.
+        var first = new Dictionary<int, double[]>();
         var clock = Stopwatch.StartNew();
+        // Windows tells the time of its own services and of other users only in the sum of all.
+        long idle, kernel, user, idleThen, kernelThen, userThen;
+        bool known = GetSystemTimes(out idle, out kernel, out user);
+        foreach (Process one in Process.GetProcesses()) using (one) { double time = Worked(one.Id); if (time >= 0) first[one.Id] = new[] { time, clock.Elapsed.TotalMilliseconds }; }
         System.Threading.Thread.Sleep(700);
-        double span = clock.Elapsed.TotalMilliseconds * Environment.ProcessorCount, all = 0;
+        double all = 0;
         var work = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var memory = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (Process one in Process.GetProcesses())
             using (one)
                 try
@@ -76,19 +93,39 @@ internal static class Machine
                     double size;
                     memory.TryGetValue(name, out size);
                     memory[name] = size + one.PrivateMemorySize64 / 1048576.0;
-                    if (!names.ContainsKey(name)) { string title = null; try { title = one.MainModule.FileVersionInfo.FileDescription; } catch (Exception) { } if (!String.IsNullOrEmpty(title)) names[name] = title.Trim(); }
-                    double before, sum;
-                    if (!first.TryGetValue(one.Id, out before)) continue;
-                    double used = Math.Max(0, one.TotalProcessorTime.TotalMilliseconds - before) * 100 / span;
+                    if (!names.ContainsKey(name)) names[name] = one.Id;
+                    double sum;
+                    double[] before;
+                    double time = Worked(one.Id);
+                    if (time < 0 || !first.TryGetValue(one.Id, out before)) continue;
+                    double used = Math.Max(0, time - before[0]) * 100 / Math.Max(1, (clock.Elapsed.TotalMilliseconds - before[1]) * Environment.ProcessorCount);
                     work.TryGetValue(name, out sum);
                     work[name] = sum + used;
                     all += used;
                 }
                 catch (Exception) { }
-        return new { percent = (int)Math.Round(Math.Min(100, all)), processor = Top(work, names, 1), memory = Top(memory, names, 100) };
+        // The time of the kernel includes the idle time.
+        if (known && GetSystemTimes(out idleThen, out kernelThen, out userThen) && kernelThen + userThen > kernel + user)
+            all = 100.0 * (1 - (double)(idleThen - idle) / (kernelThen + userThen - kernel - user));
+        return new { percent = (int)Math.Round(Math.Max(0, Math.Min(100, all))), processor = Top(work, names, 1), memory = Top(memory, names, 100) };
     }
 
-    private static List<object> Top(Dictionary<string, double> all, Dictionary<string, string> names, double least)
+    [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int process);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] private static extern bool GetProcessTimes(IntPtr process, out long began, out long ended, out long kernel, out long user);
+
+    // How long a program has used the processor, in milliseconds, or -1 when Windows does not tell. The way of .NET fails for most services, and each failure is slow.
+    private static double Worked(int process)
+    {
+        IntPtr handle = OpenProcess(0x1000, false, process);
+        if (handle == IntPtr.Zero) return -1;
+        try { long began, ended, kernel, user; return GetProcessTimes(handle, out began, out ended, out kernel, out user) ? (kernel + user) / 10000.0 : -1; }
+        finally { CloseHandle(handle); }
+    }
+
+    private static List<object> Top(Dictionary<string, double> all, Dictionary<string, int> names, double least)
     {
         var order = new List<KeyValuePair<string, double>>(all);
         order.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b) { return b.Value.CompareTo(a.Value); });
@@ -96,7 +133,10 @@ internal static class Machine
         foreach (KeyValuePair<string, double> one in order)
         {
             if (top.Count == 3 || one.Value < least) break;
-            top.Add(new { name = names.ContainsKey(one.Key) ? names[one.Key] : one.Key, amount = Math.Round(one.Value) });
+            // Only for these, because asking every program for its full name takes seconds.
+            string title = null;
+            try { using (Process it = Process.GetProcessById(names[one.Key])) title = it.MainModule.FileVersionInfo.FileDescription; } catch (Exception) { }
+            top.Add(new { name = String.IsNullOrEmpty(title) ? one.Key : title.Trim(), amount = Math.Round(one.Value) });
         }
         return top;
     }
@@ -116,29 +156,6 @@ internal static class Machine
         return new { wireless = false, address = (string)null, speed = 0 };
     }
 
-    // What starts with Windows and is not switched off in the Task Manager.
-    private static object Startup()
-    {
-        const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run", Said = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
-        var names = new List<string>();
-        // Programs for older versions of Windows have a place of their own.
-        foreach (string[] place in new[] { new[] { Run, "Run" }, new[] { Run.Replace(@"Software\", @"Software\WOW6432Node\"), "Run32" } })
-        foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
-            using (RegistryKey key = root.OpenSubKey(place[0]))
-            using (RegistryKey said = root.OpenSubKey(Said + place[1]))
-                if (key != null) foreach (string name in key.GetValueNames()) if (name.Length > 0 && Starts(said, name) && !names.Contains(name)) names.Add(name);
-        using (RegistryKey said = Registry.CurrentUser.OpenSubKey(Said + "StartupFolder"))
-            foreach (string file in System.IO.Directory.GetFiles(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "*.lnk"))
-                if (Starts(said, System.IO.Path.GetFileName(file))) names.Add(System.IO.Path.GetFileNameWithoutExtension(file));
-        return names;
-    }
-
-    private static bool Starts(RegistryKey said, string name)
-    {
-        var state = said == null ? null : said.GetValue(name) as byte[];
-        return state == null || state.Length == 0 || (state[0] & 1) == 0;
-    }
-
     private static object Frozen(int end)
     {
         var found = new List<object>();
@@ -146,7 +163,8 @@ internal static class Machine
             using (one)
                 try
                 {
-                    if (one.MainWindowHandle == IntPtr.Zero || one.Id == Process.GetCurrentProcess().Id || end != 0 && one.Id != end || !IsHungAppWindow(one.MainWindowHandle)) continue;
+                    // Another one that ends meanwhile is no reason to fail.
+                    if (end != 0 && one.Id != end || one.MainWindowHandle == IntPtr.Zero || one.Id == Process.GetCurrentProcess().Id || !IsHungAppWindow(one.MainWindowHandle)) continue;
                     found.Add(new { process = one.Id, title = one.MainWindowTitle, app = one.ProcessName });
                     if (end != 0) one.Kill();
                 }

@@ -103,4 +103,4 @@ function doubtIn(answer, tone, { since, ever, trouble = '' }) {
   return tone && !since ? ONCE_MORE[tone] + rest : '';
 }
 
-module.exports = { Remarks, toneOf, doubtIn, claims, TELLS };
+module.exports = { Remarks, toneOf, doubtIn, TELLS };

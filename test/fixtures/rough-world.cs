@@ -12,6 +12,8 @@ internal static class Rough
     private static readonly string[] Games = { "grid", "pop", "walk", "fight" };
     private static readonly string[] Roughs = { "none", "frames", "drops", "slow30", "delay", "lagjump", "accel", "zoom", "zoomhold", "recoil", "shrink", "cover", "level", "countdown", "late", "fov50", "fov70", "fov110", "fov120", "small", "wide", "sight", "split", "merge", "vanish", "step", "tremble", "specks", "squash", "invert", "wall" };
     private static bool trace;
+    private static double off = 1;
+    private static bool upsideNow;
 
     private static void Main(string[] args)
     {
@@ -19,7 +21,7 @@ internal static class Rough
         trace = wanted.Remove("trace");
         var known = wanted.Remove("known");
         double only = -1, onlySpeed = -1;
-        foreach (string arg in args) { if (arg.StartsWith("seed=")) { only = double.Parse(arg.Substring(5), Plain); wanted.Remove(arg); } if (arg.StartsWith("speed=")) { onlySpeed = double.Parse(arg.Substring(6), Plain); wanted.Remove(arg); } }
+        foreach (string arg in args) { if (arg.StartsWith("seed=")) { only = double.Parse(arg.Substring(5), Plain); wanted.Remove(arg); } if (arg.StartsWith("off=")) { off = double.Parse(arg.Substring(4), Plain); wanted.Remove(arg); } if (arg == "upside") { upsideNow = true; wanted.Remove(arg); } if (arg.StartsWith("speed=")) { onlySpeed = double.Parse(arg.Substring(6), Plain); wanted.Remove(arg); } }
         bool anyGame = false, anyRough = false;
         foreach (string one in Games) if (wanted.Contains(one)) anyGame = true;
         foreach (string one in Roughs) if (wanted.Contains(one)) anyRough = true;
@@ -43,12 +45,12 @@ internal static class Rough
         int count = game == "grid" || game == "walk" ? 3 : 1;
         double begins = rough == "countdown" ? 3500 : 0;
         for (int i = 0; i < count; i++) things.Add(New(game, rough, random, things, begins, true));
-        var pilot = new Pilot(Pilot.Way.Camera, hold ? Pilot.Fire.Hold : Pilot.Fire.Tap, wide, 90, known ? focal * speed : 0, known ? focal * speed * upside : 0, known ? delay + step : 0) { High = high };
+        var pilot = new Pilot(Pilot.Way.Camera, hold ? Pilot.Fire.Hold : Pilot.Fire.Tap, wide, 90, known ? focal * speed * off : 0, known ? focal * speed * upside * off * (upsideNow ? -1 : 1) : 0, known ? delay + step : 0, known ? focal / wide * 2 : 0) { High = high };
         var screen = new Queue<Shown>();
         var inputs = new Queue<double[]>();
         double tick = 0, fired = 0, firedOn = 0, onTime = 0, inView = 0, wrongWay = 0, last = 0, longest = 0, lastGood = 0, turned = 0, measured = -1, firstRatio = 0, zoomUntil = -1, nextZoom = 6000, unmeasured = 0, wasGain = 0, wildest = 0;
         int shots = 0, hits = 0, again = 0, spins = 0, spinning = 0;
-        double until = 30000;
+        double until = 30000, fifth = 30000;
         bool down = false;
         Shown now = null;
         for (double time = 0; time < until; time += 1)
@@ -100,8 +102,8 @@ internal static class Rough
                     bool hit = Hit(thing, viewX, viewY);
                     if (i == 0 || hit) { }
                     if (hold) { if (hit) { onTime += passed; if (down) { thing.Life -= passed; firedOn += passed; } } }
-                    else if (hit && shotNow > 0) { hits++; shotNow--; shots++; lastGood = time; things[i] = New(game, rough, random, things, time, false); continue; }
-                    if (hold && thing.Life <= 0) { hits++; things[i] = New(game, rough, random, things, time, false); }
+                    else if (hit && shotNow > 0) { hits++; if (hits == 5) fifth = time; shotNow--; shots++; lastGood = time; things[i] = New(game, rough, random, things, time, false); continue; }
+                    if (hold && thing.Life <= 0) { hits++; if (hits == 5) fifth = time; things[i] = New(game, rough, random, things, time, false); }
                 }
                 shots += shotNow;
                 // The sight goes up with each shot and comes back.
@@ -137,8 +139,8 @@ internal static class Rough
             wasDown = act.Down;
         }
         wasDown = false;
-        Console.WriteLine(string.Format(Plain, "{{\"game\":\"{0}\",\"rough\":\"{1}\",\"speed\":{2},\"seed\":{3},\"shots\":{4},\"hits\":{5},\"clean\":{6:0.00},\"on\":{7:0.00},\"longest\":{8:0},\"wrong\":{9:0.0},\"turned\":{10:0.0},\"measured\":{11:0},\"ratio\":{12:0.00},\"ratioY\":{13:0.00},\"again\":{14},\"unmeasured\":{15:0},\"spins\":{16},\"said\":[{17},{18}],\"end\":{19:0.00},\"lag\":{20:0}}}",
-            game, rough, speed, seed, shots, hits, hold ? (fired > 0 ? firedOn / fired : 0) : shots > 0 ? (double)hits / shots : 0, inView > 0 ? onTime / inView : 0, longest, wrongWay, turned, measured, firstRatio, pilot.GainY * upside / (usual * speed), again, unmeasured, spins, pilot.Hits, pilot.Misses, pilot.GainX / (usual * speed), pilot.Lag - delay));
+        Console.WriteLine(string.Format(Plain, "{{\"game\":\"{0}\",\"rough\":\"{1}\",\"speed\":{2},\"seed\":{3},\"shots\":{4},\"hits\":{5},\"clean\":{6:0.00},\"on\":{7:0.00},\"longest\":{8:0},\"wrong\":{9:0.0},\"turned\":{10:0.0},\"measured\":{11:0},\"ratio\":{12:0.00},\"ratioY\":{13:0.00},\"again\":{14},\"unmeasured\":{15:0},\"spins\":{16},\"said\":[{17},{18}],\"end\":{19:0.00},\"lag\":{20:0},\"fifth\":{21:0}}}",
+            game, rough, speed, seed, shots, hits, hold ? (fired > 0 ? firedOn / fired : 0) : shots > 0 ? (double)hits / shots : 0, inView > 0 ? onTime / inView : 0, longest, wrongWay, turned, measured, firstRatio, pilot.GainY * upside / (usual * speed), again, unmeasured, spins, pilot.Hits, pilot.Misses, pilot.GainX / (usual * speed), pilot.Lag - delay, fifth));
     }
     private static bool wasDown;
 

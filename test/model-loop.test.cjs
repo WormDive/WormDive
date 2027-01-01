@@ -253,7 +253,7 @@ test('a chat that turns into work gets the tools for it', async () => {
 
 test('tools for drawing and games come only with such a request, and can still be reached', async () => {
   const names = (request) => request.tools.map(({ name }) => name);
-  const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'click', input: '{}' }), done],
+  const plain = run([() => call('more_tools', { tool: 'react' }), () => call('more_tools', { tool: 'react', input: '{"seconds":1}' }), () => call('more_tools', { tool: 'fly', input: '{}' }), done],
     { prompt: 'Open Notepad', runTool: async (_session, name, args) => { ran.push([name, args]); return { text: { performed: true } }; } }), ran = [];
   assert.equal(await plain.result, 'Done');
   assert.ok(names(plain.requests[0]).includes('more_tools') && !names(plain.requests[0]).some((name) => ['draw_picture', 'react'].includes(name)));

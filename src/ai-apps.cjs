@@ -134,4 +134,4 @@ async function sendToAi(text, installed, ask) {
   return { answer: 'Okay, I’ll leave it.' };
 }
 
-module.exports = { askedAi, sendToAi, aiApps };
+module.exports = { askedAi, sendToAi };

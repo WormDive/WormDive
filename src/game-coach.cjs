@@ -31,4 +31,4 @@ function adviceIn(text, dials) {
   return { change: { [said.setting]: value }, why: String(said.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 140) };
 }
 
-module.exports = { SYSTEM, TACTICS, questionFor, adviceIn };
+module.exports = { SYSTEM, questionFor, adviceIn };

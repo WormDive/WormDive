@@ -152,7 +152,7 @@ test('later parts need only their new shapes', () => {
   assert.deepEqual([picture.pencil, picture.width, picture.shapes[0].color, picture.shapes[1].color, picture.open], ['Pencil', 100, '#ff0000', 'blue', undefined]);
   session.canvas.open = false;
   assert.equal(sketched(session, input).shapes[0].color, undefined, 'A new drawing takes the color that is picked');
-  assert.throws(() => sketched({}, input), /Give area/);
+  assert.throws(() => sketched({}, { fix: [{ shape: 1 }] }), /Give shapes/);
 });
 
 test('a picture asked for in other words can go in parts too', async () => {

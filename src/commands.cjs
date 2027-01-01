@@ -10,8 +10,8 @@ const HEAD = 3000, TAIL = 9000, JOBS = 5;
 // Commands that only read. Everything else counts as a change, so an unknown program is never taken for harmless.
 const READS = {
   powershell: new Set(('gci ls dir gc cat type gi gp sls select-string where-object where ? select-object select sort-object sort measure-object measure group-object group format-table ft format-list fl format-wide fw out-string ' +
-    'ps gps gsv gcm pwd gl cd sl chdir set-location push-location pushd pop-location popd test-path resolve-path split-path join-path convertto-json convertfrom-json convertto-csv convertfrom-csv import-csv write-output echo write-host compare-object diff').split(' ')),
-  bash: new Set('ls cat head tail wc grep egrep fgrep rg cut tr uniq sort find stat file du df pwd echo printf basename dirname realpath readlink diff cmp md5sum sha1sum sha256sum sed awk jq cd true tac nl column comm uname date'.split(' ')),
+    'ps gps gsv gcm pwd gl cd sl chdir set-location push-location pushd pop-location popd test-path resolve-path split-path join-path convertto-json convertfrom-json convertto-csv convertfrom-csv import-csv write-output echo write-host compare-object diff start-sleep sleep').split(' ')),
+  bash: new Set('ls cat head tail wc grep egrep fgrep rg cut tr uniq sort find stat file du df pwd echo printf basename dirname realpath readlink diff cmp md5sum sha1sum sha256sum sed awk jq cd true tac nl column comm uname date sleep'.split(' ')),
   both: new Set('where.exe whoami hostname tasklist systeminfo netstat findstr tree which'.split(' ')),
 };
 // Read commands that can also write or start something with one of these.
@@ -64,9 +64,9 @@ const isRead = (part, shell, quotes) => {
   if (GIT.test(part)) return !GIT_RISK.test(part);
   if (VERSION.test(part) || LISTS.test(part)) return true;
   if (shell === 'powershell' && /^get-(?!credential|clipboard)\w+$/.test(word)) return !/\s-(?:install|acceptall|outfile|wait)\b/i.test(part);
-  // These have small languages of their own.
+  // These have small languages of their own. Before its first bracket, awk compares with >, and after it, it can write a file.
   if (shell === 'bash' && name === 'sed') return !/\s(?:-\w*[if]|--in-place|--file|--expression)/.test(part) && quotes.length > 0 && quotes.every((text) => /^(?:\d+|\$)?(?:,(?:\d+|\$|\+\d+))?p$/.test(text));
-  if (shell === 'bash' && name === 'awk') return !/\s-(?:f|i|v)/.test(part) && quotes.every((text) => !/system|getline|[|>@]/.test(text));
+  if (shell === 'bash' && name === 'awk') return !/\s-(?:f|i|v)/.test(part) && quotes.every((text) => !/system|getline|[|>@]/.test(text.replace(/^[^{}]*/, (when) => when.replace(/>=?\s*\d+(?:\.\d+)?/g, ''))));
   if (!(READS[shell].has(word) || READS.both.has(word) || READS.both.has(name) || shell === 'bash' && READS.bash.has(name))) return false;
   return shell === 'powershell' || !EXCEPT[name]?.test(part);
 };
@@ -188,7 +188,7 @@ class Commands {
   async about() {
     const { bash, names } = await this.tools();
     const running = [...this.jobs].filter(([, job]) => job.code === undefined).map(([id, { command }]) => id + ' (' + hideKeys(command).slice(0, 80) + ')');
-    return 'For run_command this PC has ' + (WINDOWS ? 'powershell' + (bash ? ' and bash with grep, sed, awk, and find' : ', but no bash') : 'bash') + (names.length ? ', and these programs: ' + names.join(', ') : '') + '.' +
+    return 'For run_command this PC has ' + (WINDOWS ? 'powershell' + (bash ? ' and bash with grep, sed, awk, find, sort, cut, du, wc, and column' : ', but no bash') : 'bash') + (names.length ? ', and these programs: ' + names.join(', ') : '') + '.' +
       (running.length ? ' Commands still running: ' + running.join(', ') + '.' : '');
   }
 

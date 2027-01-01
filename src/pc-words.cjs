@@ -1,7 +1,18 @@
 const { shapeOf, textOf, pictureWork } = require('./shapes.cjs');
 const { fileWork } = require('./file-work.cjs');
+const { programWords } = require('./program-words.cjs');
+const { printerFact, printerWork } = require('./printers.cjs');
 const { languageCode } = require('./translate.cjs');
+const { showingWords } = require('./watch-words.cjs');
+const { HEALTH, CLEAN } = require('./health-words.cjs');
+const { mixerWords, mixerFact } = require('./mixer.cjs');
+const { powerWords, powerFact, awakeTime } = require('./power.cjs');
+const { NETWORK_FACTS, NETWORK_RULES, NETWORK_QUIET, NETWORK_ACTS } = require('./network-words.cjs');
+const { installedWords } = require('./installed-words.cjs');
+const { displayWork, displayFact } = require('./display-words.cjs');
 const { SPAN, CLOCK, DAY, span, moment } = require('./when.cjs');
+const { WORDS: STARTING } = require('./startup.cjs');
+const { TELLS, CHANGED } = require('./openers.cjs');
 
 // Windows 11 has the notifications on another key.
 const NEWER = Number(require('node:os').release().split('.')[2]) >= 22000;
@@ -57,6 +68,13 @@ const RECORD = [
   [/^(?:open|show(?: me)?|where are) (?:my |the )?(?:(?:audio|sound|voice) )?recordings(?: folder)?$/, () => pc('record', { act: 'folder' })],
 ];
 
+// “Let’s talk live.” Going live and live streams are something else, and so is the live chat of a website, so the talking has to be named.
+const TALK = '(?:live|real[- ]?time) (?:talk(?:ing)?|conversation|chat with (?:me|you)|voice(?: (?:mode|chat|talk|conversation))?|speech|talk mode|conversation mode)|(?:talk|conversation|voice|speech) (?:live|in real[- ]?time)';
+const LIVE = [
+  [new RegExp(`^(?:please |can you |could you |let.?s )?(?:start|begin|turn on|switch on|enable|activate|open|switch to|go to|use|have|do|try) (?:a |the |your |our |to )?(?:${TALK})(?: mode)?(?: with me)?(?: now)?$|^(?:turn|switch) (?:the |your )?(?:${TALK})(?: mode)? on$|^(?:please |can we |could we |let.?s |i want to |i.?d like to |can i )(?:talk|speak|chat|converse)(?: (?:to|with) (?:you|each other|me))? (?:live|in real[- ]?time)(?: now)?$|^(?:talk|speak|chat) (?:to|with) me (?:live|in real[- ]?time)(?: now)?$`), () => pc('live', { change: 'on' })],
+  [new RegExp(`^(?:please |can you |could you |let.?s )?(?:stop|end|finish|quit|leave|exit|close|turn off|switch off|disable|deactivate) (?:the |this |your |our )?(?:${TALK})(?: mode)?(?: now)?$|^(?:turn|switch) (?:the |your )?(?:${TALK})(?: mode)? off$|^(?:please |let.?s )?stop (?:talking|speaking|chatting)(?: (?:to|with) me)? (?:live|in real[- ]?time)$`), () => pc('live', { change: 'off' })],
+];
+
 // How much of what is over is meant, and whether only the sound or only the picture: "the last fifteen seconds", "the last 10", "the sound of the last minute".
 const PAST_SPAN = new RegExp(String.raw`\b(?:the |my |these )?(?:last|past|previous|final) (${SPAN}|half minute|minute(?: and a half)?|\d{1,3}(?= *$|,))`);
 function pastDetails(text) {
@@ -90,12 +108,17 @@ function clipWords(text) {
   return step && (step.act === 'save' ? { ...step, ...more } : step.act === 'on' ? { ...step, ...(more.seconds && { seconds: more.seconds }) } : step);
 }
 // Other words for the same thing were understood as it. How much was meant still counts.
-const pastOf = (steps, text) => steps?.map((step) => step.target === 'moments' && ['save', 'on'].includes(step.act) ? { ...pastDetails(text).more, ...step } : step) ?? steps;
+const pastOf = (steps, text) => steps?.map((step) => step.target === 'awake' && step.change === 'on' ? { ...step, ...awakeTime(text) } : step.target === 'moments' && ['save', 'on'].includes(step.act) ? { ...pastDetails(text).more, ...step } : step) ?? steps;
 
 const FACTS = [
+  // Before “open Discord and Spotify”, which would open them now.
+  ...STARTING,
+  ...TELLS,
   ...RECORD,
+  ...LIVE,
   ...TRANSLATED,
   ...HEARD,
+  ...HEALTH,
   [/^(?:what(?:.?s| is) the (?:current )?time|what time is it|(?:tell|give) me (?:the time|what time it is)|do you (?:know what time it is|have the time))(?: (?:right )?now)?$/, () => pc('time')],
   [/^(?:what (?:month|year) is it|what(?:.?s| is) (?:the date|today.?s date|the date today|today)|what day (?:is it|is today|is it today|of the week is it)|what(?:.s| is) the day(?: today)?|(?:tell|give) me (?:the|today.?s) date)$/, () => pc('date')],
   [new RegExp(`^(?:how much battery (?:do i have|is left|have i got)(?: left)?|what(?:.s| is) (?:my |the )?battery(?: (?:level|percentage|at|life))?|(?:how(?:.s| is) )?${MY}battery(?: (?:level|doing))|is ${MY}(?:${PC} )?(?:charging|plugged in))$`), () => pc('battery')],
@@ -114,12 +137,14 @@ const FACTS = [
   [new RegExp(`^(?:what(?:.?s| is) (?:slowing (?:down )?${MY}${PC}(?: down)?|making ${MY}${PC} (?:so )?(?:slow|laggy|loud|hot)|(?:using|taking(?: up)?|eating(?: up)?|hogging) (?:all |so much |up )*(?:of )?${MY}(?:cpu|processor|ram|memory))|why is ${MY}${PC} (?:so |being )*(?:slow|laggy|loud|hot)(?: (?:right )?now)?|(?:what|which) (?:apps?|programs?) (?:use|uses|is using|are using) the most (?:cpu|processor|ram|memory))$`), () => pc('busy')],
   [new RegExp(`^(?:what(?:.?s| is) ${MY}(?:${PC}(?:.?s)? )?(?:local )?ip(?: address)?|am i (?:connected to (?:the |a )?(?:internet|network|wi-?fi)|on (?:wi-?fi|ethernet|cable))|is ${MY}${PC} (?:connected|online)(?: to (?:the |a )?(?:internet|network))?)$`), () => pc('network')],
   [new RegExp(`^(?:(?:what|which) (?:apps?|programs?) (?:start|starts|open|opens|run|runs|launch|launches) (?:with windows|(?:at|on) (?:startup|start|boot)|when ${MY}${PC} starts|automatically)|(?:show|list)(?: me)? (?:my |the )?(?:startup|autostart) (?:apps?|programs?))$`), () => pc('startup')],
+  ...NETWORK_FACTS,
   [new RegExp(`^how long has ${MY}${PC} been (?:on|running|up)$`), () => pc('uptime')],
   [/^what are you (?:still )?(?:watching|waiting|looking out|keeping an eye on|monitoring)(?: for)?(?: (?:right now|now|at the moment))?$|^are you (?:still )?(?:watching|monitoring|looking out)(?: for)? (?:something|anything)(?: (?:right now|now|at the moment))?$/, () => pc('diary', { act: 'list' })],
 ];
 
 const TAKE = '(?:take|grab|get|make|snap|do)(?: me)? (?:a |another )?(?:quick |new |full )?', SHOT = '(?:screen ?shot|screen ?cap(?:ture)?|screen ?grab|print ?screen)';
 const RULES = [
+  ...CHANGED,
   [/^(?:close|kill|end|quit|force (?:close|quit)) (?:the |that |this )?(?:frozen|stuck|hung|hanging|unresponsive|crashed) (?:app|program|window|game)$|^(?:close|kill|end|quit|force (?:close|quit)) (?:the |whatever |what |the (?:app|program|window|game) )(?:that )?(?:is(?: not|n.?t) responding|is (?:frozen|stuck|hanging)|(?:froze|hangs))$|^(?:the |an |my )?(?:app|program|window|game) (?:is frozen|froze|is(?: not|n.?t) responding|is hanging)$/, () => pc('frozen')],
   // Said as they are meant: the keys for these only switch to the other state.
   [new RegExp(`^(un)?mute(?: (?:it|this|that|everything|${MY}(?:sound|volume|audio|speakers?|${PC})))?$|^(?:turn|switch) (?:the |my )?(?:sound|audio) (?:back )?(on|off)$|^(?:turn|switch) (?:back )?(on|off) (?:the |my )?(?:sound|audio)$|^(?:the )?sound (on|off)$`), (_, un, a, b, c) => pc('mute', { change: un || [a, b, c].includes('on') ? 'off' : 'on' })],
@@ -174,6 +199,7 @@ const RULES = [
   [/^(?:go to |play )?the next song$|^skip (?:this|the|to the next) (?:song|track)$/, () => press('MediaNextTrack')],
   [/^go back (?:a|one) (?:song|track)$/, () => press('MediaPreviousTrack')],
   [/^change (?:the |my )?(sound|audio|display|screen resolution|resolution|wallpaper|(?:desktop )?background)(?: settings)?$/, (_, what) => pc('settings', { text: SETTING[what] })],
+  ...CLEAN,
   [/^check for windows updates$/, () => pc('settings', { text: 'windowsupdate' })],
 
   [new RegExp(`^lock (?:${MY}(?:${PC}|screen)|it up)$`), () => pc('lock')],
@@ -189,6 +215,7 @@ const RULES = [
   [new RegExp(`^(?:turn (?:(up|down) ${MY}(?:screen )?brightness|${MY}(?:screen )?brightness (up|down))|(?:screen )?brightness (up|down)|(?:make|turn) ${MY}(?:screen|monitor|display) (?:up )?(brighter|darker|dimmer)|(dim|brighten) ${MY}(?:screen|monitor|display))(?: (a (?:bit|little|little bit)|slightly)| (a lot|way up|way down))?$`),
     (_, a, b, c, d, e, little, lot) => pc('brightness', { change: /up|brighter|brighten/.test(a ?? b ?? c ?? d ?? e) ? 'up' : 'down', amount: little ? 10 : lot ? 40 : 20 })],
   [new RegExp(`^(?:turn|put|set) ${MY}(?:screen )?brightness all the way (up|down)$|^(full|max|maximum) brightness$`), (_, way) => pc('brightness', { amount: way === 'down' ? 0 : 100 })],
+  ...NETWORK_RULES,
   // Radios and speakers
   [new RegExp(`^(?:turn|switch) (on|off) ${MY}(wi-?fi|bluetooth)$|^(?:turn|switch) ${MY}(wi-?fi|bluetooth) (?:back )?(on|off)$|^(enable|disable) ${MY}(wi-?fi|bluetooth)$`), (_, a, b, c, d, e, f) =>
     pc((b ?? c ?? f).replace('-', '') === 'wifi' ? 'wifi' : 'bluetooth', { change: (a ?? d ?? (e === 'enable' ? 'on' : 'off')) })],
@@ -289,7 +316,7 @@ const match = (rules, text) => {
 };
 
 // A question that this PC knows the answer to.
-const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); return clipWords(plain) ?? match(FACTS, plain) ?? sum(plain); };
+const fact = (text) => { const plain = text.trim().replace(/[.!?]+$/, ''); const app = installedWords(plain); return showingWords(text) ?? clipWords(plain) ?? match(FACTS, plain) ?? programWords(plain) ?? mixerFact(plain) ?? powerFact(plain) ?? displayFact(plain) ?? printerFact(plain) ?? (['installed', 'app sizes', 'updates'].includes(app?.target) ? app : undefined) ?? sum(plain); };
 
 // "Play Thriller by Michael Jackson". Without "by", "song", or the name of a player it could be a game or something of the user's.
 const NOT_NAMED = /^(?:some|any|something|anything|it|this|that|these|those|one|another|more)\b|\b(?:my|best|good|favou?rite|new(?:est)?|latest|like|similar|next|last|again|random|top|or|then|game|and (?:then|turn|open|make|set))\b/i;
@@ -306,7 +333,7 @@ function pcWords(text) {
   if (shape) return pc('shape', shape);
   const picture = pictureWork(text);
   if (picture) return pc('picture', picture);
-  const found = files ? pc('files', { work: files }) : fact(text) ?? match(RULES, text) ?? music(text) ?? search(text);
+  const found = files ? pc('files', { work: files }) : fact(text) ?? printerWork(text) ?? displayWork(text) ?? match(RULES, text) ?? mixerWords(text) ?? powerWords(text) ?? installedWords(text) ?? music(text) ?? search(text);
   if (found) return found;
   const page = /^(?:open|show(?: me)?|go to|bring up|pull up) (?:the |my )?(.+?)s? settings$/i.exec(text) ?? /^(?:open|show(?: me)?|go to) settings for (?:the |my )?(.+?)s?$/i.exec(text);
   const name = page?.[1].toLowerCase().replace(/^windows (?!update)/, '');
@@ -314,9 +341,9 @@ function pcWords(text) {
 }
 
 // What an AI may ask for by the same names.
-const ACTS = ['screenshot', 'clip', 'busy', 'frozen', 'network', 'startup', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'microphone', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
+const ACTS = ['screenshot', 'clip', 'screens', 'display', 'installed', 'app sizes', 'updates', 'install', 'uninstall', 'update', 'busy', 'disk use', 'graphics card', 'windows version', 'windows updates', 'disk health', 'temperature', 'battery wear', 'programs', 'running', 'service', 'end program', 'relaunch', 'close others', 'priority', 'taskbar', 'frozen', 'network', 'printers', 'print queue', 'printer problem', 'default printer', 'cancel prints', 'print', ...NETWORK_ACTS, 'startup', 'opener', 'default app', 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'dark mode', 'light mode', 'brightness', 'wifi', 'bluetooth', 'speakers', 'battery', 'space', 'reminders', 'cancel', 'remind', 'volume', 'mute', 'app sound', 'microphone', 'input', 'power', 'play', 'pause', 'song', 'folder', 'files', 'watch', 'music', 'calendar', 'mail'];
 // These only tell something or keep a note. They touch no window, so they work at any time and next to a running task.
-const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'busy', 'network', 'startup', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'screenshot']);
+const QUIET = new Set(['time', 'date', 'sum', 'battery', 'space', 'clipboard', 'remind', 'reminders', 'cancel', 'song', 'memory', 'processor', 'busy', 'programs', 'running', 'service', 'disk use', 'graphics card', 'windows version', 'windows updates', 'disk health', 'temperature', 'battery wear', 'screens', 'installed', 'network', 'printers', 'print queue', 'printer problem', ...NETWORK_QUIET, 'startup', 'opener', 'name', 'uptime', 'copies', 'watch', 'calendar', 'mail', 'heard', 'translate', 'record', 'moments', 'diary', 'showing', 'screenshot', 'live', 'mixer', 'microphones', 'power plan', 'awake']);
 const quiet = (steps) => !!steps?.length && steps.every((step) => step.do === 'pc' && QUIET.has(step.target));
 
 // A game or another app can have a timer, an alarm, or a recording too. "The timer" is ours only when one is set here, or when the words
@@ -328,7 +355,7 @@ const elsewhere = (steps, text, { kinds = [], recording = false, watching = fals
       : step.target === 'diary' && ['list', 'stop'].includes(step.act) && !watching));
 
 // People ask each other these, and nobody wants the PC to go off because of a word in the room. They need the name.
-const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch', 'screenshot'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth']);
+const NAMED_ONLY = new Set([...[...QUIET].filter((target) => !['remind', 'cancel', 'watch', 'screenshot'].includes(target)), 'lock', 'sleep', 'restart', 'shutdown', 'signout', 'empty', 'wifi', 'bluetooth', 'display', 'join wifi', 'leave wifi', 'app sizes', 'updates', 'install', 'uninstall', 'update']);
 const needsName = (steps) => !!steps?.some((step) => step.do === 'pc' && NAMED_ONLY.has(step.target));
 
 // What is on the clipboard can be a password, so no AI gets to read it.

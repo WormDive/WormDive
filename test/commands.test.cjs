@@ -16,6 +16,7 @@ test('Only commands that surely just read run without a question', () => {
     'gci | ? { $_.LastWriteTime -gt (Get-Date).AddDays(-7) }', "gci | % { $_.Name.ToLower().Trim() }",
   ]) assert.equal(onlyReads(command, 'powershell'), true, command);
   for (const command of [
+    'du -sh src/* | sort -rh | head -5', "ls -la | awk '$5 > 1000 {print $9}' | column -t", "awk -F, '$3 >= 1.5 {s += $3} END {print s}' data.csv", 'sleep 2 && ls', 'echo hi',
     'ls -la src && wc -l src/*.cjs', "grep -rn 'a|b; rm' src | head -5", "sed -n '1,20p' README.md", "awk -F, '{print $1}' data.csv | sort | uniq -c", 'find . -name "*.js" -size +10k 2>/dev/null | wc -l', 'cat a.json | jq .name', 'cd src; pwd; ls',
   ]) assert.equal(onlyReads(command, 'bash'), true, command);
   for (const command of [
@@ -24,7 +25,7 @@ test('Only commands that surely just read run without a question', () => {
     'gc \\\\server\\share\\a', "gc ('\\' + '\\server\\a')", 'gc ([char]92 + "x")', 'gc ~/.ssh/config', 'gc .env', 'gci env:', 'gc "$(tool)"', 'gci `\ntool', 'gci # it\'s\ntool', 'gci “a”; tool', '$function:ls = { tool }; ls', 'gci & tool', 'Start-Process notepad', 'Get-Content a -Wait',
   ]) assert.equal(onlyReads(command, 'powershell'), false, command);
   for (const command of [
-    'ls > a', 'ls >/dev/null2', 'find . -delete', 'find . -exec tool {} \\;', 'sort -o a b', 'sort -uo a b', 'uniq a b', "sed -i 's/a/b/' x", "sed 's/a/b/w out' x", "sed -n '1e tool' x", "awk 'BEGIN{system(\"tool\")}'", "awk '{print > \"a\"}' x", 'cat $(tool)', 'cat `tool`', 'cat <(tool)',
+    'ls > a', 'ls >/dev/null2', 'find . -delete', 'find . -exec tool {} \\;', 'sort -o a b', 'sort -uo a b', 'uniq a b', "sed -i 's/a/b/' x", "sed 's/a/b/w out' x", "sed -n '1e tool' x", "awk 'BEGIN{system(\"tool\")}'", "awk '{print > \"a\"}' x", "awk '{print > 5}' x", "awk '$1 > 5 {print > 5}' x", 'cat $(tool)', 'cat `tool`', 'cat <(tool)',
     "ls # '\ntool #'", "echo $'a\\'; tool '", 'ls | xargs tool', 'ls | tee a', '"tool" x', 'X=1 ls', 'env', 'rg --pre tool x', 'ls & tool', 'l\\s', 'cat //server/a', 'cat /$x/server/a', 'cat /""/server/a', 'cat <<E\nE', 'date -s 1', 'python a.py', 'bash a.sh',
   ]) assert.equal(onlyReads(command, 'bash'), false, command);
 });

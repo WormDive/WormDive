@@ -217,4 +217,4 @@ class PictureMaker {
   recent(request) { return this.last && request?.endsWith(this.last.request) && this.now() - this.last.at < 600_000 ? [this.last.picture] : []; }
 }
 
-module.exports = { PictureMaker, pictureChoice, wants, APIS };
+module.exports = { PictureMaker, pictureChoice, wants };

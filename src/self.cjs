@@ -80,7 +80,7 @@ function brief({ name, section, text }, asked) {
   for (const part of parts.slice(from)) { if (short && short.length + part.length > 300) break; short += part; }
   return (name !== section && !name.endsWith('?') && short.length < said.length + 1 && said !== text ? name + ': ' : '') + short.trim();
 }
-const ABILITIES = 'I open and control your apps, click, type, draw, find and sort files, search the web, and write messages. I also set timers, take screenshots, change volume or brightness, write down and translate meetings, tell you when something happens on your screen, and play games. ' +
+const ABILITIES = 'I open and control your apps, click, type, draw, find and sort files, search the web, and write messages. I also set timers, take screenshots, change volume or brightness, write down and translate meetings, tell you when something happens on your screen, learn a task when you say “watch me” and do it once, and play games. ' +
   'Just say it in your own words, or ask “can you …?” about anything.';
 
 class Self {
@@ -128,4 +128,4 @@ class Self {
   }
 }
 
-module.exports = { ABILITIES, Self, asks, readGuide, readWindow, plain };
+module.exports = { ABILITIES, Self, asks, plain };

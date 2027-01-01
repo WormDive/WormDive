@@ -38,7 +38,7 @@ test('Whatever needs thought still reaches the AI', () => {
     'turn off the lights', 'turn off the TV', 'should I restart my computer?', 'how do I turn on dark mode?', 'how do I restart my computer?', 'my computer keeps restarting', 'turn on dark mode in Discord', 'why is my wifi slow?',
     'why is my computer going to sleep?', 'fix my wifi', 'my screen is too dark', 'make the picture brighter', 'turn the brightness up in this photo', 'is dark mode better?', 'empty the cart', 'empty this folder', 'clear the trash emails',
     'use my name', 'use my card', 'switch to my work account', 'open the latest invoice', 'open my last email', 'open the latest version', 'save this page as a PDF and email it', 'save this picture', 'save my spot', 'save me a seat', 'cancel my subscription', 'cancel my meeting', 'cancel the order',
-    'connect to my wifi', 'open Discord and go to sound settings', 'what is 5 miles in kilometers?', 'what is 20% off a $50 shirt?', 'what is the square root of 2?', 'what’s 9-11?',
+    'connect my printer to the wifi', 'open Discord and go to sound settings', 'what is 5 miles in kilometers?', 'what is 20% off a $50 shirt?', 'what is the square root of 2?', 'what’s 9-11?',
     // Reminders whose time only a person can tell
     'remind me to call mom', 'remind me when I get home to eat', 'remind me every day at 5 to stretch', 'remind me before the meeting', 'remind me about my meeting at 5', 'remind me to be at the dentist at 4', 'remind me later',
     'remind me at 25 to go', 'remind me what we did yesterday', 'set a timer', 'set an alarm', 'set a timer for the eggs', 'set an alarm for every morning at 7', 'remind Sam to call me at 5', 'wake me up early',

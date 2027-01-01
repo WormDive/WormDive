@@ -17,6 +17,7 @@
   <script src="updates.js" defer></script>
   <script src="languages.js" defer></script>
   <script src="recordings.js" defer></script>
+  <script src="live-settings.js" defer></script>
   <script src="screen-diary.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
@@ -164,6 +165,8 @@
           <div class="card group">
             <h3>Saving and searching</h3>
             <label class="check"><input id="local-first" type="checkbox"> Do simple commands on this PC without using the AI</label>
+            <label class="check"><input id="quick-model" type="checkbox"> Let a small model on this PC decide plain steps (needs Ollama or LM Studio with a model of 2 to 9 billion parameters)</label>
+            <p id="quick-model-note" class="hint" role="status"></p>
             <label class="check"><input id="web-search" type="checkbox"> Let OpenAI, Claude, Grok, and Meta search the web directly (about 1 cent per search)</label>
           </div>
           </div>
@@ -354,6 +357,17 @@
             <label class="check"><input id="auto-send" type="checkbox"> Send as soon as I stop talking</label>
           </div>
           <div class="card group">
+            <h3>Live talk</h3>
+            <label class="check"><input id="live-on" type="checkbox"> Let me start live talk, where the AI hears me, sees my screen, and answers at once</label>
+            <div class="two-columns">
+              <label>With <select id="live-with"></select></label>
+              <label>Model <input id="live-model" list="live-models" maxlength="100" spellcheck="false"><datalist id="live-models"></datalist></label>
+            </div>
+            <label>Most it may cost in a day, in US dollars <input id="live-limit" type="number" min="0.05" max="1000" step="0.05" required></label>
+            <p id="live-note" class="hint" role="status"></p>
+            <div class="note"><p class="hint">Then say “start live talk”. It asks each time before it begins. It needs an API key and is not part of a plan such as ChatGPT Plus.</p><details class="help"><summary aria-label="More about live talk">?</summary><p>While you talk, the company gets what the microphone hears and a picture of the screen when it has changed. After 45 seconds of silence it rests, costs nothing, and hears nothing until you talk to WormDive again. Turning the microphone off always works. The costs are counted by WormDive from the prices of the company, so its bill decides.</p></details></div>
+          </div>
+          <div class="card group">
             <h3>What did they just say?</h3>
             <label class="check"><input id="recent-sound" type="checkbox"> Keep the last half minute of this PC’s sound, so that I can ask</label>
             <div class="note"><p class="hint">It stays in memory on this PC and becomes words only when you ask, or while you wait for a word in it.</p><details class="help"><summary aria-label="More about the last half minute of sound">?</summary><p>It is written over all the time. While it is on, the bar shows a speaker button that turns it off.</p></details></div>
@@ -442,6 +456,7 @@
             <div class="tab-head"><h3>Steps and wordings</h3><button type="button" id="clear-recipes" class="plain remove">Delete all</button></div>
             <label class="check"><input id="use-recipes" type="checkbox"> Repeat steps that worked</label>
             <div class="note"><p class="hint">The next time you ask for the same thing, WormDive does it at once, without the AI. Say “no, not that” when it got it wrong.</p><details class="help"><summary aria-label="More about learned steps">?</summary><p>When the AI finishes a task, WormDive keeps the steps. It also keeps what you meant by words that were new to it. {text} and {name} are blanks for what you say. What you write in messages is not kept. Names that worked are kept on this PC, to recognize them again.</p></details></div>
+            <div class="tab-head"><p class="hint">Or do it once yourself while WormDive watches. Say “watch me”, and “done” at the end.</p><button type="button" id="show-task" class="plain">Show a task</button></div>
             <ul id="recipe-list" class="memory"></ul>
             <p id="recipe-empty" class="empty">Nothing learned yet.</p>
             <p id="recipe-note" class="hint" role="status"></p>

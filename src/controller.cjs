@@ -12,10 +12,11 @@ const { hideKeys } = require('./commands.cjs');
 const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
 const { OwnTools, visible: visibleControls } = require('./own-tools.cjs');
 const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
-const { controlRisk, keyRisk, covers } = require('./risk.cjs');
+const { controlRisk, keyRisk, covers, losesWork } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
 const { ChatMemory } = require('./chat-memory.cjs');
 const { ByHand } = require('./by-hand.cjs');
+const { checked, reasons, sorted, colorFor, scaleOf, toolsIn, findCanvas, findPalette } = require('./picture-fix.cjs');
 const { Reach } = require('./reach.cjs');
 
 // Names for looks, windows, and marks. The AI writes them out with every input, so they are short. The number never comes twice,
@@ -66,9 +67,12 @@ function strokePath({ points, smooth, closed }) {
 // The picture to draw: a new one, or the refused one with its corrections.
 function sketched(session, { fix, ...input }) {
   // Later shapes of the same picture lie on the same scale and use the same tools.
-  const { open, color, ...base } = session.canvas ?? {}, kept = input.shapes ? base : session.sketch;
+  const { open, color, ...base } = session.canvas ?? {};
+  // Corrections of shapes that were left out while the rest was drawn are new shapes of the same picture.
+  if (!input.shapes && !session.sketch && fix?.some(({ as }) => as)) { input.shapes = fix.flatMap(({ as }) => as ?? []); fix = undefined; }
+  const kept = input.shapes ? base : session.sketch;
   const picture = { ...kept, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
-  if (!picture.shapes || !picture.area || !picture.width || !picture.height) throw new Error('Give area, width, height, and shapes. No refused picture is kept.');
+  if (!picture.shapes) throw new Error('Give shapes. No refused picture is kept.');
   if (fix) {
     const changes = new Map(fix.map(({ shape, as }) => [shape, as]));
     for (const number of changes.keys()) if (number > picture.shapes.length) throw new Error('There are only ' + picture.shapes.length + ' shapes.');
@@ -675,7 +679,7 @@ class Controller extends EventEmitter {
       type: 'Type “' + (action.text ?? '').slice(0, 60) + ((action.text ?? '').length > 60 ? '…' : '') + '”', press: 'Press ' + keyLabel(action.keys ?? []),
     }[action.type] + '?';
     // Unsaved work is never thrown away without the user's word.
-    const must = !!risk && (!!action.control?.discards || /^(?:(?:don.?t|do not) save|discard|(?:close|leave) without saving)/i.test(risk.name));
+    const must = !!risk && (!!action.control?.discards || losesWork(risk.name));
     const asked = must || each || this.settings.approvals !== 'never' || session.source === 'MCP client';
     const approved = await this.askReview(session, reason, signal, { area, must });
     this.require(session, signal);
@@ -965,8 +969,9 @@ class Controller extends EventEmitter {
       const midway = steps && (going || steps[0].do === 'press') ? steps : learner?.saved.midway;
       if (learner && beat && midway && !rounds) Object.assign(learner, { midway, reach: new Reach(beat, learner.saved.clock) });
       const request = {
+        ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...learner?.known(),
         display: this.display, bounds: frame.bounds, foreground: frame.foreground, generation: session.generation, protectedWindows: this.protectedWindows?.() ?? [], ...pictureOf(frame),
-        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(runs && { runs }), ...(prefer === 'closest' && { style: { closest: 1 } }), ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...(before?.view && { view: before.view }), ...(before?.jump && { jump: before.jump }), ...moves, ...(quick && { act: quick }),
+        duration: (seconds ?? 0) * 1000, idle: (idleSeconds ?? (seconds ? 0 : 12)) * 1000, cooldownMs: 90, how, fire, ...(runs && { runs }), ...(prefer === 'closest' && { style: { closest: 1 } }), ...(area && { area }), ...(targetsFrom && { targetsFrom }), ...(health && how !== 'keys' && { health }), ...moves, ...(quick && { act: quick }),
         targets: targets.map(({ x, y, toX, toY, ...one }) => one),
         ...(fire !== 'none' && (isButton(fireWith) ? { button: { LButton: 'left', RButton: 'right', MButton: 'middle' }[fireWith] } : { fireKeys: [fireWith] })),
       };
@@ -1029,8 +1034,10 @@ class Controller extends EventEmitter {
           const { ended, played } = await this.native.request('playFor', { ...request, ...(learner && { style: { ...request.style, ...learner.style() } }), ...(seconds && { duration: Math.max(1000, until - Date.now()) }), ...play.known });
           result = { ...played, ended };
           // The view and the jumps need not be found out again in the next round.
-          const { view, jump } = played?.learned ?? {};
-          play.known = { ...play.known, ...(view && { view }), ...(jump && { jump }) };
+          const { view, jump, wrong } = played?.learned ?? {};
+          learner?.saw(played?.learned);
+          // Nothing under a name means that it is not known any more.
+          play.known = { ...play.known, ...Object.fromEntries((wrong ?? []).map((name) => [name, undefined])), ...(view && { view }), ...(jump && { jump }), ...learner?.known() };
           result.over = !play.stopped && /^(?:the round stopped|the screen says|nothing to go for)/.test(ended);
           await learner?.end(result.over);
         }
@@ -1261,6 +1268,47 @@ class Controller extends EventEmitter {
     });
   }
 
+  // What the AI did not say about its picture, or said the wrong way round: where the canvas is, and how large its own scale is.
+  async completed(session, frame, picture, signal) {
+    const { bounds } = frame, told = [], whole = { ...picture, ...(picture.area && { area: sorted(picture.area) }), ...(picture.palette && { palette: sorted(picture.palette) }) };
+    const tiny = ({ x, y, toX, toY }) => (toX - x) * (bounds.width - 1) < 20_000 || (toY - y) * (bounds.height - 1) < 20_000;
+    if (!whole.area || tiny(whole.area)) {
+      const part = await this.byHand.area(frame.foreground).catch(() => null), area = await findCanvas(this.native, this.display, bounds, part);
+      this.require(session, signal);
+      if (!area) throw new Error('No empty canvas was found. Give area, with toX and toY as its lower right corner. Nothing was drawn.');
+      whole.area = area;
+      told.push('The empty canvas was taken as area.');
+    }
+    if (!whole.width || !whole.height) {
+      const scale = scaleOf(whole.shapes);
+      if (!scale) throw new Error(reasons(checked(whole.shapes).wrong) + ' Nothing was drawn.');
+      whole.width ??= scale.width;
+      whole.height ??= scale.height;
+      told.push('The drawing scale was taken as ' + whole.width + ' by ' + whole.height + ', as far as the shapes reach.');
+    }
+    return { picture: whole, told };
+  }
+
+  // Another window came in front of the picture by itself. Whether the drawing can go on once its own window is back.
+  async frontAgain(session, frame, signal) {
+    const state = () => this.native.request('state', { display: this.display });
+    let now;
+    // A hint or a closing menu goes away by itself.
+    for (const until = Date.now() + 1500; ;) {
+      now = await state();
+      this.require(session, signal);
+      if (now.foreground === frame.foreground) return true;
+      if (Date.now() >= until) break;
+      await delay(100, undefined, { signal: session.abort.signal });
+    }
+    const app = (await this.plan.allWindows()).find(({ handle }) => handle === frame.foreground)?.process;
+    if (!app) return false;
+    if (now.process !== app) return true;
+    // A window of the app itself keeps the canvas from being used.
+    await this.input(session, { ...frame, foreground: now.foreground }, { type: 'press', keys: ['Escape'] }, signal, 250).catch(() => this.require(session, signal));
+    return (await state()).foreground === frame.foreground;
+  }
+
   // part: it is only a part of the picture, so how much of it is done says nothing.
   async drawPicture(session, frame, { area, width, height, shapes: asked, palette, mixer, pencil, brush, bucket }, signal, part = false) {
     const { bounds } = frame;
@@ -1270,59 +1318,69 @@ class Controller extends EventEmitter {
     // The picture keeps its shape and sits in the middle of the area.
     const scale = Math.min(room.width / width, room.height / height);
     const left = room.x + (room.width - width * scale) / 2, top = room.y + (room.height - height * scale) / 2;
-    const shapes = [], missing = new Set();
-    for (const [index, shape] of asked.entries()) {
+    // What is wrong with one shape does not keep the others from being drawn.
+    const shapes = [], missing = new Set(), { good, wrong, mended } = checked(asked);
+    const leave = ({ number }, why) => { if (!wrong.some((one) => one.number === number)) wrong.push({ number, why: why.replace(/\.$/, '') }); };
+    const refuse = () => { throw new Error(reasons(wrong.sort((a, b) => a.number - b.number)) + ' Nothing was drawn.'); };
+    for (const shape of good) {
       if (!shape.text) {
-        if (shape.tool && shape.box && !shape.path) {
-          const { x, y, toX, toY } = shape.box;
-          if (!(toX > x && toY > y)) throw new Error('Shape ' + (index + 1) + ': its box is empty. toX and toY are its lower right corner. Nothing was drawn.');
-          shapes.push({ ...shape, stamp: true, path: 'M' + x + ' ' + y + 'H' + toX + 'V' + toY + 'H' + x + 'Z' });
-          continue;
-        }
-        if (!shape.path) throw new Error('Shape ' + (index + 1) + ' needs a path, a text, or a tool with a box. Nothing was drawn.');
         shapes.push(shape);
         continue;
       }
-      if (!shape.box) throw new Error('Shape ' + (index + 1) + ': a text needs a box. Nothing was drawn.');
-      if (shape.toColor && !(hexOf(shape.color ?? '') && hexOf(shape.toColor))) throw new Error('Shape ' + (index + 1) + ': a gradient needs color and toColor. Nothing was drawn.');
-      const written = await this.lettering(shape, signal, scale).catch((error) => { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); });
+      const written = await this.lettering(shape, signal, scale).catch((error) => { this.require(session, signal); leave(shape, error.message); });
+      if (!written) continue;
       if (shape.font && !written.found) missing.add(shape.font);
       // The app's own text tool comes first. The outlines of the letters are for apps without one, and for several lines.
       if (written.parts) shapes.push(...written.parts.map((part) => ({ ...shape, fill: true, ...part })));
-      else if (/[\r\n]/.test(shape.text)) shapes.push(...written.shapes);
+      else if (/[\r\n]/.test(shape.text)) shapes.push(...written.shapes.map((part) => ({ ...part, color: part.color ?? shape.color, number: shape.number })));
       else shapes.push({ ...shape, fill: true, written, lines: written.lines });
     }
-    const trace = ({ path, lines: ready }, index) => {
-      try {
-        const lines = (ready ?? flatten(path, scale)).map((line) => line.map(({ x, y }) => ({
-          x: Math.max(room.x, Math.min(room.x + room.width, left + x * scale)), y: Math.max(room.y, Math.min(room.y + room.height, top + y * scale)),
-        })));
-        if (!lines.length) throw new Error('It draws nothing.');
-        return lines;
-      } catch (error) { throw new Error('Shape ' + (index + 1) + ': ' + error.message + ' Nothing was drawn.'); }
-    };
-    const pictures = shapes.map(trace);
+    if (!shapes.length) refuse();
+    const trace = ({ path, lines: ready }) => (ready ?? flatten(path, scale)).map((line) => line.map(({ x, y }) => ({
+      x: Math.max(room.x, Math.min(room.x + room.width, left + x * scale)), y: Math.max(room.y, Math.min(room.y + room.height, top + y * scale)),
+    })));
     // The color and tool buttons stay where they are, so they are looked up once.
     const { controls } = await this.native.request('controls', { display: this.display, text: false });
     this.require(session, signal);
     const buttons = controls.filter(({ kind, hidden, elsewhere }) => kind !== 'document' && !hidden && !elsewhere);
-    const named = (name) => {
-      const control = name && rank(name, buttons)[0]?.item;
-      if (name && !control) throw new Error('No visible button matches “' + name + '”. Use read_controls for the names. Nothing was drawn.');
-      return control || null;
+    // A name that was forgotten or is not on the screen is looked up by the usual names.
+    const usual = toolsIn(buttons), named = (name) => (name && rank(name, buttons)[0]?.item) || null;
+    const tools = { pencil: named(pencil) ?? usual.pencil, brush: named(brush) ?? usual.brush, bucket: named(bucket) ?? usual.bucket };
+    if ((pencil || brush) && !tools.pencil && !tools.brush) throw new Error('No visible button matches “' + (pencil ?? brush) + '”. Use read_controls for the names. Nothing was drawn.');
+    // After filling, the pencil has to be picked again.
+    if (!tools.pencil) tools.bucket = null;
+    let opener = mixer ? named(mixer) ?? usual.mixer : null, searched = null;
+    const squares = ({ x, y, width, height }) => this.native.request('swatches', { display: this.display, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+    const swatches = async () => searched?.length ? searched : palette ? squares({ x: palette.x * across / 1000, y: palette.y * down / 1000, width: (palette.toX - palette.x) * across / 1000, height: (palette.toY - palette.y) * down / 1000 }) : [];
+    // Without color boxes where the AI said, or without any word about them, they are looked for around the canvas.
+    const search = async () => {
+      if (searched) return;
+      const area = await this.byHand.area(frame.foreground).catch(() => null);
+      // Without the place of the window, its buttons say where it is.
+      const lefts = [...buttons.map(({ x }) => x - bounds.x), room.x], tops = [...buttons.map(({ y }) => y - bounds.y), room.y];
+      const part = area ? { x: area.x - bounds.x, y: area.y - bounds.y, width: area.width, height: area.height } : {
+        x: Math.min(...lefts), y: Math.min(...tops), width: Math.max(...buttons.map(({ x, width }) => x + width - bounds.x), room.x + room.width) - Math.min(...lefts),
+        height: Math.max(...buttons.map(({ y, height }) => y + height - bounds.y), room.y + room.height) - Math.min(...tops),
+      };
+      const edge = { x: Math.max(0, part.x), y: Math.max(0, part.y) };
+      searched = await findPalette(squares, room, { ...edge, width: Math.min(bounds.width, part.x + part.width) - edge.x, height: Math.min(bounds.height, part.y + part.height) - edge.y });
+      this.require(session, signal);
     };
-    const tools = { pencil: named(pencil), brush: named(brush), bucket: named(bucket) };
-    named(mixer);
-    const swatches = async () => palette ? this.native.request('swatches', {
-      display: this.display, x: Math.round(palette.x * across / 1000), y: Math.round(palette.y * down / 1000),
-      width: Math.round((palette.toX - palette.x) * across / 1000), height: Math.round((palette.toY - palette.y) * down / 1000),
-    }) : [];
     const boxes = await swatches();
-    for (const { color } of shapes) {
-      if (color && !(mixer && hexOf(color)) && !colorControl(color, [...buttons, ...boxes]))
-        throw new Error('No color matches “' + color + '”. Use #rrggbb, and set palette to where the color boxes are on the screen. Nothing was drawn.');
+    for (const shape of shapes) if (shape.color && !hexOf(shape.color) && !colorControl(shape.color, [...buttons, ...boxes])) shape.color = colorFor(shape.color);
+    const offered = ({ color }) => !color || opener && hexOf(color) || colorControl(color, [...buttons, ...boxes]);
+    if (!shapes.every(offered) && !(opener ??= usual.mixer)) {
+      // An app that has just opened may not have listed everything yet.
+      const again = await this.native.request('controls', { display: this.display, text: false });
+      this.require(session, signal);
+      buttons.splice(0, buttons.length, ...again.controls.filter(({ kind, hidden, elsewhere }) => kind !== 'document' && !hidden && !elsewhere));
+      opener = toolsIn(buttons).mixer;
     }
-    if (bucket && !pencil) throw new Error('Name the pencil too, so it can be picked again after filling. Nothing was drawn.');
+    if (!shapes.every(offered)) { await search(); boxes.push(...searched); }
+    for (const shape of shapes) if (!offered(shape)) leave(shape, 'no color matches “' + shape.color + '”. Use #rrggbb, and set palette to where the color boxes are on the screen');
+    shapes.splice(0, shapes.length, ...shapes.filter(offered));
+    if (!shapes.length) refuse();
+    const pictures = shapes.map(trace);
     const place = ({ x, y }) => ({ x: x * 1000 / across, y: y * 1000 / down });
     const act = async (action, settle = 30) => {
       if (!await this.input(session, frame, action, signal, settle)) throw new Error('The user declined.');
@@ -1345,10 +1403,10 @@ class Controller extends EventEmitter {
     for (let index = 0; index < edges.length; index += Math.max(1, Math.ceil(edges.length / 3000))) grid.push({ x: Math.round(edges[index].x), y: Math.round(edges[index].y) });
     const drawn = { window: frame.foreground, display: this.display, grid, before: await this.native.request('colors', { display: this.display, points: grid }), changes: 0 };
     this.picture = drawn;
-    let color = null, shown = null, holding = null, mixes = mixer ? 3 : 0;
+    let color = null, shown = null, holding = null, mixes = 3, lost = 0;
     const mix = async (hex) => {
       const began = Date.now();
-      try { return await this.mixColor(session, frame, hex, named(mixer), signal); }
+      try { return await this.mixColor(session, frame, hex, opener, signal); }
       catch (error) {
         // The user touching the PC says nothing about the app. The half-filled window goes, and the shape is done again.
         if (await this.plan.remaining({ do: 'wait' }, error, began)) {
@@ -1368,9 +1426,11 @@ class Controller extends EventEmitter {
     const pick = async (wanted) => {
       const hex = hexOf(wanted), choices = [...buttons, ...await swatches()];
       const exact = hex && choices.find(({ name }) => name === '#' + hex);
-      while (!exact && hex && mixes) if (await mix(hex)) return '#' + hex;
-      const control = exact || colorControl(wanted, choices);
-      if (!control) throw new Error('No color matches “' + wanted + '”.');
+      while (!exact && hex && opener && mixes) if (await mix(hex)) return '#' + hex;
+      let control = exact || colorControl(wanted, choices);
+      // The window for exact colors did not work, and no palette is known yet.
+      if (!control) { await search(); control = colorControl(wanted, searched); }
+      if (!control) throw Object.assign(new Error('No color matches “' + wanted + '”.'), { color: true });
       await press(control);
       return /^#[0-9a-f]{6}$/i.test(control.name) ? control.name.toLowerCase() : null;
     };
@@ -1634,9 +1694,19 @@ class Controller extends EventEmitter {
           color = holding = null;
         }
       } catch (error) {
+        // Without its color, only this shape is left out.
+        if (error.color) {
+          this.require(session, signal);
+          leave(shapes[index], error.message);
+          shapes.splice(index, 1);
+          pictures.splice(index, 1);
+          if (!shapes.length) refuse();
+          continue;
+        }
         const problem = index + ' of ' + shapes.length + ' shapes are finished. ' + error.message;
         this.require(session, signal);
-        if (this.layoutChangedDuring(began) || !await this.plan.remaining({ do: 'wait' }, error, began) || ++tries > 20) throw new Error(problem);
+        const may = !this.layoutChangedDuring(began) && !error.declined, covered = /window changed|window came forward|other (?:app|window) is active/i.test(error.message);
+        if (!may || !await this.plan.remaining({ do: 'wait' }, error, began) && !(covered && ++lost <= 3 && await this.frontAgain(session, frame, signal)) || ++tries > 20) throw new Error(problem);
         // The same shape is drawn again after a pause, with its color and tool picked again.
         await this.plan.resume(session, { handle: frame.foreground }, signal);
         color = holding = null;
@@ -1644,8 +1714,12 @@ class Controller extends EventEmitter {
     }
     await own.restore().catch(() => this.require(session, signal));
     drawn.after = await calmColors(grid);
-    session.log?.push('drew a picture of ' + asked.length + ' shapes');
-    return { performed: true, shapes: asked.length, ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { absent: [...absent], missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(missing.size && { note: 'Not installed, so another font was used: ' + [...missing].join(', ') }) };
+    const count = asked.length - wrong.length, notes = [
+      wrong.length && 'Left out: ' + reasons(wrong.sort((a, b) => a.number - b.number)) + ' All others are drawn. If the picture needs them, send only these again, corrected, as shapes with a new frameId.',
+      missing.size && 'Not installed, so another font was used: ' + [...missing].join(', '),
+    ].filter(Boolean);
+    session.log?.push('drew a picture of ' + count + ' shapes');
+    return { performed: true, shapes: count, ...(wrong.length && { leftOut: wrong.length }), ...(mended.length && { mended }), ...(off && { warning: 'Some of the area did not take paint, so it probably reaches beyond the canvas. Look where the canvas ends.' }), ...(absent.size && { absent: [...absent], missing: 'The app has no usable tool named ' + [...absent].join(', ') + '. Shapes with a box were left out, so draw them as paths. Paths were drawn with the usual tool.' }), ...(notes.length && { note: notes.join(' ') }) };
   }
 
   // Takes back the last picture with all its parts. Null when something else was changed since.
@@ -2082,14 +2156,16 @@ class Controller extends EventEmitter {
       if (tool.type === 'play') return { text: await this.playFor(session, frame, input, signal) };
       if (name === 'draw_picture') {
         const { more, ...asked } = input, going = !!session.canvas?.open, before = going ? this.picture : null;
-        const picture = sketched(session, asked), written = await this.byHand.before(frame, name, { type: 'picture', input: picture });
-        const text = await this.drawPicture(session, frame, picture, signal, going || more).catch((error) => {
+        const rough = sketched(session, asked), refused = (error) => {
           if (!/Nothing was drawn/.test(error.message)) throw error;
           // Writing all shapes again takes the AI most of a minute, so they stay and only what was wrong is sent.
-          session.sketch = picture;
-          throw new Error(error.message + ' All ' + picture.shapes.length + ' shapes are kept. Call draw_picture again with only frameId, fix for the wrong shapes, and any other field that has to change.');
-        });
+          session.sketch = rough;
+          throw new Error(error.message + ' All ' + rough.shapes.length + ' shapes are kept. Call draw_picture again with only frameId, fix for the wrong shapes, and any other field that has to change.');
+        };
+        const { picture, told } = await this.completed(session, frame, rough, signal).catch(refused), written = await this.byHand.before(frame, name, { type: 'picture', input: picture });
+        const text = await this.drawPicture(session, frame, picture, signal, going || more).catch(refused);
         session.sketch = null;
+        if (told.length) text.mended = [...told, ...text.mended ?? []];
         const { shapes, frameId, ...canvas } = picture;
         session.canvas = { ...canvas, color: shapes.findLast(({ color }) => color)?.color, open: !!more };
         if (before?.after && before !== this.picture && before.window === this.picture?.window && before.display === this.picture.display) this.picture.earlier = before;
@@ -2098,7 +2174,7 @@ class Controller extends EventEmitter {
         return { text };
       }
       const actions = steps ?? [tool.type === 'draw' ? { type: 'draw', button: input.button, strokes: input.strokes.map(strokePath), x: input.strokes[0].points[0].x, y: input.strokes[0].points[0].y } : { ...first, type: tool.type }];
-      const clicked = [];
+      const clicked = [], hits = [], plain = (control) => (control?.name ?? '').replace(/\d+/g, '').trim();
       for (const [index, planned] of actions.entries()) {
         try {
           // An earlier step can have moved things or covered them. What was clicked before looks different for that reason alone.
@@ -2110,6 +2186,10 @@ class Controller extends EventEmitter {
           }
           const { action, control, moved } = await this.aim(planned, frame);
           this.require(session, signal);
+          // The same place again can be another button by now, as when Next becomes Install.
+          const before = then && action.type === 'click' ? hits.findLast((hit) => Math.abs(hit.x - planned.x) <= 8 && Math.abs(hit.y - planned.y) <= 8) : null;
+          if (before && plain(before.control) && plain(control) && plain(before.control) !== plain(control)) throw new Error('There is “' + control.name.slice(0, 80) + '” now where “' + before.control.name.slice(0, 80) + '” was, so it was not clicked. Go on from the new picture.');
+          if (action.type === 'click') hits.push({ x: planned.x, y: planned.y, control });
           const left = action.type === 'click' && (action.button ?? 'left') === 'left' && this.plan?.icons && !this.playing(session);
           // What a button without a name shows, for the check whether it is risky, and to know it by the name that the AI has for it.
           const icon = left && !control?.name ? await this.plan.iconAt(frame, action, control).catch(() => null) : null;
@@ -2136,8 +2216,12 @@ class Controller extends EventEmitter {
       }
       const unseen = actions.at(-1)?.type === 'type' && this.unseen;
       // Waiting here saves the AI a look of its own, for which it would have to think again.
-      const absent = until && await this.plan.waitFor(session, until, 10, signal).then(() => '', (error) => { if (!error.absent) throw error; return error.message; });
-      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }), ...(absent && { note: absent }), ...(unseen && { note: 'The text could not be seen in the field. Look for it before you tell the user that it is there, and do not type it again if it is.' }) } };
+      const absent = until && await this.plan.waitFor(session, until, 10, signal).then(() => '', (error) => {
+        this.require(session, signal);
+        // The inputs are done. An error here would make the AI do them again.
+        return error.absent ? error.message : 'Everything was put in, so do not do it again. Waiting for “' + until + '” did not work: ' + error.message;
+      });
+      return { text: { performed: true, ...(clicked.length && { clicked: clicked.join('; ') }), ...((absent || unseen) && { note: [absent, unseen && 'The text could not be seen in the field. Look for it before you tell the user that it is there, and do not type it again if it is.'].filter(Boolean).join(' ') }) } };
     } catch (error) {
       if (this.session !== session) throw error;
       if (this.layoutChangedDuring(began)) throw new Error('A display was connected, removed, or changed, so this was interrupted. Look again before you continue. ' + error.message);

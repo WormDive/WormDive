@@ -276,6 +276,109 @@ test('A gradient goes from the first letter to the last', async () => {
   assert.deepEqual([70, 160].map((x) => program.color(x, 140)), ['#ffffff', '#ffffff']);
 });
 
+// Runs the tool as the AI calls it. The bar with the tools is not white.
+async function call(program, input, { before = () => {}, second, mix } = {}) {
+  const request = program.native.request;
+  program.native.request = async (method, fields) => {
+    const own = await before(method, fields);
+    if (own !== undefined) return own;
+    const result = await request(method, fields);
+    return method === 'colors' ? result.map((color, index) => fields.points[index].y < 20 ? '#808080' : color) : method === 'swatches' ? [] : result;
+  };
+  const controller = new Controller(program.native, { speed: 'fast', approvals: 'important' });
+  if (mix) controller.mixColor = mix;
+  controller.activateWindow = (target, check, activate) => activate();
+  await controller.refreshDisplays();
+  const session = controller.start('Test', 'Test', 'control');
+  const send = (more) => { session.frame = { id: 'x', time: Date.now(), bounds: program.bounds, foreground: '7', process: 70, display: '1' }; return controller.runTool(session, 'draw_picture', { frameId: 'x', ...more }); };
+  try {
+    const first = (await send(input)).text;
+    return second ? [first, (await send(second)).text] : first;
+  } finally { controller.stop('Done'); }
+}
+const SCALE = { area: { x: 0, y: 100, toX: 1000, toY: 1000 }, width: 240, height: 216 }, SQUARE = { path: 'M20 20H220V200H20Z', color: '#24407a', fill: true };
+
+test('a picture without area, scale, and tool names finds them', async () => {
+  const program = paintProgram(), [result, next] = await call(program, { shapes: [{ path: 'M0 0H240V216H0Z', color: '#24407a', fill: true }], more: true }, { second: { shapes: [{ path: 'M100 80H140V120H100Z', color: '#aa2222', fill: true }] } });
+  assert.equal(result.performed, true);
+  assert.match(result.mended.join(), /canvas.*240 by 216/);
+  assert.equal(next.mended, undefined, 'The next part goes on with the same canvas and scale');
+  assert.equal(program.color(40, 60), '#24407a');
+  assert.equal(program.color(120, 130), '#aa2222');
+  assert.ok(program.used.poured > 0, 'The fill tool was found by its name');
+});
+
+test('without an empty canvas the shapes are kept, so only the area is sent', async () => {
+  const program = paintProgram(), request = program.native.request;
+  program.native.request = async (method, fields) => method === 'colors' && fields.points.length === 4000 ? fields.points.map(() => '#303030') : request(method, fields);
+  const controller = new Controller(program.native, { speed: 'fast', approvals: 'important' });
+  await controller.refreshDisplays();
+  const session = controller.start('Test', 'Test', 'control');
+  const send = (input) => { session.frame = { id: 'x', time: Date.now(), bounds: program.bounds, foreground: '7', process: 70, display: '1' }; return controller.runTool(session, 'draw_picture', { frameId: 'x', ...input }); };
+  await assert.rejects(send({ width: 240, height: 216, shapes: [SQUARE] }), /No empty canvas.*All 1 shapes are kept/);
+  assert.equal((await send({ area: SCALE.area })).text.shapes, 1);
+  controller.stop('Done');
+});
+
+test('corrections without a refused picture are drawn as new shapes', async () => {
+  const program = paintProgram();
+  assert.equal((await call(program, { ...SCALE, fix: [{ shape: 3, as: SQUARE }] })).shapes, 1);
+  assert.equal(program.color(120, 134), '#24407a');
+});
+
+test('exact colors without a palette are found around the canvas', async () => {
+  // The color boxes have no names here, and nobody said where they are.
+  const colors = ['#24407a', '#f2b84b', '#aa2222', '#000000', '#00aa00', '#8800aa'];
+  const program = paintProgram(), request = program.native.request;
+  program.native.request = async (method, fields) => method === 'controls' ? { ...await request(method, fields), controls: (await request(method, fields)).controls.filter(({ name }) => !name.startsWith('#')) } : request(method, fields);
+  const squares = colors.map((name, index) => ({ name, kind: 'button', x: 60 + index * 20, y: 0, width: 16, height: 16 }));
+  const before = (method, { y, height } = {}) => method === 'swatches' ? y < 10 && height > 8 ? squares : [] : undefined;
+  for (const palette of [undefined, { x: 400, y: 900, toX: 500, toY: 950 }]) {
+    const result = await call(program, { ...SCALE, palette, shapes: [SQUARE, { ...SQUARE, path: 'M100 80H140V120H100Z', color: '#a02020' }] }, { before });
+    assert.deepEqual([result.performed, result.note], [true, undefined]);
+    assert.deepEqual([program.color(40, 60), program.color(120, 124)], ['#24407a', '#aa2222']);
+  }
+  await assert.rejects(call(program, { ...SCALE, shapes: [SQUARE] }, { before: (method) => method === 'swatches' ? [] : undefined }), /No color matches|no color matches.*Nothing was drawn/);
+});
+
+test('the window for exact colors is used when nobody named it, and a color it does not take costs only its shape', async () => {
+  const program = paintProgram(), request = program.native.request, mixed = [];
+  program.native.request = async (method, fields) => {
+    const result = await request(method, fields);
+    return method === 'controls' ? { ...result, controls: [...result.controls.filter(({ name }) => !name.startsWith('#')), { name: 'Edit colors', kind: 'button', x: 200, y: 0, width: 16, height: 16 }] } : result;
+  };
+  const mix = async (session, frame, hex, opener) => { mixed.push(hex + ' ' + opener.name); if (hex === '010203') throw new Error('It has no OK button.'); return true; };
+  const result = await call(program, { ...SCALE, shapes: [SQUARE, { ...SQUARE, color: '#010203' }] }, { mix });
+  assert.deepEqual([result.performed, result.shapes, mixed[0]], [true, 1, '24407a Edit colors']);
+  assert.match(result.note, /Shape 2: No color matches/);
+});
+
+test('wrong shapes are left out and named, and the others are drawn', async () => {
+  const program = paintProgram(), result = await call(program, { ...SCALE, pencil: 'Wrong name', shapes: [SQUARE, { path: 'broken' }, { text: 'Hi' }, { path: 'M100 80H140V120H100Z', color: 'blurple' }] });
+  assert.equal(result.shapes, 1);
+  assert.match(result.note, /Shape 2: .*Shape 3: a text needs a box.*Shape 4: no color matches “blurple”/);
+  assert.equal(program.color(120, 134), '#24407a');
+  await assert.rejects(call(paintProgram(), { ...SCALE, shapes: [{ path: 'broken' }, { text: 'Hi' }] }), /Shape 1: .*Shape 2: .*Nothing was drawn\. All 2 shapes are kept/);
+});
+
+test('another window in front for a moment does not end the picture', async () => {
+  for (const stays of [false, true]) {
+    const program = paintProgram();
+    let count = 0, other = false, back = 0;
+    const before = (method, fields) => {
+      if (method === 'action' && ++count === 9) { other = stays; throw new Error('The focused window changed. Observe again. Nothing was sent.'); }
+      if (method === 'findWindows') return [{ handle: '7', process: 70, title: 'Paint', display: '1' }, { handle: '9', process: 99, title: 'Other', display: '1' }];
+      if (method === 'state' && other) return { foreground: '9', process: 99, title: 'Other', app: 'other', bounds: program.bounds, display: '1' };
+      if (method === 'activate') { other = false; back++; return true; }
+    };
+    const result = await call(program, { ...SCALE, pencil: 'Pencil', brush: 'Brush', bucket: 'Fill', shapes: PICTURE }, { before });
+    assert.deepEqual([result.performed, result.shapes, back > 0], [true, 3, stays]);
+    checkPicture(program);
+  }
+  // A window that always comes back is not fought.
+  await assert.rejects(call(paintProgram(), { ...SCALE, shapes: PICTURE }, { before: (method) => { if (method === 'action') throw new Error('The focused window changed. Observe again. Nothing was sent.'); } }), /0 of 3 shapes are finished/);
+});
+
 test('a refused picture is kept, and only what was wrong is sent again', () => {
   const { sketched } = require('../src/controller.cjs'), { desktopTools } = require('../src/protocol.cjs');
   const area = { x: 0, y: 0, toX: 500, toY: 500 }, shapes = [{ path: 'M0 0H9V9Z' }, { path: 'broken' }, { text: 'Hi' }], session = {};

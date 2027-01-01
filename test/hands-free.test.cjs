@@ -231,7 +231,7 @@ function microphone(settings = { followUps: true }) {
   const part = source.slice(source.indexOf('function listenForFollowUp('), source.indexOf('function understand('));
   const controller = { session: null, snapshot: () => ({}), message() {}, reportError() {} };
   const quiet = () => {}, world = { settings, controller, handsFree: null, voiceInput: { phase: 'idle', cancel: quiet }, localSpeech: { prepare: quiet }, renderState: quiet, showReply: quiet, send: quiet,
-    friendly: () => false, meeting: null, bubbleVisible: false, setTimeout: () => 0, clearTimeout: quiet, Date, Math, Infinity, FOLLOW_UP_TIME: 60_000, OPENING_TIME: 60_000 };
+    friendly: () => false, meeting: null, liveTalk: { deaf() { world.deaf = true; } }, bubbleVisible: false, setTimeout: () => 0, clearTimeout: quiet, Date, Math, Infinity, FOLLOW_UP_TIME: 60_000, OPENING_TIME: 60_000 };
   runInNewContext(part, world);
   return { world, controller };
 }
@@ -251,6 +251,7 @@ test('only the user opens the microphone, whatever a task does', () => {
   world.listenForFollowUp();
   assert.equal(world.handsFree.followUntil, Infinity);
   world.setHandsFree(false);
+  assert.ok(world.deaf, 'Live talk hears nothing more either');
   world.listenForFollowUp();
   controller.session = null;
   world.listenForFollowUp();

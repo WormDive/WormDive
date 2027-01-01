@@ -3,7 +3,8 @@ const recipePage = (() => {
   const { call } = window.wormdive;
   const byId = (id) => document.getElementById(id);
 
-  function state({ ready, tries, wins, fails, ms }) {
+  function state({ ready, tries, wins, fails, ms, shown }) {
+    if (shown) return 'shown by you, ' + state({ ready, tries, wins, fails, ms });
     if (fails >= 2) return 'stopped working, so the AI does it the next time';
     if (!ready) return 'waits until the same steps worked twice';
     if (!tries) return 'not used yet';
@@ -36,6 +37,10 @@ const recipePage = (() => {
 
   byId('clear-recipes').addEventListener('click', () => {
     if (window.confirm('Delete all steps and wordings that WormDive has learned?')) act({ what: 'clear' });
+  });
+  byId('show-task').addEventListener('click', async () => {
+    try { await call('showing', { what: 'start' }); byId('recipe-note').textContent = ''; }
+    catch (error) { byId('recipe-note').textContent = errorText(error); }
   });
   return { load: () => act({ what: 'list' }) };
 })();

@@ -65,7 +65,7 @@ function repair(issue, input, tool) {
   if (code === 'unrecognized_keys') {
     const told = [];
     for (const key of issue.keys) {
-      const right = camel(key);
+      const right = tool === 'draw_picture' && key === 'd' ? 'path' : camel(key);
       if (right !== key && !(right in at)) { at[right] = at[key]; delete at[key]; continue; }
       if (!HARMLESS.has(tool) && !ALOUD.test(key)) return null;
       delete at[key];
@@ -162,6 +162,13 @@ function fitted({ schema }, given, tool, current = () => null) {
       if (done) changed.push(done);
       return false;
     });
+    // One wrong shape does not keep a whole picture from being drawn. It stays empty, so the numbers of the others still fit.
+    const bad = tool === 'draw_picture' && open.every(({ path }) => path[0] === 'shapes' && typeof path[1] === 'number') ? [...new Set(open.map(({ path }) => path[1]))] : [];
+    if (bad.length && bad.length < input.shapes.length && round < 6) {
+      changed.push('left out a shape: ' + plainly(open, input).replace(' Nothing was performed.', ''));
+      for (const index of bad) input.shapes[index] = {};
+      continue;
+    }
     // One that cannot be put right ends it, and then nothing at all happens.
     if (open.length || !some) throw new Error(plainly(open.length ? open : now.error.issues, input));
   }

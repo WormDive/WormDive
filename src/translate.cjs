@@ -45,4 +45,4 @@ async function translate(lines, to, ask) {
   return result;
 }
 
-module.exports = { LANGUAGES, languageCode, languageName, languageIn, languageOf, isIn, translate };
+module.exports = { LANGUAGES, languageCode, languageName, languageIn, languageOf, translate };

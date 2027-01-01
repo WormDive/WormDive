@@ -290,6 +290,7 @@ internal static partial class Desktop
         bool standing = false, weaponDown = false, seenNow = false;
         int inputs = 0, acts = 0;
         string ended = "time";
+        bool done = false;
         var cleared = new HashSet<long>();
         Game now = null;
         List<Target> targets;
@@ -328,7 +329,11 @@ internal static partial class Desktop
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
                     // For the next time in this game. The AI does not get it.
-                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag } : null,
+                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, view = camera && pilot.Known && !pilot.Unsure && !pilot.Unchecked ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag, wide = pilot.Wide, width = inner.right, height = inner.bottom } : null,
+                        // Whatever is here is kept for the game under its name and comes back in the request of the next round, also after a restart.
+                        // What is null stays as it was. wrong: the names of what did not fit. What is large comes only once, at the end.
+                        wrong = camera && pilot.Misled ? new[] { "view" } : null, looks = done && !keys ? pilot.KeepLooks() : null,
+                        still = done && camera ? new { width = inner.right, height = inner.bottom, places = pilot.KeepStill() } : null,
                         jump = keys && walker.Jump.Air > 0 || keys && walker.Jump.Shift != 0 ? new { air = walker.Jump.Air, delay = walker.Jump.Delay, shift = walker.Jump.Shift } : null },
                 };
             };
@@ -499,6 +504,7 @@ internal static partial class Desktop
             image.Dispose();
             timeEndPeriod(1);
         }
+        done = true;
         return new { ended = ended, played = now.Say() };
     }
 
@@ -569,11 +575,34 @@ internal static partial class Desktop
 
     private static double Number(Dictionary<string, object> source, string name) { return source.ContainsKey(name) && source[name] != null ? Convert.ToDouble(source[name], System.Globalization.CultureInfo.InvariantCulture) : 0; }
 
+    // Rows of numbers, as they were kept
+    private static List<double[]> RowsOf(object source)
+    {
+        var rows = new List<double[]>();
+        if (source == null) return rows;
+        foreach (object row in (System.Collections.IEnumerable)source)
+        {
+            var one = new List<double>();
+            foreach (object value in (System.Collections.IEnumerable)row) one.Add(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture));
+            rows.Add(one.ToArray());
+        }
+        return rows;
+    }
+
     // What was found out about the view of this game the last time saves measuring it again.
     private static Pilot PilotOf(Dictionary<string, object> request, Pilot.Way way, Pilot.Fire kind, Rect inner, int cooldown)
     {
         var view = request.ContainsKey("view") ? (Dictionary<string, object>)request["view"] : new Dictionary<string, object>();
-        return new Pilot(way, kind, inner.right, cooldown, Number(view, "x"), Number(view, "y"), Number(view, "lag")) { High = inner.bottom, Ahead = request.ContainsKey("targetsFrom") && (string)request["targetsFrom"] == "ahead" };
+        // In another size of the window the same turn moves the picture as much further as it is higher. The first turn shows whether that is so.
+        double was = Number(view, "height"), width = Number(view, "width"), by = was > 0 ? inner.bottom / was : 1, wide = Number(view, "wide") * (width > 0 ? by * width / inner.right : 1);
+        var pilot = new Pilot(way, kind, inner.right, cooldown, Number(view, "x") * by, Number(view, "y") * by, Number(view, "lag"), wide) { High = inner.bottom, Ahead = request.ContainsKey("targetsFrom") && (string)request["targetsFrom"] == "ahead" };
+        if (request.ContainsKey("looks")) pilot.TakeLooks(RowsOf(request["looks"]));
+        if (request.ContainsKey("still"))
+        {
+            var still = (Dictionary<string, object>)request["still"];
+            if (Number(still, "width") == inner.right && Number(still, "height") == inner.bottom) pilot.TakeStill(RowsOf(still["places"]));
+        }
+        return pilot;
     }
 
     [StructLayout(LayoutKind.Sequential)]
