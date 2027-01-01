@@ -18,12 +18,6 @@
   let talking = false;
   let state;
 
-  // It ends by itself, so the bar tells when.
-  function left(until) {
-    const seconds = Math.ceil((until - Date.now()) / 1000);
-    return seconds > 0 && seconds < 100 ? ' (' + seconds + ' s)' : '';
-  }
-
   // Everything that was said so far.
   function soundOf({ sound: chunks }) {
     const audio = new Float32Array(Math.min(rate * recordingLimit / 1000, chunks.reduce((sum, chunk) => sum + chunk.length, 0)));
@@ -58,7 +52,7 @@
     } else talking = level > 2;
     bars.push(level);
     monitor.classList.toggle('speaking', talking);
-    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? state.needName ? 'Start with “' + state.wakeWord + '”' : 'Say “continue”' : state.followListening ? state.session ? 'Say a change any time' : state.temporaryListening ? 'Say a change' + left(state.followUntil) : 'Listening' : !state.needName ? 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
+    const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? state.needName ? 'Start with “' + state.wakeWord + '”' : 'Say “continue”' : state.followListening ? state.session ? 'Say a change any time' : 'Listening' : !state.needName ? 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
     if (label.textContent !== status) label.textContent = status;
   }
 
@@ -108,14 +102,17 @@
 
   function release() {
     if (!clip || clip.releasing || clip.free) return;
-    if (performance.now() - clip.pressed < TAP) clip.free = true;
+    if (performance.now() - clip.pressed < TAP) {
+      // The microphone is on already, so a short press of the key turns it off, like a click on the button.
+      if (clip.wasOn) { finish(false); api.call('hands-free', false).catch(showError); } else clip.free = true;
+    }
     else finish(true);
   }
 
   async function begin(pointer) {
     if (clip?.free) { finish(true); return; }
     if (clip || state?.voicePhase !== 'idle') return;
-    const current = { pointer, pressed: performance.now(), releasing: false, sound: [], watch: sound.voiceWatch(), nods: window.wormdiveNods?.listener() };
+    const current = { pointer, pressed: performance.now(), releasing: false, wasOn: !!state.handsFree, sound: [], watch: sound.voiceWatch(), nods: window.wormdiveNods?.listener() };
     clip = current;
     try {
       current.id = await api.call('voice-start');

@@ -231,36 +231,62 @@ function microphone(settings = { followUps: true }) {
   const part = source.slice(source.indexOf('function listenForFollowUp('), source.indexOf('function understand('));
   const controller = { session: null, snapshot: () => ({}), message() {}, reportError() {} };
   const quiet = () => {}, world = { settings, controller, handsFree: null, voiceInput: { phase: 'idle', cancel: quiet }, localSpeech: { prepare: quiet }, renderState: quiet, showReply: quiet, send: quiet,
-    friendly: () => false, meeting: null, bubbleVisible: false, setTimeout: () => 0, clearTimeout: quiet, Date, Math, Infinity, FOLLOW_UP_TIME: 20_000, HANDS_FREE_FOLLOW_UP_TIME: 60_000, OPENING_TIME: 60_000 };
+    friendly: () => false, meeting: null, bubbleVisible: false, setTimeout: () => 0, clearTimeout: quiet, Date, Math, Infinity, FOLLOW_UP_TIME: 60_000, OPENING_TIME: 60_000 };
   runInNewContext(part, world);
   return { world, controller };
 }
 
-test('a microphone that was turned off during a task stays off', () => {
+test('only the user opens the microphone, whatever a task does', () => {
   const { world, controller } = microphone();
-  world.switchHandsFree(true);
+  // Asked with the key for talking, and the microphone is off again. Each step, a question, and the end of the task leave it that way.
   controller.session = { spoken: true };
   world.listenForFollowUp();
-  assert.ok(world.handsFree);
-  world.switchHandsFree(false);
-  // Each new step or remark, and the end of the task, asks for the microphone again.
-  world.listenForFollowUp();
-  assert.equal(world.handsFree, null, 'During the task');
   world.holdMessage('Send Dan a message');
-  assert.equal(world.handsFree, null, 'When something is asked');
   controller.session = null;
   world.listenForFollowUp();
-  assert.equal(world.handsFree, null, 'After the task');
-  world.switchHandsFree(true);
-  assert.ok(world.handsFree && !world.handsFree.temporary);
-});
-
-test('the microphone that opened by itself for changes can be turned off too', () => {
-  const { world, controller } = microphone();
+  assert.equal(world.handsFree, null, 'After talking with the key');
+  // With hands-free on, changes count during the task, until it is turned off.
+  world.setHandsFree(true);
   controller.session = { spoken: true };
   world.listenForFollowUp();
-  assert.equal(world.handsFree?.temporary, true);
-  world.switchHandsFree(false);
+  assert.equal(world.handsFree.followUntil, Infinity);
+  world.setHandsFree(false);
   world.listenForFollowUp();
-  assert.equal(world.handsFree, null);
+  controller.session = null;
+  world.listenForFollowUp();
+  assert.equal(world.handsFree, null, 'After turning hands-free off');
+});
+
+// The page of the bar with everything around its microphone button left out.
+function button(state) {
+  const calls = [], listeners = {}, element = () => new Proxy({ classList: { toggle() {}, contains: (name) => name === 'hud' }, dataset: {}, style: {}, value: '', querySelector: element, querySelectorAll: () => [], addEventListener() {}, setAttribute() {} }, {});
+  const document = { querySelector: element, body: element(), addEventListener() {} };
+  let now = 0;
+  const track = { stop() { calls.push('microphone closed'); }, addEventListener() {} };
+  class AudioContext { createAnalyser() { return {}; } createMediaStreamSource() { return { connect() {} }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }
+  const api = { call: async (name, value) => { calls.push(name + (typeof value === 'boolean' ? ' ' + value : '')); return name === 'state' ? state : name === 'voice-start' ? 'id' : true; }, on: (name, run) => { listeners[name] = run; }, voiceLevel() {}, voiceMode() {} };
+  const window = { wormdive: api, addEventListener() {}, dispatchEvent() {}, wormdiveSound: { meter: () => ({ push() {}, clear() {} }), levelOf: () => 0, voiceWatch: () => ({ hear() {}, restart() {} }), openMicrophone: async () => ({ getTracks: () => [track] }),
+    tap: async () => ({ disconnect() {}, connect() {}, port: { postMessage() {} } }) } };
+  runInNewContext(readFileSync(join(__dirname, '..', 'src', 'ui', 'microphone.js'), 'utf8'), { window, document, AudioContext, Float32Array, performance: { now: () => now }, setTimeout: (run, time) => time === 150 && run(), clearTimeout() {}, setInterval: () => 1, clearInterval() {}, CustomEvent: class {}, Date, Math, Promise, Error });
+  return { calls, press: async (held) => { listeners.talk(true); await new Promise(setImmediate); now += held; listeners.talk(false); await new Promise(setImmediate); await new Promise(setImmediate); } };
+}
+
+test('the key for talking turns the microphone off as well', async () => {
+  const idle = { voicePhase: 'idle', handsFree: false, pushToTalk: true };
+  // Pressed briefly: on with the first press, off with the second. Held: off when it is let go.
+  const toggled = button(idle);
+  await new Promise(setImmediate);
+  await toggled.press(100);
+  assert.ok(toggled.calls.includes('voice-start') && !toggled.calls.includes('microphone closed'));
+  await toggled.press(100);
+  assert.ok(toggled.calls.includes('microphone closed'));
+  const held = button(idle);
+  await new Promise(setImmediate);
+  await held.press(900);
+  assert.ok(held.calls.includes('microphone closed') && !held.calls.some((name) => name.startsWith('hands-free')));
+  // With hands-free on, a short press is the same as a click on the button.
+  const open = button({ ...idle, pushToTalk: false, handsFree: true });
+  await new Promise(setImmediate);
+  await open.press(100);
+  assert.ok(open.calls.includes('hands-free false') && open.calls.includes('voice-cancel'), open.calls.join());
 });

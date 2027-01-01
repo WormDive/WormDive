@@ -203,9 +203,8 @@ let replayed = null;
 let meaning = null;
 const personality = new Personality(home);
 const SWITCHES = ['autoSend', 'localFirst', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
-const FOLLOW_UP_TIME = 20_000;
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
-const HANDS_FREE_FOLLOW_UP_TIME = 60_000;
+const FOLLOW_UP_TIME = 60_000;
 // What the AI answers when words were not meant for it.
 const NOT_FOR_ME = 'NOT_FOR_ME', NOT_MINE = 'Not for you', TAKEN_BACK = 60_000;
 const OPENING_TIME = 60_000;
@@ -339,7 +338,7 @@ function onBinding({ name, down }) {
     keysHeld = down && /control|alt|shift|win|super|meta/i.test(settings.bindings.talk);
     if (down) showBubble();
     send(hud, 'talk', down);
-  } else if (down && name === 'handsFree') switchHandsFree(!handsFree);
+  } else if (down && name === 'handsFree') setHandsFree(!handsFree);
   else if (down && name === 'bubble') {
     if (hud.isVisible()) hideBubble();
     else showBubble();
@@ -1010,7 +1009,7 @@ function friendly() {
 function sharedState() {
   return {
     bubbleShown: hud.isVisible(), barPosition: settings.bubblePosition, updateReady: updater.view.available, wakeWord: settings.wakeWord, needName: settings.needName, nods: friendly(), tasksAtOnce: settings.tasksAtOnce, replyVoice: settings.replyVoice, modeChoice: voiceMode, voiceDraft: voiceDraft.current,
-    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: hears(), watching: { diary: settings.screenDiary, count: (watcher?.watches.length ?? 0) + (watcher?.queue.length ?? 0), says: watcher?.watches.map(({ say }) => say) ?? [] }, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, temporaryListening: !!handsFree?.temporary, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
+    meeting: !!meeting?.on, recordingSince: recorder?.since ?? 0, recentSound: hears(), watching: { diary: settings.screenDiary, count: (watcher?.watches.length ?? 0) + (watcher?.queue.length ?? 0), says: watcher?.watches.map(({ say }) => say) ?? [] }, moments: momentsState(), pushToTalk: settings.pushToTalk, handsFree: !!handsFree, followListening: !!handsFree && Date.now() < handsFree.followUntil, followUntil: handsFree?.followUntil ?? 0, missed: !!handsFree && Date.now() < (handsFree.missedUntil ?? 0), awake: !!handsFree && Date.now() < handsFree.awakeUntil,
   };
 }
 
@@ -2305,25 +2304,15 @@ async function finishVoice(id, message) {
   await openComposer();
 }
 
-// After a spoken request, keep the microphone open so a change needs no button. It closes shortly after the task.
+// While hands-free is on, a change to a task needs no name, during the task and shortly after. What the user switched off stays off: this
+// never opens the microphone.
 function listenForFollowUp(until = 0) {
-  if (!settings.followUps) return;
-  if (!handsFree && !silenced && controller.session?.spoken) setHandsFree(true, true);
-  if (!handsFree) return;
+  if (!settings.followUps || !handsFree) return;
   clearTimeout(handsFree.closing);
   // From here on, a remark is about a task. When hands-free was only just turned on, there is nothing to remark on.
   handsFree.after = true;
-  handsFree.followUntil = controller.session ? Infinity : until || Date.now() + (handsFree.temporary ? FOLLOW_UP_TIME : HANDS_FREE_FOLLOW_UP_TIME);
-  if (!controller.session && !handsFree.temporary) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), Math.max(0, handsFree.followUntil - Date.now()) + 50);
-  if (controller.session || !handsFree.temporary) return;
-  const listening = handsFree;
-  const close = () => {
-    if (handsFree !== listening || controller.session) return;
-    // Someone who is still talking, or thinking between two words, is heard out.
-    if (listening.pending || listening.held !== undefined || voiceInput.phase !== 'idle' || (Date.now() - (listening.voiceAt ?? 0) < 4500 && Date.now() < listening.followUntil + 60_000)) listening.closing = setTimeout(close, 1000);
-    else setHandsFree(false);
-  };
-  listening.closing = setTimeout(close, Math.max(0, listening.followUntil - Date.now()));
+  handsFree.followUntil = controller.session ? Infinity : until || Date.now() + FOLLOW_UP_TIME;
+  if (!controller.session) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), Math.max(0, handsFree.followUntil - Date.now()) + 50);
 }
 
 // "I want to send Dan a message", and then a pause to think. The request waits for the words, so that half a message never goes out.
@@ -2337,7 +2326,6 @@ function holdMessage(text) {
   showReply();
   renderState(controller.snapshot());
   if (settings.speakReplies) send(hud, 'speak', question);
-  if (!handsFree && !silenced && settings.followUps) setHandsFree(true, true);
   listenForFollowUp();
 }
 
@@ -2349,31 +2337,20 @@ function greet() {
   greetedAt = Date.now();
 }
 
-// The user turned the microphone off. It stays off, also while a task goes on, until the user turns it on or talks with the button.
-let silenced = false;
-function switchHandsFree(on) {
-  silenced = !on;
-  setHandsFree(on);
-}
-
-function setHandsFree(on, temporary = false) {
-  if (on && handsFree?.temporary && !temporary) {
-    clearTimeout(handsFree.closing);
-    handsFree.temporary = false;
-    return renderState(controller.snapshot());
-  }
+// Only the user opens the microphone, and it stays off until they do.
+function setHandsFree(on) {
   if (on === !!handsFree) return;
-  if (on && !temporary) voiceInput.cancel();
+  if (on) voiceInput.cancel();
   clearTimeout(handsFree?.timer);
   clearTimeout(handsFree?.closing);
   // Pressing Hands-free means a command is coming, so the first minute does not need the name.
-  handsFree = on ? { awakeUntil: 0, followUntil: temporary ? 0 : Date.now() + OPENING_TIME, pending: 0, temporary } : null;
-  if (on && !temporary) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), OPENING_TIME + 50);
+  handsFree = on ? { awakeUntil: 0, followUntil: Date.now() + OPENING_TIME, pending: 0 } : null;
+  if (on) handsFree.closing = setTimeout(() => renderState(controller.snapshot()), OPENING_TIME + 50);
   if (on) {
     localSpeech.prepare();
     bubbleVisible = true;
-    if (temporary) renderState(controller.snapshot());
-    else { controller.reportError(''); greet(); }
+    controller.reportError('');
+    greet();
   } else renderState(controller.snapshot());
 }
 
@@ -2870,7 +2847,6 @@ function initializeIpc() {
       case 'voice-start': {
         if (voiceDraft.current?.sending) throw new Error('Wait for the current voice request to start.');
         const capture = voiceInput.begin(id);
-        silenced = false;
         talkBegan = Date.now();
         localSpeech.prepare();
         warmAi();
@@ -2891,7 +2867,7 @@ function initializeIpc() {
         return typeof text === 'string' ? pauseFor(text, asksUser()) : null;
       }
       case 'voice-finish': return finishVoice(id, value);
-      case 'hands-free': return switchHandsFree(z.boolean().parse(value));
+      case 'hands-free': return setHandsFree(z.boolean().parse(value));
       case 'utterance':
         if (id !== hud.webContents.id) throw new Error('Unrecognized voice source.');
         return hear(value);
@@ -3367,7 +3343,7 @@ async function started() {
   tellTray();
   watchForUpdates();
   hud.webContents.once('did-finish-load', () => reminders.start());
-  if (settings.listenAtStart) hud.webContents.once('did-finish-load', () => setHandsFree(true));
+  if (settings.listenAtStart && !settings.pushToTalk) hud.webContents.once('did-finish-load', () => setHandsFree(true));
   try { panelShortcut(settings.shortcut); } catch (error) { bootError = error.message; }
   if (!globalShortcut.register('Control+Alt+Escape', () => { side.stopAll(); controller.emergencyStop('Stopped with shortcut.'); }))
     bootError = 'The emergency shortcut is in use. Use Stop or press Escape twice.';
