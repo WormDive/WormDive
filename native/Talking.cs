@@ -45,6 +45,22 @@ internal static class Talking
     {
         if (!Monitor.TryEnter(Busy)) throw new InvalidOperationException("WormDive is already watching who talks.");
         try { return Watch(request, own); }
+        finally { used = DateTime.UtcNow; Monitor.Exit(Busy); }
+    }
+
+    private static DateTime used;
+
+    // Gives the pictures of the window back after a call. Returns false while they may still be needed.
+    internal static bool Rest()
+    {
+        if (!Monitor.TryEnter(Busy)) return false;
+        try
+        {
+            if (now == null) return true;
+            if ((DateTime.UtcNow - used).TotalSeconds < 10) return false;
+            before = now = seen = stack = null;
+            return true;
+        }
         finally { Monitor.Exit(Busy); }
     }
 

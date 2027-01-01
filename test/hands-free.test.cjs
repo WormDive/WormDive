@@ -88,6 +88,9 @@ test('the speech detector tells a voice from noise, and says nothing when it can
   let heard = false;
   for (let i = 0; i < 40; i++) heard ||= await watch.hear('request', Float32Array.from({ length: 1024 }, () => (Math.random() - 0.5) * 0.3).buffer, i === 0);
   assert.equal(heard, false);
+  watch.rest();
+  assert.equal(watch.worker, null);
+  assert.equal(await watch.hear('request', new Float32Array(1024).buffer, true), false, 'It starts again after a rest');
   const said = [];
   const broken = new VoiceWatch(join(models, 'missing'), (text) => said.push(text));
   assert.equal(await broken.hear('request', new Float32Array(1024).buffer, true), null);

@@ -13,8 +13,8 @@ class Copies {
     try {
       const count = await this.count();
       if (count === this.seen) return;
-      this.seen = count;
       const text = await this.secret() ? '' : await this.read();
+      this.seen = count;
       if (!text.trim() || text.length > LONGEST) return;
       this.items = [text, ...this.items.filter((item) => item !== text)].slice(0, KEPT);
     } catch { /* Another app has the clipboard open. The next look gets it. */ }

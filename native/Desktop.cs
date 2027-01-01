@@ -119,10 +119,35 @@ internal static partial class Desktop
                         Emit(new { id = id, result = result });
                     }
                     catch (Exception error) { Emit(new { id = id, error = error.Message }); }
+                    if (method != "copied") TidyLater();
                 });
             }
         }
         finally { KeepAwake(false); Displays.Leave(); Environment.Exit(0); }
+    }
+
+    private static int tidying;
+    private static long tidied;
+    private static System.Threading.Timer tidyTimer;
+
+    // Pictures of the screen are large, and .NET only collects them when more are made. After ten quiet seconds they are given back.
+    private static void TidyLater()
+    {
+        if (Interlocked.Exchange(ref tidying, 1) != 0) return;
+        tidyTimer = new System.Threading.Timer(delegate
+        {
+            Interlocked.Exchange(ref tidying, 0);
+            bool later = !Talking.Rest();
+            lock (Albums) foreach (Viewed viewed in Views.Values)
+                if (Monitor.TryEnter(viewed))
+                    try { if (Clock.ElapsedMilliseconds - viewed.BeforeAt >= 6000) viewed.Before = null; }
+                    finally { Monitor.Exit(viewed); }
+            if (sessionActive || later) { TidyLater(); return; }
+            if (GC.GetTotalMemory(false) - Interlocked.Read(ref tidied) < 16 << 20) return;
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+            Interlocked.Exchange(ref tidied, GC.GetTotalMemory(false));
+        }, null, 10000, -1);
     }
 
     private static object Run(string method, Dictionary<string, object> request)

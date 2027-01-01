@@ -544,6 +544,7 @@ const panelSeen = () => panel.isVisible() && !panel.isMinimized();
 // after it was hidden once, unless the page may rest at the moment it is shown.
 function showQuietly(window) {
   if (window.isVisible()) return;
+  if (window.webContents.getBackgroundThrottling()) { window.showInactive(); return; }
   window.webContents.setBackgroundThrottling(true);
   window.showInactive();
   window.webContents.setBackgroundThrottling(false);
@@ -574,6 +575,9 @@ function letClicksThrough(window, on) {
   keepUnseen(window);
 }
 
+// Pages that only show something. The others also work while they are hidden.
+const RESTING = new Set(['reply.html', 'card.html', 'overlay.html', 'meeting.html']);
+
 function windowFor(file, options) {
   const window = new BrowserWindow({
     show: false, autoHideMenuBar: true, backgroundColor: '#10151a',
@@ -582,7 +586,7 @@ function windowFor(file, options) {
       preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true,
       // Its dictionaries would be downloaded from the web.
       spellcheck: false,
-      nodeIntegration: false, devTools: !app.isPackaged, backgroundThrottling: false,
+      nodeIntegration: false, devTools: !app.isPackaged, backgroundThrottling: RESTING.has(file),
     },
     ...options,
   });
@@ -849,17 +853,27 @@ const MomentsRequest = z.discriminatedUnion('what', [
   ...['view', 'folder', 'save', 'off'].map((what) => z.strictObject({ what: z.literal(what) })),
   z.strictObject({ what: z.literal('set'), on: z.boolean().optional(), length: settingInput.shape.momentsLength, rate: settingInput.shape.momentsRate, voice: z.boolean().optional(), screen: settingInput.shape.momentsScreen }),
   z.strictObject({ what: z.literal('clip'), id: recordingId, clip: Clip }),
+  z.strictObject({ what: z.literal('calm'), calm: z.boolean() }),
 ]);
 
 // The display whose moments are kept: the chosen one, or the main one.
 const momentsDisplay = () => screen.getAllDisplays().find(({ id }) => String(id) === settings.momentsScreen) ?? screen.getPrimaryDisplay();
+
+// Looking at the screen keeps the display on. When nobody is there and nothing moves, it stops, so that the display can go off.
+const rest = { calm: false, on: false };
+function restMoments() {
+  const idle = powerMonitor.getSystemIdleTime(), on = settings.keepMoments && (rest.on ? idle >= 3 : rest.calm && idle >= 180);
+  if (on === rest.on) return;
+  Object.assign(rest, { on, calm: false });
+  renderState(controller.snapshot());
+}
 
 // What the page needs to know. Bigger screens are made smaller, up to 1080 lines, so that a clip stays small and easy to send.
 function momentsState() {
   if (!settings.keepMoments) return null;
   const { id, size, scaleFactor } = momentsDisplay(), less = Math.min(1, 1080 / (Math.min(size.width, size.height) * scaleFactor));
   const fit = (side) => Math.round(side * scaleFactor * less / 2) * 2;
-  return { seconds: settings.momentsLength, fps: settings.momentsRate, microphone: settings.momentsVoice, screen: String(id), width: fit(size.width), height: fit(size.height), paused: away.size > 0 };
+  return { seconds: settings.momentsLength, fps: settings.momentsRate, microphone: settings.momentsVoice, screen: String(id), width: fit(size.width), height: fit(size.height), paused: away.size > 0 || rest.on };
 }
 
 // The sound of this PC is kept for the user, or for a watch that waits for a word in it.
@@ -1212,6 +1226,8 @@ function renderState(state) {
   const attention = state.review || state.waiting, asks = state.waiting || (state.review && !state.review.placed);
   tellTray();
   if (!bubbleVisible && !state.session && !state.tasks.length && !attention && state.voicePhase === 'idle') {
+    // The microphone, the clips, and the recordings run in its page, so it has to hear that they were turned off, also while it is hidden.
+    feeds.hud.tell({ ...shared, ...bubbleView(state) });
     hud.hide();
     reply.hide();
     hudState = null;
@@ -2825,13 +2841,14 @@ function initializeIpc() {
       }
       case 'moments': {
         const input = MomentsRequest.parse(value);
-        if ((input.what === 'clip') !== (id === hud.webContents.id && !['save', 'off'].includes(input.what))) throw new Error('Clip request denied.');
+        if (['clip', 'calm'].includes(input.what) !== (id === hud.webContents.id && !['save', 'off'].includes(input.what))) throw new Error('Clip request denied.');
         switch (input.what) {
           case 'view': return momentsView();
           case 'folder': await moments.do('folder'); return;
           case 'save': return saveClip();
           case 'off': return keepMoments(false);
           case 'clip': return moments.got(input.id, input.clip);
+          case 'calm': rest.calm = input.calm; return;
           case 'set': {
             const { on = settings.keepMoments, length = settings.momentsLength, rate = settings.momentsRate, voice = settings.momentsVoice, screen: display = settings.momentsScreen } = input;
             persistSettings({ ...settings, keepMoments: on, momentsLength: length, momentsRate: rate, momentsVoice: voice, momentsScreen: display });
@@ -3187,7 +3204,7 @@ async function started() {
   controller = new Controller(native, settings);
   controller.activity = new Activity({ cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()), onChange: () => send(panel, 'activity', null), file: path.join(home, 'activity.json'), keep: () => settings.saveHistory });
   const modelDir = path.join(resources, 'voice-model');
-  localSpeech = new LocalSpeech(modelDir, undefined, { keep: () => !!handsFree });
+  localSpeech = new LocalSpeech(modelDir, undefined, { keep: () => !!handsFree && !away.size });
   recorder = new Recorder({
     folder: () => path.join(process.env.WORMDIVE_HOME ? home : app.getPath('music'), 'WormDive recordings'), listen: (order) => send(hud, 'record', order),
     changed: () => { tellTray(); renderState(controller.snapshot()); }, problem: (error) => controller.reportError(error.message),
@@ -3199,7 +3216,7 @@ async function started() {
   });
   for (const [why, begins, ends] of [['locked', 'lock-screen', 'unlock-screen'], ['asleep', 'suspend', 'resume']]) {
     powerMonitor.on(begins, () => { away.add(why); renderState(controller.snapshot()); });
-    powerMonitor.on(ends, () => { away.delete(why); renderState(controller.snapshot()); });
+    powerMonitor.on(ends, () => { away.delete(why); if (handsFree && !away.size) localSpeech.prepare(); renderState(controller.snapshot()); });
   }
   watcher = controller.watcher = new Watcher({
     peek: (what) => native.request('peek', what), view: ({ end, ...what }) => end ? native.request('viewEnd', { keep: end }) : native.request('view', { read: null, keep: null, send: null, ...what }), notices: () => native.request('notices'),
@@ -3286,7 +3303,8 @@ async function started() {
   });
   letClicksThrough(overlay, true);
   for (const window of [overlay, reply, hud, card]) window.setAlwaysOnTop(true, 'screen-saver');
-  setInterval(() => { if (hudState && !hud.isDestroyed()) keepOnTop(); }, 1000);
+  setInterval(() => { if (hudState && !away.size && !hud.isDestroyed()) keepOnTop(); }, 1000);
+  setInterval(() => { if (settings.keepMoments || rest.on) restMoments(); }, 2000);
   controller.protectedWindows = ownHandles;
   side = controller.sideTasks = new SideTasks({
     controller, work: workBeside, limit: () => settings.tasksAtOnce, busy: () => !!controller.session && !run?.local, changed: () => controller.update(),

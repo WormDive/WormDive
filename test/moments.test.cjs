@@ -3,7 +3,7 @@ const test = require('node:test');
 const fs = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { Moments: Kept } = require('../src/ui/moments.js');
+const { Moments: Kept, Stillness } = require('../src/ui/moments.js');
 const { Moments } = require('../src/moments.cjs');
 const { toMp4 } = require('../src/mp4.cjs');
 const { parseCommand } = require('../src/local-commands.cjs');
@@ -126,4 +126,15 @@ test('People ask for a clip in many ways, and "record this" is still about the s
   for (const text of ['save the last document', 'clip the image', 'record my screen', 'record it', 'save that', 'stop the clip', 'save the last 0 seconds']) assert.notEqual(step(text)?.target, 'moments', text);
   assert.ok(quiet(parseCommand('clip that')));
   assert.ok(needsName(parseCommand('clip that')), 'Talk in the room saves nothing');
+});
+
+test('pictures that stay the same are left out, and the first that differs never is', async () => {
+  const second = 1e6, still = new Stillness(), frame = (value) => ({ allocationSize: () => 6, copyTo: async (data) => { data.fill(1); data[5] = value; } });
+  const run = async (values, from) => { const kept = []; for (const [i, value] of values.entries()) kept.push(await still.changed(frame(value), from + i * second / 30)); return kept; };
+  assert.deepEqual(await run([1, 1, 1, 2, 2], 0), [true, false, false, true, false]);
+  assert.ok((await run(Array.from({ length: 30 }, (_, i) => i + 3), second)).every(Boolean));
+  assert.ok((await run(Array(30).fill(99), 2 * second)).lastIndexOf(true) < 16);
+  assert.deepEqual(await run([99, 7], 4 * second), [false, true]);
+  still.forget();
+  assert.deepEqual(await run([7, 7], 5 * second), [true, false]);
 });

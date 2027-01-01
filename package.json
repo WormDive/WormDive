@@ -1,6 +1,6 @@
 {
   "name": "wormdive",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "A Windows desktop controller for your AI models",
   "author": "WormDive",
   "license": "BUSL-1.1",
@@ -8,7 +8,7 @@
   "repository": "github:WormDive/WormDive",
   "private": true,
   "engines": {
-    "node": ">=22.12"
+    "node": ">=26"
   },
   "updates": "https://api.github.com/repos/WormDive/WormDive/releases/latest",
   "plugins": "https://raw.githubusercontent.com/WormDive/WormDive/main/plugins/catalog.json",

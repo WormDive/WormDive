@@ -80,7 +80,9 @@ class Objects {
   // Everything the page is asked for goes through here.
   async request(what, value) {
     clearTimeout(this.resting);
-    const page = await (this.opened ??= this.open().catch((error) => { this.close(); throw error; }));
+    const opening = this.opened ??= this.open();
+    let page;
+    try { page = await opening; } catch (error) { if (this.opened === opening) this.close(); throw error; }
     const id = ++this.next;
     try {
       return await new Promise((resolve, reject) => {
@@ -99,8 +101,12 @@ class Objects {
   }
 
   async open() {
+    const turn = this.turn = (this.turn ?? 0) + 1;
     const model = await fs.readFile(path.join(this.model.folder, FILES[0].name));
-    const page = this.shown = await this.page(() => this.close(new Error('Recognizing stopped. Try again.')));
+    const page = await this.page(() => { if (turn === this.turn) this.close(new Error('Recognizing stopped. Try again.')); });
+    // It was closed while this page opened, so nobody would ever close this one.
+    if (turn !== this.turn) { page.close(); throw new Error('Recognizing was stopped.'); }
+    this.shown = page;
     const id = ++this.next;
     await new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject, timer: setTimeout(() => reject(new Error('Recognizing did not start.')), ANSWER) });
@@ -118,6 +124,7 @@ class Objects {
   }
 
   close(error = new Error('Recognizing was stopped.')) {
+    this.turn = (this.turn ?? 0) + 1;
     clearTimeout(this.resting);
     this.shown?.close();
     this.shown = this.opened = this.used = null;

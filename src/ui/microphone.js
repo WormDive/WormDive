@@ -50,7 +50,8 @@
       if (clip.said && !clip.part && now - clip.last > BREATH) offer(clip);
       if (clip.free && (clip.said ? now - clip.last > (clip.part?.wait ?? THINKING) : now - clip.listening > NOTHING_SAID)) finish(!!clip.said);
     } else talking = level > 2;
-    bars.push(level);
+    // The hiss of a quiet room needs no new picture each time.
+    bars.push(level > 2 ? level : 0);
     monitor.classList.toggle('speaking', talking);
     const status = !state?.microphone && state?.handsFree ? state.awake ? 'Go ahead' : state.missed ? state.needName ? 'Start with “' + state.wakeWord + '”' : 'Say “continue”' : state.followListening ? state.session ? 'Say a change any time' : 'Listening' : !state.needName ? 'Listening' : 'Say “' + state.wakeWord + ', …”' : state?.voicePhase === 'arming' ? 'Opening mic' : talking ? 'Hearing you' : 'Recording';
     if (label.textContent !== status) label.textContent = status;

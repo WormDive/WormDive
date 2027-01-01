@@ -3,8 +3,9 @@ const { join } = require('node:path');
 
 // Asks the speech detector whether the newest sound is a voice. Without an answer, the caller goes by loudness.
 class VoiceWatch {
-  constructor(modelDir, onProblem = () => {}) {
-    Object.assign(this, { modelDir, onProblem, nextId: 0, waiting: new Map() });
+  // idle: after this long without sound it gives its memory back. It starts again within a moment.
+  constructor(modelDir, onProblem = () => {}, idle = 60_000) {
+    Object.assign(this, { modelDir, onProblem, idle, nextId: 0, waiting: new Map() });
   }
 
   start() {
@@ -35,6 +36,9 @@ class VoiceWatch {
   hear(channel, audio, fresh = false) {
     if (this.failed) return Promise.resolve(null);
     if (!this.worker) this.start();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.rest(), this.idle);
+    this.timer.unref?.();
     const id = ++this.nextId;
     return new Promise((resolve) => {
       this.waiting.set(id, resolve);
@@ -42,10 +46,12 @@ class VoiceWatch {
     });
   }
 
-  close() {
+  close() { this.failed = true; this.rest(); }
+
+  rest() {
+    clearTimeout(this.timer);
     const { worker } = this;
     this.worker = null;
-    this.failed = true;
     this.settle();
     worker?.terminate().catch(() => {});
   }

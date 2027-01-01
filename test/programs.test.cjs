@@ -225,6 +225,8 @@ test('Windows is asked for real, and only the program of this test ends', { skip
 
   const [one] = (await mine()).free;
   assert.equal(one.id, first);
+  // It starts with the priority of whatever runs this test, which can be a low one.
+  os.setPriority(first, os.constants.priority.PRIORITY_NORMAL);
   assert.match(await programs.priority('WormDiveSleeper', 'down'), /below normal now, it was normal/);
   assert.equal(os.getPriority(first), os.constants.priority.PRIORITY_BELOW_NORMAL);
   assert.match(await programs.priority('WormDiveSleeper normal'), /is normal now/);

@@ -1,8 +1,10 @@
 // Keeps the last moments of the screen and its sound, in memory only, for "clip that". Nothing older exists, and nothing is on the disk until the user saves it.
 (() => {
-  const SECOND = 1e6, KEY = SECOND, STILL = SECOND;
+  const SECOND = 1e6, KEY = SECOND, STILL = SECOND, LOOK = SECOND / 4, MOVING = 3;
   // Sound takes this much longer to get here than the picture, measured with a flash that beeps.
   const LATE = 60_000;
+  // A clock or a text cursor changes a little all the time.
+  const CALM = 150;
 
   // Encoded pictures and sound, oldest first. A clip can only begin at a whole picture, so everything goes from one of those to the next.
   class Moments {
@@ -36,6 +38,38 @@
     }
   }
 
+  // Windows also sends a picture when nothing in it has changed, for example because something behind it was drawn again. Tells
+  // whether this one has to be encoded. While much moves, it compares only now and then. While the screen stands still, it compares
+  // each one, so the first that differs is never missed.
+  class Stillness {
+    constructor() { this.forget(); }
+
+    // The next picture counts as new, because the last one did not get into the clip.
+    forget() { this.seen = null; this.changes = 0; this.lookAt = -Infinity; }
+
+    async changed(frame, time) {
+      if (time < this.lookAt) return true;
+      const size = frame.allocationSize(), data = this.spare?.byteLength === size ? this.spare : new Uint8Array(size);
+      this.spare = null;
+      await frame.copyTo(data);
+      const same = !!this.seen && alike(this.seen, data), moving = this.changes >= MOVING;
+      this.spare = this.seen;
+      this.seen = data;
+      this.changes = same ? 0 : this.changes + 1;
+      if (this.changes >= MOVING) this.lookAt = time + LOOK;
+      // After movement, the last encoded picture can be another one than the one that was compared.
+      return !same || moving;
+    }
+  }
+
+  function alike(one, other) {
+    if (one.length !== other.length) return false;
+    const whole = one.length >> 2, a = new Uint32Array(one.buffer, 0, whole), b = new Uint32Array(other.buffer, 0, whole);
+    for (let i = 0; i < whole; i++) if (a[i] !== b[i]) return false;
+    for (let i = whole * 4; i < one.length; i++) if (one[i] !== other[i]) return false;
+    return true;
+  }
+
   function join(pieces) {
     const data = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.data.length, 0));
     let at = 0;
@@ -43,7 +77,7 @@
     return { times: pieces.map(({ time }) => time), sizes: pieces.map((piece) => piece.data.length), data };
   }
 
-  if (typeof module !== 'undefined') { module.exports = { Moments }; return; }
+  if (typeof module !== 'undefined') { module.exports = { Moments, Stillness }; return; }
 
   const api = window.wormdive, button = document.getElementById('hud-clip');
   const plain = (error) => error.message.replace(/^Error invoking remote method 'wormdive': (?:Error: )?/, '').slice(0, 1000);
@@ -58,6 +92,7 @@
     capture = null;
     if (!current) return;
     clearInterval(current.timer);
+    clearInterval(current.calm);
     clearTimeout(current.again);
     current.stream?.getTracks().forEach((track) => track.stop());
     current.mix?.close();
@@ -68,7 +103,7 @@
 
   // The graphics card does it if it can. Some allow only a few at a time, and then the processor does.
   async function openEncoder(current, width, height, fps) {
-    const config = { codec: 'avc1.640033', width, height, framerate: fps, bitrate: Math.round(width * height * (fps > 30 ? 6 : 4)), latencyMode: 'realtime', avc: { format: 'avc' } };
+    const config = { codec: 'avc1.4D0033', width, height, framerate: fps, bitrate: Math.round(width * height * (fps > 30 ? 6 : 4)), latencyMode: 'realtime', avc: { format: 'avc' } };
     for (const hardwareAcceleration of current.plainly ? ['prefer-software'] : ['prefer-hardware', 'prefer-software']) {
       const full = { ...config, hardwareAcceleration };
       if (!(await VideoEncoder.isConfigSupported(full).catch(() => ({}))).supported) continue;
@@ -84,7 +119,7 @@
         error(error) { if (current.encoder === encoder) retry(current, current.plainly && !current.works ? error : null, current.plainly || !current.works); },
       });
       try { encoder.configure(full); } catch { continue; }
-      Object.assign(current, { encoder, size: width + ' ' + height, keyAt: -Infinity, last: 0 });
+      Object.assign(current, { encoder, size: width + ' ' + height, keyAt: -Infinity, last: 0, still: new Stillness() });
       current.kept.clear();
       return;
     }
@@ -93,7 +128,7 @@
 
   function encode(current, frame, time) {
     // A PC that is busy for a moment leaves pictures out. They must not pile up.
-    if (current.encoder?.state !== 'configured' || current.encoder.encodeQueueSize > 10) return;
+    if (current.encoder?.state !== 'configured' || current.encoder.encodeQueueSize > 10) { current.still?.forget(); return; }
     current.last = time = Math.max(Math.round(time), current.last + 1);
     const keyFrame = time - current.keyAt >= KEY, picture = new VideoFrame(frame, { timestamp: time });
     if (keyFrame) current.keyAt = time;
@@ -115,7 +150,9 @@
         const width = frame.displayWidth & ~1, height = frame.displayHeight & ~1;
         if (current.size !== width + ' ' + height) await openEncoder(current, width, height, order.fps);
         if (capture !== current) { frame.close(); return; }
-        encode(current, frame, frame.timestamp + shift);
+        const time = frame.timestamp + shift, changed = await current.still.changed(frame, time).catch(() => { current.still.forget(); return true; });
+        if (capture !== current) { frame.close(); return; }
+        if (changed) { current.changes = (current.changes ?? 0) + 1; encode(current, frame, time); }
         current.shown?.close();
         current.shown = frame;
       } catch (error) { frame.close(); throw error; }
@@ -165,6 +202,8 @@
       listen(current, order);
       // A still screen sends nothing, but the clip goes on.
       current.timer = setInterval(() => { if (current.shown && now() - current.last > STILL) encode(current, current.shown, now()); }, 250);
+      // Whether next to nothing moved in the last minute. Looking at the screen keeps the display on, so it ends when nobody is there either.
+      current.calm = setInterval(() => { api.call('moments', { what: 'calm', calm: (current.changes ?? 0) < CALM }).catch(() => {}); current.changes = 0; }, 60_000);
       await watch(current, order);
     } catch (error) { retry(current, error.name === 'NotAllowedError' || error.name === 'NotReadableError' ? new Error('WormDive cannot see the screen right now, so it does not keep your last moments.') : error); }
   }

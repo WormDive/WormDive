@@ -4,7 +4,7 @@ How to run WormDive from source, where things are, and how to test a change. [CO
 
 ## Run it
 
-You need 64-bit Windows 10 or 11, [Node.js](https://nodejs.org) 22.12 or newer, [Git](https://git-scm.com), and the .NET Framework 4 compiler that comes with Windows.
+You need 64-bit Windows 10 or 11, [Node.js](https://nodejs.org) 26 or newer, [Git](https://git-scm.com), and the .NET Framework 4 compiler that comes with Windows.
 
 ~~~powershell
 git clone https://github.com/WormDive/WormDive.git

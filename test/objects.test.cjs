@@ -124,3 +124,29 @@ test('the watcher sees one object in a picture of the window', async (t) => {
   await objects.forget(objects.view().games[0].id, 'Coin');
   await assert.rejects(coin.look('AAAA'), /not known any more/);
 });
+
+test('a page that was closed while it opened does not stay behind', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'wormdive-objects-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  await fs.mkdir(path.join(folder, 'model', 'onnx'), { recursive: true });
+  await fs.writeFile(path.join(folder, 'model', 'onnx', 'model.onnx'), 'x');
+  const pages = new Set(), slow = [];
+  const objects = new Objects({ folder: path.join(folder, 'objects'), model: path.join(folder, 'model'), native: {}, onChange() {}, page: async () => {
+    const page = { close: () => pages.delete(page), send: (id) => setImmediate(() => objects.waiting.get(id)?.resolve({})) };
+    pages.add(page);
+    await new Promise((resolve) => slow.push(resolve));
+    return page;
+  } });
+  const until = async (count) => { while (slow.length < count) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  const first = objects.request('look', {});
+  await until(1);
+  objects.close();
+  const second = objects.request('look', {});
+  await until(2);
+  slow.forEach((go) => go());
+  await assert.rejects(first, /stopped/);
+  await second;
+  assert.equal(pages.size, 1);
+  objects.close();
+  assert.equal(pages.size, 0);
+});

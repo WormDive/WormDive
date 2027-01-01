@@ -41,7 +41,7 @@ For the evaluator:
 
 ## Prepare
 
-You need Windows, Node.js 22.12 or newer, and WormDive with an AI connected. Git is only needed for its version in task 1.1. Nothing is downloaded.
+You need Windows, Node.js 26 or newer, and WormDive with an AI connected. Git is only needed for its version in task 1.1. Nothing is downloaded.
 
 1. Start WormDive with a data folder of its own. Otherwise it may remember steps and wordings from before, and the first runs are too good. Quit WormDive, then in PowerShell:
 

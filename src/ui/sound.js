@@ -45,13 +45,20 @@ window.wormdiveSound = (() => {
     await choose(device ? device.id : '').catch(() => choose('')).catch(() => {});
   }
 
+  // Speakers that were opened cost a little all the time, so they rest after a while without sound.
+  const rests = new WeakMap();
+
   // Plays to the end. Speakers that are unplugged meanwhile may never report the end.
   function play(context, source, wanted = () => true) {
+    const rest = rests.get(context) ?? { playing: 0 };
+    rests.set(context, rest);
+    rest.playing++;
+    clearTimeout(rest.timer);
     return new Promise((resolve) => {
       const late = setTimeout(resolve, source.buffer.duration * 1000 + 3000);
       source.addEventListener('ended', () => { clearTimeout(late); resolve(); }, { once: true });
       context.resume().then(() => { if (wanted()) source.start(); else resolve(); }).catch(resolve);
-    });
+    }).finally(() => { if (!--rest.playing) rest.timer = setTimeout(() => context.suspend().catch(() => {}), 10_000); });
   }
 
   // Gives every sample that is played into it, in blocks, however busy the window is. A second channel follows the first in the same block.
@@ -105,14 +112,17 @@ window.wormdiveSound = (() => {
       });
       draw.globalAlpha = 1;
     };
+    show();
     return {
       push(level) {
+        const same = bars.every((bar) => bar === level);
         bars.shift();
         bars.push(level);
+        if (same) return;
         show();
         canvas.setAttribute('aria-valuenow', String(level));
       },
-      clear() { bars.fill(0); show(); },
+      clear() { bars.fill(0); show(); canvas.setAttribute('aria-valuenow', '0'); },
     };
   }
 

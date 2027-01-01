@@ -3,6 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
 const test = require('node:test');
+
+// The day on which these tests take place, whenever they run
+test.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 31, 10) });
+
 const { DesktopPlan } = require('../src/desktop-plan.cjs');
 const { Showing } = require('../src/showing.cjs');
 const { Skills } = require('../src/skills.cjs');
