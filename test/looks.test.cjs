@@ -35,5 +35,6 @@ test('what has the color of the target but is none is told apart by its look', {
     assert.ok(Math.abs(size.x - 1) < 0.01 && Math.abs(size.y - 1) < 0.01 && Math.abs(size.wide - 1) < 0.01 && size.looks > 0, JSON.stringify(size));
   }
   const [time] = run('time');
-  assert.ok(time.look < 1 && time.pilot < 1, JSON.stringify(time));
+  // before: the same without looks. A slow PC needs more than a millisecond for that alone.
+  assert.ok(time.look < 1 && time.pilot < Math.max(1, time.before * 1.5), JSON.stringify(time));
 });
