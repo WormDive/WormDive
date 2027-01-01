@@ -50,7 +50,7 @@ const { Abilities } = require('./abilities.cjs');
 const { ModelGuide } = require('./model-guide.cjs');
 const { findServers } = require('./local-servers.cjs');
 const { LocalModel } = require('./local-model.cjs');
-const { Updater } = require('./updater.cjs');
+const { Updater, keepLooking } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
 const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
@@ -2742,25 +2742,26 @@ async function restartForUpdate() {
   app.quit();
 }
 
-// Looks for a new version when WormDive starts and then a few times a day. Installing is always the user's choice.
+// Looks for a new version when WormDive starts and then once an hour. Installing is always the user's choice.
 async function watchForUpdates() {
   const result = await updater.finish().catch(() => null);
   if (result?.ok) { controller.message('model', 'WormDive is now version ' + app.getVersion() + '.'); showReply(); }
   else if (result) controller.reportError('The update could not be put in place, so WormDive is still version ' + app.getVersion() + '. ' + result.error);
-  const look = () => { if (settings.checkUpdates && !quitting) { updater.check(); abilities.store.check(); } };
-  setInterval(look, 6 * 60 * 60_000);
-  if (!settings.checkUpdates) return;
-  setTimeout(() => abilities.store.check(), 5000);
-  const { available, packaged, latest } = await updater.check();
-  if (available && packaged && latest.ready && !quitting) offerUpdate();
+  keepLooking(updater, {
+    wanted: () => settings.checkUpdates && !quitting,
+    // Later, it waits for a short break, so that it never comes up in the middle of typing, a game, a task, or a call.
+    free: () => !controller.session && !submitting && !away.size && !meeting?.on && !liveTalk?.on && powerMonitor.getSystemIdleTime() >= 15,
+    offer: offerUpdate,
+    also: () => setTimeout(() => abilities.store.check(), 5000),
+  });
 }
 
-// Asks once, right after the start. Later it is under About, Updates.
-function offerUpdate() {
+// Asks once for each version. Later it is under About, Updates.
+function offerUpdate(atStart) {
   if (updateWindow || process.env.WORMDIVE_QUIET) return;
   const room = screen.getPrimaryDisplay().workAreaSize;
   updateWindow = windowFor('update.html', { title: 'WormDive update', width: Math.min(480, room.width - 20), height: Math.min(430, room.height - 20), resizable: false, minimizable: false, maximizable: false });
-  updateWindow.once('ready-to-show', () => { updateWindow?.show(); updateWindow?.focus(); });
+  updateWindow.once('ready-to-show', () => { if (atStart) { updateWindow?.show(); updateWindow?.focus(); } else updateWindow?.showInactive(); });
   updateWindow.once('closed', () => { updateWindow = undefined; });
   noteProblems('Update', updateWindow);
 }

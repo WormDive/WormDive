@@ -8,7 +8,7 @@ const { copyFileSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { tmpdir } = require('node:os');
-const { Updater, isNewer } = require('../src/updater.cjs');
+const { Updater, isNewer, keepLooking } = require('../src/updater.cjs');
 
 const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 const release = (tag, zip, change = {}) => ({
@@ -36,6 +36,52 @@ async function swapped(folder) {
   for (let left = 400; !existsSync(join(folder, '.update', 'result.json')); left--) { assert.ok(left, 'The swap finishes'); await delay(100); }
   await delay(300);
 }
+
+test('while it is open, it looks every hour and offers each version once, in a quiet moment', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  const minute = 60_000, offers = [];
+  let newest = '1.2.0', checks = 0, online = true, free = false, wanted = true;
+  const updater = { view: { available: false, packaged: true, phase: 'idle', latest: null }, check: async () => {
+    checks++;
+    updater.view = { ...updater.view, error: online ? '' : 'Could not reach GitHub.', ...(online && { available: newest !== '1.2.0', latest: { version: newest, ready: true } }) };
+  } };
+  const pass = async (minutes) => { for (let i = 0; i < minutes * 3; i++) { t.mock.timers.tick(20_000); await new Promise(setImmediate); } };
+  const looking = keepLooking(updater, { wanted: () => wanted, free: () => free, offer: (atStart) => offers.push([updater.view.latest.version, atStart]) });
+  try {
+    await looking.first;
+    assert.equal(checks, 1);
+    newest = '1.3.0';
+    await pass(59);
+    assert.equal(checks, 1);
+    await pass(2);
+    assert.deepEqual([checks, offers], [2, []], 'Found, but it waits for a break');
+    free = true;
+    await pass(1);
+    assert.deepEqual(offers, [['1.3.0', false]]);
+    await pass(180);
+    assert.equal(offers.length, 1, 'The same version is offered once');
+    newest = '1.4.0'; online = false;
+    await pass(61);
+    const before = checks;
+    online = true;
+    await pass(11);
+    assert.ok(checks > before, 'After a failure it tries again soon');
+    assert.deepEqual(offers.at(-1), ['1.4.0', false]);
+    wanted = false; newest = '1.5.0';
+    const last = checks;
+    t.mock.timers.setTime(Date.now() + 300 * minute);
+    await pass(5);
+    assert.deepEqual([checks, offers.length], [last, 2], 'Turned off means off');
+  } finally { looking.stop(); }
+});
+
+test('a version found at the start is offered at once', async () => {
+  const offers = [], view = { available: true, packaged: true, phase: 'idle', latest: { version: '1.3.0', ready: true } };
+  const looking = keepLooking({ view, check: async () => {} }, { wanted: () => true, free: () => false, offer: (atStart) => offers.push(atStart) });
+  await looking.first;
+  looking.stop();
+  assert.deepEqual(offers, [true]);
+});
 
 test('Versions are compared by number', () => {
   assert.ok(isNewer('v1.10.0', '1.9.9'));

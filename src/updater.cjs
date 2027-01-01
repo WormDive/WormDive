@@ -163,4 +163,29 @@ class Updater {
   }
 }
 
-module.exports = { Updater, isNewer };
+// Looks when WormDive starts and then once an hour for as long as it is open. Each new version is offered once, and the next
+// start offers it again. The clock decides, not a long timer, so a PC that slept looks soon after it wakes up.
+const HOUR = 60 * 60_000;
+function keepLooking(updater, { wanted, free, offer, also = () => {}, now = Date.now }) {
+  let offered = '', looked = -Infinity;
+  const tell = (atStart) => {
+    const { available, packaged, latest, phase } = updater.view;
+    if (!available || !packaged || !latest.ready || phase !== 'idle' || latest.version === offered || !wanted() || !atStart && !free()) return;
+    offered = latest.version;
+    offer(atStart);
+  };
+  const look = async (atStart) => {
+    if (wanted() && now() - looked >= HOUR) {
+      looked = now();
+      also();
+      await updater.check();
+      // Without a connection, it tries again in ten minutes.
+      if (updater.view.error) looked = now() - HOUR + 10 * 60_000;
+    }
+    tell(atStart);
+  };
+  const timer = setInterval(() => look(false), 20_000);
+  return { first: look(true), stop: () => clearInterval(timer) };
+}
+
+module.exports = { Updater, keepLooking, isNewer };
