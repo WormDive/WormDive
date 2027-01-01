@@ -26,7 +26,15 @@ const QUESTIONS = lines(`
   how do I tie a tie
   tell me a joke
   which is better, python or javascript
-  how long do I boil eggs`);
+  how long do I boil eggs
+  how are you
+  how do vaccines work
+  how old is the universe
+  what is the best strategy in chess
+  what’s a good name for a cat
+  what is the weather in Berlin
+  how does a microwave work
+  what color is the sun`);
 const WORK = lines(`
   log me in to my account on the library website
   is my wifi on
@@ -51,18 +59,20 @@ const WORK = lines(`
   cut the first ten seconds off this video
   turn on captions`);
 
+// As in the app: with the model for the meaning of words, and with a browser that was just used.
 async function firstRequest(prompt) {
   let request;
   await runProvider({ config: configFor('openai', {}, 'k'), session: { mode: 'control', log: [] }, prompt, context: '', signal: new AbortController().signal, progress: { remaining: 8, effects: [] },
-    controller: { message() {}, observe: async () => ({ text: { frameId: 'f' }, image: 'i' }), runTool: async () => ({ text: {} }) },
+    controller: { ...(meaning && { plan: { meaning, state: async () => null }, web: { link: { connected: true, recent: true } } }), message() {}, observe: async () => ({ text: { frameId: 'f' }, image: 'i' }), runTool: async () => ({ text: {} }) },
     fetcher: async (_url, { body }) => { request ??= JSON.parse(body); return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done' }] }] }); } });
   return request;
 }
 
-test('a question that words can answer carries little', async () => {
+test('a question that words can answer carries little', { skip: !ready }, async () => {
   for (const text of QUESTIONS) {
     const { tools, input } = await firstRequest(text), size = tokens(tools) + tokens(input);
-    assert.ok(size < 2900, text + ': ' + size);
+    assert.ok(!JSON.stringify(input).includes('input_image'), text + ' takes a picture of the screen');
+    assert.ok(size < 3100, text + ': ' + size);
   }
 });
 

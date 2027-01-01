@@ -110,7 +110,9 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   // With a game or a chat, only these of the usual tools, and whole groups for whatever else the request names.
   // What was only played before must not take away what this request may need.
   const game = own.some(({ kind }) => kind === 'games'), enough = talk ? ENOUGH_FOR.talk : game ? ENOUGH_FOR.game : null;
-  const kept = ({ name, now }) => !enough || now || enough.has(name) || fitting.some((group) => group.kind !== 'games' && large(group) && group.tools.includes(name));
+  // Words as an answer may need a look at the web or a mailbox, but never a drawing.
+  const helps = ({ kind }) => kind !== 'games' && !(talk && ['drawing', 'pictures'].includes(kind));
+  const kept = ({ name, now }) => !enough || now || enough.has(name) || fitting.some((group) => helps(group) && large(group) && group.tools.includes(name));
   const always = (tool) => !passing.includes(tool.name) && kept(tool) && (!inGroup(known, tool.name) || inGroup(brief, tool.name));
   const spare = tools.filter((tool) => !passing.includes(tool.name) && !always(tool) && (inGroup(known, tool.name) || !kept(tool))), groups = known.filter((group) => has(group, spare));
   // Asking how a tool works costs a whole call. A small one can be used right away when its fields are known.
@@ -118,7 +120,8 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   const rest = spare.filter(({ name }) => !inGroup(known, name)).map(small);
   const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : small(tool)).join(', ')).concat(rest.length ? ['To control apps and the PC, and for files: ' + rest.join(', ')] : []).join('. ');
   return {
-    spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: fitting.map(({ note }) => note).join(' '),
+    // clear: what its own words name, and not only what it might be about
+    clear: naming(said).filter(large).map(({ kind }) => kind), spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: fitting.map(({ note }) => note).join(' '),
     tools: [...tools.filter((tool) => always(tool) && !tool.now), ...(spare.length ? [{
       name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Where its fields are in brackets, call it at once with input. Give only tool to read how another one works, then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
@@ -943,12 +946,13 @@ async function runProvider({ extra, config, controller, session, prompt, context
   const habits = place ? controller.habits.of(place) : {}, chances = meaning?.groupsOf?.(wanted) ?? null;
   const choose = (blind, work = false) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
-    [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
+    [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent && (!canChat || work) ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
     { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [], inGame, chances, said: wanted, ...habits });
   let choice = choose(config.blind);
-  // “Tell me when it is done” sounds like a question and is work. What has just been heard or seen can be answered in words.
-  if (canChat && choice.kinds.some((kind) => !['hearing', 'diary'].includes(kind))) { canChat = false; choice = choose(config.blind); }
-  const { spare, note: about, kinds, ...chosen } = choice;
+  // “Tell me when it is done” sounds like a question and is work. What has just been heard or seen can be answered in words. A question that is
+  // only close to some kind of work, as “why is the sky blue” is to watching for something, gets those tools with the few others, in case it is.
+  if (canChat && choice.clear.some((kind) => !['hearing', 'diary'].includes(kind))) { canChat = false; choice = choose(config.blind); }
+  const { spare, note: about, kinds, clear, ...chosen } = choice;
   session.kinds = kinds;
   let { tools } = chosen;
   const canLook = !config.blind && !controller.side && !session.beforeObserve && !session.opening;
