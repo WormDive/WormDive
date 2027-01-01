@@ -160,7 +160,7 @@ test('Always ask asks once for each step of a plan, and not for waiting', async 
   const result = await run.plan([{ do: 'wait', seconds: 1 }, { do: 'type', target: 'Name', text: 'Sam' }, { do: 'press', keys: ['Tab'], count: 3 }, { do: 'click', target: 'Next' }, { do: 'click', target: 'Send' }]);
   assert.equal(result.performed, true);
   assert.equal(result.completed.length, 5);
-  assert.deepEqual(run.asked.map(({ reason }) => reason).slice(0, 4), ['Type “Sam” in “Name”?', 'Press Tab?', 'Click “Next”?', 'This will press “Send”, which may send or publish. Allow it?']);
+  assert.deepEqual(run.asked.map(({ reason }) => reason).slice(0, 4), ['Type “Sam” in “Name”?', 'Press Tab?', 'Click “Next”?', 'This will press “Send”, which may send or publish. This cannot be undone. Allow it?']);
   assert.equal(run.asked.length, 4);
   assert.equal(run.asked[2].area.x, 300);
 });

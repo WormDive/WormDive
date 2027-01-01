@@ -1,6 +1,9 @@
 const { randomUUID } = require('node:crypto');
 const { kindOf } = require('./small-talk.cjs');
+const fs = require('node:fs');
+const { setTimeout: delay } = require('node:timers/promises');
 const { SIDE_TOOLS } = require('./protocol.cjs');
+const { USE_WINDOW } = require('./behind.cjs');
 
 // Tasks next to the one on the screen. There is one mouse, so work that needs the screen waits in line. Files, web lookups,
 // commands, and connections need none and run side by side.
@@ -53,6 +56,9 @@ function placeOf(text, running, near = () => false) {
 // web: a browser is connected, so work on web pages needs no screen. Showing or playing something still does.
 const usesScreen = (said, apps = [], web = false) => { const text = web ? said.replace(ON_WEB, ' ') : said; return SCREEN.test(text) || apps.some((name) => name.length > 2 && new RegExp(String.raw`\b(?:in|on|with|using|into|from) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\b`, 'i').test(text)); };
 
+// Whoever says “in the background” wants to keep the screen, so apps are used in windows behind. Only what has to be seen or drawn cannot be done there.
+const needsFront = (text) => /\b(?:draw|paint|sketch|play|watch|drag|show me|on (?:my|the) screen|in front)\b/i.test(text);
+
 // Words about the tasks themselves: how many at once, what is running, and stopping one of them.
 function parseTaskTalk(raw, tasks = []) {
   const text = raw.trim().replace(/[.!?]+$/, '').replace(/^(?:(?:hey|ok(?:ay)?|please|so|and|can you|could you|would you)[\s,]+)+/i, '').replace(/[\s,]+please$/i, '');
@@ -62,7 +68,7 @@ function parseTaskTalk(raw, tasks = []) {
   if (!tasks.length) return null;
   if (/^(?:what|which|how many|show|list|anything|is anything|are there|are you still)\b.*\b(?:running|working on|doing|in progress|waiting|in line|queued?|going on|tasks|busy with|up to)\b(?: (?:right )?now| at the moment| for me)?$/i.test(text) && text.split(/\s+/).length < 11) return { what: 'list' };
   if (/^(?:stop|cancel|end|quit|abort|kill|drop) (?:everything|(?:all|every)(?: of)?(?: (?:them|it|the|my|your|those|running))*(?: (?:tasks?|jobs?))?|(?:the|both|your) (?:tasks|jobs))$/i.test(text)) return { what: 'stop-all' };
-  if (/^(?:go on|carry on|continue|start|do|go ahead|move on)(?: with| to)? (?:the )?(?:next|waiting|other|rest|others)(?: (?:one|task|job|tasks|ones))?$/i.test(text) && tasks.some(({ state }) => state === 'held')) return { what: 'go-on' };
+  if (/^(?:go on|carry on|continue|start|do|go ahead|move on)(?: with| to)? (?:the )?(?:next|waiting|other|rest|others)(?: (?:one|task|job|tasks|ones))?$/i.test(text) && tasks.some(({ state }) => ['held', 'paused', 'asks'].includes(state))) return { what: 'go-on' };
   const [, said, noun] = /^(?:stop|cancel|end|quit|abort|kill|drop|forget(?: about)?|remove|skip|never ?mind)(?: working on| doing)? (?:the |that |my )?(.+?)( (?:task|job|one|thing|request))?$/i.exec(text) ?? [];
   if (!said) return null;
   const place = { waiting: 'waiting', next: 'waiting', background: 'working' }[said.toLowerCase()];
@@ -80,23 +86,58 @@ const NEEDS_SCREEN = {
   schema: { type: 'object', properties: { left: { type: 'string', description: 'What is left to do there, in one sentence' } }, required: ['left'], additionalProperties: false }, readOnly: true,
 };
 
+const JOB_NOTES = {
+  name: 'job_notes', description: 'Keep notes for a long job: what is done, what comes next, and what you found out that you need later. They replace your earlier notes. The job can go on for hours, and after a break, a restart of the PC, or a full conversation you have only the request and these notes. So write them after each finished part of a job with many parts, and not for a short one.',
+  schema: { type: 'object', properties: { notes: { type: 'string', maxLength: 6000 } }, required: ['notes'], additionalProperties: false },
+};
+
+// Why a job cannot go on right now although nothing is wrong with it, and when it is worth another try. Null for a real failure.
+const MINUTE = 60_000, LONGEST = 7 * 24 * 60 * MINUTE;
+function pauseFor(error, times = 0, now = Date.now()) {
+  const said = error?.message ?? '';
+  if (/insufficient|credit balance|billing|payment required|spend limit/i.test(said)) return null;
+  if (error?.limit === 'rate' || /usage limit|(?:hit|reached) your limit|(?:weekly|session|daily|hourly) limit|limit to reset|too many requests|\b429\b|rate limit|overloaded/i.test(said)) {
+    const given = error.retryAt > now ? error.retryAt : 0;
+    return { why: 'limit', until: Math.min(now + LONGEST, given || now + Math.min(60, 5 * 2 ** times) * MINUTE) };
+  }
+  if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|network|socket hang up|no internet/i.test(said)) return { why: 'internet', until: now + Math.min(15, 2 ** times) * MINUTE };
+  return null;
+}
+// The conversation with the AI is full. With its notes, a new one can go on.
+const FULL = /context (?:length|window|size)|maximum context|(?:prompt|input|conversation) is too long|too many (?:input )?tokens/i;
+
 // What a task without the screen gets instead of the controller. It has its own session, and nothing here reaches the mouse,
 // the screen, or the session of another task. Questions to the user go through the real one, one after another.
-function deskOf(controller, task, { changed, needsScreen }) {
+function deskOf(controller, task, { changed, needsScreen, behind, keep = () => {}, wait = delay }) {
   const desk = Object.create(controller), session = {
     source: task.source, title: short(task.text), request: task.text, mode: 'control', spoken: task.spoken, pictures: task.pictures, abort: new AbortController(), log: [], done: [], began: Date.now(), desk,
   };
   const never = () => { throw new Error('This task runs without the screen. Call needs_screen if it cannot go on without it.'); };
   return Object.assign(desk, {
     session, review: null, waiting: null, side: SIDE_TOOLS, plan: controller.plan?.meaning ? { meaning: controller.plan.meaning } : null, status: '', say: null,
-    update() { task.status = desk.status; changed(); },
+    update() { task.status = desk.status; changed(); if (!(Date.now() - task.kept < 5000)) { task.kept = Date.now(); keep(); } },
     emit() {}, see() {}, start: never, end: never, stop: never, observe: async () => never(), waitForFollowUp: async () => {},
     thinks() { desk.status = 'Thinking'; desk.update(); },
     message(role, text, secret) { if (role === 'event') controller.message(role, text, secret); },
     async askReview(_session, reason, signal, options = {}) {
       desk.require(session, signal);
       if (controller.settings.approvals === 'never' && !options.must && !options.choices) return true;
-      const answer = await controller.question(session, 'For “' + session.title + '”: ' + reason, AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]), { ...options, area: null });
+      const stop = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
+      let answer;
+      // It waits for the answer however long that takes, and asks again when somebody is at the PC. Other jobs go on meanwhile.
+      for (let times = 0; ; times++) {
+        answer = await controller.question(session, 'For “' + session.title + '”: ' + reason, stop, { ...options, area: null, patient: true });
+        if (answer !== 'later') break;
+        task.asks = reason;
+        desk.status = 'Waits for your answer';
+        desk.update();
+        const woken = new AbortController();
+        task.wake = () => woken.abort();
+        try {
+          await wait(Math.min(60, 5 * 2 ** times) * MINUTE, undefined, { signal: AbortSignal.any([stop, woken.signal]) });
+          while (await controller.native.request('idle', { any: true }).catch(() => 0) > MINUTE) await wait(15_000, undefined, { signal: AbortSignal.any([stop, woken.signal]) });
+        } catch { stop.throwIfAborted(); } finally { task.wake = task.asks = null; }
+      }
       desk.require(session, signal);
       return answer;
     },
@@ -106,7 +147,28 @@ function deskOf(controller, task, { changed, needsScreen }) {
       return Object.getPrototypeOf(controller).runTool.call(desk, own, name, name === 'confirm' ? input : raw, signal, ...more);
     },
     // The tools of plugins and memory, and the way to the screen
-    withExit: (extra) => ({ ...extra, tools: [...extra?.tools ?? [], NEEDS_SCREEN], run: async (name, args) => {
+    withExit: (extra) => ({ ...extra, tools: [...extra?.tools ?? [], ...(behind ? [USE_WINDOW] : []), JOB_NOTES, NEEDS_SCREEN], run: async (name, args) => {
+      if (name === JOB_NOTES.name) {
+        task.notes = String(args.notes ?? '').slice(0, 6000);
+        keep();
+        return { text: JSON.stringify({ kept: true }) };
+      }
+      if (behind && name === USE_WINDOW.name) {
+        try {
+          desk.status = 'Working in a window behind yours';
+          desk.update();
+          const { text, image } = await behind.use(session, args ?? {}, { ask: desk.askReview, always: controller.settings.approvals === 'always', signal: session.abort.signal, log: (what) => session.log.push(what), note: (item) => controller.takeBack?.note(session, item) });
+          if (text.done && session.progress) {
+            session.progress.effects.push('In “' + text.window + '”: ' + text.done.join(', ') + '.');
+            session.progress.remaining = 48;
+          }
+          keep();
+          return { text: JSON.stringify(text), image };
+        } catch (error) {
+          session.abort.signal.throwIfAborted();
+          return { text: JSON.stringify({ error: error.message }), error: true };
+        }
+      }
       if (name !== NEEDS_SCREEN.name) return extra.run(name, args);
       needsScreen(String(args.left ?? '').slice(0, 400));
       return { text: { waiting: true } };
@@ -117,25 +179,49 @@ function deskOf(controller, task, { changed, needsScreen }) {
 class SideTasks {
   // work(desk, task, signal): does one task with the AI and returns the answer. show(task): starts one on the screen.
   // free(): whether the screen can take one now. busy(): whether the AI works on the screen. limit(): AI tasks at once.
-  constructor({ controller, work, show, free, busy, limit, changed = () => {}, report = () => {} }) {
-    Object.assign(this, { controller, work, show, free, busy, limit, changed, report });
+  constructor({ controller, work, show, free, busy, limit, changed = () => {}, report = () => {}, behind = null, file = null, wait = delay }) {
+    Object.assign(this, { controller, work, show, free, busy, limit, changed, report, behind, file, wait });
     this.tasks = [];
     this.held = false;
   }
 
   view() { return this.tasks.map((task) => ({ id: task.id, title: short(task.text), state: this.stateOf(task), screen: task.screen, status: task.status ?? '' })); }
 
-  stateOf(task) { return task.desk ? 'working' : task.screen && this.held ? 'held' : 'waiting'; }
+  // Jobs are kept in a file on this PC, so that they go on after a restart. Pictures are not, and neither is one that still has them.
+  keep() {
+    if (!this.file) return;
+    const jobs = this.tasks.filter(({ pictures }) => !pictures?.length).map(({ id, text, spoken, source, screen, done, notes, left, until, desk }) => ({ id, text, spoken, source, screen, done: [...desk?.session.progress?.effects ?? done].slice(-60), notes, left, until }));
+    try {
+      fs.writeFileSync(this.file + '.new', JSON.stringify(jobs), { mode: 0o600 });
+      fs.renameSync(this.file + '.new', this.file);
+    } catch (error) { this.problem ??= error; }
+  }
+
+  // After a start of WormDive. What needs the mouse waits for a word, the rest goes on. Returns what was there.
+  restore() {
+    let saved = [];
+    try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* None, or not readable. Then there is nothing to go on with. */ }
+    const jobs = (Array.isArray(saved) ? saved : []).filter((job) => typeof job?.id === 'string' && typeof job.text === 'string' && job.text.trim() && !this.tasks.some(({ id }) => id === job.id)).slice(0, 20)
+      .map(({ id, text, spoken, source, screen, done, notes, left, until }) => ({ id, text, spoken: !!spoken, source: String(source ?? ''), screen: !!screen, done: Array.isArray(done) ? done.filter((one) => typeof one === 'string') : [], notes: typeof notes === 'string' ? notes : '', left, until: Number(until) || 0, resumed: true }));
+    this.tasks.push(...jobs);
+    if (jobs.some(({ screen }) => screen)) this.held = true;
+    this.next();
+    return jobs;
+  }
+
+  stateOf(task) { return task.asks ? 'asks' : !task.desk && task.until > Date.now() ? 'paused' : task.desk ? 'working' : task.screen && this.held ? 'held' : 'waiting'; }
 
   list() { return this.tasks.map((task) => Object.assign(task, { state: this.stateOf(task) })); }
 
-  get working() { return this.tasks.filter(({ desk }) => desk).length; }
+  // One that waits for an answer does not hold up the others.
+  get working() { return this.tasks.filter(({ desk, asks }) => desk && !asks).length; }
 
   // screen: it needs the mouse, or it was asked to come after what is running.
   add({ text, spoken = false, source = '', pictures, screen = false, done = [] }) {
     if (this.tasks.length >= 20) throw new Error('20 tasks are waiting already. Wait until some are done, or stop some.');
     const task = { id: randomUUID(), text, spoken, source, pictures, screen, done };
     this.tasks.push(task);
+    this.keep();
     if (screen && !this.controller.session) this.held = false;
     this.next();
     return task;
@@ -143,10 +229,14 @@ class SideTasks {
 
   next() {
     clearTimeout(this.timer);
-    for (const task of this.tasks) if (!task.screen && !task.desk && this.working + (this.busy() ? 1 : 0) < Math.max(this.limit(), 1)) this.begin(task);
+    for (const task of this.tasks) if (!task.screen && !task.desk && !(task.until > Date.now()) && this.working + (this.busy() ? 1 : 0) < Math.max(this.limit(), 1)) this.begin(task);
+    const paused = this.tasks.filter(({ desk, until }) => !desk && until > Date.now());
+    clearTimeout(this.later);
+    if (paused.length) this.later = setTimeout(() => this.next(), Math.min(30 * MINUTE, Math.max(50, Math.min(...paused.map(({ until }) => until)) - Date.now() + 20))).unref?.();
     const waiting = !this.held && this.tasks.find(({ screen }) => screen);
     if (waiting && this.free()) {
       this.remove(waiting);
+      this.keep();
       this.show(waiting);
     } else if (waiting) this.timer = setTimeout(() => this.next(), 700);
     this.changed();
@@ -154,18 +244,26 @@ class SideTasks {
 
   async begin(task) {
     let left = null;
-    const desk = task.desk = deskOf(this.controller, task, { changed: this.changed, needsScreen: (what) => { left = what; desk.session.abort.abort(new Error('It needs the screen.')); } });
+    const desk = task.desk = deskOf(this.controller, task, { changed: this.changed, behind: this.behind, keep: () => this.keep(), wait: this.wait, needsScreen: (what) => { left = what; desk.session.abort.abort(new Error('It needs the screen.')); } });
     const { session } = desk, { signal } = session.abort;
-    let answer = '', error = null;
+    let answer = '', error = null, rest = null;
     try { answer = await this.work(desk, task, signal); } catch (problem) { error = problem; }
     if (left !== null) {
       Object.assign(task, { desk: null, screen: true, status: '', left, done: [...task.done, ...session.progress?.effects ?? []] });
       this.report(task, session, { moved: true });
+    } else if (error && !task.stopped && (rest = FULL.test(error.message) && (session.progress?.effects.length ?? 0) > task.done.length ? { until: 0 } : pauseFor(error, task.pauses))) {
+      // Nothing is wrong with the job. It goes on from here when it can.
+      const moved = (session.progress?.effects.length ?? 0) > task.done.length;
+      Object.assign(task, { desk: null, status: '', done: [...session.progress?.effects ?? task.done], until: rest.until, pauses: moved ? 0 : (task.pauses ?? 0) + 1, resumed: true });
+      // Once is enough. After that it only tries again.
+      if (rest.why && !task.toldPause) { task.toldPause = true; this.report(task, session, { paused: rest }); }
+      session.abort.abort();
     } else {
       this.remove(task);
       if (!task.stopped) this.report(task, session, error ? { error } : { answer });
       session.abort.abort();
     }
+    this.keep();
     this.next();
   }
 
@@ -177,17 +275,27 @@ class SideTasks {
       this.remove(task);
       task.desk?.session.abort.abort(new Error('Stopped.'));
     }
+    this.keep();
     if (!this.tasks.some(({ screen }) => screen)) this.held = false;
     this.next();
   }
 
   stopAll() { this.stop(this.tasks); }
 
+  // WormDive ends, and the jobs do not. They go on after the next start.
+  close() {
+    this.keep();
+    this.file = null;
+    clearTimeout(this.later);
+    this.stopAll();
+  }
+
   // After the user stopped the task on the screen, the mouse does not start moving again by itself.
   hold() { if (this.tasks.some(({ screen }) => screen)) this.held = true; this.changed(); return this.held; }
 
   goOn(id) {
     this.held = false;
+    for (const task of this.tasks) { if (!id || task.id === id) { task.until = 0; task.wake?.(); } }
     const first = id && this.tasks.find((task) => task.id === id);
     if (first) this.tasks = [first, ...this.tasks.filter((task) => task !== first)];
     this.next();
@@ -196,9 +304,9 @@ class SideTasks {
   // What is running, in words
   said() {
     const names = (list) => list.map(({ text }) => '“' + short(text) + '”').join(', ');
-    const { session } = this.controller, all = this.list(), working = all.filter(({ state }) => state === 'working'), waiting = all.filter(({ state }) => state !== 'working');
-    return [session && 'On the screen: ' + names([{ text: session.request ?? session.title }]) + '.', working.length && 'Next to it: ' + names(working) + '.', waiting.length && 'Waiting: ' + names(waiting) + '.'].filter(Boolean).join(' ').replace(/^Next to it/, 'Running') || 'Nothing is running.';
+    const { session } = this.controller, all = this.list(), working = all.filter(({ state }) => state === 'working'), asks = all.filter(({ state }) => state === 'asks'), paused = all.filter(({ state }) => state === 'paused'), waiting = all.filter(({ state }) => ['waiting', 'held'].includes(state));
+    return [session && 'On the screen: ' + names([{ text: session.request ?? session.title }]) + '.', working.length && 'Next to it: ' + names(working) + '.', asks.length && 'Waiting for your answer: ' + asks.map(({ text, asks: what }) => '“' + short(text) + '”: ' + what).join(' ') , paused.length && 'Going on later by themselves: ' + names(paused) + '.', waiting.length && 'Waiting: ' + names(waiting) + '.'].filter(Boolean).join(' ').replace(/^Next to it/, 'Running') || 'Nothing is running.';
   }
 }
 
-module.exports = { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST };
+module.exports = { pauseFor, needsFront, SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST };

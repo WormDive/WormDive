@@ -146,14 +146,15 @@ class FileWork {
       (failed.length ? ' ' + failed.length + ' could not be changed, such as “' + failed[0] + '”.' : '') + (act !== 'copy' ? ' Say “put the files back” to undo it.' : '');
   }
 
-  async back() {
-    if (!this.last?.length) return 'There is no file move to undo.';
+  // moved: the files of an earlier time. Without it, those of the last one.
+  async back(moved = this.last) {
+    if (!moved?.length) return 'There is no file move to undo.';
     let count = 0;
     const left = [];
-    for (const [from, to] of this.last.reverse()) {
+    for (const [from, to] of [...moved].reverse()) {
       try { await move(to, from); count++; } catch { left.push([from, to]); }
     }
-    this.last = left.reverse();
+    if (moved === this.last) this.last = left.reverse();
     return 'Put ' + (count === 1 ? 'one file' : count + ' files') + ' back.' + (left.length ? ' ' + left.length + ' could not be put back, because they changed since or their old name is taken.' : '');
   }
 }

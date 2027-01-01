@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { NativeDesktop } = require('../src/native.cjs');
+const { Behind } = require('../src/behind.cjs');
 const { DesktopPlan } = require('../src/desktop-plan.cjs');
 
 const operate = (plan, ...rest) => DesktopPlan.prototype.operate.call(plan, ...rest);
@@ -67,6 +68,18 @@ test('controls are used directly, without the mouse and without the window in fr
   assert.deepEqual(table.columns, ['Name', 'Town']);
   assert.equal(table.rows, 60);
   assert.deepEqual(table.lines.at(-1), ['Person 60', 'Rome']);
+  // Work in the background: no task has the mouse and the keyboard, and everything still goes through the app itself.
   native.arm(2, false);
+  const behind = new Behind({ native }), log = [], ways = { ask: async () => assert.fail('Nothing here needs a question'), log: (what) => log.push(what) };
+  // This one stays out of every list of windows, so that nobody using the PC comes across it.
+  behind.windows = async () => [{ handle: window, title: 'Controls', app: 'controls' }];
+  await delay(3000);
+  const work = async (steps, more = {}) => (await behind.use({}, { window, steps, ...more }, ways)).text;
+  const all = await work([{ do: 'write', name: 'Note', text: 'hello' }, { do: 'write', name: 'Note', text: ' there', add: true }, { do: 'switch', name: 'Notifications', on: false }, { do: 'choose', name: 'Language', option: 'German' }, { do: 'set', name: 'Size', percent: 20 }]);
+  assert.equal(all.stopped, undefined);
+  assert.equal(all.done.length, 5);
+  for (const words of ['note hello there', 'notifications False', 'language German']) assert.ok(await until(words), words);
+  assert.match((await work([{ do: 'write', name: 'Password', text: 'x' }])).stopped, /does not let anybody|no “Password”/);
+  assert.ok(!heard.includes('secret'));
   await assert.rejects(native.request('operate', { window, generation: 1, how: 'press', name: 'Ask' }), /stopped/);
 });

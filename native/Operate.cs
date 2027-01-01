@@ -9,7 +9,24 @@ using System.Windows.Automation;
 // that lies over it can get in the way. Apps that do not offer this say so, and then the mouse has to do it.
 internal static partial class Desktop
 {
-    private static readonly string[] Ways = { "press", "switch", "open", "close", "choose" };
+    private static readonly string[] Ways = { "press", "switch", "open", "close", "choose", "write" };
+    // Work in a window behind the one of the user has nothing to do with the mouse and the keyboard, so it goes on while they are used.
+    private const int Behind = -7;
+
+    private static int VersionOf(Dictionary<string, object> request, IntPtr window)
+    {
+        if (!request.ContainsKey("beside") || !(bool)request["beside"]) return Int(request, "generation");
+        CheckBehind(window);
+        return Behind;
+    }
+
+    // Nobody wants things to change under their hands.
+    private static void CheckBehind(IntPtr window)
+    {
+        long last = Interlocked.Read(ref lastHumanInput);
+        if (GetAncestor(GetForegroundWindow(), 3) == GetAncestor(window, 3) && last != long.MinValue && DateTime.UtcNow.Ticks - last < 20 * TimeSpan.TicksPerSecond)
+            throw new InvalidOperationException("The user is working in this window right now.");
+    }
 
     private static object Operate(Dictionary<string, object> request)
     {
@@ -21,7 +38,7 @@ internal static partial class Desktop
         if (request.ContainsKey("foreground") && (string)request["foreground"] != window.ToInt64().ToString())
             throw new InvalidOperationException("The window changed. Nothing was sent.");
         if (IsSlow(window) || IsHungAppWindow(window)) return new { offered = false };
-        int version = Int(request, "generation");
+        int version = VersionOf(request, window);
         var once = new Once();
         object result = null;
         Exception problem = null;
@@ -91,6 +108,20 @@ internal static partial class Desktop
             }
             return new { offered = false };
         }
+        if (how == "write")
+        {
+            if (!element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) return new { offered = false };
+            var field = (ValuePattern)pattern;
+            if (field.Current.IsReadOnly) return new { offered = false };
+            string before = field.Current.Value ?? "", text = (string)request["text"];
+            if (request.ContainsKey("add") && (bool)request["add"]) text = before + text;
+            once.Check(version);
+            once.Send();
+            field.SetValue(text);
+            string now = null;
+            for (long until = Clock.ElapsedMilliseconds + 800; Clock.ElapsedMilliseconds < until; Thread.Sleep(30)) { now = field.Current.Value ?? ""; if (Plain(now) == Plain(text)) break; }
+            return new { offered = true, sent = true, there = Plain(now) == Plain(text), had = before.Length > 2000 ? null : before };
+        }
         if (how == "open" || how == "close")
         {
             if (!element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern)) return new { offered = false };
@@ -108,11 +139,69 @@ internal static partial class Desktop
         return new { offered = false };
     }
 
+    private static string Plain(string text) { return text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n'); }
+
+    // Starts an app behind the window that the user works in. What comes to the front anyway is put behind it again.
+    private static object LaunchBehind(Dictionary<string, object> request)
+    {
+        string id = (string)request["app"];
+        lock (installed) if (!installed.Contains(id) || id.IndexOf('"') >= 0) throw new InvalidOperationException("That app is not installed.");
+        IntPtr front = GetForegroundWindow();
+        var had = new HashSet<IntPtr>(OpenNow());
+        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"shell:AppsFolder\\" + id + "\"") { UseShellExecute = false })) { }
+        IntPtr came = IntPtr.Zero;
+        long still = 0;
+        for (long until = Clock.ElapsedMilliseconds + 12000; Clock.ElapsedMilliseconds < until; Thread.Sleep(60))
+        {
+            IntPtr now = GetForegroundWindow();
+            uint process;
+            foreach (IntPtr window in OpenNow()) if (!had.Contains(window)) { if (came != window) still = Clock.ElapsedMilliseconds; came = window; break; }
+            // An app that is open already shows the window that it has.
+            if (came == IntPtr.Zero && now != front && now != IntPtr.Zero && Controllable(now, out process) && until - Clock.ElapsedMilliseconds < 11000) { came = now; still = Clock.ElapsedMilliseconds; }
+            if (came == IntPtr.Zero) continue;
+            if (now == came && front != IntPtr.Zero)
+            {
+                ReleaseForegroundLock();
+                SetForegroundWindow(front);
+                // Not above, not active, same place and size
+                SetWindowPos(came, new IntPtr(1), 0, 0, 0, 0, 0x13);
+            }
+            // Some come to the front a moment after they are there.
+            if (Clock.ElapsedMilliseconds - still > 1200) break;
+        }
+        return came == IntPtr.Zero ? null : new { window = came.ToInt64().ToString(), title = Title(came) };
+    }
+
+    private static List<IntPtr> OpenNow()
+    {
+        var open = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr window, IntPtr data) { uint process; if (Controllable(window, out process) && GetAncestor(window, 3) == window) open.Add(window); return true; }, IntPtr.Zero);
+        return open;
+    }
+
     private static AutomationElement TheControl(Dictionary<string, object> request, IntPtr window)
     {
         string name = (string)request["name"], id = request.ContainsKey("control") ? request["control"] as string : null;
+        if (Int(request, "width") == 0 && Int(request, "height") == 0) return Named(window, name, id);
         return name.Length == 0 && String.IsNullOrEmpty(id) ? null
             : Under(WithPopups(window), name, id, Int(request, "x") + Int(request, "width") / 2.0, Int(request, "y") + Int(request, "height") / 2.0);
+    }
+
+    // In a minimized window nothing has a place. Then only a name that is there once is clear, or one with the same id.
+    private static AutomationElement Named(IntPtr window, string name, string id)
+    {
+        if (name.Length == 0) return null;
+        AutomationElement only = null;
+        int count = 0;
+        foreach (AutomationElement part in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name, PropertyConditionFlags.IgnoreCase)))
+        {
+            AutomationElement.AutomationElementInformation info = part.Current;
+            if (!info.IsEnabled || info.IsPassword || info.ControlType == ControlType.Text || info.ControlType == ControlType.Image) continue;
+            if (!String.IsNullOrEmpty(id) && info.AutomationId == id) return part;
+            only = part;
+            count++;
+        }
+        return count == 1 ? only : null;
     }
 
     // Goes down to that place from the window, through what lies around it. A search through everything takes seconds in a window with a long table.

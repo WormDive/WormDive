@@ -46,6 +46,14 @@ class Reminders {
   }
 
   // Only one that is clearly meant is taken away.
+  // By its id, for what was only just set. False when it is gone.
+  drop(id) {
+    const left = this.items.filter((item) => item.id !== id), had = left.length < this.items.length;
+    this.items = left;
+    if (had) this.save();
+    return had;
+  }
+
   cancel(said, every) {
     const rang = this.hush();
     let [, all, kind, more] = /^(?:(all) )?(?:my |the )?(timer|alarm|reminder)(s)?$/i.exec(said.trim()) ?? [];

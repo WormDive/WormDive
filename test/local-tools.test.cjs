@@ -432,7 +432,7 @@ test('Closing, undoing, and other everyday commands are understood however they 
   assert.deepEqual(parseCommand('go to the YouTube tab'), [{ do: 'click', target: 'YouTube', kind: 'tab' }]);
   assert.equal(parseCommand('open example.com in a new tab')[0].do, 'open_site');
   assert.deepEqual(parseCommand('right click Budget'), [{ do: 'click', target: 'Budget', button: 'right' }]);
-  for (const text of ['shut down', 'end the meeting', 'undo everything', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
+  for (const text of ['shut down', 'end the meeting', 'close the other tab', 'close all other tabs', 'open YouTube in a new tab']) assert.equal(parseCommand(text), null, text);
   for (const text of ['exit out of paint', 'control Z', 'full screen', 'volume up']) assert.equal(parseFollowUp(text).kind, 'command', text);
 });
 

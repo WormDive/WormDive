@@ -36,6 +36,9 @@ internal static class Machine
                 bool none = (power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) != 0 || power.BatteryLifePercent > 1;
                 return new { percent = none ? (object)null : (int)Math.Round(power.BatteryLifePercent * 100), plugged = power.PowerLineStatus == PowerLineStatus.Online };
             case "theme":
+                if (!request.ContainsKey("light"))
+                    using (RegistryKey now = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                        return new { light = !(now != null && now.GetValue("AppsUseLightTheme") is int && (int)now.GetValue("AppsUseLightTheme") == 0) };
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
                     foreach (string name in new[] { "AppsUseLightTheme", "SystemUsesLightTheme" }) key.SetValue(name, (bool)request["light"] ? 1 : 0, RegistryValueKind.DWord);
                 IntPtr ignored;

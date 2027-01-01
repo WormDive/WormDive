@@ -45,4 +45,7 @@ function keyRisk(keys, focused) {
 
 const covers = (reason, risk) => REASONS[risk.kind].test(reason) || !!risk.name && ELSEWHERE.some(({ kind, words }) => kind === risk.kind && words.test(risk.name)) && reason.toLowerCase().includes(risk.name.toLowerCase());
 
-module.exports = { MESSAGE, losesWork, controlRisk, keyRisk, covers };
+// What nobody can take back later, so the question says it beforehand.
+const forGood = (risk) => ['send', 'buy'].includes(risk.kind) || losesWork(risk.name) || risk.kind === 'delete' && /permanent|shift|recycle bin|trash|\bbin\b|wipe|erase|factory|reset/i.test(risk.name);
+
+module.exports = { MESSAGE, forGood, losesWork, controlRisk, keyRisk, covers };

@@ -39,14 +39,14 @@ Most files begin with a comment that says what they are for.
 | Part | Files in `src` |
 | --- | --- |
 | Start, windows, settings | `early`, `main`, `preload`, `ui-feed`, and the pages in `ui` |
-| Tasks and tools | `controller`, `desktop-plan`, `protocol`, `more-tools`, `tool-habits`, `tidy-input`, `side-tasks`, `ahead`, `commands` |
+| Tasks and tools | `controller`, `desktop-plan`, `protocol`, `more-tools`, `tool-habits`, `tidy-input`, `side-tasks`, `behind`, `take-back`, `ahead`, `commands` |
 | Finding and checking controls | `app-map`, `scene`, `other-ways`, `icons`, `icon-sense`, `picture-words`, `match` |
 | Connecting an AI | `providers`, `provider-router`, `answer-stream`, `ai-clients`, `ai-acp`, `ai-ready`, `ai-setup`, `accounts`, `local-servers`, `local-model`, `model-guide`, `sight` |
 | Requests without an AI | `local-commands`, `everyday`, `meaning`, `when`, `files`, `file-work` |
 | The PC | `pc` and `pc-words`, with a pair for each subject, such as `network` and `network-words` or `programs` and `program-words`. Also `installed`, `printers`, `displays`, `mixer`, `power`, `startup`, `openers`, `disk-use`, `pc-health` |
 | Voice | `voice-input`, `voice-worker`, `voice-watch`, `turn-end`, `echo`, `wake-phrase`, `aside`, `reply-voice`, `pronounce`, `live`, `live-talk` |
 | Learning and memory | `memory`, `chat-memory`, `recipes`, `skills`, `showing`, `watch-me`, `lessons`, `dictionary`, `personality`, `history` |
-| Watching and reminding | `watcher`, `events`, `reminders`, `downloads` |
+| Watching and reminding | `watcher`, `events`, `reminders`, `downloads`, `offers` |
 | Meetings and sound | `meeting`, `meeting-listener`, `speakers`, `talking`, `hearing`, `recorder`, `moments`, `translate` |
 | Drawing and pictures | `drawing`, `shapes`, `own-tools`, `picture-fix`, `make-picture` |
 | Games | `playing`, `play-learning`, `improve`, `action-steps`, `game-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
@@ -70,6 +70,7 @@ Most files begin with a comment that says what they are for.
 - **The PC before the AI.** What the PC can do alone costs no call. What goes to the AI with every request stays short. `test/speed.test.cjs` is the speed guard: it fails when requests get heavier, when the AI can reuse less of what it has read, or when a tool gets out of reach. Add everyday requests of other kinds to it.
 - **Done means seen.** A step says what really happened. Look at the result on this PC, without a call to the AI, and only wait longer when nothing seems to have changed. Say nothing when it cannot be told. `test/proof.test.cjs` has right and wrong results for each kind of step.
 - **A mistake is made once.** What failed and what worked instead is worked out from the steps after the task (`src/setbacks.cjs`), without a call to the AI. A step that fails says why in its error, because that is what is learned from. Never keep what the user dictated.
+- **There is a way back.** A step that changes something notes how to undo it (`src/take-back.cjs`), from the state before it. Something newer of the user is never undone. What has no way back says so in its question.
 - **The user stays in control.** Never send, buy, delete, publish, or change an account without the approval that is set. Stop when the user takes the mouse. Never act in another window than the one that was meant.
 - **Private stays private.** No key, password, message, or file content in logs, tests, or errors. Anything new that leaves the PC has to be off until the user turns it on, and has to be described under Privacy in [GUIDE.md](GUIDE.md).
 - **Few dependencies.** Ask before you add one. Say what it is for and which license it has, and add it to [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

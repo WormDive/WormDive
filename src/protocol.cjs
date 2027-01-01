@@ -110,7 +110,7 @@ const desktopTools = {
     'type: text into the field target, or into the focused one. replace clears it first.\n' +
     'send: the only way to send a chat message, reply, comment, or e-mail body; never type and press Return. It types text into the message field in view, or into target, shows the user the exact words, sends them, and looks whether they arrived. Give person, the name as the app shows it. replace overwrites a draft. It asks the user itself, so do not call confirm for it.\n' +
     'press: keys, count times; also volume and media keys.\n' +
-    'undo, redo: the last change of the active or target app, amount times. undo without amount right after draw_picture takes back that whole picture.\n' +
+    'undo, redo: the last change of the active or target app, amount times. undo with text “task”: everything your last task changed, in all apps. undo without amount right after draw_picture takes back that whole picture.\n' +
     'scroll: amount in notches, positive is up, or to top or bottom.\n' +
     'drag: the item target onto the item in onto. set: the slider target to amount percent.\n' +
     'color: text, a #rrggbb or a color name, becomes the active color of a paint or design app, also when its window for colors is open; never click through such a window.\n' +

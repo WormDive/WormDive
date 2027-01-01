@@ -72,7 +72,10 @@ const { ENDED } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
 const { PlayLearning } = require('./play-learning.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
-const { SideTasks, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
+const { TakeBack } = require('./take-back.cjs');
+const { Offers, warnings } = require('./offers.cjs');
+const { Behind } = require('./behind.cjs');
+const { SideTasks, needsFront, placeOf, parseTaskTalk, usesScreen, short, MOST: MOST_TASKS } = require('./side-tasks.cjs');
 const { Attached, pictures, MOST: MOST_PICTURES } = require('./attached.cjs');
 const { SoundAccess } = require('./sound-access.cjs');
 const { Needs } = require('./needs.cjs');
@@ -155,7 +158,7 @@ const settingInput = z.strictObject({
   useCommands: z.boolean().optional(),
   learnGames: z.boolean().optional(),
   coachGames: z.boolean().optional(),
-  checkUpdates: z.boolean().optional(),
+  checkUpdates: z.boolean().optional(), speaksUp: z.boolean().optional(),
   soundNotices: z.boolean().optional(),
   recentSound: z.boolean().optional(),
   meetingLanguage: z.string().max(12).optional(),
@@ -190,7 +193,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, quickModel: false, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, coachGames: true, checkUpdates: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, coachGames: true, checkUpdates: true, speaksUp: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -219,14 +222,14 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'quickModel', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'quickModel', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'speaksUp', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const FOLLOW_UP_TIME = 60_000;
 // What the AI answers when words were not meant for it.
 const NOT_FOR_ME = 'NOT_FOR_ME', NOT_MINE = 'Not for you', TAKEN_BACK = 60_000;
 const OPENING_TIME = 60_000;
 // What was said last during a task, or began it without the name, in case it was meant for somebody else.
-let taken = null;
+let taken = null, offers = null;
 // What the last task was about, for a change that comes later.
 let lastTask = null, talkEarly = null, talkBegan = 0, cardHeight = 110;
 let replyTimer;
@@ -1427,7 +1430,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           turn({ text: said, mode, spoken, unsure, pictures: given, place: answer === 'Separate task' ? 'beside' : 'change' }, { onAccepted() {}, onDone })).catch((error) => { if (controller.session === running) controller.reportError(error.message); });
         return;
       }
-      const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || usesScreen(job, controller.plan.installed?.map(({ name }) => name), browserLink.connected);
+      const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || (job === text || needsFront(job)) && usesScreen(job, controller.plan.installed?.map(({ name }) => name), browserLink.connected);
       if (running || !screen) {
         if (!steps && !running && !aiReady()) { onAccepted(); return onDone({ answer: await withoutAi(job, said, spoken) }); }
         if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
@@ -1809,14 +1812,19 @@ async function workBeside(desk, task, signal) {
   const extra = await abilities.forTask(session, signal), context = controller.chat.context(task.text);
   return router.run({
     extra: desk.withExit(extra), pool, controller: desk, session, prompt: task.text, progress, signal,
-    context: [context && 'Prior conversation:\n' + context, othersNote(task.id)].filter(Boolean).join('\n'), onResponse() {},
+    context: [context && 'Prior conversation:\n' + context, othersNote(task.id), task.resumed && 'This job was interrupted and goes on now. Do not repeat what is done. Check what may have been done only in part.', task.notes && 'Your notes for this job:\n' + task.notes].filter(Boolean).join('\n'), onResponse() {},
     onAccount(account) { desk.status = 'Working with ' + providers[account.provider].label; desk.update(); },
   });
 }
 
-function reportBeside(task, session, { answer, error, moved }) {
+function reportBeside(task, session, { answer, error, moved, paused }) {
   const name = '“' + short(task.text) + '”';
+  if (!paused) controller.takeBack?.finish(session);
   if (session.progress) reportUsage(session.progress);
+  if (paused) {
+    const when = new Date(paused.until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return tell(name + (paused.why === 'limit' ? ' pauses, because your AI plan is used up for now. I’ll try again around ' + when + ' and go on by myself.' : ' pauses, because there is no connection to the AI. I go on by myself when it is back.'), task.spoken);
+  }
   if (moved) return tell(name + ' needs the screen. ' + (side.held ? 'It waits until you say “do the next one”.' : controller.session ? 'I’ll do it right after this.' : 'I’m going on there.'), task.spoken);
   if (error) problems.note('app', error.message);
   const text = error ? explain(error.message, providers[settings.provider].label) : answer;
@@ -1962,6 +1970,7 @@ async function recall() {
 const speaksFor = (session) => !!session && !session.live && session.source !== 'MCP client' && (session.spoken ? settings.speakReplies : settings.speakTyped);
 
 function finished(session, status) {
+  controller.takeBack?.finish(session);
   if (session.early) return side?.next();
   // Whoever stops a task wants a quiet mouse, so what waits for the screen waits for a word.
   if (session.source !== 'MCP client' && !['Finished', 'Ready', 'Needs attention'].includes(status) && side?.hold()) setTimeout(() => tell('The next task is still waiting. Say “do the next one”, or start it in the window.', false), 50);
@@ -1986,6 +1995,8 @@ function finished(session, status) {
   if (speaksFor(session) && answer) status === 'Finished' ? sayAnswer(session, answer) : send(hud, 'speak', answer);
   else if (session.telling?.given) send(hud, 'speak', '');
   keepHistory(session, status, answer);
+  // The answer comes first. An offer waits until it was read.
+  if (status === 'Finished' && session.source !== 'MCP client') setTimeout(() => offers?.look().catch(() => {}), 9000);
 }
 
 function keepHistory(session, status, answer) {
@@ -2784,6 +2795,38 @@ async function watchForUpdates() {
   });
 }
 
+// WormDive speaks up first: offers and warnings, only in a quiet moment in which somebody is at the PC.
+function speakUp() {
+  const openApps = async () => [...new Set((await native.request('findWindows', { query: '' })).map(({ app }) => app).filter((name) => name && !/^(?:explorer|applicationframehost|textinputhost|systemsettings|wormdive\w*|electron)$/i.test(name)))];
+  const calm = async () => {
+    if (quitting || process.env.WORMDIVE_QUIET || controller.session || controller.waiting || controller.review || submitting || composing || taskFocus || away.size || meeting?.on || liveTalk?.on || recorder?.now || voiceInput.phase !== 'idle' || Date.now() - (controller.playedAt ?? 0) < 600_000) return false;
+    const idle = await native.request('idle', { any: true });
+    if (idle < 1500 || idle > 120_000) return false;
+    // A game, a film, or a talk in front of people fills the whole screen.
+    const { bounds, own } = await controller.plan.state().catch(() => ({})), screen = controller.displays.find(({ bounds: one }) => bounds && one.x <= bounds.x && one.y <= bounds.y && bounds.x < one.x + one.width && bounds.y < one.y + one.height)?.bounds;
+    return !!own || !(bounds && screen && bounds.x === screen.x && bounds.y === screen.y && bounds.width === screen.width && bounds.height === screen.height);
+  };
+  const run = (text) => turn({ text, mode: 'control', spoken: false, unsure: false, place: 'now' }, { onAccepted() {}, onDone() {} }).catch((error) => controller.reportError(error.message));
+  offers = new Offers({
+    file: path.join(home, 'offers.json'), on: () => settings.speaksUp !== false && !quitting, free: calm, tell: (text) => tell(text, false), macros: abilities.macros,
+    entries: () => settings.saveHistory ? history.list() : [], same: (text) => { const steps = parseCommand(text); return steps ? JSON.stringify(steps) : text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); },
+    ask: (words, choices) => controller.question({ offer: true, abort: new AbortController() }, words, undefined, { choices }), run: (apps) => run('open ' + (apps.length > 1 ? apps.slice(0, -1).join(', ') + ' and ' : '') + apps.at(-1)),
+    checks: warnings({
+      run, busy: () => !!side.working, battery: () => native.request('machine', { act: 'battery' }), disks: async () => (await native.request('about', { what: 'disks' })) ?? [],
+      disk: async () => { const name = path.parse(app.getPath('home')).root, { bavail, bsize, blocks } = await fs.statfs(name); return { name: name.replace(/[\\/]+$/, ''), free: bavail * bsize, total: blocks * bsize }; },
+      front: async () => { const handle = (await controller.plan.state().catch(() => null))?.foreground; return handle ? { handle, ...await native.request('peek', { window: handle, text: false }) } : null; },
+    }),
+  });
+  setInterval(() => offers.look({ habits: false }).catch(() => {}), 30_000);
+  // Right after the PC was started, the apps that come up by themselves are told from those that somebody opens.
+  if (require('node:os').uptime() < 600) setTimeout(async () => {
+    const before = await openApps().catch(() => null);
+    if (!before) return;
+    await offers.started(before).catch(() => {});
+    setTimeout(async () => { if (settings.speaksUp !== false) offers.noteStart(before, await openApps().catch(() => [])); }, 12 * 60_000);
+  }, 45_000);
+}
+
 // Asks once for each version. Later it is under About, Updates.
 function offerUpdate(atStart) {
   if (updateWindow || process.env.WORMDIVE_QUIET) return;
@@ -2953,7 +2996,7 @@ function initializeIpc() {
         if (z.enum(['list', 'clear']).parse(value) === 'clear') controller.activity.clear();
         return { displays: controller.displays.map(({ bounds: { x, y, width, height } }) => ({ x, y, width, height })), entries: controller.activity.entries };
       case 'history': return history.list();
-      case 'clear-history': controller.activity.clear(); return history.clear();
+      case 'clear-history': controller.activity.clear(); offers?.clear(); return history.clear();
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
       case 'connections': return manageConnections(value);
@@ -3337,14 +3380,24 @@ async function started() {
   setInterval(() => { if (settings.keepMoments || rest.on) restMoments(); }, 2000);
   controller.protectedWindows = ownHandles;
   side = controller.sideTasks = new SideTasks({
+    file: path.join(home, 'jobs.json'), behind: new Behind({ native, apps: () => controller.plan.apps(), hidden: (window) => !!controller.watcher?.hidden?.(window) }),
     controller, work: workBeside, limit: () => settings.tasksAtOnce, busy: () => !!controller.session && !run?.local, changed: () => controller.update(),
     report: reportBeside,
     free: () => !controller.session && !controller.waiting && !controller.review && !submitting && !composing && !taskFocus && voiceInput.phase === 'idle',
-    show: (task) => turn({ text: task.text, mode: 'control', spoken: task.spoken, unsure: false, pictures: task.pictures, place: 'now', done: [...task.done, ...(task.left ? ['Left to do on the screen: ' + task.left] : [])] }, { onAccepted() {}, onDone() {} })
+    show: (task) => turn({ text: task.text, mode: 'control', spoken: task.spoken, unsure: false, pictures: task.pictures, place: 'now', done: [...task.done, ...(task.left ? ['Left to do on the screen: ' + task.left] : []), ...(task.notes ? ['Your notes for this job: ' + task.notes] : [])] }, { onAccepted() {}, onDone() {} })
       .catch((error) => { showReply(); controller.reportError('“' + short(task.text) + '” did not start. ' + error.message); }),
   });
   controller.on('ended', finished);
   controller.writeFile = writeUserFile;
+  controller.takeBack = new TakeBack({ native });
+  // To the Recycle Bin, and only as long as nobody has changed it
+  controller.dropFile = async (file, content) => {
+    const now = await fs.readFile(file, 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (now === null) return null;
+    if (now !== content) return undefined;
+    await shell.trashItem(file);
+    return 'moved ' + path.basename(file) + ' to the Recycle Bin';
+  };
   controller.say = say;
   controller.expectReply = (session, text) => { if (session === controller.session && speaksFor(session)) send(hud, 'speak-ready', text); };
   controller.files = new UserFiles({
@@ -3554,6 +3607,10 @@ async function started() {
   tellTray();
   watchForUpdates();
   hud.webContents.once('did-finish-load', () => reminders.start());
+  hud.webContents.once('did-finish-load', () => setTimeout(() => {
+    const jobs = side.restore(), names = (list) => list.map(({ text }) => '“' + short(text) + '”').join(', '), on = jobs.filter(({ screen }) => !screen), held = jobs.filter(({ screen }) => screen);
+    if (jobs.length) tell([on.length && 'I’m going on with ' + names(on) + '.', held.length && names(held) + (held.length > 1 ? ' still need' : ' still needs') + ' the screen. Say “do the next one” when it suits you.'].filter(Boolean).join(' '), false);
+  }, 4000));
   if (settings.listenAtStart && !settings.pushToTalk) hud.webContents.once('did-finish-load', () => setHandsFree(true));
   try { panelShortcut(settings.shortcut); } catch (error) { bootError = error.message; }
   if (!globalShortcut.register('Control+Alt+Escape', () => { side.stopAll(); controller.emergencyStop('Stopped with shortcut.'); }))
@@ -3573,6 +3630,7 @@ async function started() {
     onProblem: (source, text, kind) => { problems.note('plugins', text, { source, kind }); },
   });
   abilities.lessons.ready().catch(() => {});
+  speakUp();
   const gamesChanged = () => send(panel, 'games-changed', null);
   gameStore = new GameStore({ source: process.env.WORMDIVE_HOME ? process.env.WORMDIVE_GAME_LIST : require('../package.json').games, onChange: gamesChanged });
   games = new Games({ folder: path.join(home, 'games'), controller, store: gameStore, onChange: gamesChanged });
@@ -3641,7 +3699,7 @@ else {
     controller?.activity?.save();
     controller?.connections?.close();
     globalShortcut.unregisterAll();
-    side?.stopAll();
+    side?.close();
     controller?.emergencyStop();
     clearInterval(cursorTimer);
     clearTimeout(overlayTimer);

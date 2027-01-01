@@ -109,7 +109,9 @@ Ask it to show, find, or explain something on a page, as in “show me where the
 
 “Open Notepad” leaves a Notepad that you opened alone. It uses a window that WormDive opened before, or opens a new one. “Open another Notepad” always opens a new one, and “Switch to Notepad” uses the one you have open.
 
-“Undo that” takes back the last change, or the whole picture it just drew. If an app asks about unsaved changes when you close it, WormDive asks you: choose or say **Save**, **Don’t save**, or **Cancel**.
+“Undo that” right after a task takes the whole task back, over all its apps: text it typed, switches and sliders it changed, windows it opened or moved, files it moved or saved, the volume, dark mode, and the like. Say it again for the task before. It tells you what it could not take back, and why. What was sent, paid, or deleted for good stays, and WormDive says so in the question before it does that. What you changed yourself since then is left alone. If you worked in an app in between, “undo that” is the normal undo of that app, and “undo everything you did” still means the last task. It remembers the last ten tasks until you quit.
+
+After it has drawn a picture, “undo that” removes the whole picture. If an app asks about unsaved changes when you close it, WormDive asks you: choose or say **Save**, **Don’t save**, or **Cancel**.
 
 ### While it works
 
@@ -143,6 +145,27 @@ Open **Connections** and choose **Set up** under **Browser**. Then open the page
 - Some things need the real mouse, such as choosing a file or drawing. WormDive then uses the screen as before.
 
 **Test** tries an account before you save it. An MCP server is tried when you choose **Connect**. **Only look** keeps WormDive from changing or sending anything through it. Looking runs right away, and changes follow the setting below. Deleting always asks. So does the first email to an address that you did not name yourself, even with **Full access**, because a message could try to trick the AI into passing something on.
+
+### Long jobs in the background
+
+Say “in the background” with a big job, as in “in the background, go through these 200 files and write a summary of each”. It can take hours while you use the PC:
+
+- It works with files, commands, the web, and your connections. In apps it uses windows that stay behind yours, without your mouse and keyboard. It waits when you are in the same window.
+- Some apps and most games only listen to the real mouse. Then it says that it needs the screen and waits for its turn.
+- It asks only what it may not decide. If you do not answer, the question waits and comes again later, and other jobs go on.
+- If your AI plan is used up or the internet is gone, it pauses and goes on by itself. It notes what is done, so it also goes on where it stopped after WormDive or the PC was restarted.
+- Ask “what are you doing?” at any time, or look at the list in the window.
+
+### What it offers by itself
+
+WormDive speaks up first when that helps you:
+
+- You ask for the same thing at about the same time on three days: it offers to do it by itself from then on.
+- You ask for the same things one after the other each time: it offers to make them one step.
+- You open the same apps after each start of the PC: it offers to open them.
+- An app in front of you is stuck, your drive is almost full, a disk reports a fault, or the battery runs low during a job: it warns you.
+
+It is always an offer. It comes at most three times a day, apart from urgent warnings, and never during a game, a film on the full screen, or a meeting. What you turn down twice does not come back. Turn it off under **History** with **Offer help and warn me without being asked**.
 
 ### What it may do on its own
 
@@ -381,6 +404,9 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - With “keep my last moments” on, the last moments of your screen and its sound are kept in memory only, and the oldest part is dropped all the time. Only what you save becomes a file, in **WormDive clips** in your Videos folder. It shows everything that was on that screen. Neither goes to an AI. An AI can save a clip when you ask in unusual words, but it cannot turn this on. Locking the PC empties the memory. So does leaving it for 3 minutes while nothing moves on the screen, so that the display can turn itself off. It begins again when you are back.
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
+- For its offers, WormDive looks at your history of tasks and at the names of the apps that are open some minutes after the PC starts. **offers.json** in the data folder keeps those names and what you turned down. No AI is asked. **Clear history** deletes it too.
+- A job in the background and its notes are stored in **jobs.json** in the data folder, unencrypted, until the job is done.
+- What is needed to take a task back, such as the text it typed, is kept in memory only.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.
 - “Play … on YouTube” finds the video through DuckDuckGo.
 - API keys and the logins of your connections are encrypted with Windows credential protection. A login goes only to the server it was entered for, never to the AI, and WormDive removes it from what the server sends back. What you ask for from a connection, such as the text of an email, does go to the AI you chose. The names, addresses, and settings of connections, and the people you agreed to write to, are in **connections.json** in the data folder, unencrypted. Old versions of files replaced on a server are in **replaced-on-servers** there.

@@ -8,7 +8,7 @@ let state, preferences, displaySignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble', 'bind-clip': 'clip' };
 const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart', 'push-to-talk': 'pushToTalk',
-  'local-first': 'localFirst', 'quick-model': 'quickModel', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
+  'local-first': 'localFirst', 'quick-model': 'quickModel', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'speaks-up': 'speaksUp', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
 let openedTab = 'overview';
 // Whether something on the pages was changed and not saved yet.
@@ -113,9 +113,9 @@ function renderSideTasks(tasks) {
   list.hidden = !tasks.length;
   list.replaceChildren(...tasks.map(({ id, title, state, screen, status }) => {
     const row = document.createElement('li'), about = document.createElement('span'), small = document.createElement('small');
-    small.textContent = state === 'working' ? status || 'Working' : state === 'held' ? 'Waits for you to start it' : screen ? 'Waits for the screen' : 'Waits for another task to end';
+    small.textContent = state === 'working' ? status || 'Working' : state === 'asks' ? 'Waits for your answer' : state === 'paused' ? 'Goes on later by itself' : state === 'held' ? 'Waits for you to start it' : screen ? 'Waits for the screen' : 'Waits for another task to end';
     about.append(title, small);
-    row.append(about, ...[...(state === 'held' ? [['Start', 'start']] : []), [state === 'working' ? 'Stop' : 'Remove', 'stop']].map(([label, what]) => {
+    row.append(about, ...[...(['held', 'paused', 'asks'].includes(state) ? [[state === 'asks' ? 'Ask me' : 'Start', 'start']] : []), [state === 'working' ? 'Stop' : 'Remove', 'stop']].map(([label, what]) => {
       const button = Object.assign(document.createElement('button'), { type: 'button', className: 'plain', textContent: label });
       button.dataset.key = id + what;
       button.setAttribute('aria-label', label + ' “' + title + '”');

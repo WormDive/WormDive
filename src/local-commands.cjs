@@ -57,6 +57,8 @@ const NUMBER = '(\\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)';
 
 // "Undo", "take that back", "go back two steps", "control Z": all the ways to say it.
 function undoing(text) {
+  // The whole last task, however long ago it was
+  if (/^(?:undo|revert|reverse|take back|roll back) (?:everything|all of (?:it|that|this)|it all|the whole (?:thing|task|job)|(?:the |your )?(?:last|previous|whole) (?:task|job|request))(?: (?:that )?you(?: have|.ve)? (?:just )?(?:did|done|changed))?$|^(?:put|set|turn|change) everything back(?: (?:to )?(?:how|the way) (?:it|things) (?:was|were)(?: before)?)?$|^(?:take|roll) (?:everything|it all|the (?:whole|last) (?:thing|task)) back$/i.test(text)) return { do: 'undo', text: 'task' };
   let match = /^(undo|redo|revert)(?:\s+(?:it|that|this|what you (?:just )?did|(?:the |your |my )?last (?:thing|one|change|action|edit|picture|drawing)|the (?:picture|drawing)))?(?:\s+(?:in|on) (?:the )?(.{2,40}))?$/i.exec(text);
   if (match) return { do: match[1].toLowerCase() === 'redo' ? 'redo' : 'undo', ...(match[2] && { target: match[2] }) };
   if (/^(?:take (?:it|that|this) back|put it back(?: (?:how|the way) it was)?)$/i.test(text)) return { do: 'undo' };

@@ -97,6 +97,8 @@ internal static partial class Desktop
                     armed = (bool)request["enabled"];
                     sessionActive = (bool)request["active"];
                     if (sessionActive) Warm();
+                    Interlocked.Exchange(ref followedWindow, request.ContainsKey("window") ? Convert.ToInt64((string)request["window"]) : 0);
+                    FollowFront();
                     if (request.ContainsKey("asked") && (bool)request["asked"])
                     {
                         // The click or key that sent this request is not the user taking the PC back.
@@ -112,7 +114,7 @@ internal static partial class Desktop
                     try
                     {
                         object result;
-                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
+                        if (method == "capture" || method == "rehearse" || method == "moments" || method == "windowPicture" || method == "icons" || method == "tip" || method == "samePlace" || method == "noticed" || method == "launchBehind" || method == "track" || method == "glance" || method == "see" || method == "seen" || method == "calm" || method == "ready" || method == "burst" || method == "displays" || method == "foreground" || method == "findWindows" ||
                             method == "controls" || method == "peek" || method == "caret" || method == "elementAt" || method == "locate" || method == "focused" || method == "written" || method == "apps" || method == "state" || method == "soundState" || method == "browsers" || method == "talking" || method == "view" || method == "viewEnd" || method == "notices" || method == "about")
                             result = Run(method, request);
                         else lock (Queue) { result = Run(method, request); }
@@ -227,6 +229,8 @@ internal static partial class Desktop
             case "quit": NowPlaying().Quit = (string)request["why"]; return true;
             case "moments": return Recent(request);
             case "samePlace": return SamePlace(request);
+            case "noticed": return Noticed(request);
+            case "track": return Track(request);
             case "glance": return Glance(request);
             case "see": return See(request);
             case "seen": return TakeSeen(request);
@@ -250,8 +254,9 @@ internal static partial class Desktop
                 if ((string)request["change"] == "move") return MoveToDisplay(changed, Display((string)request["display"]));
                 return ChangeWindow(changed, (string)request["change"]);
             case "setValue":
-                CheckControl(Int(request, "generation"));
+                CheckControl(request.ContainsKey("window") ? VersionOf(request, new IntPtr(Convert.ToInt64((string)request["window"]))) : Int(request, "generation"));
                 return Timed(delegate { return SetValue(request); }, 4000, false);
+            case "launchBehind": return LaunchBehind(request);
             case "operate": return Operate(request);
             case "show": return Show(request);
             case "table": return Timed(delegate { return Table(request); }, 7000, false);
@@ -268,6 +273,7 @@ internal static partial class Desktop
                 }
                 bindings = next.ToArray();
                 return true;
+            case "places": return Places(request);
             case "machine": return Timed(delegate { return Machine.Do(request); }, 10000, true);
             case "about": return Timed(delegate { return Health.Do(request); }, 12000, false);
             case "findFiles": return Timed(delegate { return FindFiles(request); }, 12000, false);
@@ -485,7 +491,9 @@ internal static partial class Desktop
         GetWindowThreadProcessId(window, out process);
         if (!IsSlow(window))
         {
-            object result = null;
+            ReadBefore mark;
+            object result = ReadAgain(request, window, out mark);
+            if (result != null) return result;
             Exception problem = null;
             bool text = request.ContainsKey("text") && (bool)request["text"];
             var thread = new Thread(delegate() { try { result = Controls(request); } catch (Exception error) { problem = error; } }) { IsBackground = true };
@@ -496,6 +504,7 @@ internal static partial class Desktop
             {
                 if (problem != null) throw new InvalidOperationException(problem.Message);
                 lock (SlowWindows) SlowWindows.Remove(window);
+                KeepRead(mark, result);
                 return result;
             }
             // One behind others can just be asleep. It gets a fresh start when it comes to the front.
@@ -2015,7 +2024,9 @@ internal static partial class Desktop
         if (kind != "move" && Protected(request, GetAncestor(WindowFromPoint(target), 2)))
             throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
         if (action.ContainsKey("named")) MustBeClear(target);
-        Move(target, Glide(target, speed), version);
+        int glide = Glide(target, speed);
+        if (kind == "click" && action.ContainsKey("drift")) { target = Ahead((Dictionary<string, object>)action["drift"], bounds, target, glide); glide = Glide(target, speed); if (Protected(request, GetAncestor(WindowFromPoint(target), 2))) throw new InvalidOperationException("It moved behind the WormDive panel, so it was not clicked."); }
+        Move(target, glide, version);
         CheckControl(version);
         if (kind == "move") return;
         if (kind == "scroll")
@@ -2425,6 +2436,7 @@ internal static partial class Desktop
     // Typing, clicking, and dragging do, because they would end up in another window.
     private static void CheckControl(int version, bool windowsOnly)
     {
+        if (version == Behind) return;
         if (!armed || version != generation) throw new InvalidOperationException("Desktop control was stopped.");
         long recent = Interlocked.Read(ref lastHumanInput);
         if (windowsOnly && !Held(1) && !Held(2) && !Held(4)) recent = Interlocked.Read(ref lastFirmInput);

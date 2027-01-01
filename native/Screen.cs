@@ -63,6 +63,7 @@ internal static partial class Desktop
             lock (ScreenLock)
                 foreach (Feed old in Feeds.Values) if (Clock.ElapsedMilliseconds - old.Used > 5000) old.Close();
             lock (Shot) if (Shot.Now != null && Clock.ElapsedMilliseconds - Shot.Used > 5000) Shot.Free();
+            lock (Looked) if (Looked.Now != null && Clock.ElapsedMilliseconds - Looked.Used > 15000) Looked.Free();
             lock (Answer) if (Answer.Now != null && Clock.ElapsedMilliseconds - Answer.Used > 15000) Answer.Free();
         }, null, 2000, 2000);
         return feed.Open(screen.Bounds) ? feed : null;

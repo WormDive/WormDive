@@ -13,7 +13,7 @@ const { hideKeys } = require('./commands.cjs');
 const { blend, figure, flatten, inside, outside, rows, shade, colorControl, colorFields, letterGroups, box, hexOf } = require('./drawing.cjs');
 const { OwnTools, visible: visibleControls } = require('./own-tools.cjs');
 const { at, DesktopPlan, placeDisplays, chooseDisplay, sameBounds } = require('./desktop-plan.cjs');
-const { controlRisk, keyRisk, covers, losesWork } = require('./risk.cjs');
+const { controlRisk, keyRisk, covers, losesWork, forGood } = require('./risk.cjs');
 const { keyLabel, rank, score } = require('./match.cjs');
 const { ChatMemory } = require('./chat-memory.cjs');
 const { ByHand } = require('./by-hand.cjs');
@@ -333,7 +333,8 @@ class Controller extends EventEmitter {
     }));
     const id = randomUUID();
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => this.answerReview(id, false), 55_000);
+      // Work in the background asks again later. Nobody has said no only because nobody was there.
+      const timeout = setTimeout(() => this.answerReview(id, options.patient ? 'later' : false), 55_000);
       signal?.addEventListener('abort', () => this.answerReview(id, false), { once: true });
       this.review = { id, session, reason, asked: Date.now(), resolve, timeout, choices, message, long, detail, area: area?.width > 0 && area.height > 0 ? area : null };
       this.emit('marks');
@@ -346,11 +347,11 @@ class Controller extends EventEmitter {
   answerReview(id, approved, choice) {
     const review = this.review;
     if (review?.id !== id) return;
-    if (approved && review.choices && !review.choices.includes(choice)) throw new Error('Choose one of the answers.');
+    if (approved === true && review.choices && !review.choices.includes(choice)) throw new Error('Choose one of the answers.');
     this.review = null;
     clearTimeout(review.timeout);
-    if (approved && this.session) this.rearm(this.session, true);
-    review.resolve(review.choices ? (approved ? choice : null) : approved);
+    if (approved === true && this.session) this.rearm(this.session, true);
+    review.resolve(approved === 'later' ? approved : review.choices ? (approved ? choice : null) : approved);
     while (!this.review && this.questions.length) this.questions.shift()();
     this.emit('marks');
     this.update();
@@ -675,7 +676,7 @@ class Controller extends EventEmitter {
     // A whole page says nothing about the place.
     const area = item?.width > 0 && item.width * item.height < bounds.width * bounds.height / 4 ? item : spot;
     const name = control?.name ? '“' + control.name.slice(0, 60) + '”' : 'here';
-    const reason = risk ? 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + (typeof words === 'string' && words.trim() ? ' “' + words.trim().slice(0, 600) + '”' : '') + '. Allow it?' : {
+    const reason = risk ? 'This will press ' + (risk.name.includes('“') ? risk.name : '“' + risk.name + '”') + ', which may ' + risk.text + (typeof words === 'string' && words.trim() ? ' “' + words.trim().slice(0, 600) + '”' : '') + '. ' + (forGood(risk) ? 'This cannot be undone. ' : '') + 'Allow it?' : {
       click: (action.button === 'right' ? 'Right-click ' : action.count > 1 ? 'Double-click ' : 'Click ') + name, drag: 'Drag this', draw: 'Draw here', scroll: 'Scroll here',
       type: 'Type “' + (action.text ?? '').slice(0, 60) + ((action.text ?? '').length > 60 ? '…' : '') + '”', press: 'Press ' + keyLabel(action.keys ?? []),
     }[action.type] + '?';
@@ -693,12 +694,21 @@ class Controller extends EventEmitter {
   async input(session, frame, { control, ...action }, signal, settle = 130) {
     const generation = session.generation;
     if (!await this.guard(session, frame, { control, ...action }, signal)) return false;
+    // It went on while it was being checked what it is, or while the user was asked.
+    if (action.drift) {
+      const { from, ...place } = action.drift, now = await this.whereNow(frame, from);
+      if (now?.lost) throw new Error('Nothing was clicked, because the thing at this place has moved away. Look again. If it keeps moving, use a react rule that clicks it.');
+      action = { ...action, ...(now ? { x: now.x, y: now.y, drift: now.drift } : { drift: place }) };
+      if (!action.drift) delete action.drift;
+      this.require(session, signal);
+    }
+    session.putAt = Date.now();
     if (action.x !== undefined) {
       this.lastPoint = { x: action.x, y: action.y };
       this.update();
     }
     // While it plays on, the picture that the AI had may be old. A named control is found again wherever it is.
-    if (this.playing(session) && action.type === 'click' && !control?.name && !await this.native.request('samePlace', { display: this.display, x: action.x, y: action.y, ...pictureOf(frame) }).catch(() => true))
+    if (this.playing(session) && action.type === 'click' && !control?.name && !action.followed && !await this.native.request('samePlace', { display: this.display, x: action.x, y: action.y, ...pictureOf(frame) }).catch(() => true))
       throw new Error('Nothing was clicked, because this place has changed since your picture. If the thing keeps moving, use a react rule that clicks it.');
     if (this.learning?.opening && !this.playing(session)) await this.followed(frame, action).catch(() => {});
     const restorePath = this.clearPath?.(action, frame.bounds);
@@ -715,9 +725,44 @@ class Controller extends EventEmitter {
       ended?.(worked);
       restorePath?.();
     }
+    this.takeBack?.input(session, frame, { ...action, control });
     await delay(settle, undefined, { signal: session.abort.signal });
     this.require(session, signal);
     return true;
+  }
+
+  // Where the thing is by now that was at this place of an older picture. Null when it is still there, or when nobody can tell.
+  async whereNow(frame, { x, y }) {
+    const picture = pictureOf(frame);
+    if (!picture.picture) return null;
+    const now = await this.native.request('track', { display: this.display, x, y, ...picture }).catch(() => null);
+    if (now?.lost) return { lost: true };
+    if (typeof now?.x !== 'number') return null;
+    return { x: Math.round(now.x * 10) / 10, y: Math.round(now.y * 10) / 10, ...((now.across || now.down) && { drift: { across: now.across, down: now.down, at: now.at } }) };
+  }
+
+  // A click on something that has moved since the AI saw it, as when a page is still loading. It goes where the thing is now.
+  // When it is nowhere near, the place counts as before: a button that looks different under the mouse is still that button.
+  async followedTo(session, frame, action) {
+    if (action.type !== 'click' || action.named) return action;
+    const now = await this.whereNow(frame, action);
+    if (!now || now.lost) return action;
+    return { ...action, x: now.x, y: now.y, followed: true, ...(now.drift && { drift: { ...now.drift, from: { x: action.x, y: action.y } } }) };
+  }
+
+  // What the app has shown since the last time that is not there any more, so that no look at the screen can find it.
+  async cameAndWent(session) {
+    const since = session.noticedAt ?? session.began;
+    session.noticedAt = Date.now();
+    if (session.secret) return [];
+    const seen = await this.native.request('noticed').catch(() => null);
+    return [...new Set((seen?.messages ?? []).filter(({ ago, gone }) => gone && ago <= Date.now() - since).map(({ text }) => text))].slice(-3);
+  }
+
+  // Whether the app has answered the last input with a message, even one that is gone again.
+  async saidSomething(session) {
+    const seen = await this.native.request('noticed').catch(() => null);
+    return !!session.putAt && (seen?.messages ?? []).some(({ ago }) => ago <= Date.now() - session.putAt);
   }
 
   // After a round that nobody knew how to follow, what the AI does shows how the next one begins.
@@ -1979,6 +2024,7 @@ class Controller extends EventEmitter {
       this.require(session, signal);
       const path = await this.writeFile(input);
       session.log?.push('saved ' + path);
+      this.takeBack?.note(session, { what: 'saved ' + input.name, undo: async () => { const said = await this.dropFile?.(path, input.content); if (said === undefined) throw new Error('the file was changed since'); return said; } });
       return { text: { saved: true, path } };
     }
     if (name === 'run_command') return { text: await this.runCommand(session, input, signal) };
@@ -2189,7 +2235,9 @@ class Controller extends EventEmitter {
             if (await this.native.request('samePlace', { display: this.display, x: planned.x, y: planned.y, ...pictureOf(frame) }).catch(() => true) === false) throw new Error('That place looks different now, so nothing was done there. Go on from the new picture.');
             this.require(session, signal);
           }
-          const { action, control, moved } = await this.aim(planned, frame);
+          const { action, control, moved } = await this.aim(await this.followedTo(session, frame, planned), frame);
+          // By its name it was found where it is now.
+          if (moved) delete action.drift;
           this.require(session, signal);
           // The same place again can be another button by now, as when Next becomes Install.
           const before = then && action.type === 'click' ? hits.findLast((hit) => Math.abs(hit.x - planned.x) <= 8 && Math.abs(hit.y - planned.y) <= 8) : null;

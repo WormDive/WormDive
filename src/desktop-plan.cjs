@@ -503,6 +503,7 @@ class DesktopPlan {
   async clickOn(session, step, { control, seen }, signal) {
     await this.uncover(session, { control, seen }, signal);
     this.maps?.click(seen, control);
+    this.was = { name: control.name, kind: control.kind, on: control.on };
     await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: Math.min(2, step.count ?? 1), ...(step.button === 'right' && { button: 'right' }), named: true, control }, signal);
     const answered = await this.settled(session, signal);
     if (!control.read) {
@@ -529,6 +530,8 @@ class DesktopPlan {
     const switches = typeof control.on === 'boolean' && ['button', 'checkbox'].includes(control.kind), web = this.isWeb(seen);
     if (!switches && answered?.changed !== false || FIELDS.has(control.kind) || control.on === true && !switches || web && !switches || controlRisk(control)) return;
     let news = null;
+    // “Copied” or “Could not connect” for a moment is an answer too.
+    if (await this.controller.saidSomething?.(session)) return;
     const unmoved = async () => {
       const now = await this.controls(false, false).catch(() => null);
       if (!now || now.foreground !== seen.foreground || now.slow) return false;
@@ -1161,7 +1164,11 @@ class DesktopPlan {
         }
         frame = await this.ready(session);
         if (!target && !step.replace && !step.joined) this.lead = await this.spaceBefore(frame, step.text);
-        if (step.replace) await this.press(session, frame, { type: 'press', keys: ['ControlKey', 'A'] }, signal);
+        if (step.replace) {
+          // Kept until the task is taken back or forgotten, and only on this PC.
+          if (this.controller.takeBack) session.replacing = await this.native.request('written').catch(() => null);
+          await this.press(session, frame, { type: 'press', keys: ['ControlKey', 'A'] }, signal);
+        }
         await this.press(session, frame, { type: 'type', text: this.lead + step.text }, signal);
         if (this.controller.unseen) this.doubt = 'typed the text, but could not see it in the field. Look for it before you tell the user that it is there, and do not type it again if it is';
         return 'typed ' + typedText(step.text) + (target ? ' in ' + quote(target) : '');
@@ -1186,6 +1193,7 @@ class DesktopPlan {
         need('target', 'text');
         const spot = await this.find(session, target, step, signal), { control, seen } = spot, entry = { ...spot, control: { ...control, kind: 'button', name: step.text } };
         await this.allowed(session, entry, signal);
+        this.was = control.value;
         let used = await this.operate(session, spot, { how: 'choose', option: step.text });
         if (used?.like) {
           // Its whole name can be one that has to be asked about.
@@ -1203,6 +1211,7 @@ class DesktopPlan {
         await this.press(session, seen, { type: 'click', ...at(control, seen.bounds), count: 1, named: true, control }, signal);
         await this.settled(session, signal);
         await this.clickOn(session, { do: 'click' }, await this.find(session, step.text, { picture: true, sure: step.sure }, signal), signal);
+        this.was = control.value;
         const now = scene.again(control, await this.controls(false, false));
         if (now?.value && now.value === control.value && !compact(now.value).includes(compact(step.text))) this.doubt = 'chose ' + quote(step.text) + ' in ' + quote(control.name) + ', but it still shows ' + quote(now.value.slice(0, 60));
         return 'chose ' + quote(step.text) + ' in ' + quote(control.name);
@@ -1284,6 +1293,7 @@ class DesktopPlan {
         // A slider with few positions goes to the nearest one.
         const unmoved = (now) => typeof now?.percent === 'number' && Math.abs(now.percent - step.amount) > Math.max(3, now.step ?? 0) && Math.abs(now.percent - now.before) < 1;
         let now = await level({ percent: step.amount });
+        this.was = now?.before;
         if (now) this.presses++;
         if (!now || unmoved(now)) {
           // Drag it along its track when the app does not accept a value.
@@ -1373,6 +1383,16 @@ class DesktopPlan {
       }
       case 'undo':
       case 'redo': {
+        // A task is taken back as a whole, over all its apps. While an AI works, a plain undo is about its own last step.
+        const whole = step.text === 'task', back = this.controller.takeBack;
+        if (step.do === 'undo' && !target && !step.amount && back && (whole || !session.progress?.calls)) {
+          const picture = !whole && this.controller.picture?.after && !(await this.state()).own;
+          if (!picture && await back.ready(session, whole)) {
+            const said = await back.back(session, this, signal);
+            if (said) return said;
+          }
+          if (whole) return 'There is no task left that I can take back.';
+        }
         if (target) {
           const [window] = await this.openWindows((await this.resolveApp(target)).best?.item.name ?? target);
           if (!window) throw new Error('No open window matches ' + quote(target) + '.');
@@ -1848,6 +1868,7 @@ class DesktopPlan {
         this.doubt = '';
         // When it is known what takes its place, nobody waits long for what was not there before either.
         this.brisk = !plan[0].for && !!this.setbacks?.instead(appOf(whole, this.within), whole);
+        const noteBack = await this.controller.takeBack?.before(session, step, this).catch(() => null);
         const done = await this.step(session, step, signal);
         // What was waited for has come, so a click before it did work.
         if (step.do === 'wait' && done.endsWith('” appeared')) this.doubts = this.doubts.filter(({ why }) => !why.endsWith('nothing in the window changed'));
@@ -1862,6 +1883,7 @@ class DesktopPlan {
         plan.shift();
         // The step is done. A problem here must not repeat it.
         await note();
+        await noteBack?.(done).catch(() => {});
       } catch (error) {
         signal?.throwIfAborted();
         session.abort.signal.throwIfAborted();

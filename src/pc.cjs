@@ -33,8 +33,9 @@ function Wait-For($o,$t){$k=$m.MakeGenericMethod($t).Invoke($null,@($o));[void]$
 if((Wait-For ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])) -ne 'Allowed'){'denied';exit}
 $r=(Wait-For ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]))|?{$_.Kind -eq 'KIND'}
 if(!$r){'missing';exit}
+$w=@($r)[0].State
 foreach($x in $r){if($x.State -ne 'STATE'){[void](Wait-For ($x.SetStateAsync('STATE')) ([Windows.Devices.Radios.RadioAccessStatus]))}}
-if(@($r|?{$_.State -ne 'STATE'}).Count){'refused'}else{'ok'}`;
+if(@($r|?{$_.State -ne 'STATE'}).Count){'refused'}else{"$w ok"}`;
 
 // Play and pause for whatever is known to Windows as playing. The media key would only switch between the two.
 const MEDIA = RADIO.slice(0, RADIO.indexOf('[void][Windows')) + `[void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
@@ -254,6 +255,8 @@ class Pc {
     const label = which === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
     const script = RADIO.replace('KIND', which === 'wifi' ? 'WiFi' : 'Bluetooth').replaceAll('STATE', state);
     const said = await this.shell(script);
+    // What it was before, so that it can be taken back
+    this.radioWas = { which, state: /\b(On|Off) ok$/.exec(said)?.[1] ?? state, now: state };
     if (said === 'missing') return 'This PC has no ' + label + ', or it is turned off in the device settings.';
     if (!said.endsWith('ok')) throw new Error('Windows did not let me switch ' + label + '.');
     return label + ' is ' + state.toLowerCase() + '.' + (which === 'wifi' && state === 'Off' ? ' Simple commands still work, such as “turn on Wi-Fi”.' : '');
