@@ -3120,7 +3120,7 @@ async function started() {
   voiceInput.on('change', () => controller.setVoicePhase(voiceInput.phase));
   controller.on('mute', () => {
     voiceInput.cancel();
-    switchHandsFree(false);
+    setHandsFree(false);
   });
   // Small or enlarged laptop screens have less room than the usual size.
   const room = screen.getPrimaryDisplay().workAreaSize;
