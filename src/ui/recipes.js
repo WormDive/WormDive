@@ -11,7 +11,24 @@ const recipePage = (() => {
     return 'worked ' + wins + ' of ' + tries + (tries === 1 ? ' time' : ' times') + (ms ? ', about ' + (ms / 1000).toFixed(1) + ' s' : '');
   }
 
-  function render(items) {
+  const inWords = (step) => step.startsWith('{') ? Object.entries(JSON.parse(step)).map(([key, value]) => key === 'do' ? String(value).replace(/_/g, ' ') : typeof value === 'string' ? '“' + value + '”' : Array.isArray(value) ? value.join('+') : '').filter(Boolean).join(' ') : step.replace(/_/g, ' ');
+  const setback = ({ app, tried, worked, wrong, place }) => ({
+    name: tried.map(inWords).join(', ') + (app ? ' in ' + app : ''),
+    about: wrong ? ' was not what you wanted' : ' did not work. ' + (worked.length ? 'Instead: ' + worked.map(inWords).join(', ') : place ? 'A click on the place in the picture did' : 'Nothing else was found yet'),
+  });
+
+  function render(all) {
+    const items = all.filter((item) => !item.setback), failed = all.filter((item) => item.setback);
+    byId('setback-list').replaceChildren(...failed.map((item) => {
+      const { name, about } = setback(item), row = document.createElement('li'), text = document.createElement('span');
+      text.append(name, Object.assign(document.createElement('small'), { className: 'muted', textContent: about }));
+      const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'plain remove', textContent: 'Remove' });
+      remove.setAttribute('aria-label', 'Remove “' + name + '”');
+      remove.addEventListener('click', () => act({ what: 'remove-setback', id: item.id }));
+      row.append(text, remove);
+      return row;
+    }));
+    byId('setbacks').hidden = !failed.length;
     byId('recipe-list').replaceChildren(...items.map((item) => {
       const row = document.createElement('li'), about = document.createElement('span');
       about.append(item.name, Object.assign(document.createElement('small'), { className: 'muted', textContent: item.say ? item.means ? ' means “' + item.means + '”' : ' goes to the AI' : ' ' + item.steps + (item.steps === 1 ? ' step, ' : ' steps, ') + state(item) }));
@@ -25,7 +42,7 @@ const recipePage = (() => {
       return row;
     }));
     byId('recipe-empty').hidden = items.length > 0;
-    byId('clear-recipes').disabled = !items.length;
+    byId('clear-recipes').disabled = !all.length;
   }
 
   async function act(request) {

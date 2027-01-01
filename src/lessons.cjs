@@ -13,7 +13,8 @@ const plain = (text) => clean(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' 
 const wordsOf = (text) => new Set(plain(text).split(' ').filter((word) => word.length > 1 && !COMMON.has(word)).map((word) => word.length > 4 ? word.replace(/(?:ing|ed|es|s|e)$/, '') : word));
 
 // Those that share the most words with a request. A rare word says more than one that many of them have.
-function sharing(items, wanted) {
+function sharing(items, request) {
+  const wanted = typeof request === 'string' ? wordsOf(request) : request;
   const known = items.map((item) => ({ item, task: wordsOf(item.task), app: wordsOf(item.app) }));
   const weight = (word) => Math.log(1 + items.length / known.filter(({ task, app }) => task.has(word) || app.has(word)).length);
   return known.map(({ item, task, app }) => {
@@ -101,4 +102,4 @@ class Lessons {
   clear() { return this.serial(() => fs.rm(this.file, { force: true })); }
 }
 
-module.exports = { Lessons, wordsOf };
+module.exports = { Lessons, wordsOf, sharing };

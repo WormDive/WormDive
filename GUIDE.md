@@ -283,6 +283,14 @@ For games, see [Games](#games): WormDive learns those by playing.
 
 **Personal > Learned** lists the steps with how often they worked. Those you showed yourself say so. There you can remove them, go back to earlier steps, or turn this off.
 
+### Learning from mistakes
+
+When a step, a command, or a tool fails during a task and something else works, WormDive notes both when the task is over. If the same thing fails again, the AI hears at once what worked the last time. A replacement that worked twice is used right away, without asking the AI. Requests like an earlier one come with a short note about what went wrong in it.
+
+Saying “no, that’s wrong” right after a task counts too: those steps are not repeated by themselves, and the AI knows that they were not what you wanted.
+
+All of this happens on this PC, without an extra AI request. What you dictated or had typed is left out, and nothing with a password or card number is noted. A note is removed when the step works again, and after 30 days when nothing that works was found. **Personal > Learned** lists the notes under **What went wrong before**, where you can remove each one. **Repeat steps that worked** turns this off too.
+
 ### Games
 
 WormDive gets better at a game by playing it, as described below. It can also learn a game on this PC without an AI account. The plugin **Game training** adds this to **Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. If the game shows a score, choose it under **Games**, and it practices for points. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.

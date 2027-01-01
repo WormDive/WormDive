@@ -235,6 +235,14 @@ class Recipes {
     return old;
   }
 
+  // The user said that a task was done wrong, right after its steps were noted.
+  async wrong(id) {
+    const recipe = this.skills.items.find((item) => item.id === id);
+    if (!recipe) return;
+    recipe.ready = false;
+    await this.skills.save();
+  }
+
   async result(match, worked, ms) {
     this.skills.result(match.id, worked, ms);
     const recipe = this.skills.items.find(({ id }) => id === match.id);

@@ -54,6 +54,7 @@ const { Updater, keepLooking } = require('./updater.cjs');
 const { Memory, parseMemory } = require('./memory.cjs');
 const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
+const { Setbacks } = require('./setbacks.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { useSense } = require('./nearest.cjs');
 const { spotOf, placeBar, besideBar, overlap } = require('./bar-place.cjs');
@@ -209,6 +210,8 @@ const problems = new Problems(home, (area) => send(panel, 'problems', area));
 const memory = new Memory(home);
 const skills = new Skills(path.join(home, 'skills.json'), valid);
 const recipes = new Recipes(skills);
+// What went wrong and what worked instead
+const setbacks = new Setbacks(path.join(home, 'setbacks.json'), { on: () => settings.useRecipes });
 // A small model on this PC for single plain steps, if the user turned it on
 const quickModel = new LocalModel({ file: path.join(home, 'local-model.json') });
 // The recipe that was used last, in case the user says right away that it was wrong.
@@ -1442,6 +1445,13 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   if (!later && replayed && Date.now() < replayed.until && /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i.test(text)) {
     if (replayed.quick) quickModel.wrong(replayed.quick);
     else if (replayed.meant) meaning.wrong(replayed.meant);
+    else if (replayed.task) {
+      // “No thanks” and “undo that” do not say that it was wrong.
+      if (!/^\W*(?:no\W+(?:thanks?|thank you|need|worries|that.?s (?:all|it|fine|ok))|undo|take)\b/i.test(text)) {
+        setbacks.wrong(replayed.task, text);
+        if (replayed.task.recipe) recipes.wrong(replayed.task.recipe).catch(() => {});
+      }
+    }
     else recipes.result(replayed.match, false).catch(() => {});
   }
   // “No, the other one”: what is clicked instead is what those words mean in that app from now on.
@@ -1696,7 +1706,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, redo?.note, othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and play with stop ends it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, redo?.note, !existing && session.mode === 'control' && wrongBefore(text), othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? 'What you began with play is playing right now and goes on while you think. Calling play again replaces it, and play with stop ends it.' : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
@@ -1752,7 +1762,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       if (run !== attempt || signal.aborted) return;
       attempt.answer = answer;
       if (!session.steered) quickModel.finished(quick, session.done?.map(({ step }) => step), attempt.progress.thinking).catch(() => {});
-      learnRecipe(session, text);
+      learnRecipe(session, text, answer);
       controller.message('model', answer);
       reportUsage(attempt.progress);
       showReply();
@@ -1762,6 +1772,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       reportUsage(attempt.progress);
       // When the AI cannot take over either, what stopped the simple command is the useful part.
       session.failure = [attempt.stuck, error.message].filter(Boolean).map((message) => explain(message, providers[attempt.provider ?? settings.provider].label)).join(' ');
+      learnSetbacks(session, text, { failed: true });
       controller.end(session, 'Needs attention', true);
       controller.reportError(session.failure);
       const using = attempt.provider ?? settings.provider;
@@ -1847,13 +1858,25 @@ function keepScore(recipe, session, worked) {
   if (worked) replayed = { match: recipe, until: Date.now() + 120_000 };
 }
 
+// After a task, done or not: what failed in it, and what worked instead. Returns the task, in case the user says right away that it was wrong.
+function learnSetbacks(session, request, { failed, asks }) {
+  if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.refused || session.secret || session.pictures) return null;
+  if (setbacks.settle({ request, done: session.done, slips: session.slips, tried: session.tried })) controller.message('event', 'Noted what went wrong, for the next time.');
+  // A “no” after a question is the answer to it.
+  if (failed || asks || !session.done?.length) return null;
+  const task = { request, done: session.done };
+  replayed = { task, until: Date.now() + 120_000 };
+  return task;
+}
+
 // The AI has finished a task. If the same steps can do it the next time, they are kept.
-function learnRecipe(session, request) {
-  const done = session.done?.map(({ step }) => step);
+function learnRecipe(session, request, answer) {
+  const done = session.done?.map(({ step }) => step), task = learnSetbacks(session, request, { asks: /\?\s*$/.test(answer) });
   if (!session.pictures) meaning?.did(done, parseCommand);
   if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret || session.pictures) return;
   if (settings.localFirst && meaning?.learn(request, done, parseCommand)) return controller.message('event', 'Learned what you mean by this. The next time needs no AI.');
   recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detourAt: session.detourAt }).then((item) => {
+    if (item && task) task.recipe = item.id;
     if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
   }).catch(() => {});
 }
@@ -1922,6 +1945,8 @@ async function chooseApp(text, session, attempt, signal, { opening, existing, ea
 }
 
 // The task before this one, so that "make it bigger" means something, however long ago it ended.
+const wrongBefore = (text) => settings.useRecipes ? setbacks.hint(text, controller.plan.installed?.map(({ name }) => name)) : '';
+
 async function recall() {
   if (!lastTask) return '';
   const { request, status, steps, ended, window } = lastTask;
@@ -2113,13 +2138,14 @@ async function manageConnections(raw) {
 }
 
 async function manageRecipes(raw) {
-  const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
-  if (what === 'remove' && say) meaning?.drop(say);
+  const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear', 'remove-setback']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
+  if (what === 'remove-setback') setbacks.drop(id);
+  else if (what === 'remove' && say) meaning?.drop(say);
   else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') { skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.words.clear(); controller.habits.clear(); await controller.plan.icons?.clear(); }
+  if (what === 'clear') { await setbacks.clear(); skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.words.clear(); controller.habits.clear(); await controller.plan.icons?.clear(); }
   if (what !== 'list') await skills.save();
-  return [...recipes.list(), ...meaning?.list() ?? []];
+  return [...recipes.list(), ...meaning?.list() ?? [], ...setbacks.list().map((item) => ({ ...item, setback: true }))];
 }
 
 // The hidden page that recognizes objects, while it is needed.
@@ -3246,6 +3272,7 @@ async function started() {
   anyLanguage = new AnyLanguage(localSpeech, more);
   try { meaning = new Meaning(path.join(resources, 'meaning'), path.join(app.getPath('userData'), 'wordings.json')); useSense(meaning.sense); }
   catch (error) { problems.note('app', 'Matching requests by meaning is off: ' + error.message); }
+  controller.setbacks = controller.plan.setbacks = setbacks;
   controller.plan.maps = new AppMaps(path.join(app.getPath('userData'), 'app-maps.json'), { on: () => settings.useRecipes });
   controller.plan.maps.load();
   controller.habits = new ToolHabits(path.join(app.getPath('userData'), 'tool-habits.json'), { on: () => settings.useRecipes });

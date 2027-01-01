@@ -12,6 +12,7 @@ const { knowApps } = require('./mixer.cjs');
 const scene = require('./scene.cjs');
 const path = require('node:path');
 const { loadError, there, unsavedMark } = require('./proof.cjs');
+const { appOf, brief } = require('./setbacks.cjs');
 const { OtherWays, once, left, appsIn } = require('./other-ways.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
@@ -924,7 +925,7 @@ class DesktopPlan {
 
   // picture: words in the picture of the window count too, when the app describes nothing. Null: not even to say what is there.
   // or: other names it may have. do: the step it is for. Only the steps of an AI try other ways, because what was understood without one goes to the AI instead.
-  async find(session, target, { do: what, or, optional, if: when, kind, fields, sure, near, which, picture = false, seconds = 5 }, signal) {
+  async find(session, target, { do: what, or, optional, if: when, kind, fields, sure, near, which, picture = false, seconds = this.brisk ? 1.5 : 5 }, signal) {
     const names = [target, ...(or ?? [])], others = what && !sure && picture !== null ? new OtherWays(this, session, { names, what, kind, fields, near, which, optional, if: when }, signal) : null;
     const least = !sure ? 60 : sure === true ? 84 : sure;
     let revealed = false, across = false, behind = false, seen;
@@ -1773,9 +1774,10 @@ class DesktopPlan {
     // The window being worked in. An interrupted step returns there and never continues in another one.
     const note = async () => {
       const now = await this.state().catch(() => null);
-      if (now && !now.own && now.foreground !== '0') this.work = { handle: now.foreground };
+      if (now && !now.own && now.foreground !== '0') { this.work = { handle: now.foreground }; this.within = now.app ?? ''; }
     };
     this.work = null;
+    this.within = '';
     this.doubt = '';
     // What could not be seen to work, for each step that left a doubt
     this.doubts = [];
@@ -1829,11 +1831,14 @@ class DesktopPlan {
         session.once = step.do === 'press';
         this.hit = null;
         this.doubt = '';
+        // When it is known what takes its place, nobody waits long for what was not there before either.
+        this.brisk = !plan[0].for && !!this.setbacks?.instead(appOf(whole, this.within), whole);
         const done = await this.step(session, step, signal);
         // What was waited for has come, so a click before it did work.
         if (step.do === 'wait' && done.endsWith('” appeared')) this.doubts = this.doubts.filter(({ why }) => !why.endsWith('nothing in the window changed'));
         if (this.doubt) this.doubts.push({ at: completed.length, why: this.doubt });
         session.done?.push({ step: whole, kind: this.hit });
+        if (!this.doubt) this.setbacks?.passed(appOf(whole, this.within), whole);
         completed.push(step.text === whole.text ? done : 'typed ' + typedText(whole.text));
         // The steps in history never include what was typed into an app. The request itself is kept.
         if (whole.do === 'pc' && ['clipboard', 'copies'].includes(whole.target)) session.log?.push('read the clipboard');
@@ -1865,15 +1870,28 @@ class DesktopPlan {
           plan.shift();
           continue;
         }
+        const open = !error.declined && !error.question && !this.presses, last = plan[0].for, app = appOf(whole, this.within);
+        // What took its place before, more than once, takes it again. Nobody waits for the AI then.
+        const other = open && !last && !feed?.problem ? this.setbacks?.instead(app, whole) : null;
+        if (other) {
+          plan[0] = { step: other, whole: other, for: { whole, error } };
+          continue;
+        }
+        if (last) this.setbacks.failed(appOf(last.whole, this.within), last.whole);
+        const advice = open && !last ? this.setbacks?.advice(app, brief(whole)) : last ? 'This only took the place of the step before it, which failed first: ' + last.error.message : '';
+        if (open && !last) (session.slips ??= []).push({ app, step: whole, rest: plan.slice(1).map((entry) => entry.whole), why: error.message, at: session.done?.length ?? 0 });
         // What follows may contain a wrong turn, so it is no recipe until the same steps worked twice.
         session.detourAt ??= session.done?.length;
         if (error.declined) session.refused = true;
-        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : ''), ...(error.declined ? { declined: true } : left(plan, completed.length)), ...(error.question && { question: error.question }) };
+        return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : '') + (advice && ' ' + advice), ...(error.declined ? { declined: true } : left(plan, completed.length)), ...(error.question && { question: error.question }) };
       }
     }
     if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };
     this.doubt = this.doubts.map(({ why }) => why).join('. It also ');
-    return { performed: true, completed, ...(this.doubt && { note: 'WormDive ' + this.doubt + '.' }) };
+    // The last step seems to have done nothing. What the AI does next may show what it should have been.
+    const idle = this.doubts.at(-1)?.at === completed.length - 1 ? session.done?.at(-1)?.step : null, advice = idle ? this.setbacks?.advice(appOf(idle, this.within), brief(idle)) : '';
+    if (idle) (session.slips ??= []).push({ app: appOf(idle, this.within), step: idle, why: this.doubts.at(-1).why, at: session.done.length, doubt: true });
+    return { performed: true, completed, ...(this.doubt && { note: 'WormDive ' + this.doubt + '.' + (advice && ' ' + advice) }) };
   }
 
   // A text description costs a small fraction of a screenshot.

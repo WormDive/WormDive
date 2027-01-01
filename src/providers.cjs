@@ -2,6 +2,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older } = require('./protocol.cjs');
 const { doubtIn, TELLS } = require('./remarks.cjs');
 const { missingFile } = require('./proof.cjs');
+const { asked: briefly } = require('./setbacks.cjs');
 
 const { openingStep } = require('./local-commands.cjs');
 const { around, chats, kindOf, onlyWords } = require('./small-talk.cjs');
@@ -647,8 +648,16 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
     explain.add(name);
     return { ...result, text: JSON.stringify({ ...told, tool: name, about: description, input: schema }) };
   };
+  // How a tool went that is not about a place on the screen, to learn from it after the task. Returns what helped the last time it failed.
+  const went = (name, args, why) => {
+    const one = READS.has(name) || name === 'run_plan' ? null : briefly(name, args);
+    if (!one) return '';
+    (session.tried ??= []).push({ ...one, ...(why && { why }) });
+    return why ? controller.setbacks?.advice('', one) ?? '' : '';
+  };
   const run = async (name, read, feed) => {
     signal.throwIfAborted();
+    let given;
     if (name === 'more_tools' && spare.length) {
       let wanted;
       try {
@@ -670,8 +679,12 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
     const acts = !!desktopTools[name]?.type;
     try {
       if (![...tools, ...spare].some((tool) => tool.name === name) && !extra?.reaches?.(name)) throw new Error('This tool is unavailable in the selected mode.');
-      let args = await read();
-      if (extra?.tools.some((tool) => tool.name === name) || extra?.reaches?.(name)) return await extra.run(name, args ?? {});
+      let args = given = await read();
+      if (extra?.tools.some((tool) => tool.name === name) || extra?.reaches?.(name)) {
+        const result = await extra.run(name, args ?? {});
+        went(name, args);
+        return result;
+      }
       const repeats = countRepeats(budget, name, args);
       if (repeats > 12 && budget.still > 12) throw new RepeatedClick('The same spot was clicked 12 times in a row and nothing changed, so WormDive stopped. Check the current desktop.');
       const front = session.frame?.foreground;
@@ -679,6 +692,10 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       const expect = (all) => { if (all?.reply && !all.more) controller.expectReply?.(session, all.reply); return all; };
       const whole = feed ? feed.whole.then(expect) : expect(args);
       const value = await controller.runTool(session, name, args, signal, false, feed);
+      if (!value.text?.declined) {
+        const helped = went(name, args, value.text?.exitCode ? 'It ended with error ' + value.text.exitCode + '.' : value.text?.stopped || value.text?.performed === false && (value.text.warning || value.text.reason || 'It was not done.'));
+        if (helped) value.text.before = helped;
+      }
       if (acts) {
         budget.effects.push(value.text?.completed ? 'Plan: ' + (value.text.completed.join(', ') || 'nothing completed') + '.' + (value.text.stopped ? ' Then stopped. ' + value.text.stopped.slice(0, 200) : '')
           : name + (value.text?.performed ? ' was performed' + (value.text.clicked ? ' on ' + value.text.clicked : '') + '.' : ' was declined or prevented.'));
@@ -738,7 +755,8 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       if (error instanceof RepeatedClick) throw error;
       if (acts) budget.effects.push(name + ' reported an error and may have applied in part.');
       const after = acts && session.mode === 'control' ? await look() : null;
-      return { text: JSON.stringify({ error: error.message, ...(after && { screen: after.text }) }), image: after?.image, error: true };
+      const before = error.declined ? '' : went(name, given, error.message);
+      return { text: JSON.stringify({ error: error.message, ...(before && { before }), ...(after && { screen: after.text }) }), image: after?.image, error: true };
     }
   };
   const seconds = (time) => (time / 1000).toFixed(1);
