@@ -49,7 +49,7 @@ Most files begin with a comment that says what they are for.
 | Watching and reminding | `watcher`, `events`, `reminders`, `downloads`, `offers` |
 | Meetings and sound | `meeting`, `meeting-listener`, `speakers`, `talking`, `hearing`, `recorder`, `moments`, `translate` |
 | Drawing and pictures | `drawing`, `shapes`, `own-tools`, `picture-fix`, `make-picture` |
-| Games | `playing`, `play-learning`, `improve`, `action-steps`, `game-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
+| Games | `playing`, `play-plan`, `game-notes`, `screen-keys`, `play-learning`, `improve`, `action-steps`, `game-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
 | Shared visual timing | `perception`, `controller`, `native/Screen.cs`, `native/FramePace.cs` |
 | Connections and plugins | `connections`, the `connect-` files, `browser-link`, `web-pages`, `bridge`, `mcp`, `plugins`, `plugin-store`, `macros` |
 

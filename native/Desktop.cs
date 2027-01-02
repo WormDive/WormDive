@@ -223,6 +223,8 @@ internal static partial class Desktop
             case "react": return React(request);
             case "tune": return Tune(request);
             case "playFor": return PlayFor(request);
+            case "walk": return WalkRoute(request);
+            case "pointer": return new { shown = CursorShown() };
             case "playing": return HowItGoes(NowPlaying());
             case "playStyle": return ChangeStyle(request);
             case "playGain": return NoteGain(request);

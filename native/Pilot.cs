@@ -11,7 +11,7 @@ internal sealed class Pilot
 
     // Look: what it looks like, or null where only its place is known.
     // Guessed: not seen itself, only its bar.
-    public struct Seen { public double X, Y, W, H; public int Kind; public Look Look; public bool Guessed; public double BarW; }
+    public struct Seen { public double X, Y, W, H; public int Kind; public Look Look; public bool Guessed, Fixed; public double BarW; }
 
     // Dx and Dy: how far the mouse turns the view. X and Y: where the cursor goes. Down: whether the button of the weapon is down.
     public struct Act { public int Dx, Dy; public double X, Y; public bool Move, Shoot, Down; }
@@ -87,6 +87,10 @@ internal sealed class Pilot
     private double varied, usedLead;
     private int turnOf;
     private static readonly double[] Varies = { 0, 1, -1, 0, -1, 1 };
+
+    // Which target it goes for, and one that should come before all others because it is close to the own figure. 0: none.
+    public int Current { get { return current; } }
+    public int Prefer;
 
     // What it goes for right now
     public bool Aim(double now, out double x, out double y, out double w, out double h)
@@ -1282,6 +1286,7 @@ internal sealed class Pilot
             far -= Style.Big * middle * Math.Min(1, Math.Max(track.W, track.H) / middle);
             // The user wants the nearest first, whatever it costs to turn there.
             far -= Style.Closest * 8 * Math.Max(track.W, track.H);
+            if (track.Id == Prefer) far -= 1e5;
             // What does not react to shots comes last. It may only have the color of a target.
             if (track.Wasted >= Math.Max(4, tough + 3)) far += 1e6;
             // What was held on for long without any effect makes room for something else, and sooner when it never moves by itself. What looks
@@ -1627,14 +1632,15 @@ internal sealed class Pilot
     private double lastBad = -1, lastDecided, lastOn = -1e9, lastShot = -1e9;
 
     // Where things of one kind are now and will be. For moving a figure with keys.
-    public struct Course { public double X, Y, VX, VY, W, H; public bool Known; }
+    // At: where it is in the picture. Bar: how full the bar over it is, or below 0. Id stays the same as long as it is followed.
+    public struct Course { public double X, Y, VX, VY, W, H, AtX, AtY, Bar; public int Id; public bool Known; }
     public List<Course> Courses(int kind, double now)
     {
         var found = new List<Course>();
         foreach (Track track in tracks)
             // The bar of a figure is no thing of its own to run to or away from.
             if (track.Kind == kind && track.Seen > 1 && now - track.At < 200 && !(track.Owner != 0 && IsBar(BoxOf(track), High)))
-                found.Add(new Course { X = track.X + track.VX * (now - track.At + lag), Y = track.Y + track.VY * (now - track.At + lag), VX = track.VX, VY = track.VY, W = track.W, H = track.H, Known = track.Seen > 3 });
+                found.Add(new Course { X = track.X + track.VX * (now - track.At + lag), Y = track.Y + track.VY * (now - track.At + lag), VX = track.VX, VY = track.VY, W = track.W, H = track.H, Known = track.Seen > 3, Id = track.Id, AtX = track.RawX, AtY = track.RawY, Bar = track.BarFull <= 0 || track.BarSeen < 12 ? -1 : Math.Min(1, track.BarNow / track.BarFull) });
         // The largest first: small patches beside a figure are parts of it.
         found.Sort(delegate(Course a, Course b) { return (b.W * b.H).CompareTo(a.W * a.H); });
         return found;

@@ -70,6 +70,7 @@ const { Remarks, toneOf, TELLS } = require('./remarks.cjs');
 const standing = require('./standing.cjs');
 const { ENDED, WRONG, GOES_ON: PLAYS_ON } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
+const { GameNotes } = require('./game-notes.cjs');
 const { PlayLearning } = require('./play-learning.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { TakeBack } = require('./take-back.cjs');
@@ -1559,6 +1560,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
   if (spoken) taken = existing ? { said, at: Date.now(), session, instruction, request: session.request, standing: session.standing } : unsure ? { said, at: Date.now(), session, began: true } : null;
   if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given, tone: later || unsure ? '' : toneOf(text, existing.request.split('\n').slice(-3)) })) {
+    // What is said during a game is often about the game, and is kept for it.
+    controller.heard(session, text).catch((error) => controller.emit('problem', error.message));
     session.approval = null;
     session.standing = standing.heldBy(text, session.standing);
     renewControl(session);
@@ -3034,6 +3037,13 @@ function initializeIpc() {
       case 'game-setups':
         if (value?.remove) controller.setups.remove(value.id === undefined ? undefined : z.number().int().parse(value.id));
         return controller.setups.list();
+      case 'game-notes': {
+        const { remove, id, part, value: entry } = z.strictObject({ remove: z.boolean().optional(), id: z.number().int().optional(), part: z.string().max(20).optional(), value: z.string().max(400).optional() }).parse(value ?? {});
+        if (remove && id === undefined) controller.notes.clear();
+        else if (remove && part) controller.notes.removePart(id, part, entry);
+        else if (remove) controller.notes.remove(id);
+        return controller.notes.list();
+      }
       case 'game-learning': {
         const { what, id } = z.strictObject({ what: z.enum(['list', 'back', 'remove']), id: z.number().int().optional() }).parse(value ?? { what: 'list' });
         if (what === 'back') controller.learning.back(id);
@@ -3440,6 +3450,7 @@ async function started() {
     native, launch: (item) => shell.openPath(item), show: (item) => shell.showItemInFolder(item),
   });
   controller.setups = new GameSetups(path.join(home, 'game-setups.json'));
+  controller.notes = new GameNotes(path.join(home, 'game-notes.json'));
   controller.commands = new Commands({ home: app.getPath('home'), resolve: (folder) => controller.files.resolve(folder) });
   controller.connections = new Connections({
     file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),

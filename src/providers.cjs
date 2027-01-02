@@ -58,7 +58,7 @@ const definitions = Object.entries(desktopTools).map(define);
 const undivided = Object.entries(desktopTools).map(([name, tool]) => define([name, tool.schema.shape.more ? { ...tool, schema: tool.schema.omit({ more: true }) } : tool]));
 
 // A model without vision works from the names of windows and controls, so it gets no tool that needs a picture.
-const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'play', 'react', 'learn_object', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
+const NEEDS_SIGHT = new Set(['move', 'click', 'drag', 'draw', 'draw_picture', 'play', 'walk', 'react', 'learn_object', 'turn_view', 'watch_motion', 'perform_steps', 'annotate']);
 const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use run_plan with the names of apps, windows, and controls, and read_controls to learn what is on screen and to check results. Where an app describes nothing, such as a game or a remote desktop, both work with the words that WormDive reads in its picture. If a task can only be done by looking, such as a game, a drawing, or a picture, say that a model that can see the screen is needed.';
 
 // What is sent with every call costs the most, so tools for special work are left out unless the request is about such work.
@@ -83,7 +83,7 @@ const groupOf = (name) => Object.entries({ ...special, ...older }).find(([, { to
 // A chat needs hardly any tools, and a game only those for playing. The rest stays within reach of more_tools.
 const ENOUGH_FOR = {
   talk: new Set(['observe', 'recent_sound', 'recent_screen', 'remember']),
-  game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'learn_object', 'find_objects', 'remember']),
+  game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'walk', 'learn_object', 'find_objects', 'remember']),
 };
 // These go along with any other work.
 const BESIDE = new Set(['hearing', 'watching', 'diary', 'notes', 'guides']);

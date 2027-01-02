@@ -25,6 +25,7 @@ internal static partial class Desktop
     private static List<Target> TargetsOf(Dictionary<string, object> request, Rectangle bounds, Rectangle area, Bitmap image)
     {
         var targets = new List<Target>();
+        if (!request.ContainsKey("targets") || request["targets"] == null) return targets;
         foreach (object item in (System.Collections.IEnumerable)request["targets"])
         {
             var source = (Dictionary<string, object>)item;
@@ -41,7 +42,7 @@ internal static partial class Desktop
             {
                 Point at = PointAt(bounds, source, "atX", "atY");
                 target.IsStill = true;
-                target.Still = new Pilot.Seen { X = at.X, Y = at.Y, W = bounds.Width / 40.0, H = bounds.Width / 40.0, Kind = target.Kind };
+                target.Still = new Pilot.Seen { X = at.X, Y = at.Y, W = bounds.Width / 40.0, H = bounds.Width / 40.0, Kind = target.Kind, Fixed = true };
             }
             else
             {
@@ -267,7 +268,22 @@ internal static partial class Desktop
         Actor actor = null;
         var actionKeys = new List<KeyValuePair<int, Rule>>();
         if (keys && request.ContainsKey("actions")) actor = ActorOf(request, moves, actionKeys, bounds, area);
-        double struckAt = -1e9;
+        // Uses the abilities whose meaning is known. It does not have to learn first when each of them helps.
+        Kit kit = null;
+        var kitKeys = new List<KeyValuePair<int, Rule>>();
+        var gauges = GaugesOf(request, bounds, area);
+        int has = HasOf(moves);
+        if (request.ContainsKey("abilities") && request["abilities"] != null)
+        {
+            List<Kit.Ability> list = AbilitiesOf(request, kitKeys, actionKeys);
+            if (list.Count > 0) { kit = new Kit(camera, !keys, has, kind != Pilot.Fire.None, inner.bottom); kit.Take(list, gauges); Recall(kit, request); }
+        }
+        // What moves is the target, and what goes where the keys say is the own figure, when nobody said what they look like. With a camera
+        // everything moves. Where the actions are learned, that is found there.
+        bool moving = Moving(request) && !camera && (actor == null || kit != null);
+        Movers movers = moving ? new Movers(has) : null;
+        double struckAt = -1e9, blockedAt = -1e9;
+        bool blocked = false;
         var lastRunKeys = new Walker.Keys();
         int attacks = 0;
         slow.Style = quick.Style;
@@ -305,6 +321,7 @@ internal static partial class Desktop
         var held = new List<Rule>(moves.Values);
         held.Add(fireKeys);
         foreach (var one in actionKeys) if (!held.Contains(one.Value)) held.Add(one.Value);
+        foreach (var one in kitKeys) if (!held.Contains(one.Value)) held.Add(one.Value);
         timeBeginPeriod(1);
         var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
         Graphics reader = Graphics.FromImage(image);
@@ -314,30 +331,34 @@ internal static partial class Desktop
             bool objects = false, others = false, wantsObject = false;
             foreach (Target target in targets) { if (target.Object != null) { objects = true; if (target.Kind == 0) wantsObject = true; } else others = true; }
             Pilot pilot = wantsObject ? slow : quick;
+            bool goalless = !targets.Exists(delegate(Target one) { return one.Kind == 0; }), meless = !targets.Exists(delegate(Target one) { return one.Kind == 2; }), onlyFixed = OnlyFixed(targets);
             var taken = new List<string>();
             foreach (Target target in targets) { taken.Add(target.Object == null && target.Picture == null && !target.IsStill ? ColorTranslator.ToHtml(target.Wanted) : null); if (target.Kind == 2 && target.IsStill) standing = true; }
             now = game = new Game { Rules = new List<Rule>(), Bounds = bounds, Window = window, Began = Clock.ElapsedMilliseconds };
             now.Tell = referee.Tell;
             now.Style = quick.Style;
-            if (actor != null) now.Gain = delegate(double gain, double late) { actor.Gain(gain, late, Instant); };
+            now.Gain = delegate(double gain, double late) { if (actor != null) actor.Gain(gain, late, Instant); if (kit != null) kit.Gain(gain, late, Instant); };
             if (!keys) { now.Aims = pilot; now.Whole = new Rectangle(0, 0, inner.right, inner.bottom); now.Way = way; now.Fire = kind; }
             now.Say = delegate
             {
                 double seconds = Math.Max(1, Clock.ElapsedMilliseconds - now.Began) / 1000.0;
                 return new {
-                    seconds = Math.Round(seconds, 1), looksPerSecond = (int)Math.Round(frames / seconds), targetSeenPercent = frames == framesBefore ? 0 : (int)((withTarget - targetBefore) * 100 / (frames - framesBefore)),
+                    seconds = Math.Round(seconds, 1), looksPerSecond = (int)Math.Round(frames / seconds), targetSeenPercent = onlyFixed ? null : frames == framesBefore ? 0 : (int?)((withTarget - targetBefore) * 100 / (frames - framesBefore)),
                     ownFigureSeenPercent = keys && frames > 0 ? (int?)(withMe * 100 / frames) : null,
                     sinceTargetSeconds = Math.Round((Instant - wantedLast) / 1000, 1),
                     actions = actor != null ? (int?)actor.Done : null, rewards = actor != null ? (int?)actor.Gains : null, bestAction = actor != null ? actor.Best() : null,
                     shots = kind == Pilot.Fire.Tap ? (int?)pilot.Shots : null, hits = kind == Pilot.Fire.Tap ? (int?)pilot.Hits : null, misses = kind == Pilot.Fire.Tap ? (int?)pilot.Misses : null,
-                    onTargetPercent = keys || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
+                    onTargetPercent = keys || onlyFixed || pilot.Aiming < 300 ? null : (int?)Math.Min(100, Math.Round(pilot.OnTarget * 100 / pilot.Aiming)),
                     viewMeasured = camera ? (bool?)(pilot.GainX != 0) : null, viewStuck = camera && pilot.Stuck ? (bool?)true : null,
                     keyChanges = keys ? (int?)inputs : null, attacks = keys && kind != Pilot.Fire.None ? (int?)attacks : null, dodged = runner != null ? (int?)(runner.Turns + runner.Jumps + runner.Ducks) : null, quickKey = keys && moves["act"].Keys.Count > 0 ? (int?)acts : null,
                     health = health.Share >= 0 ? (int?)Math.Round(health.Share * 100) : null, backedOff = feet.Backed > 0 ? (int?)feet.Backed : null, reloaded = feet.Reloads > 0 ? (int?)feet.Reloads : null,
+                    // A place that was only named says nothing about whether there is anything to hit.
+                    fixedTarget = onlyFixed ? (bool?)true : null, abilities = kit != null ? kit.Abilities.ConvertAll(delegate(Kit.Ability one) { return (object)new { name = one.Name, used = one.Used, gained = one.Gained }; }) : null,
+                    ownHurtPercent = kit != null && kit.Hurt(Instant) >= 0 ? (int?)Math.Round(kit.Hurt(Instant) * 100) : null, closeTargets = kit != null ? kit.Close : null, struck = kit != null ? (int?)kit.Struck : null,
                     resting = referee.Hold, scenes = referee.Cuts, lookingAround = camera && pilot.Searching ? (bool?)true : null, foundAgain = camera && pilot.Refound > 0 ? (int?)pilot.Refound : null,
                     onlyBars = pilot.BarsOnly ? (bool?)true : null, targetBar = !keys && pilot.BarShare >= 0 ? (int?)Math.Round(pilot.BarShare * 100) : null, lostRounds = keys && walker.Jump.Losses > 0 ? (int?)walker.Jump.Losses : null,
                     // For the next time in this game. The AI does not get it.
-                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, values = done && actor != null ? actor.Known : null, view = camera && pilot.Known && !pilot.Unsure && !pilot.Unchecked ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag, wide = pilot.Wide, width = inner.right, height = inner.bottom } : null,
+                    learned = new { counts = new { onTarget = Math.Round(pilot.OnTarget), aiming = Math.Round(pilot.Aiming), theirs = theirs, rested = Math.Round(referee.Rested(Instant)), hurt = Math.Round(health.Lost, 3) }, colors = taken, values = done && actor != null ? actor.Known : null, kit = kit != null ? kit.Learned() : null, view = camera && pilot.Known && !pilot.Unsure && !pilot.Unchecked ? new { x = pilot.GainX, y = pilot.GainY, lag = pilot.Lag, wide = pilot.Wide, width = inner.right, height = inner.bottom } : null,
                         // Whatever is here is kept for the game under its name and comes back in the request of the next round, also after a restart.
                         // What is null stays as it was. wrong: the names of what did not fit. What is large comes only once, at the end.
                         wrong = camera && pilot.Misled ? new[] { "view" } : null, looks = done && !keys ? pilot.KeepLooks() : null,
@@ -353,6 +374,9 @@ internal static partial class Desktop
                 List<Target> next = null;
                 bool nextObjects = false, nextOthers = false, nextWants = false, nextStanding = false;
                 Rectangle nextBar = bar;
+                List<Gauge> nextGauges = asked.ContainsKey("gauges") ? GaugesOf(asked, bounds, area) : null;
+                var nextKeys = new List<KeyValuePair<int, Rule>>();
+                List<Kit.Ability> nextList = asked.ContainsKey("abilities") ? AbilitiesOf(asked, nextKeys, actionKeys) : null;
                 if (asked.ContainsKey("targets"))
                 {
                     next = TargetsOf(asked, bounds, area, image);
@@ -373,11 +397,33 @@ internal static partial class Desktop
                 }
                 if (next != null)
                 {
+                    onlyFixed = OnlyFixed(next); goalless = !next.Exists(delegate(Target one) { return one.Kind == 0; }); meless = !next.Exists(delegate(Target one) { return one.Kind == 2; });
                     targets = next; objects = nextObjects; others = nextOthers; standing = nextStanding;
                     taken.Clear();
                     foreach (Target target in next) taken.Add(target.Object == null && target.Picture == null && !target.IsStill ? ColorTranslator.ToHtml(target.Wanted) : null);
                     framesBefore = frames; targetBefore = withTarget;
                     wantedLast = Instant; shunned = null; shownLast = -1;
+                }
+                if (nextGauges != null) { gauges = nextGauges; if (kit != null) kit.Take(null, gauges); }
+                if (nextList != null)
+                {
+                    // Only the keys of the old abilities are let go. Everything else goes on.
+                    foreach (var one in kitKeys) { if (one.Value.Down) Press(one.Value, false); if (!actionKeys.Exists(delegate(KeyValuePair<int, Rule> other) { return other.Value == one.Value; })) held.Remove(one.Value); }
+                    kitKeys = nextKeys;
+                    foreach (var one in kitKeys) if (!held.Contains(one.Value)) held.Add(one.Value);
+                    if (nextList.Count == 0) kit = null;
+                    else
+                    {
+                        bool fresh = kit == null;
+                        if (fresh) kit = new Kit(camera, !keys, has, kind != Pilot.Fire.None, inner.bottom);
+                        kit.Take(nextList, gauges);
+                        if (fresh) Recall(kit, asked.ContainsKey("kit") ? asked : request);
+                    }
+                }
+                if (asked.ContainsKey("moving"))
+                {
+                    bool wants = Moving(asked) && !camera && (actor == null || kit != null);
+                    if (!wants) movers = null; else if (movers == null) movers = new Movers(has);
                 }
                 if (nextBar != bar) { bar = nextBar; health = new Bar(); }
                 if (asked.ContainsKey("idle")) idle = Int(asked, "idle");
@@ -390,6 +436,7 @@ internal static partial class Desktop
                 {
                     foreach (Rule rule in held) if (rule.Down) Press(rule, false);
                     if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
+                    if (kit != null) kit.Rest();
                     wantedLast = Instant;
                     theirs++;
                     referee.Skip(Instant);
@@ -404,12 +451,23 @@ internal static partial class Desktop
                     double time = Instant, shown;
                     List<Pilot.Seen> things = null, known = null;
                     // Only a new picture is read. That keeps the load on the game low.
-                    if (others && time - lookedAt >= 6 && Fresh(area, shownLast, out shown))
+                    if ((others || movers != null || kit != null && gauges.Count > 0) && time - lookedAt >= 6 && Fresh(area, shownLast, out shown))
                     {
                         lookedAt = (long)time;
                         Grab(reader, image, area.Location, area.Size);
                         shownLast = shown;
                         things = LookFor(targets, image, area, inner.bottom);
+                        if (movers != null || kit != null && gauges.Count > 0)
+                        {
+                            BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                            try
+                            {
+                                Func<int, int, int> at = delegate(int x, int y) { return Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4); };
+                                if (movers != null) movers.Look(at, image.Width, image.Height, time, goalless, meless, area.Left, area.Top, things);
+                                if (kit != null) kit.Read(at, image.Width, image.Height, time);
+                            }
+                            finally { image.UnlockBits(data); }
+                        }
                         if (!keys) WithoutAvoided(things, time - shunnedAt < 300 ? shunned : null);
                         things = Placed(things, camera, middle);
                         quick.Look(things, shown);
@@ -431,12 +489,13 @@ internal static partial class Desktop
                     {
                         frames++;
                         now.Checks = frames;
-                        bool wanted = false, me = false;
-                        foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else if (keys || one.Kind == 0) wanted = true; }
+                        bool wanted = false, real = false, me = false;
+                        foreach (List<Pilot.Seen> part in new[] { things, known }) if (part != null) foreach (Pilot.Seen one in part) { if (one.Kind == 2) me = true; else if (keys || one.Kind == 0) { wanted = true; if (!one.Fixed || one.Kind != 0) real = true; } }
                         // Who runs wants to get on, so there is always something to do.
-                        if (runner != null) wanted = true;
-                        if (actor != null && actor.Sees) wanted = true;
-                        if (wanted) { withTarget++; wantedLast = Instant; }
+                        if (runner != null) wanted = real = true;
+                        if (actor != null && actor.Sees) wanted = real = true;
+                        if (real) withTarget++;
+                        if (wanted) wantedLast = Instant;
                         if (me) withMe++;
                         seenNow = wanted;
                     }
@@ -448,14 +507,23 @@ internal static partial class Desktop
                     {
                         foreach (Rule rule in held) if (rule.Down) Press(rule, false);
                         if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; }
+                        if (kit != null) kit.Rest();
                         wantedLast = time;
                         if (!camera || !referee.MayTurn) { Monitor.Wait(Queue, 15); continue; }
                     }
+                    if (!bar.IsEmpty && (!keys || kit != null) && time - barAt > 120) { barAt = time; health.See(RowOf(bar)); if (kit != null) kit.Feel(health.Share, health.Lost, time); }
+                    // A click of an ability lands where the cursor is, so that has to be in the game and not on a button of the window.
+                    Predicate<Kit.Ability> barred = null;
+                    if (kit != null && !camera && time - blockedAt > 150 && kitKeys.Exists(delegate(KeyValuePair<int, Rule> one) { return OfMouse(one.Value); }))
+                    {
+                        Point under;
+                        blockedAt = time;
+                        blocked = !GetCursorPos(out under) || Blocked(under, window, request, cleared) != null;
+                    }
+                    if (blocked) barred = delegate(Kit.Ability one) { return one.Steps.Exists(delegate(Hands.Step step) { return kitKeys.Exists(delegate(KeyValuePair<int, Rule> key) { return (step.Keys & key.Key) != 0 && OfMouse(key.Value); }); }); };
                     if (keys)
                     {
-                        var goals = quick.Courses(0, time); goals.AddRange(slow.Courses(0, time));
-                        var threats = quick.Courses(1, time); threats.AddRange(slow.Courses(1, time));
-                        var own = quick.Courses(2, time); own.AddRange(slow.Courses(2, time));
+                        List<Pilot.Course> goals = Both(quick, slow, 0, time), threats = Both(quick, slow, 1, time), own = Both(quick, slow, 2, time);
                         var next = new Walker.Keys();
                         if (things != null || known != null)
                         {
@@ -477,22 +545,39 @@ internal static partial class Desktop
                             lastRunAt = time;
                         }
                         else if (own.Count > 0) next = walker.Decide(own[0], goals, threats, area.Left, area.Top, area.Right, area.Bottom, time);
+                        int used = 0;
+                        if (kit != null)
+                        {
+                            Pilot.Course? figure = own.Count > 0 ? (Pilot.Course?)own[0] : null;
+                            if (things != null || known != null) kit.Look(figure, goals, threats, 0, false, area.Left, area.Top, area.Right, area.Bottom, time);
+                            used = kit.Decide(time, barred);
+                            // Who can fight does not run into the others as if they were to be collected.
+                            if (runner == null && figure != null && kit.Fights) { bool jumps = next.Act; next = kit.Walk(feet, figure, standing, goals, threats, 0, area.Left, area.Top, area.Right, area.Bottom, time); next.Act = jumps; }
+                            if (kit.Steers) Steer(ref next, used);
+                        }
+                        if (movers != null && own.Count == 0 && runner == null) Steer(ref next, movers.Try(time));
                         if (actor != null)
                         {
                             if (things != null)
                             {
                                 List<Actor.Thing> told = null;
-                                if (goals.Count + threats.Count > 0) { told = new List<Actor.Thing>(); foreach (Pilot.Course one in goals) told.Add(ThingOf(one, 0, area)); foreach (Pilot.Course one in threats) told.Add(ThingOf(one, 1, area)); }
+                                if (goals.Count + threats.Count > 0 && !(movers != null && goalless)) { told = new List<Actor.Thing>(); foreach (Pilot.Course one in goals) told.Add(ThingOf(one, 0, area)); foreach (Pilot.Course one in threats) told.Add(ThingOf(one, 1, area)); }
                                 BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                                 try { actor.Look(delegate(int x, int y) { return Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4); }, image.Width, image.Height, time, told, own.Count > 0 && !standing ? (Actor.Thing?)ThingOf(own[0], 2, area) : null); }
                                 finally { image.UnlockBits(data); }
                             }
                             int down = actor.Decide(time, (next.Left ? Actor.Left : 0) | (next.Right ? Actor.Right : 0) | (next.Up ? Actor.Up : 0) | (next.Down ? Actor.Down : 0));
                             next.Left = (down & Actor.Left) != 0; next.Right = (down & Actor.Right) != 0; next.Up = (down & Actor.Up) != 0; next.Down = (down & Actor.Down) != 0;
+                            if (kit != null && kit.Steers) Steer(ref next, used);
                         }
+                        bool takes = Takes(kitKeys, used, byKey ? fireKeys : null);
+                        if (takes) { if (byKey && fireKeys.Down) Press(fireKeys, false); if (weaponDown) { Send(Mouse(0, 0, 0, button << 1)); weaponDown = false; } }
+                        foreach (var one in kitKeys) if ((used & one.Key) == 0 && !Shared(actionKeys, one.Value)) inputs += Set(one.Value, false);
                         inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
+                        if (movers != null) movers.Pressed(FlagsOf(next), time);
                         // After the directions, so that the game already finds those down.
-                        if (actor != null) foreach (var one in actionKeys) inputs += Set(one.Value, (actor.Held & one.Key) != 0);
+                        if (actor != null) foreach (var one in actionKeys) inputs += Set(one.Value, (actor.Held & one.Key) != 0 || kitKeys.Exists(delegate(KeyValuePair<int, Rule> other) { return other.Value == one.Value && (used & other.Key) != 0; }));
+                        foreach (var one in kitKeys) if ((used & one.Key) != 0) inputs += Set(one.Value, true);
                         Rule act = moves["act"];
                         if (act.Down && Clock.ElapsedMilliseconds >= act.Release) Press(act, false);
                         if (next.Act && act.Keys.Count > 0 && !act.Down) { Press(act, true); act.Release = Clock.ElapsedMilliseconds + (runner != null ? 120 : 70); acts++; }
@@ -500,6 +585,10 @@ internal static partial class Desktop
                         bool near = false;
                         if (kind != Pilot.Fire.None && own.Count > 0 && !standing) foreach (Pilot.Course one in goals)
                             if (Math.Abs(one.X - own[0].X) < (one.W + own[0].W) / 2 + own[0].W * 0.8 && Math.Abs(one.Y - own[0].Y) < (one.H + own[0].H) / 2 + own[0].H * 0.3) near = true;
+                        // A figure that stands in one place of the screen has no size that is known, so the distance is taken from the abilities.
+                        if (kind != Pilot.Fire.None && standing && kit != null && kit.Within(0.8)) near = true;
+                        if (takes) near = false;
+                        if (near && kit != null && time - struckAt > (kind == Pilot.Fire.Hold ? 500 : 220)) { kit.Strike(time); if (kind == Pilot.Fire.Hold) struckAt = time; }
                         if (kind == Pilot.Fire.Hold)
                         {
                             if (near != (byKey ? fireKeys.Down : weaponDown)) { if (near) attacks++; if (byKey) Press(fireKeys, near); else { Send(Mouse(0, 0, 0, near ? button : button << 1)); weaponDown = near; } }
@@ -515,33 +604,53 @@ internal static partial class Desktop
                         Point at;
                         if (!GetCursorPos(out at)) throw new InvalidOperationException("The desktop cursor is unavailable.");
                         Pilot.Act act = pilot.Decide(main, time, at.X, at.Y);
+                        if (kit != null)
+                        {
+                            List<Pilot.Course> goals = Both(quick, slow, 0, time), own = Both(quick, slow, 2, time);
+                            int aim = pilot == slow ? -pilot.Current : pilot.Current;
+                            double onX, onY, onW, onH;
+                            if (main != null)
+                            {
+                                int x = camera ? middle.X : 0, y = camera ? middle.Y : 0;
+                                kit.Look(own.Count > 0 ? (Pilot.Course?)own[0] : null, goals, Both(quick, slow, 1, time), aim, moves["up"].Down, area.Left - x, area.Top - y, area.Right - x, area.Bottom - y, time);
+                                // What is close enough to hurt the figure comes before what is far away.
+                                pilot.Prefer = Math.Abs(kit.Near);
+                            }
+                            kit.Aimed = pilot.Aim(time, out onX, out onY, out onW, out onH) && Math.Abs(onX - (camera ? 0 : at.X)) < onW * 0.75 + 10 && Math.Abs(onY - (camera ? 0 : at.Y)) < onH * 0.75 + 10;
+                        }
+                        int used = kit != null && referee.Hold == null ? kit.Decide(time, barred) : 0;
+                        if (Takes(kitKeys, used, byKey ? fireKeys : null)) { act.Shoot = act.Down = false; if (byKey && fireKeys.Down) Press(fireKeys, false); }
+                        if (kit != null && (act.Shoot || act.Down && time - struckAt > 500)) { struckAt = time; kit.Strike(time); }
+                        foreach (var one in kitKeys) if ((used & one.Key) == 0) inputs += Set(one.Value, false);
                         if (camera) { if (act.Dx != 0 || act.Dy != 0) Send(Mouse(act.Dx, act.Dy, 0, 1)); }
                         else if (act.Move || act.Shoot || act.Down)
                         {
                             var point = new Point((int)Math.Round(act.X), (int)Math.Round(act.Y));
                             if (area.Contains(point))
                             {
-                                if (kind != Pilot.Fire.None && (ended = Blocked(point, window, request, cleared)) != null) break;
+                                if ((kind != Pilot.Fire.None || (used & Actor.Buttons) != 0 && Takes(kitKeys, used, null)) && (ended = Blocked(point, window, request, cleared)) != null) break;
                                 ended = "time";
                                 Move(point, 0, version);
                             }
                             else act.Shoot = act.Down = false;
                         }
                         if (referee.Hold != null) { act.Shoot = act.Down = false; }
-                        if (!bar.IsEmpty && time - barAt > 120) { barAt = time; health.See(RowOf(bar)); }
                         if (walks || reloads)
                         {
                             double aimX, aimY, aimW, aimH, awayX = 0, awayY = 0;
+                            List<Pilot.Course> own = cursor ? Both(quick, slow, 2, time) : new List<Pilot.Course>();
                             bool aims = pilot.Aim(time, out aimX, out aimY, out aimW, out aimH), may = referee.Hold == null && !(camera && pilot.GainX == 0);
-                            if (cursor && aims)
-                            {
-                                var own = quick.Courses(2, time); own.AddRange(slow.Courses(2, time));
-                                if (own.Count > 0) { awayX = own[0].X - aimX; awayY = own[0].Y - aimY; }
-                            }
+                            if (cursor && aims && own.Count > 0) { awayX = own[0].X - aimX; awayY = own[0].Y - aimY; }
                             // From above, near is what is near the own figure and not what is large.
                             double size = camera ? aimH / Math.Max(1, inner.bottom) : awayX == 0 && awayY == 0 ? 0 : Math.Max(0.01, 1 - Math.Sqrt(awayX * awayX + awayY * awayY) / Math.Max(1, inner.bottom));
                             var next = may && walks ? feet.Decide(aims, size, cursor, awayX, awayY, health.Share, time) : new Walker.Keys();
+                            // With abilities it keeps the distance that fits them. How close somebody wants to be with a camera still counts.
+                            if (may && walks && kit != null && kit.Fights && (own.Count > 0 || camera && quick.Style.Close <= 0))
+                                next = kit.Walk(feet, own.Count > 0 ? (Pilot.Course?)own[0] : null, standing, Both(quick, slow, 0, time), Both(quick, slow, 1, time), pilot == slow ? -pilot.Current : pilot.Current, area.Left, area.Top, area.Right, area.Bottom, time);
+                            if (may && walks && movers != null && own.Count == 0) Steer(ref next, movers.Try(time));
+                            if (kit != null && kit.Steers) Steer(ref next, used);
                             inputs += Set(moves["left"], next.Left) + Set(moves["right"], next.Right) + Set(moves["up"], next.Up) + Set(moves["down"], next.Down);
+                            if (movers != null) movers.Pressed(FlagsOf(next), time);
                             Rule reload = moves["reload"];
                             if (reload.Down && Clock.ElapsedMilliseconds >= reload.Release) Press(reload, false);
                             if (reloads && may && feet.Reload(aims, act.Shoot || act.Down, time) && !reload.Down) { Press(reload, true); reload.Release = Clock.ElapsedMilliseconds + 70; }
@@ -552,6 +661,7 @@ internal static partial class Desktop
                         {
                             if (byKey) Press(fireKeys, act.Down); else { Send(Mouse(0, 0, 0, act.Down ? button : button << 1)); weaponDown = act.Down; }
                         }
+                        foreach (var one in kitKeys) if ((used & one.Key) != 0) inputs += Set(one.Value, true);
                     }
                 }
                 // The user took over in the middle of a round, or the task went on under a new number.
@@ -579,25 +689,24 @@ internal static partial class Desktop
     private static Actor ActorOf(Dictionary<string, object> request, Dictionary<string, Rule> moves, List<KeyValuePair<int, Rule>> buttons, Rectangle bounds, Rectangle area)
     {
         var given = (Dictionary<string, object>)request["actions"];
-        int has = 0, flag = 1;
-        foreach (string name in new[] { "left", "right", "up", "down" }) { if (moves[name].Keys.Count > 0) has |= flag; flag *= 2; }
-        flag = Actor.Button;
+        int has = HasOf(moves), flag = Actor.Button;
         foreach (object one in (System.Collections.IEnumerable)given["buttons"]) { buttons.Add(new KeyValuePair<int, Rule>(flag, new Rule { Keys = KeysOf(new Dictionary<string, object> { { "keys", one } }, "keys") })); flag *= 2; }
         var list = new List<Hands.Named>();
         foreach (object item in (System.Collections.IEnumerable)given["list"])
         {
             var source = (Dictionary<string, object>)item;
-            var steps = new List<Hands.Step>();
-            foreach (object step in (System.Collections.IEnumerable)source["steps"])
-            {
-                var pair = new List<int>();
-                foreach (object value in (System.Collections.IEnumerable)step) pair.Add(Convert.ToInt32(value));
-                steps.Add(new Hands.Step(pair[0], pair[1]));
-            }
-            list.Add(new Hands.Named { Name = (string)source["name"], Steps = steps });
+            list.Add(new Hands.Named { Name = (string)source["name"], Steps = StepsOf(source) });
         }
+        List<Gauge> gauges = GaugesOf(given, bounds, area);
+        bool goal = false;
+        foreach (object item in (System.Collections.IEnumerable)request["targets"]) if (Int((Dictionary<string, object>)item, "kind") != 2) goal = true;
+        return new Actor(has, list, goal && has != 0, request.ContainsKey("values") ? request["values"] as string : null, gauges, Environment.TickCount);
+    }
+
+    private static List<Gauge> GaugesOf(Dictionary<string, object> given, Rectangle bounds, Rectangle area)
+    {
         var gauges = new List<Gauge>();
-        foreach (object item in (System.Collections.IEnumerable)given["gauges"])
+        if (given.ContainsKey("gauges") && given["gauges"] != null) foreach (object item in (System.Collections.IEnumerable)given["gauges"])
         {
             var place = (Dictionary<string, object>)item;
             Point first = PointAt(bounds, place, "x", "y"), last = PointAt(bounds, place, "toX", "toY");
@@ -605,9 +714,82 @@ internal static partial class Desktop
             if (Math.Max(box.Width, box.Height) < 12) throw new InvalidOperationException("A gauge is too small or not in the area of the game.");
             gauges.Add(new Gauge((box.Left - area.Left) / (double)area.Width, (box.Top - area.Top) / (double)area.Height, (box.Right - area.Left) / (double)area.Width, (box.Bottom - area.Top) / (double)area.Height, Int(place, "better")));
         }
-        bool goal = false;
-        foreach (object item in (System.Collections.IEnumerable)request["targets"]) if (Int((Dictionary<string, object>)item, "kind") != 2) goal = true;
-        return new Actor(has, list, goal && has != 0, request.ContainsKey("values") ? request["values"] as string : null, gauges, Environment.TickCount);
+        return gauges;
+    }
+
+    private static int HasOf(Dictionary<string, Rule> moves)
+    {
+        int has = 0, flag = 1;
+        foreach (string name in new[] { "left", "right", "up", "down" }) { if (moves[name].Keys.Count > 0) has |= flag; flag *= 2; }
+        return has;
+    }
+
+    private static List<Hands.Step> StepsOf(Dictionary<string, object> source)
+    {
+        var steps = new List<Hands.Step>();
+        foreach (object step in (System.Collections.IEnumerable)source["steps"])
+        {
+            var pair = new List<int>();
+            foreach (object value in (System.Collections.IEnumerable)step) pair.Add(Convert.ToInt32(value));
+            steps.Add(new Hands.Step(pair[0], pair[1]));
+        }
+        return steps;
+    }
+
+    // Two rules for one key would let go of it behind the back of each other, so an ability takes the one that is there.
+    private static List<Kit.Ability> AbilitiesOf(Dictionary<string, object> request, List<KeyValuePair<int, Rule>> buttons, List<KeyValuePair<int, Rule>> known)
+    {
+        var list = new List<Kit.Ability>();
+        var given = request["abilities"] as Dictionary<string, object>;
+        if (given == null) return list;
+        int flag = Actor.Button;
+        foreach (object one in (System.Collections.IEnumerable)given["buttons"])
+        {
+            var rule = new Rule { Keys = KeysOf(new Dictionary<string, object> { { "keys", one } }, "keys") };
+            foreach (var other in known) if (SameKeys(other.Value, rule)) rule = other.Value;
+            buttons.Add(new KeyValuePair<int, Rule>(flag, rule)); flag *= 2;
+        }
+        foreach (object item in (System.Collections.IEnumerable)given["list"])
+        {
+            var source = (Dictionary<string, object>)item;
+            var one = new Kit.Ability { Name = (string)source["name"], Steps = StepsOf(source), When = source.ContainsKey("when") && source["when"] != null ? (string)source["when"] : "often", Every = Math.Max(0, Number(source, "every")) };
+            if (Number(source, "reach") > 0) one.Reach = Number(source, "reach");
+            if (one.Steps.Count > 0) list.Add(one);
+        }
+        return list;
+    }
+
+    private static void Recall(Kit kit, Dictionary<string, object> request)
+    {
+        var kept = request.ContainsKey("kit") ? request["kit"] as Dictionary<string, object> : null;
+        if (kept == null) return;
+        foreach (var one in kept)
+        {
+            var known = one.Value as Dictionary<string, object>;
+            if (known != null) kit.Known(one.Key, Number(known, "reach"), Number(known, "wait"), (int)Number(known, "used"), (int)Number(known, "gained"));
+        }
+    }
+
+    private static bool Moving(Dictionary<string, object> request) { return request.ContainsKey("moving") && request["moving"] is bool && (bool)request["moving"]; }
+    private static bool OnlyFixed(List<Target> targets) { List<Target> goals = targets.FindAll(delegate(Target one) { return one.Kind == 0; }); return goals.Count > 0 && goals.TrueForAll(delegate(Target one) { return one.IsStill; }); }
+    private static bool OfMouse(Rule rule) { return rule.Keys.Exists(delegate(ushort key) { return key == 1 || key == 2 || key == 4; }); }
+    private static bool Shared(List<KeyValuePair<int, Rule>> keys, Rule rule) { return keys.Exists(delegate(KeyValuePair<int, Rule> one) { return one.Value == rule; }); }
+
+    // Whether the ability that is used now needs the mouse or the key of the ordinary attack for itself
+    private static bool Takes(List<KeyValuePair<int, Rule>> keys, int used, Rule fire)
+    {
+        return keys.Exists(delegate(KeyValuePair<int, Rule> one) { return (used & one.Key) != 0 && (OfMouse(one.Value) || fire != null && SameKeys(one.Value, fire)); });
+    }
+
+    private static int FlagsOf(Walker.Keys keys) { return (keys.Left ? Actor.Left : 0) | (keys.Right ? Actor.Right : 0) | (keys.Up ? Actor.Up : 0) | (keys.Down ? Actor.Down : 0); }
+    private static void Steer(ref Walker.Keys keys, int flags) { if ((flags & 15) == 0) return; keys.Left = (flags & Actor.Left) != 0; keys.Right = (flags & Actor.Right) != 0; keys.Up = (flags & Actor.Up) != 0; keys.Down = (flags & Actor.Down) != 0; }
+
+    // What both of them follow. The numbers of the second one are below 0, so that no two things have the same.
+    private static List<Pilot.Course> Both(Pilot quick, Pilot slow, int kind, double now)
+    {
+        List<Pilot.Course> all = quick.Courses(kind, now);
+        foreach (Pilot.Course one in slow.Courses(kind, now)) { Pilot.Course other = one; other.Id = -one.Id; all.Add(other); }
+        return all;
     }
 
     private static object NoteGain(Dictionary<string, object> request)
@@ -623,7 +805,7 @@ internal static partial class Desktop
     private static object ChangeStyle(Dictionary<string, object> request)
     {
         Game played = NowPlaying();
-        if (request.ContainsKey("targets") || request.ContainsKey("health") || request.ContainsKey("idle") || request.ContainsKey("duration"))
+        if (request.ContainsKey("targets") || request.ContainsKey("health") || request.ContainsKey("idle") || request.ContainsKey("abilities") || request.ContainsKey("gauges") || request.ContainsKey("moving") || request.ContainsKey("duration"))
         {
             if (played.Change == null) throw new InvalidOperationException("This needs a new play.");
             CheckLayout(request, played.Bounds);

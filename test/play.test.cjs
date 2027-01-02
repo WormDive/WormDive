@@ -65,7 +65,6 @@ test('what is missing is said before anything happens', async () => {
   const task = table();
   await assert.rejects(task.play({ how: 'camera' }), /Give target/);
   await assert.rejects(task.play({ how: 'camera', target: [{ colorX: 5 }] }), /target needs object, color/);
-  await assert.rejects(task.play({ how: 'keys', target: [red], keys: { left: ['A'] } }), /me has to say/);
   await assert.rejects(task.play({ how: 'keys', target: [red], me: red, keys: { left: ['Alt'] } }), /cannot use/);
   assert.equal(task.sent('playFor').length, 0);
 });
@@ -232,7 +231,10 @@ test('a figure that runs forward by itself needs only its keys', async () => {
 
 test('a place on the screen is no goal for a figure, and too many keys are no mistake', async () => {
   const task = table(), place = { atX: 700, atY: 500 }, keys = { left: ['A'], right: ['D'], quick: ['C', 'X', 'V'] };
-  await assert.rejects(task.play({ how: 'keys', target: [place], me: place, keys }), /runs: true/);
+  assert.match((await task.play({ how: 'keys', target: [place], me: place, keys })).leftOut, /fixed place/);
+  assert.deepEqual([task.sent('playFor')[0].moving, task.sent('playFor')[0].targets.length], [true, 1]);
+  await task.controller.playing(task.session).stop();
+  task.asked.length = 0;
   await task.play({ how: 'keys', target: [red], me: { color: '#00ff00' }, fire: 'tap', fireWith: 'J', keys });
   const [sent] = task.sent('playFor');
   assert.deepEqual([sent.act, sent.fire, sent.fireKeys], [['C', 'X'], 'tap', ['J']]);

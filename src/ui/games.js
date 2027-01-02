@@ -223,6 +223,38 @@ const gamePage = (() => {
   }
   byId('clear-setups').addEventListener('click', () => { if (window.confirm('Delete what worked in all games?')) setups({ remove: true }); });
 
+  const NOTE_PARTS = { goal: 'Goal', move: 'Moving', controls: 'Keys', bars: 'Bars', rules: 'Rules', said: 'What you said' };
+  const NOTE_WHEN = { close: 'up close', far: 'from a distance', danger: 'in danger', hurt: 'when hurt', often: 'whenever it is ready', menu: 'in a menu' }, NOTE_FROM = { screen: 'read on the screen', ai: 'from your AI', user: 'from you' };
+  let notesShown = '';
+  async function notes(request) {
+    const list = await call('game-notes', request), box = byId('note-list');
+    byId('game-notes').hidden = !list.length;
+    // While a game is played this is asked again and again. The same entries stay, and with them what has the focus.
+    if (JSON.stringify(list) === notesShown) return;
+    notesShown = JSON.stringify(list);
+    const open = new Set([...box.children].filter((one) => one.open).map((one) => one.dataset.id)), focused = box.contains(document.activeElement) ? document.activeElement.closest('details').dataset.id : null;
+    box.replaceChildren(...list.map(({ id, name, when, parts }) => {
+      const game = Object.assign(make('details', '', 'group'), { open: open.has(String(id)) }), title = make('summary', name), head = make('div', '', 'tab-head');
+      game.dataset.id = id;
+      head.append(make('p', 'Last changed ' + day(when), 'muted'), button('Remove game', () => { if (window.confirm('Delete what WormDive knows about “' + name + '”?')) notes({ remove: true, id }); }, { name, remove: true }));
+      game.append(title, head);
+      for (const [part, heading] of Object.entries(NOTE_PARTS)) {
+        const entries = parts.filter((one) => one.part === part);
+        if (entries.length) game.append(make('h4', heading));
+        for (const { value, text, keys, does, when: helps, every, from } of entries) {
+          const row = make('div', '', 'tab-head'), words = text ?? keys + ': ' + (does || 'not known yet'), about = make('p', words);
+          if (keys) about.append(make('small', ' ' + [NOTE_WHEN[helps], every && 'every ' + every + ' s', NOTE_FROM[from]].filter(Boolean).join(', '), 'muted'));
+          row.append(about, button('Remove', () => notes({ remove: true, id, part, value }), { name: words, remove: true }));
+          game.append(row);
+        }
+      }
+      return game;
+    }));
+    // The button that was pressed is gone.
+    if (focused !== null) ([...box.children].find((one) => one.dataset.id === focused)?.querySelector('summary') ?? (list.length ? byId('game-notes-title') : byId('open-games')))?.focus();
+  }
+  byId('clear-notes').addEventListener('click', () => { if (window.confirm('Delete what WormDive knows about all games?')) notes({ remove: true }); });
+
   // How well it went over time. The first and the last point say the same in words beside it.
   function line(points, name) {
     const SVG = 'http://www.w3.org/2000/svg', picture = document.createElementNS(SVG, 'svg'), row = document.createElementNS(SVG, 'polyline'), least = Math.min(0, ...points), most = Math.max(least + 1e-9, ...points);
@@ -253,7 +285,7 @@ const gamePage = (() => {
   async function refresh() {
     if (!shown || asking) return;
     asking = true;
-    try { view = await call('games', { what: 'list' }); await setups(); await learning(); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
+    try { view = await call('games', { what: 'list' }); await setups(); await notes(); await learning(); if (!document.activeElement?.closest('#game-list select')) render(); } catch { /* The next change tries again. */ }
     setTimeout(() => { asking = false; }, 500);
   }
 
@@ -273,5 +305,5 @@ const gamePage = (() => {
   byId('get-game-training').addEventListener('click', () => { openTab('plugins'); openPart('store'); });
   byId('check-games').addEventListener('click', () => act({ what: 'check' }));
   on('games-changed', refresh);
-  return { load: () => { shown = true; act({ what: 'list' }); setups().catch(() => {}); learning().catch(() => {}); windows(); objectPage.load(); } };
+  return { load: () => { shown = true; act({ what: 'list' }); setups().catch(() => {}); notes().catch(() => {}); learning().catch(() => {}); windows(); objectPage.load(); } };
 })();

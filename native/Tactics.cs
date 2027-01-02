@@ -46,6 +46,112 @@ internal sealed class Feet
         return keys;
     }
 
+    private Walker.Keys held;
+    private double weakUntil = -1e9, weakFrom, pace, heldAt;
+
+    // It backs off while the health is low, but not forever: who cannot get away has to go on fighting.
+    private bool Weak(double health, double now)
+    {
+        double low = style.Retreat > 0 ? style.Retreat : 0.35;
+        if (health >= 0 && health < low && now > weakUntil + 2500) { weakFrom = now; weakUntil = now + 1000; Backed++; }
+        else if (now < weakUntil && health >= 0 && health < Math.Min(0.95, low + 0.1) && now - weakFrom < 6000) weakUntil = Math.Max(weakUntil, now + 100);
+        return now < weakUntil;
+    }
+
+    private void Leg(double now, double share)
+    {
+        if (now < legUntil) return;
+        legUntil = now + 280 + random.NextDouble() * 620;
+        side = -side;
+        steps = random.NextDouble() < share;
+    }
+
+    // In a fight seen through the own eyes. far: how far the target is, and least and most: how far it should be, in sizes of a figure.
+    public Walker.Keys Fight(bool seen, double far, double least, double most, bool danger, double health, double now)
+    {
+        bool weak = Weak(health, now);
+        if (!seen && !weak) return new Walker.Keys();
+        Leg(now, weak || danger ? 1 : Math.Max(style.Strafe, 0.6));
+        if (danger) steps = true;
+        int near = weak ? -1 : far > most ? 1 : far < least ? -1 : 0;
+        return new Walker.Keys { Left = steps && side < 0, Right = steps && side > 0, Up = near > 0, Down = near < 0 };
+    }
+
+    // In a fight where the own figure can be seen: it tries in thought where each way leads, keeps the distance that was asked for, goes around
+    // the target, and gets out of the way of what comes. standing: the figure is always in the same place of the screen, and the world moves.
+    // around: how much it goes around, from 0 to 1. unit: the size of a figure in points.
+    public Walker.Keys Around(Pilot.Course me, bool standing, List<Pilot.Course> goals, List<Pilot.Course> threats, int aim, double unit, double least, double most, int has, double around, double health, double left, double top, double right, double bottom, double now)
+    {
+        if (pace == 0) pace = (right - left) * 0.0003;
+        if (!standing && me.Known && now - heldAt > 180 && (held.Left || held.Right || held.Up || held.Down))
+        {
+            double real = Math.Max(Math.Abs(me.VX), Math.Abs(me.VY));
+            if (real > pace * 0.15) pace += 0.05 * (real - pace);
+        }
+        bool weak = Weak(health, now);
+        if (goals.Count + threats.Count == 0) { held = new Walker.Keys(); return held; }
+        Leg(now, Math.Max(style.Strafe, 0.75));
+        int target = -1;
+        double nearest = 1e18;
+        for (int i = 0; i < goals.Count; i++)
+        {
+            double far = goals[i].Id == aim && aim != 0 ? -1 : Math.Abs(goals[i].X - me.X) + Math.Abs(goals[i].Y - me.Y);
+            if (far < nearest) { nearest = far; target = i; }
+        }
+        // Where the figure stands still, the speed of everything else has its own in it.
+        double ownX = standing ? ((held.Right ? 1 : 0) - (held.Left ? 1 : 0)) * pace : 0, ownY = standing ? ((held.Down ? 1 : 0) - (held.Up ? 1 : 0)) * pace : 0, cheapest = 1e18;
+        var best = new Walker.Keys();
+        for (int across = -1; across <= 1; across++) for (int down = -1; down <= 1; down++)
+        {
+            if (across < 0 && (has & 1) == 0 || across > 0 && (has & 2) == 0 || down < 0 && (has & 4) == 0 || down > 0 && (has & 8) == 0) continue;
+            double by = across != 0 && down != 0 ? pace * 0.71 : pace, cost = across == 0 && down == 0 ? 0.3 : 0;
+            foreach (int time in new[] { 80, 180, 320, 500, 750 })
+            {
+                double goX = me.X + across * by * time, goY = me.Y + down * by * time;
+                // The edge stops the figure.
+                if (!standing) { goX = Math.Max(left + me.W / 2, Math.Min(right - me.W / 2, goX)); goY = Math.Max(top + me.H / 2, Math.Min(bottom - me.H / 2, goY)); }
+                double soon = 1 - time / 1100.0;
+                foreach (Pilot.Course one in threats)
+                {
+                    double gap = GapAt(one, goX, goY, me, ownX, ownY, time) / unit;
+                    if (gap < 0.5) cost += (gap <= 0 ? 9 : 4) * soon;
+                }
+                for (int i = 0; i < goals.Count; i++)
+                {
+                    double gap = GapAt(goals[i], goX, goY, me, ownX, ownY, time) / unit;
+                    if (weak) { cost += 0.7 * Math.Max(0, 6 - gap) * soon; continue; }
+                    // Not into the others on the way to one
+                    if (i != target) { if (gap < Math.Max(0.4, least)) cost += (Math.Max(0.4, least) - gap) * soon; continue; }
+                    if (gap > most) cost += Math.Min(6, gap - most) * 1.2; else if (gap < least) cost += (least - gap) * 1.2;
+                }
+            }
+            if (!weak && steps && target >= 0 && around > 0)
+            {
+                double x = goals[target].X - me.X, y = goals[target].Y - me.Y, whole = Math.Max(1, Math.Sqrt(x * x + y * y)), length = across != 0 && down != 0 ? 0.71 : 1;
+                // With keys for one line only, going around is going there and back.
+                cost -= 1.2 * around * side * ((has & 12) == 0 ? across : (has & 3) == 0 ? down : (across * y - down * x) / whole * length);
+            }
+            if (!standing)
+            {
+                double edge = unit * 1.5, x = me.X + across * by * 300, y = me.Y + down * by * 300;
+                if ((has & 3) != 0 && (x < left + edge || x > right - edge)) cost += 1.5;
+                if ((has & 12) != 0 && (y < top + edge || y > bottom - edge)) cost += 1.5;
+            }
+            if ((across < 0) != held.Left || (across > 0) != held.Right || (down < 0) != held.Up || (down > 0) != held.Down) cost += 0.3;
+            if (cost < cheapest) { cheapest = cost; best = new Walker.Keys { Left = across < 0, Right = across > 0, Up = down < 0, Down = down > 0 }; }
+        }
+        if (best.Left != held.Left || best.Right != held.Right || best.Up != held.Up || best.Down != held.Down) heldAt = now;
+        held = best;
+        return best;
+    }
+
+    // From edge to edge, after a time in which the figure went to a place
+    private static double GapAt(Pilot.Course one, double x, double y, Pilot.Course me, double ownX, double ownY, double time)
+    {
+        double apartX = Math.Abs(one.X + (one.VX + ownX) * time - x) - (one.W + me.W) / 2, apartY = Math.Abs(one.Y + (one.VY + ownY) * time - y) - (one.H + me.H) / 2;
+        return apartX > 0 && apartY > 0 ? Math.Sqrt(apartX * apartX + apartY * apartY) : Math.Max(apartX, apartY);
+    }
+
     // Whether this is the moment to reload: it has shot, and nobody has been there for a while.
     public bool Reload(bool seen, bool fired, double now)
     {

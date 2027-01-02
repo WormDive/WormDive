@@ -12,30 +12,48 @@ const NOTE = 'It plays on by these rules while you think. If the counts and the 
 
 // How long a game played by a goal has to go well before the AI may leave it, and how long something may be wrong later before it is asked.
 const PROOF = 3500, GLANCE = 500, PATIENCE = 8, CALM = 30;
+// Over how many seconds it is judged whether playing helps, and how often and how soon again the AI is asked about that.
+const SPAN = 15, AGAIN = 40, ASKS = 3;
 
 // What is wrong, in words that say what to change, or null. now: how it goes. since: seconds since it began.
-function trouble(now, { how, fire = 'tap', runs, actions, round = 1 }) {
+function trouble(now, { how, fire = 'tap', runs, actions, moving, round = 1 }) {
   // A replay or a menu is no mistake. The PC waits, and ends it by itself if that takes long.
   if (!now || now.resting) return null;
   if (runs) return now.seconds > 8 && !now.dodged ? 'Nothing was dodged yet. Check that the figure really runs forward, and give me at its feet.' : null;
   // The end of a round also says something, so that is waited for.
   if (actions && round < 2 && now.seconds > 120 && !now.rewards) return 'Nothing on the screen shows yet how well it goes, so it cannot learn which action helps. Give gauges, such as a bar that shows health, progress, or energy.';
   const { seconds, targetSeenPercent: seen, sinceTargetSeconds: gone, shots = 0, hits = 0 } = now;
+  if (now.fixedTarget) return null;
   if (now.viewStuck) return 'The view does not turn when the mouse moves. The round may not have begun yet, a menu may be open, or this game turns the view with keys.';
   if (how === 'keys' && seconds > 2 && now.ownFigureSeenPercent < 20) return 'The own figure is hardly ever found. Give me by another color, by a learned object, or by atX,atY.';
-  if (seconds > 2 && (seen < 5 || gone > (now.lookingAround ? 9 : 5))) return 'Nothing that fits target was seen ' + (seen < 5 ? 'yet' : 'for ' + Math.round(gone) + ' seconds') + '. Take its color again from a picture that shows it, or teach it with learn_object. The round may also be over.';
+  if (moving && seconds > 6 && gone > 8) return 'Nothing moves here any more that it could go for. If the way goes on somewhere, use walk to get there, and then play again. If opponents are there, give target by their color.';
+  if (!moving && seconds > 2 && (seen < 5 || gone > (now.lookingAround ? 9 : 5))) return 'Nothing that fits target was seen ' + (seen < 5 ? 'yet' : 'for ' + Math.round(gone) + ' seconds') + '. Take its color again from a picture that shows it, or teach it with learn_object. If it is somewhere else in the level, use walk to get there. The round may also be over.';
   if (now.onlyBars && fire === 'hold' && now.onTargetPercent < 15) return 'Only the bars over the figures have this color. Take a color of the figures themselves.';
   if (fire === 'tap' && shots >= 12 && hits < shots * 0.25) return 'Most shots change nothing. What is aimed at may not be a target, or it takes several hits, and then fire hold is right.';
   if (how === 'camera' && seconds > 3 && now.onTargetPercent !== null && now.onTargetPercent < 15) return 'The aim hardly ever reaches the target. Something else on the screen may have the same color. Limit area, or take another color.';
   return null;
 }
 
+// It plays as it should, but does it help? before: how it went SPAN seconds ago. What is counted is only what the screen shows: health that gets
+// less, on either side, points, and hits. Gives words, or null. Unlike trouble this never ends a play, because fighting badly is better than standing still.
+function useless(now, before, { fire = 'none', abilities, actions, moving, runs }) {
+  if (!now || !before || now.resting || runs || actions) return null;
+  const gained = (state) => (state.hits ?? 0) + (state.rewards ?? 0) + (state.abilities ?? []).reduce((sum, one) => sum + (one.gained ?? 0), 0), used = (state) => (state.abilities ?? []).reduce((sum, one) => sum + (one.used ?? 0), 0);
+  const won = gained(now) - gained(before), struck = (now.struck ?? now.attacks ?? 0) - (before.struck ?? before.attacks ?? 0), hurt = now.ownHurtPercent ?? 0, weaker = now.targetBar != null && before.targetBar != null && now.targetBar < before.targetBar - 3;
+  if (now.fixedTarget && (fire !== 'none' || abilities)) return 'target is only a fixed place on the screen, so nothing shows whether this helps. Give what to go for by color or as a learned object' + (moving === undefined ? ', or leave target out with keys or cursor, and it goes for what moves.' : '.');
+  if (hurt >= 30 && won <= 0 && !weaker) return 'The own health fell by ' + Math.round(hurt) + '% in 10 seconds, and nothing got better for it. Change the plan: other abilities, a key that dodges or blocks with danger, prefer closest, or another target.';
+  if (struck >= 12 && won <= 0 && !weaker && now.targetBar !== undefined) return 'It struck ' + struck + ' times in ' + SPAN + ' seconds, and nothing on the screen shows that it helped. What it strikes may be no opponent, or this attack needs another key or distance.';
+  const idle = (now.abilities ?? []).filter((one) => !one.used).map(({ name }) => name);
+  if (abilities && now.seconds > 30 && now.closeTargets > 0 && used(now) === used(before)) return 'No ability was used for ' + SPAN + ' seconds although targets were near' + (idle.length ? ' (' + idle.join(', ') + ')' : '') + '. Say again in actions when each of them helps.';
+  return null;
+}
+
 class Playing {
   // run: the reacting itself, until it ends. native: the helper.
   // goal: how and fire of play, when it goes by a goal and not by rules.
-  // words: reads what stands in the window of the game.
-  constructor({ native, allowed, run, goal = null, words = null }) {
-    Object.assign(this, { native, allowed, goal, words, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: null, roundId: 0, stopped: false });
+  // words: reads what stands in the window of the game. pace: how often guard looks, in milliseconds.
+  constructor({ native, allowed, run, goal = null, words = null, pace = 1000 }) {
+    Object.assign(this, { native, allowed, goal, words, pace, began: Date.now(), looked: Date.now(), result: null, finish: null, learned: null, usual: null, scenes: 0, told: '', readAt: 0, reading: null, roundId: 0, stopped: false });
     this.done = run.then((result) => result, (error) => ({ reactions: [], ended: this.stopped || error.message })).then(async (result) => {
       const sight = await this.finish?.();
       this.result = { ...this.kept(result), ...sight };
@@ -60,7 +78,7 @@ class Playing {
         return round === this.roundId && !this.result && !this.stopped ? text : null;
       } finally { if (this.reading === mark) this.reading = null; }
     };
-    const plays = !state.resting && state.targetSeenPercent > 30 && state.sinceTargetSeconds < 0.5;
+    const plays = !state.resting && (state.fixedTarget || state.targetSeenPercent > 30) && state.sinceTargetSeconds < 0.5;
     if (!this.usual) {
       if (!plays || state.seconds <= 1) return;
       const text = await read();
@@ -121,10 +139,21 @@ class Playing {
   // After the answer of the AI this looks on by itself. Resolves with what stays wrong, for the AI, and it plays on while the AI thinks about
   // it. When that changed nothing, it ends: asking again and again would only cost calls.
   async guard(signal) {
+    const past = [];
     for (let bad = 0, well = 0; !this.result && this.goal;) {
-      if (await this.wait(1000, signal)) return null;
+      if (await this.wait(this.pace, signal)) return null;
       const state = await this.state(), wrong = trouble(state, this.goal);
       await this.signs(state);
+      // A new round counts from the start again.
+      if (state && past.length && state.seconds < past.at(-1).seconds) past.length = 0;
+      if (state) past.push(state);
+      if (past.length > SPAN + 1) past.shift();
+      const doubt = !wrong && past.length > SPAN && (this.asks ?? 0) < ASKS && Date.now() - (this.askedAt ?? 0) > AGAIN * 1000 ? useless(state, past[0], this.goal) : null;
+      if (doubt) {
+        this.asks = (this.asks ?? 0) + 1;
+        this.askedAt = Date.now();
+        return { playing: true, ...state, warning: doubt };
+      }
       bad = wrong ? bad + 1 : 0;
       well = wrong ? 0 : well + 1;
       if (well >= CALM) this.complained = false;
@@ -217,4 +246,4 @@ const GOES_ON = 'What you began with play goes on while you think. If something 
 const unknownNames = (names, why = '') => names.map((name) => '“' + name + '”').join(', ') + (why ? ' cannot be recognized: ' + why.replace(/\.$/, '') : names.length > 1 ? ' are not known in this game' : ' is not known in this game') +
   ', so it plays without that. To add it while this plays, teach it with learn_object, and then call play with only the field it belongs in: target, me, or avoid for what is not to be aimed at or touched. The own health is a box in health.';
 
-module.exports = { trouble, changeOf, sameColor, unknownNames, WRONG, GOES_ON, Playing, beside, inputsOf, playSummary, FIRST_LOOK, NOTE, ENDED };
+module.exports = { alike, trouble, useless, changeOf, sameColor, unknownNames, WRONG, GOES_ON, Playing, beside, inputsOf, playSummary, FIRST_LOOK, NOTE, ENDED };

@@ -9,7 +9,7 @@ const { Restarts } = require('./restarts.cjs');
 const { ForegroundBudget } = require('./perception.cjs');
 const { whatItSays } = require('./round-words.cjs');
 const { SYSTEM, questionFor, adviceIn } = require('./game-coach.cjs');
-const { GameReader, linesOf, numbersFrom, valuesAt, gainsOf, pointsAmong } = require('./game-words.cjs');
+const { GameReader, linesOf, numbersFrom, valuesAt, gainsOf, pointsAmong, clearNumber } = require('./game-words.cjs');
 
 // Gets better at a game by playing it. Every stretch of play is scored, by the points on the screen where there are any, and otherwise by
 // hits, aim, or how long a round lasts. Small changes to how it plays are tried in turns with the best way so far, and stay if they do better.
@@ -22,6 +22,7 @@ const DIALS = {
 };
 const RATE = 30, STRETCH = 10, LONGEST = 40, LOOKS = 40, MOST = 80, ROUNDS_KEPT = 12, TURN = 90, HISTORY = 120, LARGEST = 20_000;
 // When the coach is asked: after so many rounds, or so many seconds of play in a game without rounds.
+const OTHER_SIZE = 3;
 const COACH_ROUNDS = 10, COACH_TIME = 600, REHEARSE = 60;
 // The small learned player sees a picture of 32 cells. It can hardly aim better than the play by the goal, so with a mouse it is only tried where
 // that play aims badly. POOR: the share of shots or time on the target below that. MEASURED: whole rounds that are needed to say so, and to compare.
@@ -40,6 +41,11 @@ const mechanicsOf = (goal) => JSON.stringify([goal.how, goal.fire ?? null, !!goa
 
 // What a saved way to play knows in its settings. An old one does not say more about what it was for.
 const fitsOld = (saved, goal) => { const dials = dialsFor(goal); return Object.keys(saved.improver?.best ?? {}).every((name) => name in dials || !DIALS[name]); };
+// Which way of playing a game it is. Only what makes its scores incomparable counts. Which keys, bars, and abilities the AI names differs from
+// call to call, and if each of them began anew, nothing would ever be played often enough to learn from it.
+const modeOf = (goal) => modeIn(mechanicsOf(goal));
+const modeIn = (mechanics) => { try { const [how, fire, runs, actions, , , , from] = JSON.parse(mechanics); return JSON.stringify([how, how === 'keys' ? null : fire, runs, actions, from]); } catch { return null; } };
+
 const gameIn = (key) => key.split('|').slice(0, -2).join('|');
 
 const round = (value, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
@@ -48,6 +54,7 @@ const mean = (list) => list.reduce((sum, value) => sum + value, 0) / (list.lengt
 // One play, from the first round to the last.
 class Learner {
   constructor(owner, { saved, goal, window }) {
+    if (saved.number && !clearNumber(saved.number)) saved.number = null;
     Object.assign(this, { owner, saved, goal, window, native: owner.native, shots: new ShotLearner(goal, saved.shots), veto: new Set(), restarts: new Restarts(saved.restarts), hands: goal.how !== 'keys', live: false, current: true, number: saved.number ?? null, readings: [], looked: 0, unread: 0, from: null, last: null, mine: (Array.isArray(saved.mine) ? saved.mine : []).filter((one) => Number.isFinite(one?.seconds)).slice(-ROUNDS_KEPT), failures: 0, slow: 0, recorded: false, began: performance.now(), asked: 0, played: 0, tried: [] });
     this.improver = new Improver(dialsFor(goal), saved.improver, { hint: owner.relatedTo(saved, goal) ?? owner.hintFor(saved, goal), skip: (name, value) => this.shots.settles(name) && !this.improver.refused[name] || value !== undefined && this.veto.has(name + (value > this.improver.best[name] ? '+' : '-')) });
     // Two ways to play that are worth something together: by the goal, and by what was learned from the rounds.
@@ -180,6 +187,9 @@ class Learner {
       return null;
     }
     this.unread = 0;
+    // What abilities brought says more about a fight than how long it took.
+    const brought = (state) => (state.abilities ?? []).reduce((sum, one) => sum + (one.gained ?? 0), 0);
+    if (this.goal.how === 'keys' && points === null && brought(to) > 0 && to.abilities && from.abilities) return { score: Math.max(0, brought(to) - brought(from)) * 60 * (1 - 0.5 * Math.min(1, (to.hurt ?? 0) - (from.hurt ?? 0))) / seconds, unit: 'gains' };
     if (this.goal.how === 'keys') return points === null ? { score: Math.min(LONGEST, seconds), unit: 'seconds' } : { score: points, unit: 'round points' };
     const of = (name) => (to[name] ?? 0) - (from[name] ?? 0), { fire } = this.goal;
     // Health that was lost counts against it. Otherwise nothing would speak for getting out of the way.
@@ -289,7 +299,10 @@ class Learner {
     this.from = null;
     const worth = this.worth(from, to);
     if (!worth) return;
-    const { saved, improver } = this, unit = improver.unit, verdict = improver.tell(worth.score, worth.unit);
+    const { saved, improver } = this, unit = improver.unit;
+    // Some programs have many exercises with points of very different sizes.
+    if (!this.sum && unit === worth.unit && improver.now > 0 && worth.score > 0 && Math.max(worth.score / improver.now, improver.now / worth.score) > OTHER_SIZE) improver.elsewhere();
+    const verdict = improver.tell(worth.score, worth.unit);
     this.stretched = true;
     if (unit !== improver.unit) saved.history = [];
     saved.stretches = (saved.stretches ?? 0) + 1;
@@ -493,7 +506,7 @@ class Learner {
   }
 }
 
-const UNITS = { points: 'points a minute', 'round points': 'points a round', hits: 'hits a minute', aim: '% on target', seconds: 'seconds a round' };
+const UNITS = { gains: 'effects a minute', points: 'points a minute', 'round points': 'points a round', hits: 'hits a minute', aim: '% on target', seconds: 'seconds a round' };
 function describe(saved, improver) {
   const { unit, first, now, tries, kept } = improver, count = tries + (tries === 1 ? ' change tried, ' : ' changes tried, ') + kept + ' kept' + (saved.fromShots ? ', aim corrected ' + (saved.fromShots === 1 ? 'once' : saved.fromShots + ' times') + ' from its shots' : '');
   return { text: count + (first && now && UNITS[unit] ? ': from ' + round(first) + ' to ' + round(now) + ' ' + UNITS[unit] : '') + (saved.player === 'learned' ? '. Its learned player does it now, because that lasts longer or gets more points' : '') };
@@ -562,13 +575,15 @@ class PlayLearning {
     if (!this.on() || !game) return null;
     window ??= await this.windowOf(front.foreground);
     if (!window?.area) return null;
-    const base = [game, goal.how, goal.how === 'keys' ? Object.keys(goal.keys ?? {}).sort().join() : goal.fire].join('|'), mechanics = mechanicsOf(goal);
-    const variant = base + ':' + createHash('sha256').update(mechanics).digest('hex').slice(0, 16);
+    const base = [game, goal.how, goal.how === 'keys' ? '' : goal.fire].join('|'), mechanics = mechanicsOf(goal), mode = modeIn(mechanics);
+    const variant = base + ':' + createHash('sha256').update(mode).digest('hex').slice(0, 16);
     const original = this.items.find((one) => one.key === base);
     // A second kind of play in the same game must not replace the first. An old one does not say which kind it was, so its settings have to fit, and
     // from then on it belongs to this kind. Another kind begins with what the old one knows, and leaves it as it is.
-    let saved = this.items.find((one) => one.key === variant && one.mechanics === mechanics);
-    if (!saved && original && (original.mechanics ? original.mechanics === mechanics : fitsOld(original, goal))) { saved = original; saved.mechanics = mechanics; }
+    // Of several that belong together, the one that was played most goes on.
+    const way = ({ key }) => key.slice(game.length + 1).split('|'), old = (one) => !one.mechanics && way(one)[0] === goal.how && (goal.how === 'keys' || way(one)[1] === goal.fire) && fitsOld(one, goal);
+    let saved = this.items.filter((one) => gameIn(one.key) === game && (one.mechanics ? modeIn(one.mechanics) === mode : old(one))).sort((a, b) => (b.improver?.tries ?? 0) - (a.improver?.tries ?? 0) || (b.stretches ?? 0) - (a.stretches ?? 0) || (b.rounds ?? 0) - (a.rounds ?? 0))[0];
+    if (saved) saved.mechanics = mechanics;
     if (!saved) {
       saved = { key: original ? variant : base, mechanics, id: Math.max(0, ...this.items.map(({ id }) => id ?? 0)) + 1, name: game.includes('/') ? front.title : front.app };
       // How a round begins and where the points stand is the same however the game is played.
@@ -611,4 +626,4 @@ class PlayLearning {
 
 const dialsIn = (saved) => Object.fromEntries(Object.keys(saved?.best ?? {}).filter((name) => DIALS[name]).map((name) => [name, DIALS[name]]));
 
-module.exports = { PlayLearning, dialsFor, DIALS, mechanicsOf };
+module.exports = { modeOf, PlayLearning, dialsFor, DIALS, mechanicsOf };

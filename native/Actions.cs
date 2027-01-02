@@ -13,7 +13,8 @@ internal sealed class Actor
     public const int Left = 1, Right = 2, Up = 4, Down = 8, Button = 16, Buttons = 255 * Button, Toward = 1 << 20, Away = 1 << 21;
     private const int Ways = 15;
 
-    public struct Thing { public double X, Y, VX, VY, W, H; public int Kind; public bool Reaches; }
+    // From: where it was when it was seen first
+    public struct Thing { public double X, Y, VX, VY, W, H, FromX, FromY; public int Kind, Id; public bool Reaches; }
     private sealed class Arm { public string Name; public List<Hands.Step> Steps; public int Keys, Kind = -1; public bool Goal; }
     // One choice, and what came of it in the time after it
     private sealed class Try { public double At, Gain, Effect, Sure; public List<string> Traits; }
@@ -442,7 +443,7 @@ internal sealed class Scene
         public double X, Y, VX, VY, Half, H, Front, Rear, At, Born, BornX, BornY, UsualRight, UsualLeft, MostRight, MostLeft, ReachAt = -1e9, Obeys, World, Count;
         public float[] Shades = new float[512];
         public double Known;
-        public int Kind = -1, Seen;
+        public int Kind = -1, Seen, Id;
         public bool Went;
         // How long it has moved together with something larger that it touches
         public double Joined;
@@ -452,7 +453,7 @@ internal sealed class Scene
     private readonly List<Track> tracks = new List<Track>();
     private readonly float[][] looks = new float[Kinds][];
     private Track own;
-    private int rows, wide, high, shift;
+    private int rows, wide, high, shift, count;
     private double size;
     private int[] now, back, maybe;
     private double[] since;
@@ -469,7 +470,7 @@ internal sealed class Scene
 
     public void Forget() { now = null; tracks.Clear(); own = null; }
 
-    private Actor.Thing Of(Track one) { return new Actor.Thing { X = one.X, Y = one.Y, VX = one.VX, VY = one.VY, W = one.Half * 2, H = one.H, Kind = one.Kind, Reaches = lastAt - one.ReachAt < 50 }; }
+    private Actor.Thing Of(Track one) { return new Actor.Thing { X = one.X, Y = one.Y, VX = one.VX, VY = one.VY, W = one.Half * 2, H = one.H, Kind = one.Kind, Reaches = lastAt - one.ReachAt < 50, FromX = one.BornX - shift * size, FromY = one.BornY, Id = one.Id }; }
 
     private static int Off(int a, int b) { return Math.Abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.Abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.Abs((a & 255) - (b & 255)); }
     private static int ShadeOf(int value) { return (value >> 21 & 7) << 6 | (value >> 13 & 7) << 3 | value >> 5 & 7; }
@@ -680,7 +681,7 @@ internal sealed class Scene
             if (fits == null)
             {
                 if (tracks.Count >= Most * 2) continue;
-                fits = new Track { X = middle, Y = level, At = time, Born = time, BornX = middle + shift * size, BornY = level };
+                fits = new Track { Id = ++count, X = middle, Y = level, At = time, Born = time, BornX = middle + shift * size, BornY = level };
                 tracks.Add(fits);
             }
             List<int> had;

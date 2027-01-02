@@ -293,6 +293,9 @@ function numbersFrom(readings, count) {
 const POINTS = ['score', 'points', 'kills', 'hits', 'coins', 'eliminations', 'total', 'distance', 'apples', 'goals'];
 const OTHERS = ['ammo', 'health', 'time', 'fps', 'ping', 'level', 'round', 'high score', 'best', 'lives', 'wave', 'speed', 'accuracy', 'record'];
 
+// A number without a name has to rise in several steps. A digit that is read wrong now and then looks like points too.
+const clearNumber = ({ label, values }) => !!label || (values?.length ?? 6) >= 6;
+
 // Which of the numbers on the screen are the points. A clock, a best score of before, and what goes down are not.
 function pointsAmong(numbers) {
   const likely = (label) => {
@@ -304,7 +307,7 @@ function pointsAmong(numbers) {
     const points = near(POINTS);
     return points > 0.8 && points > near(OTHERS) ? points : 0;
   };
-  const rising = numbers.filter(({ way, steady }) => way > 0 && !steady).map((number) => ({ number, sure: likely(number.label) })).filter(({ sure }) => sure > 0).sort((a, b) => b.sure - a.sure);
+  const rising = numbers.filter((one) => one.way > 0 && !one.steady && clearNumber(one)).map((number) => ({ number, sure: likely(number.label) })).filter(({ sure }) => sure > 0).sort((a, b) => b.sure - a.sure);
   // Without a name in front of it, it has to be the only one.
   return rising.length && (rising[0].sure > 0.5 || rising.length === 1) ? rising[0].number : null;
 }
@@ -419,4 +422,4 @@ class GameReader {
   }
 }
 
-module.exports = { GameReader, pointsAmong, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, gainsOf, rowOf, valuesAt, resultOf };
+module.exports = { GameReader, pointsAmong, clearNumber, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, gainsOf, rowOf, valuesAt, resultOf };

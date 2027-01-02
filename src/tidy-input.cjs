@@ -39,7 +39,7 @@ const SHORTER = /^(?:left|right|up|down|quick|reload|target|avoid|boxes|wrong|al
 // Words that only go to the user as a remark, and fields in which an AI thinks aloud
 const REMARK = /^(?:reply|note)$/, ALOUD = /^(?:reply|note|notes|reason|reasoning|thought|thoughts|why|explanation|comment|comments|description|purpose|intent|frameId|more|look|action_summary)$/;
 // Only these look, show, or play. With all others an unknown field may say where, whom, or under which condition.
-const HARMLESS = new Set(['observe', 'read_controls', 'find_windows', 'find_files', 'recent_sound', 'recent_screen', 'read_web', 'play', 'react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion', 'highlight', 'annotate', 'say', 'clear_annotations', 'draw', 'draw_picture']);
+const HARMLESS = new Set(['observe', 'read_controls', 'find_windows', 'find_files', 'recent_sound', 'recent_screen', 'read_web', 'play', 'walk', 'react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion', 'highlight', 'annotate', 'say', 'clear_annotations', 'draw', 'draw_picture']);
 
 const camel = (name) => name.replace(/[_\- ]+(\w)/g, (_, letter) => letter.toUpperCase());
 const bare = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');

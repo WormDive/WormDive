@@ -102,6 +102,51 @@ test('different modes in the same game keep independent tuning and survive a res
   assert.equal(restored.sameGame(mode.saved).length, 2);
 });
 
+test('other keys, bars, or abilities in the next call go on with the same learning', async (t) => {
+  const file = path.join(folderFor(t), 'play.json'), front = { app: 'Made-up fight', title: 'One', foreground: '1' }, window = { handle: '1', area: { x: 0, y: 0, width: 800, height: 600 } };
+  const owner = new PlayLearning({ file, native: {} }), walk = { left: ['A'], right: ['D'], up: ['W'], down: ['S'] }, goal = { how: 'keys', fire: 'hold', keys: walk, target: [{}] };
+  const first = await owner.begin(front, goal, window);
+  for (const score of [30, 31]) { first.improver.tell(score, 'seconds'); first.improver.next(); }
+  first.improver.tell(32, 'seconds');
+  const half = first.improver.trial.before.length;
+  assert.ok(half);
+  await first.close();
+  for (const more of [{ me: {}, keys: { ...walk, quick: ['Space'] } }, { fire: 'tap', health: {}, keys: { ...walk, reload: ['R'] } }, { fire: 'none' }]) {
+    const again = await owner.begin(front, { ...goal, ...more }, window);
+    assert.equal(again.saved.id, first.saved.id);
+    assert.equal(again.improver.trial.before.length, half);
+    await again.close();
+  }
+  assert.equal(owner.items.length, 1);
+  // What was split up by an earlier version goes on where most was played.
+  owner.items.push({ key: 'made-up fight|keys|down,up:0123456789abcdef', id: 9, mechanics: first.saved.mechanics, stretches: 50, rounds: 9, improver: first.improver.state() });
+  assert.equal((await owner.begin(front, goal, window)).saved.id, 9);
+});
+
+test('a dial that is not used this time keeps what it had learned', () => {
+  const dials = dialsFor({ how: 'camera', fire: 'hold', keys: { up: ['W'], down: ['S'] }, health: {} }), fewer = dialsFor({ how: 'camera', fire: 'hold' });
+  const before = new Improver(dials, { best: { retreat: 0.6, close: 0.3, near: 0.8 } }).state(), between = new Improver(fewer, before).state();
+  assert.deepEqual([new Improver(dials, between).best.retreat, new Improver(dials, between).best.near], [0.6, 0.8]);
+});
+
+test('many small changes from outside never keep a comparison from ending', () => {
+  const improver = new Improver(dialsFor({ how: 'camera', fire: 'tap' }));
+  improver.tell(0, 'points');
+  for (let i = 0, near = 1; i < 120; i++) { improver.next(); improver.tell(100 + i % 3, 'points'); improver.set({ near: near = near === 1 ? 0.85 : 1 }); }
+  assert.ok(improver.tries >= 5, improver.tries + ' comparisons ended');
+});
+
+test('scores of another exercise begin the comparison again, and a misread digit is no score', () => {
+  const improver = new Improver(dialsFor({ how: 'camera', fire: 'tap' })), { pointsAmong } = require('../src/game-words.cjs');
+  improver.tell(0, 'points');
+  for (const score of [100, 120]) { improver.next(); improver.tell(score, 'points'); }
+  improver.elsewhere();
+  assert.deepEqual([improver.recent, improver.now, improver.trial.before, improver.trial.after], [[], null, [], []]);
+  const number = { label: '', way: 1, steady: false };
+  assert.equal(pointsAmong([{ ...number, values: [1, 33, 35, 39] }]), null);
+  assert.ok(pointsAmong([{ ...number, values: [10, 20, 30, 45, 50, 60] }]));
+});
+
 test('the points are told from a clock, ammunition, and an old record', { skip: !sense }, () => {
   const number = (label, more) => ({ label, way: 1, steady: false, ...more });
   assert.equal(pointsAmong([number('Time', { steady: true }), number('Score'), number('High score')]).label, 'Score');

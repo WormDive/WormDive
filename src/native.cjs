@@ -104,7 +104,7 @@ class NativeDesktop extends EventEmitter {
       const timer = endless ? null : setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('Windows did not complete ' + method + ' in time.'));
-      }, method === 'action' ? 60_000 : ['react', 'play'].includes(method) ? fields.duration + 10_000 : 15_000);
+      }, method === 'action' ? 60_000 : ['react', 'play', 'walk'].includes(method) ? fields.duration + 10_000 : 15_000);
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdin.write(JSON.stringify({ ...fields, id, method }) + '\n');
     });
