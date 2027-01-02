@@ -15,7 +15,7 @@ test('the mouse in a game is recorded and played as it is, and everything is let
   const program = path.join(folder, 'mouse.exe');
   const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
     '/nologo', '/nowarn:649,169,414', '/out:' + program, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll',
-    ...['FramePace.cs', 'Play.cs', 'PlayMouse.cs'].map((name) => path.join(root, 'native', name)), path.join(__dirname, 'fixtures', 'play-mouse.cs')], { encoding: 'utf8' });
+    ...['FramePace.cs', 'Fingers.cs', 'Play.cs', 'PlayMouse.cs'].map((name) => path.join(root, 'native', name)), path.join(__dirname, 'fixtures', 'play-mouse.cs')], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stdout + built.stderr);
   const result = spawnSync(program, { encoding: 'utf8', timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);

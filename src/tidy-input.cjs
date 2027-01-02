@@ -2,11 +2,43 @@
 // costs seconds and tokens. What is clear is put right, and the result says what was changed. What would act somewhere else, or do
 // more than was asked, is never changed: places on the screen, recipients, text, file names, and numbers that pick something.
 
+const { hexOf } = require('./drawing.cjs');
+
 const NAMED = {
   red: '#ff0000', green: '#00c000', blue: '#0060ff', yellow: '#ffe000', orange: '#ff8c00', purple: '#8000ff', pink: '#ff60b0', white: '#ffffff', black: '#000000', gray: '#808080', grey: '#808080', cyan: '#00e0ff', brown: '#8b5a2b', gold: '#ffc800', lime: '#80ff00', magenta: '#ff00ff',
   violet: '#8f00ff', indigo: '#4b0082', navy: '#000080', teal: '#008080', turquoise: '#40e0d0', aqua: '#00ffff', maroon: '#800000', crimson: '#dc143c', coral: '#ff7f50', salmon: '#fa8072', olive: '#808000', silver: '#c0c0c0', beige: '#f5f5dc', tan: '#d2b48c', amber: '#ffbf00',
 };
 const COLOR = '/^#[a-fA-F0-9]{6}$/';
+
+// A color in words: “gold yellow”, “dark red”, “golden yellow and orange”. Every word has to say something about a color, or it means something else.
+const SHADES = { light: 0.45, pale: 0.45, pastel: 0.45, lighter: 0.45, dark: -0.4, deep: -0.4, darker: -0.4 }, PLAIN = /^(?:bright|pure|solid|plain|neon|vivid|medium|strong|a|an|the|very|color|colour|colored|coloured|tone|shade|of)$/;
+// Two colors further apart than this have no middle that anybody could see: red and blue are not purple.
+const ALIKE = 150;
+// “Blue green” is one color, so there they may be further apart. “Red blue” is not, and then the last word is what it is.
+const ONE_COLOR = 300;
+const channels = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)), written = (parts) => '#' + parts.map((part) => Math.round(part).toString(16).padStart(2, '0')).join('');
+const between = (a, b, most = ALIKE, far = a) => { const [one, other] = [a, b].map(channels); return Math.hypot(...one.map((part, i) => part - other[i])) > most ? far : written(one.map((part, i) => (part + other[i]) / 2)); };
+function namedColor(word) {
+  for (const name of [word, word.replace(/en$/, ''), word.replace(/(?:d?d)?ish$/, (end) => end.startsWith('dd') ? 'd' : ''), word.replace(/ish$/, 'e')]) { const found = NAMED[name] ?? (hexOf(name) && '#' + hexOf(name)); if (found) return found; }
+  return null;
+}
+function colorInWords(said) {
+  const parts = said.replace(/[-_]/g, ' ').split(/\s*(?:[,/&+]|\b(?:and|or|with)\b)\s*/).map((part) => {
+    const words = part.split(/\s+/).filter((word) => word && !PLAIN.test(word)), whole = words.length > 1 && hexOf(words.join(' '));
+    if (whole) return '#' + whole;
+    let shade = 0, color = null, slight = false;
+    for (const word of words) {
+      if (Object.hasOwn(SHADES, word)) { shade = SHADES[word]; continue; }
+      const next = namedColor(word);
+      if (!next) return null;
+      // “Reddish brown” is a brown.
+      color = !color || slight ? next : /ish$/.test(word) ? color : between(color, next, ONE_COLOR, next);
+      slight = /ish$/.test(word);
+    }
+    return color && written(channels(color).map((one) => shade > 0 ? one + (255 - one) * shade : one * (1 + shade)));
+  });
+  return parts.includes(null) ? null : parts.reduce((all, one) => between(all, one));
+}
 
 // #rrggbb for a color in any usual form, or null
 function colorOf(value) {
@@ -14,7 +46,7 @@ function colorOf(value) {
   if (hex) return '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex);
   const parts = /^(?:rgba?)?\s*\(?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\b/.exec(said)?.slice(1).map(Number);
   if (parts?.every((part) => part < 256)) return '#' + parts.map((part) => part.toString(16).padStart(2, '0')).join('');
-  return NAMED[said] ?? NAMED[/^(?:bright|pure|solid|plain|light|dark|neon|vivid) ?(\w+)$/.exec(said)?.[1]] ?? null;
+  return said.length > 60 ? null : colorInWords(said);
 }
 
 // Fields left empty mean that they are not wanted.
@@ -37,9 +69,11 @@ const AMOUNT = /^(?:count|times|rounds|limit|repeat|minutes|level|amount)$/;
 // Lists that are as good when they are shorter
 const SHORTER = /^(?:left|right|up|down|quick|reload|target|avoid|boxes|wrong|alike|names)$/;
 // Words that only go to the user as a remark, and fields in which an AI thinks aloud
+// Texts of which a few words less change nothing that is done. Elsewhere a name says which thing is meant, and has to be whole.
+const SPARE = { say: ['text'], play: ['game', 'about'], click: ['name'], press_keys: ['name'] };
 const REMARK = /^(?:reply|note)$/, ALOUD = /^(?:reply|note|notes|reason|reasoning|thought|thoughts|why|explanation|comment|comments|description|purpose|intent|frameId|more|look|action_summary)$/;
 // Only these look, show, or play. With all others an unknown field may say where, whom, or under which condition.
-const HARMLESS = new Set(['observe', 'read_controls', 'find_windows', 'find_files', 'recent_sound', 'recent_screen', 'read_web', 'play', 'walk', 'react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion', 'highlight', 'annotate', 'say', 'clear_annotations', 'draw', 'draw_picture']);
+const HARMLESS = new Set(['observe', 'read_controls', 'look_over', 'find_windows', 'find_files', 'recent_sound', 'recent_screen', 'read_web', 'play', 'walk', 'react', 'learn_object', 'find_objects', 'turn_view', 'watch_motion', 'highlight', 'annotate', 'say', 'clear_annotations', 'draw', 'draw_picture']);
 
 const camel = (name) => name.replace(/[_\- ]+(\w)/g, (_, letter) => letter.toUpperCase());
 const bare = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -112,7 +146,7 @@ function repair(issue, input, tool) {
       return put(limit, where + ' was ' + at + ', and ' + limit + ' is the ' + (big ? 'most' : 'least'));
     }
     if (issue.origin === 'array' && big && SHORTER.test(name)) return put(at.slice(0, limit), 'only the first ' + limit + ' of ' + where + ' were taken');
-    if (issue.origin === 'string' && big && REMARK.test(name)) return put(at.slice(0, limit - 1).replace(/\s+\S*$/, '') + '…');
+    if (issue.origin === 'string' && big && (REMARK.test(name) || Object.hasOwn(SPARE, tool) && SPARE[tool].includes(name))) return put(at.slice(0, limit - 1).replace(/\s+\S*$/, '') + '…');
     // Nothing in it is the same as leaving it out. If it is needed, the next look says so.
     if (!big && (at === '' || Array.isArray(at) && !at.length && HARMLESS.has(tool)) && name && !Array.isArray(holder)) { delete holder[name]; return ''; }
   }

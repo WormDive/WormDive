@@ -97,6 +97,58 @@ test('a long task may take as many steps as it needs, and only one that gets now
   assert.match((await work(same, { changes: false }))[0], /nothing changed/);
 });
 
+// What the window shows before each look, in turn
+async function plansIn(views, next, { request, image = () => 'image' + Math.random() } = {}) {
+  let requests = 0, looks = 0;
+  const heard = [], controller = { message() {}, plan: { read: async () => views(looks++), state: async () => ({ foreground: '1' }) }, observe: async () => ({ image: image(), text: {} }), runTool: async () => ({ text: { performed: true } }) };
+  const result = await runProvider({
+    config: configFor('compatible', { model: 'm', base: 'http://localhost:1/v1' }, 'k'), controller, session: { mode: 'control', request }, prompt: 'Click things', signal: new AbortController().signal, progress: { remaining: 48, effects: [] },
+    fetcher: async (_url, { body }) => { heard.push(body); return next(++requests) ?? Response.json({ choices: [{ message: { content: 'Ready' }, finish_reason: 'stop' }] }); },
+  }).catch((error) => error.message);
+  return { result, requests, warned: heard.findIndex((body) => /(?:exactly these steps|steps in turn) 3 times/.test(body)) };
+}
+
+test('the same steps in a window that stays the same are warned about and then stopped', async () => {
+  const again = (n) => n <= 40 ? call('run_plan', { steps }) : null;
+  const still = await plansIn(() => ({ window: 'Game', controls: ['button “Go” 500,500'] }), again);
+  assert.match(still.result, /same steps 12 times and the window still shows the same/);
+  assert.deepEqual([still.requests, still.warned], [12, 3]);
+  // The picture of a menu moves, and now and then a letter is read wrong.
+  const moving = await plansIn((n) => ({ window: 'Game', note: 'read', controls: ['words “Go” ' + (400 + n) + ',500', 'words “Options” 1,' + n, 'words “Training” 5,5', 'words “' + (n % 3 ? 'Credits' : 'Credlts') + '” 7,7', 'words “Exit” 8,8', 'words “Profile” 9,9', 'words “News” 9,10'] }), again);
+  assert.match(moving.result, /same steps 12 times/);
+  // Two that take turns get nowhere either.
+  const turns = await plansIn(() => ({ window: 'Game', controls: ['button “Go” 1,1'] }), (n) => n <= 60 ? call('run_plan', { steps: [{ do: 'click', target: n % 2 ? 'Open' : 'Close' }] }) : null);
+  assert.match(turns.result, /same 2 steps in turn, 12 in all, and the window still shows the same/);
+  assert.ok(turns.requests <= 25, String(turns.requests));
+});
+
+test('the same steps that get somewhere are not stopped', async () => {
+  const again = (n) => n <= 40 ? call('run_plan', { steps }) : null, same = () => ({ window: 'Form', controls: ['button “Next” 1,1'] });
+  assert.equal((await plansIn((n) => ({ window: 'List', controls: ['item “Entry ' + n + '” 1,1'] }), again)).result, 'Ready');
+  assert.equal((await plansIn((n) => ({ window: 'Game', note: 'read', controls: ['words “Level ' + n + '” 1,1', 'words “Next” 2,2'] }), again)).result, 'Ready', 'A count that goes up');
+  assert.equal((await plansIn(same, (n) => n <= 40 ? call('run_plan', { steps: [{ do: 'type', target: 'Name', text: 'Entry ' + n }] }) : null)).result, 'Ready', 'Other steps each time');
+  assert.equal((await plansIn(same, (n) => n <= 60 ? n % 2 ? call('run_plan', { steps }) : call('press_keys', { frameId: 'f', keys: ['A'] }) : null)).result, 'Ready', 'Something is done in between');
+});
+
+test('a few places or steps in turn get nowhere either, unless the user wants them that often', async () => {
+  const still = () => ({ window: 'Game', controls: ['button “Go” 1,1'] }), spots = [[100, 100], [800, 700], [500, 300], [200, 900]];
+  const click = (count, n) => { const [x, y] = spots[n % count]; return call('click', { frameId: 'f', x: x + n % 3, y, button: 'left', count: 1 }); }, turns = (count, options) => plansIn(still, (n) => n <= 90 ? click(count, n) : null, options);
+  for (const count of [2, 3, 4]) {
+    const { result, requests, warned } = await turns(count);
+    assert.match(result, new RegExp('the same ' + count + ' steps in turn'), String(count));
+    assert.ok(requests >= 12 && requests <= 16, count + ' places stopped after ' + requests);
+    assert.ok(warned > count * 2 && warned <= count * 3 + 1, count + ' places warned after ' + warned);
+  }
+  // Keys and the wheel count too, when not even the picture changes.
+  const mixed = (n) => n > 60 ? null : n % 2 ? click(1, 0) : call('press_keys', { frameId: 'f', keys: ['Escape'] });
+  assert.match((await plansIn(still, mixed, { image: () => 'same' })).result, /steps in turn/);
+  assert.equal((await plansIn(still, mixed)).result, 'Ready', 'The picture moves on');
+  // Something new comes up every few clicks.
+  assert.equal((await plansIn((n) => ({ window: 'Game', controls: ['text “Coins ' + Math.floor(n / 4) + '” 1,1'] }), (n) => n <= 60 ? click(2, n) : null)).result, 'Ready');
+  assert.equal((await plansIn(still, (n) => n <= 40 ? click(2, n) : null, { request: 'Click both buttons 20 times' })).result, 'Ready', 'The user wants it');
+  assert.match((await turns(2, { request: 'Click both buttons 20 times' })).result, /in turn/, 'But not more than that');
+});
+
 const rule = { when: 'color_appears', x: 0, y: 0, toX: 900, toY: 900, color: '#ff0000', do: 'click' };
 async function reacting(input) {
   const task = desktop();

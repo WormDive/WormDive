@@ -8,7 +8,7 @@ let state, preferences, displaySignature;
 const bindingFields = { 'bind-talk': 'talk', 'bind-hands-free': 'handsFree', 'bind-bubble': 'bubble', 'bind-clip': 'clip' };
 const switches = {
   'auto-send': 'autoSend', 'follow-ups': 'followUps', 'speak-replies': 'speakReplies', 'speak-typed': 'speakTyped', 'need-name': 'needName', 'listen-at-start': 'listenAtStart', 'push-to-talk': 'pushToTalk',
-  'local-first': 'localFirst', 'quick-model': 'quickModel', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'speaks-up': 'speaksUp', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
+  'local-first': 'localFirst', 'quick-model': 'quickModel', 'web-search': 'webSearch', 'save-history': 'saveHistory', 'use-memory': 'useMemory', 'keep-goals': 'keepGoals', 'use-recipes': 'useRecipes', 'use-commands': 'useCommands', 'learn-games': 'learnGames', 'coach-games': 'coachGames', 'check-updates': 'checkUpdates', 'speaks-up': 'speaksUp', 'sound-notices': 'soundNotices', nods: 'nods', 'recent-sound': 'recentSound', 'screen-glow': 'screenGlow', 'cursor-glow': 'cursorGlow', 'cursor-trail': 'cursorTrail',
 };
 let openedTab = 'overview';
 // Whether something on the pages was changed and not saved yet.
@@ -387,7 +387,7 @@ function loadPage() {
   if (openedTab === 'history') { if (shown('visual')) visualPage.load(); else showHistory(); }
   if (openedTab === 'ai' && shown('compare')) comparePage.load();
   if (openedTab === 'plugins') pluginPage.load();
-  if (openedTab === 'personal') { memoryPage.load(); recipePage.load(); pluginPage.load(); }
+  if (openedTab === 'personal') { memoryPage.load(); goalPage.load(); recipePage.load(); pluginPage.load(); }
   if (openedTab === 'connections') connectionPage.load();
   if (openedTab === 'games') gamePage.load();
   if (openedTab === 'about') { updatePage.load(); developerPage.load(); }
@@ -544,7 +544,7 @@ document.querySelector('.tabs').addEventListener('keydown', (event) => {
 });
 for (const button of document.querySelectorAll('[data-part]')) button.addEventListener('click', () => openPart(button.dataset.part));
 // These boxes belong to something that is kept at once, or only choose what is shown.
-const NOT_SAVED = '#part-compare, #part-visual, #part-recording, #tab-plugins, #tab-games, #dictionary, #history-find, #memory-text, #tab-connections';
+const NOT_SAVED = '#part-compare, #part-visual, #part-recording, #tab-plugins, #tab-games, #dictionary, #history-find, #memory-text, #goal-list, #tab-connections';
 for (const event of ['input', 'change']) form.addEventListener(event, ({ target }) => { if (!target.closest(NOT_SAVED)) setChanged(true); });
 new MutationObserver(showSaveBar).observe(byId('settings-result'), { childList: true, characterData: true, subtree: true });
 byId('discard-settings').addEventListener('click', () => { byId('settings-result').textContent = ''; renderPrefs(preferences); });

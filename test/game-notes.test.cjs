@@ -109,7 +109,7 @@ test('Only what the user says about the game is kept', (t) => {
   for (const text of ['stop', 'Okay, go on please!', 'faster faster', 'yes', 'keep going', 'play again', 'weiter', 'mach weiter', 'go left', 'text Anna that I am late', 'my password is hunter two', 'write to me at a@b.example', '', null, 7]) notes.heard(front, text);
   assert.equal(notes.of(front), null);
   for (const text of ['The red barrels explode', 'the red barels explode please', 'you can not stand on the red barrels', 'heal below 30 percent', 'heal below 50 percent', 'Blaue Türen brauchen einen Schlüssel']) notes.heard(front, text);
-  assert.deepEqual(notes.of(front).said, ['the red barels explode please', 'you can not stand on the red barrels', 'heal below 30 percent', 'heal below 50 percent', 'Blaue Türen brauchen einen Schlüssel']);
+  assert.deepEqual(notes.of(front).said, ['the red barels explode please', 'you can not stand on the red barrels', 'heal below 50 percent', 'Blaue Türen brauchen einen Schlüssel'], 'The newer one of two that answer the same question holds');
   notes.heard(front, 'x1 y '.repeat(200));
   assert.equal(notes.of(front).said.at(-1).length <= 200, true);
   for (let i = 0; i < 20; i++) notes.heard(front, 'room ' + i + ' has a chest');
@@ -188,4 +188,63 @@ test('The page can take out one entry, a game, or all', (t) => {
   notes.learn(front, { goal: 'win' });
   notes.clear();
   assert.deepEqual(new GameNotes(file).items, []);
+});
+
+test('a note with attack keys saved as jump keys, or with a whole remark as the meaning of a key, is put right', (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { GameNotes } = require('../src/game-notes.cjs');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-note-')), file = path.join(folder, 'n.json');
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const note = { id: 1, game: 'a/fight', name: 'Fight', move: { left: ['Left'], jump: ['X', 'C'] }, controls: [{ keys: 'X', from: 'ai' }, { keys: 'I', does: 'Okay, perfect. So now what I want you to do is', from: 'user' }], rules: [], said: [], byUser: [] };
+  fs.writeFileSync(file, JSON.stringify([note, { ...note, id: 2, game: 'a/other', move: { jump: ['Space', 'C'] } }]));
+  const [one, two] = new GameNotes(file).items;
+  assert.deepEqual([one.move.jump, one.move.left, one.controls.map(({ keys }) => keys), two.move.jump], [undefined, ['Left'], ['X'], ['Space', 'C']]);
+});
+
+test('what the user explained about a key at length is still there after a restart', (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { GameNotes } = require('../src/game-notes.cjs');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-note-')), file = path.join(folder, 'n.json'), front = { app: 'C:\\games\\fight.exe', title: 'Fight' };
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  new GameNotes(file).learn(front, { controls: [{ keys: 'Q', does: 'it is my shield and I use it when he hits me hard' }] }, 'user');
+  assert.match(new GameNotes(file).of(front).controls.find(({ keys }) => keys === 'Q').does, /shield/);
+});
+
+test('what is only true at the moment is no rule, and the same rule in other words takes the place of the older one', (t) => {
+  const file = fileFor(t), front = { app: 'Gloomvault' }, rulesOf = (...rules) => { const notes = new GameNotes(fileFor(t)); for (const one of rules) notes.learn(front, { rules: [one] }); return notes.of(front)?.rules ?? []; };
+  const passing = ['Currently in the lobby, not fighting.', 'Health is low, prioritize survival.', 'This is the lobby, not a match.', 'Continue as the knight.', 'Now in wave 3.', 'Start a fresh run.', 'We are still in the main menu.', 'The game is paused.', 'Keep going.', 'The player is waiting for a match right now.', 'Our HP is at 20.', 'The screen shows the title screen.'];
+  for (const one of passing) assert.deepEqual(rulesOf(one), [], one);
+  const lasting = ['When health is low, drink a potion.', 'Keep away from the edge.', 'The lobby has a door that starts a match.', 'Start a new round by pressing Enter.', 'Health refills between rounds.', 'This is a fight on a platform.', 'Spikes hurt.', 'Press R to restart.', 'It is over when the timer ends, if nobody won.'];
+  for (const one of lasting) assert.deepEqual(rulesOf(one), [one], one);
+  const keys = ['Controls: A and D move, W jumps, X attacks, C is special.', 'The keys are A/D to move, W to jump, X to attack, C for special.', 'Use A, D to move, W to jump, X to attack and C for special.'];
+  assert.deepEqual(rulesOf(...keys), [keys[2]]);
+  for (const two of [['Red coins give points.', 'Blue coins give points.'], ['Q does a heavy attack.', 'E does a heavy attack.'], ['The boss has 3 lives.', 'The boss has 5 lives.'], ['Touch the green doors.', 'Never touch the green doors.'], ['Stay on the left side of the bridge.', 'Stay on the right side of the bridge.']]) assert.deepEqual(rulesOf(...two), two);
+  // An older file is put right when it is read, and what the user said stays as it is.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify([{ id: 1, format: 2, game: 'gloomvault', name: 'Gloomvault', rules: [passing[0], keys[0], 'Spikes hurt.', passing[2], keys[1], keys[2]], said: ['health is low so be careful'] }]));
+  const [old] = new GameNotes(file).items;
+  assert.deepEqual([old.rules, old.said], [['Spikes hurt.', keys[2]], ['health is low so be careful']]);
+});
+
+test('Words of a menu are not pressed in a fight, and what names an ability still is', (t) => {
+  const notes = new GameNotes(fileFor(t)), of = (app) => rotation(notes.of({ app })).abilities.map(({ keys, when }) => keys + ' ' + when);
+  // Only a menu was read so far. The same key opens something there, so it is no ability here either.
+  notes.learn({ app: 'Mudfort' }, { controls: [{ keys: 'O', does: 'resume' }, { keys: 'O', does: 'send a sticker' }, { keys: 'N', does: 'champion' }, { keys: 'Q', does: 'spin attack' }] }, 'screen');
+  assert.deepEqual(of('Mudfort'), ['Q close', 'N learn']);
+  // Once it is known with what to fight, nothing is tried any more that only a page has named.
+  notes.learn({ app: 'Mudfort' }, { controls: [{ keys: 'X', does: 'heavy attack' }] }, 'ai');
+  notes.learn({ app: 'Mudfort' }, { controls: [{ keys: 'F', does: 'dash' }] }, 'screen');
+  assert.deepEqual(of('Mudfort'), ['Q close', 'X close', 'F far']);
+  // What the AI or the user has named is used all the same.
+  notes.learn({ app: 'Mudfort' }, { controls: [{ keys: 'N', does: 'champion' }] }, 'user');
+  assert.ok(of('Mudfort').some((one) => one.startsWith('N ')));
+});
+
+test('What was measured with wrong counts is taken out once, and what is measured since then stays', (t) => {
+  const file = fileFor(t), front = { app: 'mudfort' }, measured = { uses: 20, ahead: 0, up: 0, hits: 15 };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify([{ id: 1, format: 2, game: 'mudfort', name: 'Mudfort', goal: 'win', move: { jump: ['J', 'K'] }, said: ['the red one is me'], never: ['P'], byUser: [], controls: [{ keys: 'X', does: 'kick', from: 'ai', measured }, { keys: 'C', does: 'hits', from: 'seen', measured }, { keys: 'V', does: 'jumps up', from: 'seen', measured: { uses: 9, ahead: 0, up: 2 } }] }]));
+  const notes = new GameNotes(file), note = notes.of(front);
+  assert.deepEqual(note.controls, [{ keys: 'X', does: 'kick', from: 'ai' }, { keys: 'V', does: 'jumps up', from: 'seen' }]);
+  assert.deepEqual([note.goal, note.said, note.never, note.move.jump], ['win', ['the red one is me'], ['P'], ['J', 'K']]);
+  notes.saw(front, [{ keys: 'X', uses: 8, ahead: 0, up: 0, hits: 3 }], 'one');
+  assert.equal(new GameNotes(file).of(front).controls[0].measured.hits, 3);
 });

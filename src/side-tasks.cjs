@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { SIDE_TOOLS } = require('./protocol.cjs');
 const { USE_WINDOW } = require('./behind.cjs');
+const { TOOL: GOAL_TOOL } = require('./goals.cjs');
 
 // Tasks next to the one on the screen. There is one mouse, so work that needs the screen waits in line. Files, web lookups,
 // commands, and connections need none and run side by side.
@@ -37,7 +38,9 @@ const without = (text, marker) => text.replace(marker, ' ').replace(AROUND, '').
 const short = (text) => { const line = text.split('\n').at(-1).trim(); return line.length > 60 ? line.slice(0, 57).trimEnd() + '…' : line; };
 
 // What a request during a task is: a 'change' to it, a separate job 'beside' it or 'after' it, or 'ask' when it could be both.
-function placeOf(text, running, near = () => false) {
+// game: while a game is played, whether these words are about something outside of it. “Jump and hit at the same time” is a way to play, and no second job.
+function placeOf(text, running, near = () => false, game = null) {
+  if (game && !game.outside) return { where: 'change' };
   // "While you're at it" often goes on with the same work, so it decides nothing.
   const found = BESIDE.exec(text), during = found && !/\bat (?:it|this|that)$/i.test(found[0]), later = !found && AFTER.exec(text);
   const rest = found ? without(text, BESIDE) : later ? without(text, AFTER) : text.trim();
@@ -50,7 +53,8 @@ function placeOf(text, running, near = () => false) {
   if (kindOf(rest) === 'question' && !ABOUT_YOU.test(rest) && !SCREEN.test(rest)) return { where: 'beside', text: rest };
   const apart = near(rest, SEPARATE), same = near(rest, CHANGES);
   if (apart && !same) return { where: 'beside', text: rest };
-  return { where: APART.test(rest) && !same ? 'ask' : 'change', text: rest };
+  // A question in the middle of a round would take longer than the job.
+  return { where: APART.test(rest) && !same ? game ? 'beside' : 'ask' : 'change', text: rest };
 }
 
 // web: a browser is connected, so work on web pages needs no screen. Showing or playing something still does.
@@ -60,22 +64,26 @@ const usesScreen = (said, apps = [], web = false) => { const text = web ? said.r
 const needsFront = (text) => /\b(?:draw|paint|sketch|play|watch|drag|show me|on (?:my|the) screen|in front)\b/i.test(text);
 
 // Words about the tasks themselves: how many at once, what is running, and stopping one of them.
-function parseTaskTalk(raw, tasks = []) {
+// playing: a game is the task on the screen. What is to stop in it is mostly one thing of it, and “what are you doing” is a remark about how it goes.
+function parseTaskTalk(raw, tasks = [], { playing = false } = {}) {
   const text = raw.trim().replace(/[.!?]+$/, '').replace(/^(?:(?:hey|ok(?:ay)?|please|so|and|can you|could you|would you)[\s,]+)+/i, '').replace(/[\s,]+please$/i, '');
   const at = String.raw`(?: (?:at (?:a|the same|one) time|at once|in parallel|side by side|simultaneously|together))`;
   const many = new RegExp(String.raw`^(?:(?:you (?:can|may|should)|let yourself|i want you to|set|allow|run|do|handle|work on|limit|never|only|from now on|always|don.?t)\b[\w ,']*?)?(?:up to|at most|no more than|max(?:imum)?(?: of)?|only|more than|to|run|do|handle|allow|work on)? ?\b(\d{1,2}|${NUMBERS.slice(1).join('|')}) (?:ai |different |of your )?(?:tasks?|things?|jobs?|requests?)${at}$`, 'i').exec(text);
   if (many) { const count = Number(many[1]) || NUMBERS.indexOf(many[1].toLowerCase()); if (count) return { what: 'limit', count: Math.min(MOST, count) }; }
   if (!tasks.length) return null;
-  if (/^(?:what|which|how many|show|list|anything|is anything|are there|are you still)\b.*\b(?:running|working on|doing|in progress|waiting|in line|queued?|going on|tasks|busy with|up to)\b(?: (?:right )?now| at the moment| for me)?$/i.test(text) && text.split(/\s+/).length < 11) return { what: 'list' };
+  if (/^(?:what|which|how many|show|list|anything|is anything|are there|are you still)\b.*\b(?:running|working on|doing|in progress|waiting|in line|queued?|going on|tasks|busy with|up to)\b(?: (?:right )?now| at the moment| for me)?$/i.test(text) && text.split(/\s+/).length < 11 && !(playing && tasks.every(({ state }) => state === 'screen'))) return { what: 'list' };
   if (/^(?:stop|cancel|end|quit|abort|kill|drop) (?:everything|(?:all|every)(?: of)?(?: (?:them|it|the|my|your|those|running))*(?: (?:tasks?|jobs?))?|(?:the|both|your) (?:tasks|jobs))$/i.test(text)) return { what: 'stop-all' };
   if (/^(?:go on|carry on|continue|start|do|go ahead|move on)(?: with| to)? (?:the )?(?:next|waiting|other|rest|others)(?: (?:one|task|job|tasks|ones))?$/i.test(text) && tasks.some(({ state }) => ['held', 'paused', 'asks'].includes(state))) return { what: 'go-on' };
-  const [, said, noun] = /^(?:stop|cancel|end|quit|abort|kill|drop|forget(?: about)?|remove|skip|never ?mind)(?: working on| doing)? (?:the |that |my )?(.+?)( (?:task|job|one|thing|request))?$/i.exec(text) ?? [];
+  const [, said, named] = /^(?:stop|cancel|end|quit|abort|kill|drop|forget(?: about)?|remove|skip|never ?mind)(?: working on| doing)? (?:the |that |my )?(.+?)( (?:task|job|one|thing|request))?$/i.exec(text) ?? [];
   if (!said) return null;
+  // “Stop hitting the red one” in a game names no task.
+  const noun = playing && !/task|job|request/i.test(named ?? '') ? undefined : named;
   const place = { waiting: 'waiting', next: 'waiting', background: 'working' }[said.toLowerCase()];
   const found = place ? tasks.filter(({ state }) => (state === 'held' ? 'waiting' : state) === place).slice(0, 1)
     : tasks.map((task) => ({ task, hits: shared(said, task.text) })).filter(({ hits }) => hits && (noun || hits === wordsOf(said).size)).sort((a, b) => b.hits - a.hits)
       .filter(({ hits }, _, all) => hits === all[0].hits).map(({ task }) => task);
   // "Skip the round" and "drop the flag" are moves in the task on the screen, whatever words it began with.
+  if (playing && !noun && found[0]?.state === 'screen' && shared(said, found[0].text) < wordsOf(found[0].text).size) return null;
   if (!noun && found[0]?.state === 'screen' && /^(?:end|kill|drop|forget|remove|skip)\b/i.test(text)) return null;
   // Without the word "task", the words must fit exactly one of them.
   return found.length && (noun || found.length === 1) ? { what: 'stop', tasks: found, sure: !!noun } : null;
@@ -90,6 +98,10 @@ const JOB_NOTES = {
   name: 'job_notes', description: 'Keep notes for a long job: what is done, what comes next, and what you found out that you need later. They replace your earlier notes. The job can go on for hours, and after a break, a restart of the PC, or a full conversation you have only the request and these notes. So write them after each finished part of a job with many parts, and not for a short one.',
   schema: { type: 'object', properties: { notes: { type: 'string', maxLength: 6000 } }, required: ['notes'], additionalProperties: false },
 };
+
+// A job that belongs to a goal writes down once how far it is, and the goal gets what lasts longer than the job.
+const { done, next, state, finished } = GOAL_TOOL.schema.properties;
+const GOAL_NOTES = { ...JOB_NOTES, description: JOB_NOTES.description + ' The other fields go into the goal of the user: no passwords, numbers of accounts, or private content there.', schema: { ...JOB_NOTES.schema, properties: { ...JOB_NOTES.schema.properties, done, next, state, finished } } };
 
 // Why a job cannot go on right now although nothing is wrong with it, and when it is worth another try. Null for a real failure.
 const MINUTE = 60_000, LONGEST = 7 * 24 * 60 * MINUTE;
@@ -110,7 +122,7 @@ const FULL = /context (?:length|window|size)|maximum context|(?:prompt|input|con
 // the screen, or the session of another task. Questions to the user go through the real one, one after another.
 function deskOf(controller, task, { changed, needsScreen, behind, keep = () => {}, wait = delay }) {
   const desk = Object.create(controller), session = {
-    source: task.source, title: short(task.text), request: task.text, mode: 'control', spoken: task.spoken, pictures: task.pictures, abort: new AbortController(), log: [], done: [], began: Date.now(), desk,
+    source: task.source, title: short(task.text), request: task.text, mode: 'control', spoken: task.spoken, goal: task.goal, pictures: task.pictures, abort: new AbortController(), log: [], done: [], began: Date.now(), desk,
   };
   const never = () => { throw new Error('This task runs without the screen. Call needs_screen if it cannot go on without it.'); };
   return Object.assign(desk, {
@@ -147,10 +159,14 @@ function deskOf(controller, task, { changed, needsScreen, behind, keep = () => {
       return Object.getPrototypeOf(controller).runTool.call(desk, own, name, name === 'confirm' ? input : raw, signal, ...more);
     },
     // The tools of plugins and memory, and the way to the screen
-    withExit: (extra) => ({ ...extra, tools: [...extra?.tools ?? [], ...(behind ? [USE_WINDOW] : []), JOB_NOTES, NEEDS_SCREEN], run: async (name, args) => {
+    withExit: (extra) => ({ ...extra, tools: [...(extra?.tools ?? []).filter((tool) => tool.name !== GOAL_TOOL.name || !tool.schema.properties.done), ...(behind ? [USE_WINDOW] : []), session.goal ? GOAL_NOTES : JOB_NOTES, NEEDS_SCREEN], run: async (name, args) => {
       if (name === JOB_NOTES.name) {
         task.notes = String(args.notes ?? '').slice(0, 6000);
+        const { notes: _own, ...lasting } = args, { goal } = session;
+        if (goal) task.goal = goal;
         keep();
+        // The notes of the job are kept either way.
+        if (goal && Object.values(lasting).some((value) => value !== null && value !== undefined)) try { await extra.run(GOAL_TOOL.name, { ...lasting, goal }); } catch (error) { return { text: JSON.stringify({ kept: true, goal: error.message }) }; }
         return { text: JSON.stringify({ kept: true }) };
       }
       if (behind && name === USE_WINDOW.name) {
@@ -190,7 +206,7 @@ class SideTasks {
   // Jobs are kept in a file on this PC, so that they go on after a restart. Pictures are not, and neither is one that still has them.
   keep() {
     if (!this.file) return;
-    const jobs = this.tasks.filter(({ pictures }) => !pictures?.length).map(({ id, text, spoken, source, screen, done, notes, left, until, desk }) => ({ id, text, spoken, source, screen, done: [...desk?.session.progress?.effects ?? done].slice(-60), notes, left, until }));
+    const jobs = this.tasks.filter(({ pictures }) => !pictures?.length).map(({ id, text, spoken, source, screen, done, notes, left, until, desk, goal }) => ({ id, text, spoken, source, screen, goal, done: [...desk?.session.progress?.effects ?? done].slice(-60), notes, left, until }));
     try {
       fs.writeFileSync(this.file + '.new', JSON.stringify(jobs), { mode: 0o600 });
       fs.renameSync(this.file + '.new', this.file);
@@ -202,7 +218,7 @@ class SideTasks {
     let saved = [];
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* None, or not readable. Then there is nothing to go on with. */ }
     const jobs = (Array.isArray(saved) ? saved : []).filter((job) => typeof job?.id === 'string' && typeof job.text === 'string' && job.text.trim() && !this.tasks.some(({ id }) => id === job.id)).slice(0, 20)
-      .map(({ id, text, spoken, source, screen, done, notes, left, until }) => ({ id, text, spoken: !!spoken, source: String(source ?? ''), screen: !!screen, done: Array.isArray(done) ? done.filter((one) => typeof one === 'string') : [], notes: typeof notes === 'string' ? notes : '', left, until: Number(until) || 0, resumed: true }));
+      .map(({ id, text, spoken, source, screen, done, notes, left, until, goal }) => ({ id, text, ...(Number.isInteger(goal) && { goal }), spoken: !!spoken, source: String(source ?? ''), screen: !!screen, done: Array.isArray(done) ? done.filter((one) => typeof one === 'string') : [], notes: typeof notes === 'string' ? notes : '', left, until: Number(until) || 0, resumed: true }));
     this.tasks.push(...jobs);
     if (jobs.some(({ screen }) => screen)) this.held = true;
     this.next();
@@ -217,9 +233,9 @@ class SideTasks {
   get working() { return this.tasks.filter(({ desk, asks }) => desk && !asks).length; }
 
   // screen: it needs the mouse, or it was asked to come after what is running.
-  add({ text, spoken = false, source = '', pictures, screen = false, done = [] }) {
+  add({ text, spoken = false, source = '', pictures, screen = false, done = [], goal }) {
     if (this.tasks.length >= 20) throw new Error('20 tasks are waiting already. Wait until some are done, or stop some.');
-    const task = { id: randomUUID(), text, spoken, source, pictures, screen, done };
+    const task = { id: randomUUID(), text, spoken, source, pictures, screen, done, ...(goal && { goal }) };
     this.tasks.push(task);
     this.keep();
     if (screen && !this.controller.session) this.held = false;

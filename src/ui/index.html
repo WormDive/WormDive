@@ -21,6 +21,7 @@
   <script src="screen-diary.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="recipes.js" defer></script>
+  <script src="goals.js" defer></script>
   <script src="connections.js" defer></script>
   <script src="browser-link.js" defer></script>
   <script src="games.js" defer></script>
@@ -439,6 +440,14 @@
             <div class="row"><input id="memory-text" maxlength="300" placeholder="My notes are in Documents\Notes" aria-label="Something to remember"><button type="button" id="add-memory">Add</button></div>
             <p id="memory-note" class="hint" role="status"></p>
           </div>
+          <div id="goals" class="card group">
+            <div class="tab-head"><h3 id="goals-title" tabindex="-1">Goals that take days</h3><button type="button" id="clear-goals" class="plain remove">Clear goals</button></div>
+            <label class="check"><input id="keep-goals" type="checkbox"> Keep how far I am with things that take several days</label>
+            <div class="note"><p class="hint">Say “continue my taxes” or “where were we?”. It stays on this PC, and the AI gets a goal only when your request may be about it.</p><details class="help"><summary aria-label="More about goals">?</summary><p>WormDive notes the steps that are done, the next one, and what did not work. Before it goes on, it checks what the screen shows. It starts only when you ask. Passwords and numbers of accounts are left out.</p></details></div>
+            <div id="goal-list" class="group"></div>
+            <p id="goals-empty" class="empty">No goals yet. Ask for something that takes days, such as “help me move to a new apartment”.</p>
+            <p id="goals-note" class="hint" role="status"></p>
+          </div>
           <div class="card group">
             <h3 id="watch-before" tabindex="-1">What did I miss?</h3>
             <label class="check"><input id="diary-on" type="checkbox"> Keep a diary of the words on my screen, so that I can ask</label>
@@ -474,6 +483,11 @@
             <h3>What went wrong before</h3>
             <p class="hint">WormDive notes what failed in a task and what worked instead, so that it does not make the same mistake again. This needs no AI.</p>
             <ul id="setback-list" class="memory"></ul>
+          </div>
+          <div id="helped" class="card group" hidden>
+            <h3>Did it help?</h3>
+            <p class="hint">WormDive compares what an app shows before and after a task, such as how many messages are unread or whether a switch is on. Steps that changed nothing several times are not repeated. This needs no AI.</p>
+            <ul id="helped-list" class="memory"></ul>
           </div>
           <div id="lessons" class="card group" hidden>
             <div class="tab-head"><h3>What works in your apps</h3><button type="button" id="clear-lessons" class="plain remove">Delete all</button></div>

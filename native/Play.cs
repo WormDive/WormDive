@@ -370,32 +370,21 @@ internal static partial class Desktop
     }
 
     // Lets go before pressing, so that two moves never form a shortcut together, such as Ctrl from one and W from the next.
-    private static void HoldKeys(List<ushort> down, ushort[] wanted)
+    private static void HoldKeys(GameHands hands, ushort[] wanted)
     {
-        var inputs = new List<Input>();
-        for (int i = down.Count - 1; i >= 0; i--)
-        {
-            if (Array.IndexOf(wanted, down[i]) >= 0) continue;
-            inputs.Add(Key(down[i], 0, Extended(down[i]) | 2));
-        }
-        Send(inputs.ToArray());
-        down.RemoveAll(delegate(ushort key) { return Array.IndexOf(wanted, key) < 0; });
-        inputs.Clear();
+        Fingers.Up(hands, hands.Keys.FindAll(delegate(ushort key) { return Array.IndexOf(wanted, key) < 0; }));
+        hands.Keys.RemoveAll(delegate(ushort key) { return Array.IndexOf(wanted, key) < 0; });
         var added = new List<ushort>();
-        foreach (ushort key in wanted) if (!down.Contains(key)) { inputs.Add(Key(key, 0, Extended(key))); added.Add(key); }
-        // Noted first: if Windows takes only a part of it, everything is let go in the end.
-        down.AddRange(added);
-        Send(inputs.ToArray());
+        foreach (ushort key in wanted) if (!hands.Keys.Contains(key)) added.Add(key);
+        Fingers.Down(hands, added);
+        hands.Keys.AddRange(added);
     }
-
-    private static uint ButtonFlag(int bit) { return bit == 1 ? 2u : bit == 2 ? 8u : 32u; }
 
     // What a round holds down, and what it knows about the cursor.
     private sealed class GameHands
     {
         public readonly List<ushort> Keys = new List<ushort>();
         public int Buttons;
-        public bool Gone;
         public EvenMove Rest;
         public readonly CursorHold Hold = new CursorHold();
         public double Gain = 1, ExpectedX, ExpectedY;
@@ -406,33 +395,18 @@ internal static partial class Desktop
     private static void ReleaseButtons(GameHands hands, int wanted)
     {
         for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) != 0 && (wanted & bit) == 0)
-        { Send(Mouse(0, 0, 0, ButtonFlag(bit) << 1)); hands.Buttons &= ~bit; }
+        { Fingers.Up(hands, new[] { bit }); hands.Buttons &= ~bit; }
     }
 
     private static void PressButtons(GameHands hands, int wanted)
     {
-        // Noted first, as with the keys.
         for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) == 0 && (wanted & bit) != 0)
-        { hands.Buttons |= bit; Send(Mouse(0, 0, 0, ButtonFlag(bit))); }
+        { Fingers.Down(hands, new[] { bit }); hands.Buttons |= bit; }
     }
 
-    // One at a time, so that a key Windows refuses does not keep the others down. A refusal can pass, for example when a
-    // protected window was in front for a moment. Buttons come first, so that no click gets a shortcut of its own.
     private static void LetGoOfGame(GameHands hands)
     {
-        lock (hands)
-        {
-            hands.Rest = null;
-            for (int turn = 0; turn < 5; turn++)
-            {
-                if (turn > 0) Thread.Sleep(20);
-                for (int bit = 1; bit <= 4; bit <<= 1) if ((hands.Buttons & bit) != 0)
-                    try { Send(Mouse(0, 0, 0, ButtonFlag(bit) << 1)); hands.Buttons &= ~bit; } catch (InvalidOperationException) { }
-                for (int i = hands.Keys.Count - 1; i >= 0; i--)
-                    try { Send(Key(hands.Keys[i], 0, Extended(hands.Keys[i]) | 2)); hands.Keys.RemoveAt(i); } catch (InvalidOperationException) { }
-                if (hands.Buttons == 0 && hands.Keys.Count == 0) return;
-            }
-        }
+        lock (hands) { hands.Rest = null; hands.Keys.Clear(); hands.Buttons = 0; Fingers.Up(hands, true); }
     }
 
     private static Rectangle GameClient(IntPtr window)
@@ -504,11 +478,11 @@ internal static partial class Desktop
     {
         // Release old buttons before pressing keys, so two separate moves cannot accidentally form a shortcut.
         ReleaseButtons(hands, move.Buttons);
-        if (!move.UsesMouse) { HoldKeys(hands.Keys, move.Keys); return; }
+        if (!move.UsesMouse) { HoldKeys(hands, move.Keys); return; }
         Rectangle client = Rectangle.Intersect(area, GameClient(window));
         WatchGameCursor(hands);
         PointIntoGame(hands, window, client, version, request);
-        HoldKeys(hands.Keys, move.Keys);
+        HoldKeys(hands, move.Keys);
         int pressed = move.Buttons & ~hands.Buttons;
         int dx, dy;
         var even = new EvenMove(move.Dx, move.Dy, now, span);
@@ -531,7 +505,6 @@ internal static partial class Desktop
         {
             lock (hands)
             {
-                if (hands.Gone) throw new InvalidOperationException("Desktop control was stopped.");
                 if (next != null) { ApplyGameMove(next, hands, window, area, version, request, now, span); return true; }
                 int dx, dy;
                 hands.Rest.Take(now, all, out dx, out dy);
@@ -638,9 +611,6 @@ internal static partial class Desktop
         bool hid = false;
         var hands = new GameHands { Gain = MouseGain() };
         Rectangle place = GameClient(window);
-        // The app can end in the middle of a round, and then nothing below runs any more.
-        EventHandler leave = delegate { hands.Gone = true; LetGoOfGame(hands); };
-        AppDomain.CurrentDomain.ProcessExit += leave;
         var clock = new Stopwatch();
         timeBeginPeriod(1);
         ThreadPriority usual = Thread.CurrentThread.Priority;
@@ -705,7 +675,6 @@ internal static partial class Desktop
         finally
         {
             LetGoOfGame(hands);
-            AppDomain.CurrentDomain.ProcessExit -= leave;
             lock (PlayLock) playing = false;
             Thread.CurrentThread.Priority = usual;
             timeEndPeriod(1);

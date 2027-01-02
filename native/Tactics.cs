@@ -11,6 +11,8 @@ internal sealed class Feet
     private int side = 1;
     private bool steps, loaded = true;
     public int Backed, Reloads;
+    // How far it stays from what comes, in sizes of a figure
+    public double Room = 0.5;
 
     public Feet(PlayStyle style, int seed) { this.style = style; random = new Random(seed); }
 
@@ -114,7 +116,7 @@ internal sealed class Feet
                 foreach (Pilot.Course one in threats)
                 {
                     double gap = GapAt(one, goX, goY, me, ownX, ownY, time) / unit;
-                    if (gap < 0.5) cost += (gap <= 0 ? 9 : 4) * soon;
+                    if (gap < Room) cost += (gap <= 0 ? 9 : 4) * soon;
                 }
                 for (int i = 0; i < goals.Count; i++)
                 {
@@ -171,6 +173,17 @@ internal sealed class Bar
 {
     private readonly List<int> known = new List<int>();
     public double Share = -1, Lost;
+    private readonly List<double[]> drops = new List<double[]>();
+
+    // How much was lost in the last ten seconds, as a part of all of it. Call it after See.
+    public double Recent(double now)
+    {
+        double sum = 0;
+        if (Lost > noted + 0.001) { drops.Add(new[] { now, Lost - noted }); noted = Lost; if (drops.Count > 200) drops.RemoveRange(0, 100); }
+        foreach (double[] one in drops) if (now - one[0] < 10000) sum += one[1];
+        return sum;
+    }
+    private double noted;
 
     private static int Off(int a, int b) { return Math.Abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.Abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.Abs((a & 255) - (b & 255)); }
     private bool Knows(int color) { foreach (int one in known) if (Off(one, color) < 90) return true; return false; }
@@ -292,5 +305,71 @@ internal static class Rehearsal
             else if (any) { seen++; if (hit && (act.Down || fire == Pilot.Fire.None)) on++; }
         }
         return fire == Pilot.Fire.Tap ? score : seen > 0 ? on * 100 / seen : 0;
+    }
+}
+
+// Whether the keys for walking move anything: the own figure, or the whole picture where the view follows it. Ways are flags: 1 left, 2 right,
+// 4 up, and 8 down.
+internal sealed class Footing
+{
+    private const int Parts = 320, Most = 40;
+    private int ways, hadId;
+    private double since, firstAt, hadX, hadY, down, with;
+    private bool had;
+    private double[] columns, rows;
+
+    public void Press(int flags, double now) { if (flags == ways) return; ways = flags; since = now; columns = null; }
+
+    // Whether it is worth looking now. A picture shows a key a moment later.
+    public bool Due(double now) { return ways != 0 && now - since > 120 && (columns == null || now - firstAt > 200); }
+
+    // me: the own figure, or null when nobody sees it
+    public void Look(Func<int, int, int> at, int wide, int high, Pilot.Course? me, double now)
+    {
+        double[] across = Along(at, wide, high, true), along = Along(at, wide, high, false);
+        double passed = now - firstAt;
+        if (columns != null && passed < 700)
+        {
+            int x = (ways >> 1 & 1) - (ways & 1), y = (ways >> 3 & 1) - (ways >> 2 & 1);
+            bool moved = me != null && had && me.Value.Id == hadId && ((me.Value.X - hadX) * x > me.Value.W * 0.1 || (me.Value.Y - hadY) * y > me.Value.H * 0.1);
+            // When the view goes right, everything in it goes left.
+            moved = moved || x != 0 && Shift(columns, across) * x < 0 || y != 0 && Shift(rows, along) * y < 0;
+            if (x != 0 || y != 0) { down += passed; if (moved) with += passed; }
+            if (down > 10000) { down /= 2; with /= 2; }
+        }
+        columns = across; rows = along; firstAt = now; had = me != null;
+        if (had) { hadX = me.Value.X; hadY = me.Value.Y; hadId = me.Value.Id; }
+    }
+
+    // Null: nobody knows yet.
+    public bool? Moves { get { return with >= 400 && with >= down * 0.25 ? true : down >= 3000 && with < down * 0.1 ? (bool?)false : null; } }
+
+    private static double[] Along(Func<int, int, int> at, int wide, int high, bool across)
+    {
+        var line = new double[Parts];
+        for (int i = 0; i < Parts; i++) for (int k = 0; k < 12; k++)
+        {
+            double one = (i + 0.5) / Parts, other = 0.15 + 0.7 * k / 11;
+            int color = across ? at((int)(one * wide), (int)(other * high)) : at((int)(other * wide), (int)(one * high));
+            line[i] += ((color >> 16 & 255) + (color >> 8 & 255) + (color & 255)) / 36.0;
+        }
+        return line;
+    }
+
+    private static double Apart(double[] one, double[] other, int step)
+    {
+        double sum = 0;
+        for (int i = Most; i < Parts - Most; i++) sum += Math.Abs(one[i] - other[i + step]);
+        return sum / (Parts - 2 * Most);
+    }
+
+    // How far the picture went, or 0 when it only changed
+    private static int Shift(double[] one, double[] other)
+    {
+        double still = Apart(one, other, 0), least = still * 0.6;
+        int best = 0;
+        if (still < 1) return 0;
+        for (int step = -Most; step <= Most; step++) { double apart = Apart(one, other, step); if (apart < least) { least = apart; best = step; } }
+        return best;
     }
 }

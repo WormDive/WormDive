@@ -58,7 +58,7 @@ internal static class Machine
             case "mixer": return SoundState.Mixer(request);
             case "inputs": return SoundState.Inputs();
             case "power": return Power.Do(request);
-            case "programs": case "endProgram": case "priority": case "taskbar": case "services": return Programs.Do(request);
+            case "programs": case "endProgram": case "priority": case "taskbar": case "services": case "running": case "show": return Programs.Do(request);
             case "opener": return Openers.Of((System.Collections.IEnumerable)request["types"]);
             case "registered": return Openers.Registered();
             case "installed": return Installed.List((bool)request["sizes"]);

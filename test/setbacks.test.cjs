@@ -117,6 +117,22 @@ test('a failed step is told with what worked before, and later mended at once', 
   assert.equal(notes.list().length, 0);
 });
 
+test('a task learns no recipe when its last step failed, and none that is used at once after a failed one', async () => {
+  const { Recipes } = require('../src/recipes.cjs'), { Skills } = require('../src/skills.cjs');
+  const task = async (...lists) => {
+    const { controller, session } = await desk(book(), ['Configure', 'Canvas']);
+    for (const steps of lists) await controller.runTool(session, 'run_plan', { steps });
+    controller.stop();
+    const skills = new Skills('');
+    skills.save = async () => {};
+    return new Recipes(skills).learn({ request: 'set up the canvas', done: session.done, front: 'krita', detourAt: session.detourAt });
+  };
+  assert.equal(await task([click('Canvas'), click('Zebra')]), null);
+  assert.equal(await task([click('Zebra')], [click('Configure')], [click('Canvas'), click('Zebra')]), null, 'What counts is the last one');
+  assert.equal((await task([click('Zebra')], [click('Configure'), click('Canvas')])).ready, false);
+  assert.equal((await task([click('Configure'), click('Canvas')])).ready, true);
+});
+
 test('a tool that fails brings along what helped before, in the same answer and without another call', async () => {
   const notes = book(), asks = [];
   notes.settle({ request: 'x y z', tried: [{ ...asked('run_command', { command: 'foo' }), why: 'It ended with error 1.' }, asked('run_command', { command: 'bar' })] });

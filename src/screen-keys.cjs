@@ -1,4 +1,5 @@
 const { gameKey } = require('./protocol.cjs');
+const { givesUp } = require('./risk.cjs');
 
 // Which keys a game has and what they do, from the words on its screen, and when something like that helps, from what it is called.
 // play-plan.cjs reads what a person or the AI says about keys. Here it is what a game writes on its screen, without sentences and with reading mistakes.
@@ -71,11 +72,13 @@ const OTHERS = anyOf('move*, walk*, run, sprint*, crouch*, sneak*, prone, slid*,
 const MENU = anyOf('menu*, pause*, unpause, resume, quit*, exit*, settings, options, again, retry, restart*, replay, rematch, continue, respawn*, lobby, leave*, shop*, store, buy*, purchas*, sell*, trade, trading, inventory, backpack, bag, map, minimap, quest*, journal, log, skill tree, talent*, chat*, say, whisper, talk*, scoreboard, leaderboard, scores, help, screenshot, craft*, equipment, loadout, ready up, vote*, claim*, accept, decline, confirm*, cancel*, skip*, surrender, give up, forfeit, emote*, console, erneut, nochmal, neustart*, weiter, beenden, verlassen, einstellungen, optionen, kaufen, verkaufen, inventar, karte, de nuevo, otra vez, reintentar, reiniciar, continuar, salir, tienda, comprar, vender, inventario, mapa, ajustes, recommencer, rejouer, reessayer, continuer, quitter, boutique, acheter, inventaire, carte, parametres, меню, пауза, заново, выход, инвентарь, карта, メニュー, もう一度, 続ける, 终了, 菜单, 重新开始, 继续, 背包, 地图, 메뉴, 다시');
 // Words that mean a menu only when nothing else of a game follows: “start”, but not “start engine”.
 const MENU_ALONE = /^(?:(?:go )?back|start|begin|next|select|play|close|save|load|return|ready|ok(?:ay)?|yes|no|zuruck|atras|volver|retour|starten|jugar|jouer|spielen)(?:\s+(?:to\b.*|(?:the |a |new )*(?:game|round|level|match|run|race|wave|stage|mission|playing)))?$/;
-const LOSES = /^(?:drop|discard)(?:\s+(?:the |your |held )*(?:items?|weapon|gun|all))?$|\b(?:throw away|discard|self.?destruct|suicide|log ?out|disconnect|delete)\b/;
+const LOSES = /\b(?:discard|self.?destruct|suicide|log ?out|disconnect|delete)\b/;
 
 const plain = (does) => fold(typeof does === 'string' ? does : '').trim();
 const inMenu = (does) => { const text = plain(does); return MENU.test(text) || MENU_ALONE.test(text); };
-const canHarm = (does) => inMenu(does) || LOSES.test(plain(does));
+// Selling, dropping, and destroying what one has is told by its meaning. “Drop down” and “destroy the tower” are moves.
+const losesThings = (does) => !!plain(does) && (LOSES.test(plain(does)) || !!givesUp(does));
+const canHarm = (does) => inMenu(does) || losesThings(does);
 const fits = (pattern) => (does) => pattern.test(plain(does));
 const reloads = fits(RELOAD), jumps = (does) => JUMP.test(plain(does)) && !/attack|slash|kick|slam/.test(plain(does));
 
@@ -92,6 +95,10 @@ function helpsWhen(does) {
   if (last === 'far' && OFF.test(text)) return 'danger';
   return last === 'hurt' && HARMS.test(text) ? 'far' : last;
 }
+// What looks, stands, opens, or changes what one holds helps at one moment only. Pressed again and again it does harm.
+const TURNS = anyOf('change view, change camera, switch view, switch camera, toggle view, toggle camera, camera, perspective, look behind, flashlight, torch, emote*, ping, horn, door*, enter, exit, drop, stance, shoulder');
+// Whoever says when it helps knows such a key, but what is sold or destroyed is gone at any moment. A bare “destroy” can also be an attack.
+const onceOnly = ({ does, when }) => when && when !== 'menu' ? !!givesUp(does, { alone: when === 'learn' }) : !when && !!plain(does) && (losesThings(does) || !helpsWhen(does)) && (canHarm(does) || OTHERS.test(plain(does)) || TURNS.test(plain(does)));
 const known = (does) => !!plain(does) && (inMenu(does) || !!helpsWhen(does) || [JUMP, RELOAD, OTHERS].some((one) => one.test(plain(does))));
 
 // The names of keys as they are written on screens, also in other languages and as they are often misread.
@@ -143,7 +150,7 @@ function inLine(text) {
     if (!part) continue;
     const moves = MOVES.exec(low);
     if (moves) {
-      const rest = (low.slice(0, moves.index) + ' ' + low.slice(moves.index + moves[0].length)).replace(/^\s*(?:use|press|with|mit)\s/, ' '), moving = MOVING.test(rest);
+      const rest = (low.slice(0, moves.index) + ' ' + low.slice(moves.index + moves[0].length)).replace(/^\s*(?:use|press|with|mit)\s/, ' '), moving = MOVING.test(rest) && !/\b(?:camera|view|kamera|ansicht|camara|map|cursor|menu)\b/.test(rest);
       if (moving || moves[1] && !doing(rest)) for (const [key, way] of PLACES[moves[1]?.[0] ?? 'a']) add(key, 'move ' + way, 'sure', 'move');
       // “Arrows 12” is what the bow has left.
       if (moving || moves[1]) continue;
@@ -348,4 +355,4 @@ function hintsFrom(lines) {
   return list.filter((one) => one.does || !list.some((other) => other.keys === one.keys && other.does)).slice(0, 30);
 }
 
-module.exports = { hintsFrom, keyName, windowsKey, keysOf, helpsWhen, inMenu, canHarm, jumps, reloads, known, fold };
+module.exports = { hintsFrom, keyName, windowsKey, keysOf, helpsWhen, inMenu, onceOnly, canHarm, jumps, reloads, known, fold };

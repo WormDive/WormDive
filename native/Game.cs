@@ -25,8 +25,12 @@ internal static partial class Desktop
         public PlayStyle Style;
         // What to go for, the health bar, and the time can change while it plays. What was found out about the view and the targets stays.
         public Action<Dictionary<string, object>> Change;
+        // What is around the figure, and a key for what a prompt offers. See src/play-loot.cjs.
+        public Func<Dictionary<string, object>, object> Around;
         // Points that were read from the screen: how many, and how long ago they may have come
         public Action<double, double> Gain;
+        // Abilities for which there is not enough of what they cost, by their names
+        public Action<List<string>> Hold;
         // The pilot of a play with the mouse, for what is learned from its shots
         public Pilot Aims;
         public Rectangle Whole;
@@ -76,7 +80,7 @@ internal static partial class Desktop
         {
             if (rule.Do != was.Do || !SameKeys(rule, was)) continue;
             // A key that stays down must not be let go for a moment.
-            if (was.Down) { rule.Down = true; rule.Release = was.Release; was.Down = false; }
+            if (was.Down) { Fingers.Pass(was, rule); rule.Down = true; rule.Release = was.Release; was.Down = false; }
             rule.Next = Math.Max(rule.Next, Math.Min(was.Next, Clock.ElapsedMilliseconds + rule.Cooldown));
         }
         now.Rules = next;
@@ -92,7 +96,7 @@ internal static partial class Desktop
         return true;
     }
 
-    private static void Release(List<Rule> rules) { foreach (Rule rule in rules) if (rule.Down) Press(rule, false); }
+    private static void Release(List<Rule> rules) { foreach (Rule rule in rules) Drop(rule); Fingers.Settle(); }
 
     private static void Forget(List<Rule> rules)
     {
@@ -298,6 +302,13 @@ internal static partial class Desktop
             output.PixelOffsetMode = PixelOffsetMode.Half;
             output.DrawImage(source, new Rectangle(0, 0, target.Width, target.Height));
         }
+    }
+
+    // A part of the picture that the AI had, or of the screen as it is now
+    private static void SeenBefore(Dictionary<string, object> request, Rectangle bounds, Rectangle box, Bitmap target)
+    {
+        if (request.ContainsKey("picture") && request["picture"] != null) { FromPicture(request, bounds, box, target); return; }
+        using (Graphics reader = Graphics.FromImage(target)) Grab(reader, target, box.Location, box.Size);
     }
 
     private static Color SeenColor(Dictionary<string, object> request, Rectangle bounds, Point point)

@@ -63,7 +63,8 @@ internal static partial class Desktop
         private static List<Target> Wanted()
         {
             var request = new Dictionary<string, object> { { "targets", new object[] { new Dictionary<string, object> { { "kind", 0 }, { "color", "#D02020" } } } } };
-            return TargetsOf(request, new Rectangle(0, 0, Wide, High), new Rectangle(0, 0, Wide, High), null);
+            var all = new Rectangle(0, 0, Wide, High);
+            return TargetsOf(request, all, all, all, null);
         }
 
         // known: how the view turns is known from the last time, so nothing is measured at first. bare: the look of things is left out.

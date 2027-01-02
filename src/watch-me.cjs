@@ -27,7 +27,7 @@ const RISKS = [
   ['buy', /kaufen|bezahlen|bestellen|zahlungspflichtig|acheter|payer|commander|comprar|pagar|acquista|ordina|kopen|betalen|zapłać|купить|оплатить|satın al|購入|支付|购买|check ?out|^(?:place )?order\b|book now|confirm (?:booking|transfer)/iu],
   ['delete', /löschen|entfernen|supprimer|effacer|eliminar|borrar|excluir|apagar|verwijderen|usuń|ta bort|удалить|削除|删除|삭제|move to (?:the )?(?:trash|recycle bin|bin)|^(?:remove|trash|elimina)(?!\p{L})/iu],
 ];
-const VERBS = { send: 'send or publish something', buy: 'pay or order something', delete: 'delete something', account: 'change an account or accept terms' };
+const VERBS = { send: 'send or publish something', buy: 'pay or order something', delete: 'delete something', account: 'change an account or accept terms', part: 'sell, drop, or destroy something' };
 
 const plain = (text) => String(text ?? '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
 const alike = (a, b) => plain(a).toLowerCase() === plain(b).toLowerCase();

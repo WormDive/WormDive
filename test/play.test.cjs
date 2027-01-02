@@ -214,8 +214,10 @@ test('a game is in mind while it is in front, named, or was just played', async 
   assert.equal(await controller.gameInMind('open Star Miner and wait', { opens: true }), true);
   known.of = () => [];
   assert.equal(await controller.gameInMind('do it'), false);
-  controller.playedAt = Date.now() - 60_000;
+  Object.assign(controller, { playedAt: Date.now() - 60_000, playedIn: controller.gameKey(await controller.behindOwn()) });
   assert.equal(await controller.gameInMind('do it'), true);
+  controller.playedIn = 'another window';
+  assert.equal(await controller.gameInMind('do it'), false, 'What was played elsewhere says nothing about this window');
   controller.playedAt = Date.now() - 3_600_000;
   assert.equal(await controller.gameInMind('do it'), false);
 });
@@ -229,15 +231,16 @@ test('a figure that runs forward by itself needs only its keys', async () => {
   assert.match(trouble({ seconds: 9, dodged: 0 }, { how: 'keys', runs: true }), /runs forward/);
 });
 
-test('a place on the screen is no goal for a figure, and too many keys are no mistake', async () => {
+test('a place on the screen stands for who is there, and too many keys are no mistake', async () => {
   const task = table(), place = { atX: 700, atY: 500 }, keys = { left: ['A'], right: ['D'], quick: ['C', 'X', 'V'] };
-  assert.match((await task.play({ how: 'keys', target: [place], me: place, keys })).leftOut, /fixed place/);
-  assert.deepEqual([task.sent('playFor')[0].moving, task.sent('playFor')[0].targets.length], [true, 1]);
+  assert.match((await task.play({ how: 'keys', target: [place], me: place, keys })).leftOut, /who or what stands there now/);
+  assert.deepEqual([task.sent('playFor')[0].moving, task.sent('playFor')[0].targets], [true, [{ ...place, pick: true, kind: 0 }, { ...place, kind: 2 }]]);
   await task.controller.playing(task.session).stop();
   task.asked.length = 0;
   await task.play({ how: 'keys', target: [red], me: { color: '#00ff00' }, fire: 'tap', fireWith: 'J', keys });
   const [sent] = task.sent('playFor');
-  assert.deepEqual([sent.act, sent.fire, sent.fireKeys], [['C', 'X'], 'tap', ['J']]);
+  // Two keys at once are no jump. They are used beside the attack, and do not take its place.
+  assert.deepEqual([sent.act, sent.fire, sent.fireKeys, sent.abilities.buttons], [undefined, 'tap', ['J'], [['C'], ['X']]]);
   await task.controller.playing(task.session).stop();
 });
 

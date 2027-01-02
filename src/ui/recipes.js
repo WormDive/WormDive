@@ -17,18 +17,29 @@ const recipePage = (() => {
     about: wrong ? ' was not what you wanted' : ' did not work. ' + (worked.length ? 'Instead: ' + worked.map(inWords).join(', ') : place ? 'A click on the place in the picture did' : 'Nothing else was found yet'),
   });
 
-  function render(all) {
-    const items = all.filter((item) => !item.setback), failed = all.filter((item) => item.setback);
-    byId('setback-list').replaceChildren(...failed.map((item) => {
-      const { name, about } = setback(item), row = document.createElement('li'), text = document.createElement('span');
+  const help = ({ name, steps, helped, tries, failed, standing }) => ({
+    name: steps.map(inWords).join(', '),
+    about: (tries ? ' changed “' + name + '” ' + helped + ' of ' + tries + (tries === 1 ? ' time' : ' times') : ' for “' + name + '” stopped halfway ' + failed + (failed === 1 ? ' time' : ' times')) + (standing === 'doubtful' ? ', so it is not repeated' : ''),
+  });
+
+  // One of the lists of what was noted, each with a button that removes it. It only shows when there is something in it.
+  function notes(list, card, items, words, what) {
+    byId(list).replaceChildren(...items.map((item) => {
+      const { name, about } = words(item), row = document.createElement('li'), text = document.createElement('span');
       text.append(name, Object.assign(document.createElement('small'), { className: 'muted', textContent: about }));
       const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'plain remove', textContent: 'Remove' });
       remove.setAttribute('aria-label', 'Remove “' + name + '”');
-      remove.addEventListener('click', () => act({ what: 'remove-setback', id: item.id }));
+      remove.addEventListener('click', () => act({ what, id: item.id }));
       row.append(text, remove);
       return row;
     }));
-    byId('setbacks').hidden = !failed.length;
+    byId(card).hidden = !items.length;
+  }
+
+  function render(all) {
+    const items = all.filter((item) => !item.setback && !item.help);
+    notes('setback-list', 'setbacks', all.filter((item) => item.setback), setback, 'remove-setback');
+    notes('helped-list', 'helped', all.filter((item) => item.help), help, 'remove-help');
     byId('recipe-list').replaceChildren(...items.map((item) => {
       const row = document.createElement('li'), about = document.createElement('span');
       about.append(item.name, Object.assign(document.createElement('small'), { className: 'muted', textContent: item.say ? item.means ? ' means “' + item.means + '”' : ' goes to the AI' : ' ' + item.steps + (item.steps === 1 ? ' step, ' : ' steps, ') + state(item) }));

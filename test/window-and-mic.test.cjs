@@ -7,7 +7,8 @@ const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { setTimeout: delay } = require('node:timers/promises');
 const { VoiceInput, VoiceDraft, VoiceLine, SAMPLE_RATE, MAX_SECONDS } = require('../src/voice-input.cjs');
-const { parseFollowUp, parseSignal } = require('../src/wake-phrase.cjs');
+const { parseFollowUp, parseSignal, parseWake } = require('../src/wake-phrase.cjs');
+const { stopsPlay } = require('../src/play-words.cjs');
 
 function controllerFixture(mode) {
   const calls = [];
@@ -144,11 +145,11 @@ test('a recording can follow a command that is already running but cannot replac
 function voiceMain({ session = null, autoSend = true, fails = () => false } = {}) {
   const source = readFileSync(path.join(__dirname, '..', 'src', 'main.cjs'), 'utf8').replaceAll('\r\n', '\n');
   const part = (from, to) => { const at = source.indexOf(from), end = source.indexOf(to, at); assert.ok(at >= 0 && end > at, from); return source.slice(at, end); };
-  const words = ['first words'], sent = [], composed = [], errors = [], gates = [], controller = { session, stops: 0, pauses: 0, reportError: (text) => text && errors.push(text), stop() { this.stops++; } };
+  const words = ['first words'], sent = [], composed = [], errors = [], gates = [], controller = { session, stops: 0, pauses: 0, reportError: (text) => text && errors.push(text), stop() { this.stops++; }, playing: () => null, letGo() {} };
   const world = {
     controller, VoiceLine, settings: { autoSend, wakeWord: 'WormDive' }, voiceDraft: new VoiceDraft(), voiceInput: new VoiceInput(async (audio) => words[audio.byteLength / 4 / SAMPLE_RATE - 1]), talkEarly: null, voiceMode: 'control', submitting: false, talkBegan: 0,
-    parseFollowUp, signalOf: parseSignal, obey: (what) => { if (what !== 'pause' || !controller.session) return false; controller.pauses++; return true; }, withoutNods: (text) => text, showReply() {}, openComposer: async () => composed.push(world.voiceDraft.current.text),
-    quickModel: { prepare() {} }, localSpeech: { prepare() {} }, replyVoice: { prepare() {} }, warmAi() {}, Date, Promise,
+    parseFollowUp, parseWake, stopsPlay, signalOf: parseSignal, obey: (what) => { if (what !== 'pause' || !controller.session) return false; controller.pauses++; return true; }, withoutNods: (text) => text, showReply() {}, openComposer: async () => composed.push(world.voiceDraft.current.text),
+    quickModel: { prepare() {} }, localSpeech: { prepare() {} }, replyVoice: { prepare() {} }, warmAi() {}, peekAhead() {}, Date, Promise,
     async submitPrompt({ text, draftId }) {
       if (world.submitting) throw new Error('A request is already starting.');
       world.submitting = true;
@@ -163,7 +164,7 @@ function voiceMain({ session = null, autoSend = true, fails = () => false } = {}
       } catch (error) { world.voiceDraft.settle(draft, false); throw error; } finally { world.submitting = false; }
     },
   };
-  runInNewContext(part('const voiceLine = ', '\n') + '\n' + part('async function finishVoice(', '// While hands-free is on, a change') + '\nfunction begin(id) { switch (0) { ' + part("case 'voice-start': {", "case 'voice-ready'").replace("case 'voice-start'", 'case 0') + ' } }', world);
+  runInNewContext(part('const inGame = ', '// Whether words during a game are about') + part('const voiceLine = ', '\n') + '\n' + part('async function finishVoice(', '// While hands-free is on, a change') + '\nfunction begin(id) { switch (0) { ' + part("case 'voice-start': {", "case 'voice-ready'").replace("case 'voice-start'", 'case 0') + ' } }', world);
   const start = () => { const id = world.begin(7); world.voiceInput.ready(7, id); return id; };
   // Which words are meant goes by the length, so each recording has its own.
   const finish = (id, text, prefix = '') => { const at = words.indexOf(text) + 1 || words.push(text); return world.finishVoice(7, { id, audio: new Float32Array(SAMPLE_RATE * at).buffer, prefix }); };

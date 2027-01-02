@@ -1,5 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older } = require('./protocol.cjs');
+const { desktopTools, jsonSchema, ownInstructions, talkInstructions, workInstructions, special, older, wholeJob } = require('./protocol.cjs');
 const { doubtIn, TELLS } = require('./remarks.cjs');
 const { GOES_ON } = require('./playing.cjs');
 const { missingFile } = require('./proof.cjs');
@@ -14,6 +14,7 @@ const { version } = require('../package.json');
 const { describeLocal } = require('./local-servers.cjs');
 const { followMessages, readAnswer, EarlyPlan } = require('./answer-stream.cjs');
 const { Ahead } = require('./ahead.cjs');
+const { likeness } = require('./word-sense.cjs');
 const { inShort, reached, REFUSED } = require('./more-tools.cjs');
 
 // cacheKey: requests with the same one go to the server that still knows how they begin. It says nothing about the person.
@@ -68,8 +69,8 @@ const BLIND_NOTE = ' You cannot see images. Screens reach you as text only. Use 
 // A tool with a short description always goes along: leaving it out would save less than the cache that a change costs.
 // A tool that comes from outside with the mark now is only there for this request, so it stands at the end as well.
 // alike: tells whether the request is about the same as some examples, in whatever words. passing: tools that are only there for this request.
-const ABOUT = { hearing: 'To hear what was just said on this PC', connections: 'For the APIs, servers, and mailboxes of the user', web: 'To read and use web pages and tabs of the browser', drawing: 'To draw or paint', games: 'For games, fast movement, and recognizing things in a game',
-  watching: 'To tell the user or do something when something happens later', diary: 'To look up what was on the screen before', pictures: 'To make a finished picture, photo, or logo' };
+const ABOUT = { hearing: 'For what was just said on this PC', connections: 'For APIs, servers, and mailboxes', web: 'For web pages and browser tabs', drawing: 'To draw or paint', games: 'For games, and to recognize things in them',
+  watching: 'To tell or act when something happens later', diary: 'For what was on the screen before', pictures: 'To make a finished picture, photo, or logo' };
 const SHORT = 700;
 const inputOf = ({ name, schema }) => name + '(' + Object.keys(schema.properties ?? {}).map((field) => field + (schema.required?.includes(field) ? '' : '?')).join(', ') + ')';
 // How likely a kind of work has to be for its tools to go along. A call that is missing one costs several seconds and a needless group
@@ -85,13 +86,43 @@ const ENOUGH_FOR = {
   talk: new Set(['observe', 'recent_sound', 'recent_screen', 'remember']),
   game: new Set(['observe', 'run_plan', 'click', 'press_keys', 'confirm', 'play', 'walk', 'learn_object', 'find_objects', 'remember']),
 };
+// What somebody has in a game lies in bags and shops, which are dragged, scrolled, and clicked by place. The others need none of that.
+const HANDS = new Set(['move', 'drag', 'scroll', 'perform_steps']);
+const THINGS = new RegExp(String.raw`\b(?:inventor(?:y|ies)|backpacks?|bags?|stash|gear|armou?r|equip(?:ment|ped)?|unequip|loot|junk|shops?|vendors?|merchants?|traders?|sell(?:ing)?|salvage|dismantle|craft(?:ing)?|upgrades?|hot ?bar|slots?|skill (?:points?|tree)|talents?|potions?|items?|drag|scroll|inventar|rucksack|ausrüstung|rüstung|verkauf\w*|händler|inventario|mochila|armadura|equip[oa]|vend[ea]\w*|tienda|inventaire|équipement|armure|vend(?:re|s)|boutique)\b`, 'iu');
+const WITH_THINGS = ['sell my junk', 'put on the best armor', 'sort my bag', 'get better gear', 'buy something useful at the shop', 'spend my gold', 'move that into my stash', 'combine these two items', 'level me up and spend the points', 'swap my helmet for the new one'];
 // These go along with any other work.
-const BESIDE = new Set(['hearing', 'watching', 'diary', 'notes', 'guides']);
-const AROUND_A_GAME = new Set(['games', 'hearing', 'watching', 'diary', 'web']);
+const BESIDE = new Set(['hearing', 'watching', 'diary', 'notes', 'guides', 'comparing']);
+const AROUND_A_GAME = new Set(['games', 'hearing', 'watching', 'diary', 'web', 'comparing']);
+
+// Things that lie outside of any game. With a game in front, a request that names one of these, or something close to it, is about other work. Its other words
+// do not tell: “turn it up” and “find the next one” can be about both. A menu is no restaurant and to play is no playlist, so close has to be really close.
+const OUTSIDE = ('email mailbox message song music playlist album podcast video file folder document spreadsheet budget pdf photo printer invoice bill calendar schedule appointment meeting birthday alarm timer countdown reminder '
+  + 'weather browser website tab wifi bluetooth brightness calculator software download flight hotel restaurant grocery homework landlord mother brother teacher').split(' ');
+const SAME_THING = 0.65;
+let outside = null;
+// chances: how likely each kind of work is. What sounds like playing is never taken for something else, because a game can have messages and songs too.
+function besidesGame(text, sense, chances) {
+  if (!sense || chances?.games >= LIKELY || special.games.fits.test(text.replace(/\bplay\w*/gi, ''))) return false;
+  // The timer and the song are mostly those of the game. A timer is one to set, and my song is one to hear.
+  text = text.replace(/\bthe (?:timer|alarm|countdown|song|music)\b/gi, '');
+  if (outside?.sense !== sense) outside = { sense, things: OUTSIDE.map((thing) => sense.of(thing)).filter(Boolean) };
+  return [...new Set(text.toLowerCase().match(/[\p{L}]{3,}/gu))].some((word) => { const of = sense.of(word); return of && outside.things.some((thing) => likeness(of, thing) >= SAME_THING); });
+}
+// Most requests never agree to a whole job at once, so they do not carry that field.
+const shorter = new WeakMap();
+function withoutJob(tool) {
+  if (tool.name !== 'confirm' || !tool.schema?.properties?.job) return tool;
+  if (!shorter.has(tool)) { const { job, ...properties } = tool.schema.properties; shorter.set(tool, { ...tool, schema: { ...tool.schema, properties } }); }
+  return shorter.get(tool);
+}
+
 // earlier: what the user said before, newest first. It only counts when the request itself names no kind of work, as in “do it again”.
 // chances: how likely each kind of work is by the meaning of said, the request itself. usual: what is often needed in this app, and missed: what was missing there.
 // kinds: the groups that this task already has. inGame: a game is what everything is about right now, also when nobody says so.
-function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false, earlier = [], kinds = [], inGame = false, chances = null, said = words, usual = [], missed = [] } = {}) {
+// beside: something outside of that game is meant, so it gets the tools that it would get without the game.
+function chooseTools(tools, words, alike = () => false, { guides = false, passing = [], talk = false, earlier = [], kinds = [], inGame = false, beside = false, chances = null, said = words, usual = [], missed = [] } = {}) {
+  const whole = said.length < 2000 && !talk && wholeJob.fits.test(said);
+  if (!whole) tools = tools.map(withoutJob);
   const has = (group, list = tools) => group.tools.some((name) => list.some((tool) => tool.name === name));
   // A group whose tools the user has not set up is not mentioned at all.
   const known = Object.entries({ ...special, ...older }).map(([kind, group]) => ({ kind, ...group })).filter((group) => has(group));
@@ -104,14 +135,14 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   const named = known.filter((group) => naming(words).includes(group) || meant(group) || guides && group.guides);
   // “When the timer is gone” and “it says yes” are about the game too. Other work, such as a drawing, is not.
   // Only clear words lead away from the game: “do better” is close to changing how WormDive behaves, and is about the round.
-  const own = inGame && !naming(words).some((group) => large(group) && !AROUND_A_GAME.has(group.kind)) ? known.filter((group) => named.includes(group) || group.kind === 'games') : named;
+  const own = inGame && !beside && !naming(words).some((group) => large(group) && !AROUND_A_GAME.has(group.kind)) ? known.filter((group) => named.includes(group) || group.kind === 'games') : named;
   // “When you move it, keep the color” sounds like watching, and “do it better” like a wish for later. Neither is other work, so the tools of the work before stay.
   const working = (groups) => groups.filter((group) => large(group) && !BESIDE.has(group.kind)), past = earlier.map((text) => known.filter(({ kind, fits }) => !kinds.includes(kind) && fits?.test(text)));
   const before = working(naming(words)).length || own.some((group) => group.kind === 'games') ? [] : [past.map(working), past.map((groups) => own.some(large) ? [] : groups.filter(large))].map((list) => list.find((groups) => groups.length)).find(Boolean)?.filter((group) => !own.includes(group)) ?? [];
   const fitting = [...own, ...before];
   // With a game or a chat, only these of the usual tools, and whole groups for whatever else the request names.
   // What was only played before must not take away what this request may need.
-  const game = own.some(({ kind }) => kind === 'games'), enough = talk ? ENOUGH_FOR.talk : game ? ENOUGH_FOR.game : null;
+  const game = own.some(({ kind }) => kind === 'games'), hands = game && !beside && !talk && (THINGS.test(said) || alike(WITH_THINGS)) ? HANDS : null, enough = talk ? ENOUGH_FOR.talk : game && !beside ? hands ? new Set([...ENOUGH_FOR.game, ...hands]) : ENOUGH_FOR.game : null;
   // Words as an answer may need a look at the web or a mailbox, but never a drawing.
   const helps = ({ kind }) => kind !== 'games' && !(talk && ['drawing', 'pictures'].includes(kind));
   const kept = ({ name, now }) => !enough || now || enough.has(name) || fitting.some((group) => helps(group) && large(group) && group.tools.includes(name));
@@ -123,11 +154,11 @@ function chooseTools(tools, words, alike = () => false, { guides = false, passin
   const list = groups.map((group) => (group.about ?? ABOUT[group.kind]) + ': ' + spare.filter(({ name }) => group.tools.includes(name)).map((tool) => group.about ? inputOf(tool) : small(tool)).join(', ')).concat(rest.length ? ['To control apps and the PC, and for files: ' + rest.join(', ')] : []).join('. ');
   return {
     // clear: what its own words name, and not only what it might be about
-    clear: naming(said).filter(large).map(({ kind }) => kind), spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: fitting.map(({ note }) => note).join(' '),
+    clear: naming(said).filter(large).map(({ kind }) => kind), spare, kinds: fitting.filter(large).map(({ kind }) => kind), note: [...fitting.map(({ note }) => note), ...(hands ? [special.games.things] : []), ...(whole ? [wholeJob.note] : [])].join(' '),
     tools: [...tools.filter((tool) => always(tool) && !tool.now), ...(spare.length ? [{
       name: 'more_tools', description: 'More tools, for special work. ' + list + '. One that is also in your list by itself is called there. Where its fields are in brackets, call it at once with input. Give only tool to read how another one works, then call this again with its input.',
       schema: { type: 'object', properties: { tool: { type: 'string', enum: spare.map(({ name }) => name) }, input: { type: 'string', description: 'The input of that tool, as JSON' } }, required: ['tool'] },
-    }] : []), ...tools.filter((tool) => inGroup(fitting, tool.name) && !always(tool) && kept(tool)).map((tool) => ({ ...tool, now: true })), ...tools.filter((tool) => always(tool) && tool.now)],
+    }] : []), ...tools.filter((tool) => (inGroup(fitting, tool.name) || hands?.has(tool.name)) && !always(tool) && kept(tool)).map((tool) => ({ ...tool, now: true })), ...tools.filter((tool) => always(tool) && tool.now)],
   };
 }
 
@@ -563,7 +594,7 @@ function askedIn(names) {
 }
 // A short message that says that something went wrong.
 const WENT_WRONG = /\b(?:errors?|failed|failure|invalid|denied|refused|rejected|unable|couldn.?t|could not|can.?t|cannot|(?:was|were|is|are) not|wasn.?t|weren.?t|not (?:saved|sent|found|allowed|available|supported|enough)|no (?:connection|internet|permission|space)|try again|went wrong|incorrect|expired|offline|timed out|fehler|fehlgeschlagen|nicht|erreur|impossible|no se pudo|falló|errore|falha)\b/iu;
-const READS = new Set(['observe', 'read_controls', 'read_text', 'displays', 'find_windows', 'find_files', 'read_web', 'watch_motion', 'recent_screen', 'recent_sound', 'find_objects', 'confirm', '']);
+const READS = new Set(['observe', 'read_controls', 'look_over', 'read_text', 'displays', 'find_windows', 'find_files', 'read_web', 'watch_motion', 'recent_screen', 'recent_sound', 'find_objects', 'confirm', '']);
 
 // What is wrong with an answer, for Remarks. It costs another call only when something does not fit.
 const fileGone = (controller, answer) => missingFile(answer, (name) => controller.plan?.pc?.folder?.(name)).catch(() => '');
@@ -629,6 +660,64 @@ function countRepeats(budget, name, args) {
   }
   if (desktopTools[name]?.type) budget.lastClick = null;
   return 0;
+}
+
+// The same steps in the same window with the same words get nowhere, also where the picture moves all the time, as behind a menu. So does a few of them in turn.
+const WARN_PLANS = 3, MOST_PLANS = 12;
+const inCircles = (times) => 'The AI did the same steps ' + times + ' times and the window still shows the same, so WormDive stopped. Look at what is in front, and say what should be done differently.';
+const inTurn = (steps, parts) => 'The AI did the same ' + parts + ' steps in turn, ' + steps + ' in all, and the window still shows the same, so WormDive stopped. Look at what is in front, and say what should be done differently.';
+// What takes time by itself, such as a round that is played, is no step of a circle.
+const ON_ITS_OWN = new Set(['play', 'react']);
+// How often the user wants something. Then it may be done that often, also one by one. Without a number it has an end too, because “until I win” is said of whole games.
+function wantedTimes(request) {
+  const text = String(request ?? ''), said = [...text.matchAll(/(\d+)\s*(?:x|times|clicks?|mal|veces|fois|vezes|volte)(?![\p{L}\p{N}])/giu)].map(([, count]) => Number(count));
+  if (/\b(?:over and over|again and again|repeatedly|non-?stop|forever|endless(?:ly)?|until|keep (?:on )?\w+ing|as (?:long|often|many times) as|immer wieder|so lange|bis ich|sin parar|una y otra vez|hasta que|sans arrêt|jusqu)/i.test(text)) return Math.max(50, ...said);
+  return said.length ? Math.max(...said) : 0;
+}
+// A step by what it does. A click close to one before is the same click.
+function stepOf(name, args, plans) {
+  if (name === 'run_plan') return JSON.stringify([args.steps, args.repeat]);
+  const { frameId: _, reply: _said, name: _name, ...rest } = args ?? {};
+  if (name !== 'click') return JSON.stringify([name, rest]);
+  for (const key of plans.keys()) { const spot = /^click (-?[\d.]+) (-?[\d.]+) (.*)$/.exec(key); if (spot && Math.abs(spot[1] - args.x) <= 6 && Math.abs(spot[2] - args.y) <= 6 && spot[3] === String(args.button ?? '') + (args.count ?? '')) return key; }
+  return 'click ' + args?.x + ' ' + args?.y + ' ' + (args?.button ?? '') + (args?.count ?? '');
+}
+// What is there now, for comparing. Places are left out, because they move. Without words, the picture has to do.
+async function sightNow(controller, signal, look, whole = false) {
+  const seen = await Promise.race([controller.plan?.read?.({ brief: true, includeText: true }).catch(() => null), delay(1500, null, { signal })]);
+  const lines = (seen?.controls ?? []).map((one) => String(one).replace(/ -?\d+,-?\d+(?=$|[ ,;])/g, ''));
+  if (!lines.length && !seen?.pageText) { const image = (await look())?.image; return image ? { window: '', exact: image, read: [] } : null; }
+  // With a note, the words were read from a picture, and can have another wrong letter each time.
+  const drawn = seen.note ? [...lines.filter((line) => line.startsWith('words ')).map((line) => line.slice(6)), ...(seen.pageText ?? '').split('\n')].map((line) => line.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).filter(Boolean) : [];
+  return { window: seen.window, ...(whole && { image: (await look())?.image }), exact: lines.filter((line) => !seen.note || !line.startsWith('words ')).sort().join('\n') + (seen.note ? '' : '\n' + (seen.pageText ?? '')), read: [...new Set(drawn)] };
+}
+function sameSight(a, b) {
+  if (a.window !== b.window || a.exact !== b.exact || a.image !== b.image) return false;
+  // A count that goes up is progress.
+  const numbers = ({ read }) => read.flatMap((line) => line.match(/\p{N}+/gu) ?? []).sort().join(), both = a.read.filter((line) => b.read.includes(line)).length;
+  return numbers(a) === numbers(b) && both >= (a.read.length + b.read.length - both) * 0.7;
+}
+// How often this step was done by now without anything new, and all steps since something new was there. Steps that take turns, such as to open and to close
+// a menu, count each for itself. sight: looks what is there now. That is only needed for a step that was done before.
+async function countSteps(budget, key, sight) {
+  const plans = budget.plans ??= new Map(), before = plans.get(key);
+  // Another step, or something that was not there before, means that it goes on.
+  const goesOn = () => { for (const one of plans.values()) for (const state of one) state.times = 0; };
+  const told = (times) => { const counts = [...plans.values()].map((one) => one.reduce((sum, state) => sum + state.times, 0)); return { times, all: counts.reduce((sum, count) => sum + count, 0), parts: counts.filter((count) => count > 1).length }; };
+  if (!before) {
+    goesOn();
+    plans.set(key, [{ times: 1, sight: null }]);
+    if (plans.size > MOST_PLANS) plans.delete(plans.keys().next().value);
+    return told(1);
+  }
+  const now = await sight();
+  if (!now) return told(1);
+  const known = before.find((state) => !state.sight || sameSight(state.sight, now));
+  if (known) { known.sight ??= now; known.times++; return told(known.times); }
+  goesOn();
+  before.push({ times: 1, sight: now });
+  if (before.length > 6) before.shift();
+  return told(1);
 }
 
 // Runs one tool for the model and describes what happened, with the new screen when the tool changed it.
@@ -714,6 +803,15 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       // The end of the call says whether a picture is wanted and what to say at the end.
       if (feed) args = await whole ?? args;
       const worked = value.text?.performed !== false && !value.text?.stopped && !value.text?.declined && !value.text?.warning && !value.text?.note;
+      // A round that was played goes on with the task. A plan that is written in parts is only a part, and one that ends the task is the last.
+      if (ON_ITS_OWN.has(name) && worked) budget.plans?.clear();
+      const counts = acts && !ON_ITS_OWN.has(name) && (name !== 'run_plan' || args?.steps) && !args?.more && !value.text?.declined && !(args?.reply && worked);
+      // Keys and the wheel move what has no words, so there the picture has to be the same too.
+      const same = counts ? await countSteps(budget, stepOf(name, args, budget.plans ??= new Map()), () => sightNow(controller, signal, look, !['run_plan', 'click'].includes(name))) : null;
+      // The same spot again and again is counted above, where a picture that changes is enough to go on.
+      const circle = !!same && same.times >= WARN_PLANS && (name === 'run_plan' || same.parts > 1), wanted = circle ? wantedTimes(session.request) : 0;
+      if (circle && same.all >= MOST_PLANS && same.all > wanted * same.parts + MOST_PLANS * !!wanted) throw new RepeatedClick(same.parts > 1 ? inTurn(same.all, same.parts) : inCircles(same.all));
+      const circles = circle && { again: 'You have done ' + (same.parts > 1 ? 'these ' + same.parts + ' steps in turn ' : 'exactly these steps ') + same.times + ' times, and the window still shows the same. ' + (wanted ? 'If the user wants it that often, use run_plan with repeat.' : 'Look at the screen and do something else, or tell the user what is in the way. WormDive stops this after ' + MOST_PLANS + ' steps.') };
       // A task may take as many steps as it needs, as long as they get something done.
       if (worked && !repeats && (acts || WORKS.has(name))) budget.remaining = STEPS;
       // The AI already writes the next part, so nobody looks at how this one came out.
@@ -735,7 +833,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       if (name === 'run_plan' && worked && !args.look) {
         session.frame = null;
         const inView = await names(true);
-        return { text: JSON.stringify({ ...value.text, ...shownBriefly, ...(inView && { screen: inView }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
+        return { text: JSON.stringify({ ...value.text, ...circles, ...shownBriefly, ...(inView && { screen: inView }), picture: 'None was taken. Call observe if you need to see the screen.' }) };
       }
       // It plays well, or has ended because the AI wanted that. A picture would only cost time and tokens.
       if (['play', 'react'].includes(name) && worked && (value.text.playing || value.text.over)) return { text: JSON.stringify({ ...value.text, next: value.text.playing
@@ -750,7 +848,7 @@ function toolRunner({ controller, session, signal, budget, tools, spare = [], ex
       const slow = budget.single > 0 && budget.single % 3 === 2 && !session.playing;
       const opened = after && session.mode === 'control' && (session.frame?.foreground !== front || value.text?.stopped || slow) ? await names(true) : null;
       const text = {
-        ...value.text, ...shownBriefly, ...(missed && { unsaid: 'Nothing in view has changed, so your reply was not said. Check whether it worked.' }), ...(after && { screen: after.text }), ...(opened && { [slow || value.text?.stopped ? 'inView' : 'opened']: opened }),
+        ...value.text, ...circles, ...shownBriefly, ...(missed && { unsaid: 'Nothing in view has changed, so your reply was not said. Check whether it worked.' }), ...(after && { screen: after.text }), ...(opened && { [slow || value.text?.stopped ? 'inView' : 'opened']: opened }),
         ...(slow && opened && { faster: 'Each call takes several seconds. Put everything that is left into one run_plan with these names, and set reply.' }),
         ...(repeats >= 3 && { note: 'You have clicked this spot ' + repeats + ' times in a row. If that is needed, use run_plan with repeat, or react for a place without a name. Otherwise try something else.' }),
       };
@@ -973,10 +1071,11 @@ async function runProvider({ extra, config, controller, session, prompt, context
   // What was needed in this app before. Something that is opened first is where the work will be.
   const place = foreign || controller.side || !controller.habits || asks ? '' : session.opening || seen.opens ? /“([^”]+)”/.exec(session.opening ?? '')?.[1] ?? '' : await controller.plan?.state().then((now) => now && !now.own ? now.app ?? '' : '').catch(() => '') ?? '';
   const chances = meaning?.groupsOf?.(wanted) ?? null, habits = place ? controller.habits.of(place, chances) : {};
+  const beside = (inGame || plays) && besidesGame(wanted, meaning?.sense, chances);
   const choose = (blind, work = false) => chooseTools(blind ? usable.filter(({ name }) => !NEEDS_SIGHT.has(name)) : usable,
     // A connection and an object of a game can have any name, so that name is enough to bring the tools.
     [prompt, plays ? 'game' : '', controller.connections?.named(prompt) ? 'API' : '', controller.objects?.mentioned(wanted) ? 'game' : '', controller.web?.link.recent && (!canChat || work) ? 'web page' : '', controller.watcher?.watches?.length && ENOUGH.test(wanted) ? 'tell me when' : ''].join('\n'), (examples) => !!meaning?.near(wanted, examples),
-    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [], inGame, chances, said: wanted, ...habits });
+    { guides: session.mode === 'guide', passing: controller.watcher?.on ? [] : ['recent_screen'], talk: canChat && !work, earlier, kinds: going ? session.kinds : [], inGame, beside, chances, said: wanted, ...habits });
   let choice = choose(config.blind);
   // “Tell me when it is done” sounds like a question and is work. What has just been heard or seen can be answered in words. A question that is
   // only close to some kind of work, as “why is the sky blue” is to watching for something, gets those tools with the few others, in case it is.
@@ -1197,5 +1296,5 @@ async function converseWith(perform, { config, controller, session, signal, budg
   throw new Error(STUCK);
 }
 
-module.exports = { BLIND_NOTE, NEEDS_SIGHT, plainSchema, toolRunner, undivided, chooseTools, EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, askOnce, runProvider, ProviderError, accountLimit, retryTime };
+module.exports = { BLIND_NOTE, NEEDS_SIGHT, plainSchema, toolRunner, undivided, besidesGame, chooseTools, EFFORTS, providers, listModels, describeModel, configFor, prepare, testProvider, askOnce, runProvider, ProviderError, accountLimit, retryTime };
 

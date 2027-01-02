@@ -9,9 +9,12 @@ internal sealed class Referee
 
     // How long something has to last before the hands rest, and before the play ends.
     private const double Freeze = 2500, Shown = 350, Most = 10000;
+    // A bag, shop, map, or pause in the middle of a round is waited for, as long as the user needs for such a thing. Whoever reads the words says it in this way.
+    private const double Absent = 180000;
+    private const string Gone = "away: ";
     private readonly List<Picture> last = new List<Picture>();
     private Picture cutFrom;
-    private double began = -1, movedAt = -1, hiddenAt = -1, freeAt = -1, holdAt = -1, heldAt = -1, lively, cutAt, unsureAt = -1;
+    private double began = -1, movedAt = -1, hiddenAt = -1, freeAt = -1, holdAt = -1, heldAt = -1, lively, cutAt, unsureAt = -1, awayAt = -1, judgedAt = -1, awayHere;
     private int looks, deaf, shotsAt;
     private bool wasLively, locked;
     private string told;
@@ -19,6 +22,9 @@ internal sealed class Referee
     public int Cuts;
     // Why the hands rest, or null
     public string Hold { get; private set; }
+    public bool Away { get { return told != null && told.StartsWith(Gone, StringComparison.Ordinal); } }
+    // For how long it was away in all, in milliseconds. No clock of the play counts that.
+    public double AwayTime { get; private set; }
 
     private static double Changed(byte[] one, byte[] other, int least)
     {
@@ -61,11 +67,14 @@ internal sealed class Referee
     public void Tell(string what) { told = what; }
 
     // The user had the PC. What happened meanwhile says nothing.
-    public void Skip(double now) { last.Clear(); cutFrom = null; movedAt = now; hiddenAt = freeAt = unsureAt = -1; deaf = 0; if (holdAt >= 0) holdAt = now; }
+    public void Skip(double now) { last.Clear(); cutFrom = null; movedAt = now; hiddenAt = freeAt = unsureAt = -1; deaf = 0; if (holdAt >= 0) { holdAt = now; awayHere = 0; } if (awayAt >= 0) { Apart(now); awayAt = now; } }
+
+    private void Apart(double now) { double gone = now - judgedAt; AwayTime += gone; awayHere += gone; judgedAt = now; }
 
     // cursorShown: null where it is always there. seen: something to go for is in the picture. unsure: the view was known and is not any more.
+    // alone: the pointer says enough by itself. In a game with keys it can also come back because somebody touched the mouse.
     // Gives why the play is over, or null.
-    public string Judge(double now, bool? cursorShown, bool seen, int shots, bool unsure)
+    public string Judge(double now, bool? cursorShown, bool seen, int shots, bool unsure, bool alone = true)
     {
         if (began < 0) began = now;
         if (movedAt < 0) movedAt = now;
@@ -73,19 +82,22 @@ internal sealed class Referee
         if (cursorShown == false) { freeAt = -1; if (hiddenAt < 0) hiddenAt = now; else if (now - hiddenAt > 1000) locked = true; }
         else if (cursorShown == true) { hiddenAt = -1; if (freeAt < 0) freeAt = now; }
         if (!unsure) unsureAt = -1; else if (unsureAt < 0) unsureAt = now;
+        if (Away) { if (awayAt < 0) { awayAt = judgedAt = now; if (holdAt < 0) holdAt = now; } else Apart(now); }
+        // The words are gone. Whatever else still says that nobody plays counts from now on.
+        else if (awayAt >= 0) { Apart(now); awayAt = -1; awayHere = 0; holdAt = now; cutFrom = null; deaf = 0; unsureAt = unsure ? now : -1; }
         string why = told != null ? told
-            : locked && freeAt >= 0 && now - freeAt > Shown ? "the mouse pointer came back, as in a menu"
+            : alone && locked && freeAt >= 0 && now - freeAt > Shown ? "the mouse pointer came back, as in a menu"
             // A game may wait for the next shot, so a target in a picture that stands still only counts when shots change nothing.
             : wasLively && now - movedAt > Freeze && (!seen || shots - shotsAt >= 3) ? "the picture stands still"
             : deaf >= 4 && !seen || unsureAt >= 0 && now - unsureAt > 3000 ? "the view no longer follows the mouse, as in a replay" : null;
         if (why != null) { heldAt = now; if (holdAt < 0) holdAt = now; Hold = why; }
         // It has to be gone for a moment, so that nothing happens in between.
         else if (Hold != null && now - heldAt > 300) { Hold = null; holdAt = -1; }
-        return Hold != null && now - holdAt > Most ? Hold : null;
+        return Hold != null && (Away ? now - awayAt > Absent : now - holdAt > Most) ? Hold : null;
     }
 
     // How long nothing has gone on, in milliseconds
-    public double Rested(double now) { return Hold == null ? 0 : now - (Hold.StartsWith("the picture") ? movedAt : holdAt); }
+    public double Rested(double now) { return Hold == null ? 0 : now - (Hold.StartsWith("the picture") ? movedAt : holdAt) - awayHere; }
 
     // Whether the hands may still try to turn the view: only that shows when it follows again.
     public bool MayTurn { get { return Hold == null || Hold.StartsWith("the view"); } }

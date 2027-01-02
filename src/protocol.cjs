@@ -94,6 +94,7 @@ const thing = z.strictObject({
   object: z.string().min(1).max(40).optional(), color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(), colorX: coordinate.optional(), colorY: coordinate.optional(),
   imageX: coordinate.optional(), imageY: coordinate.optional(), imageToX: coordinate.optional(), imageToY: coordinate.optional(),
   atX: coordinate.optional(), atY: coordinate.optional(), tolerance: z.number().int().min(0).max(200).optional(),
+  name: z.string().trim().min(1).max(40).optional().describe('Words that stand over the figure, such as the name of a player'),
 });
 const box = { x: coordinate, y: coordinate, toX: coordinate, toY: coordinate };
 const desktopTools = {
@@ -102,7 +103,7 @@ const desktopTools = {
     waitSeconds: z.number().int().min(0).max(15).optional(),
   }),
   run_plan: tool('Carry out a whole plan in one call, the fastest way to work. Use it first, with every step you can predict. Targets are names, so later steps can use apps, pages, and controls that are not open yet. For something that may or may not come up, such as a dialog, a sign-in note, or a cookie notice, give the steps for it if with its words, and those for the other case unless with the same words. If the last step has a visible result, such as a new page or a saved note, end with a wait for its words and set reply: WormDive checks it, and you need no further turn. Each click and field waits for its control to appear. Never open an app only to see what is in it: go on in the same plan with the names you expect, and give other likely names in or. When a name is not in view, WormDive also tries the way it knows, further down in the list, and the search of the app. It stops at the first problem and reports what was completed and which names are visible. Controls without names need click with a frameId instead. Steps:\n' +
-    'open_app: any installed app or open window, also a game from Steam or another store: open the game itself and not the store, even if the user talks about its library. What the user already has open is left alone; new false means a window that is already open, new true another one.\n' +
+    'open_app: any installed app or open window, also a game from Steam or another store: open the game itself and not the store, even if the user talks about its library. A game that is open already is used again, also under another name or behind other windows, so name it or, when the user only says to play, the game. Other things that the user has open are left alone; new false means a window that is already open, new true another one.\n' +
     'open_site: a web address. search_web: with the search engine of the browser; if the user names a search engine or a site to search, use open_site with its search address. Both use the default browser; give browser only when the user names one.\n' +
     'click: the visible name of a button, link, tab, menu, or item. count 2 is a double click, button right opens its menu.\n' +
     'turn: the switch, checkbox, or toggle button target on or off, text says which. It is left alone when it is that way already, so use this and not click.\n' +
@@ -171,6 +172,14 @@ const desktopTools = {
     table: z.boolean().optional().describe('All rows and columns of the largest table or list in the window, also those not in view. offset is then the row to go on from.'),
     offset: z.number().int().min(0).max(300_000).optional().describe('The nextOffset of the part before.'),
   }),
+  look_over: tool('Compare many things in a list or grid in one call, such as gear, products, or files: reads what each says, rests the mouse on those that say too little, and returns one table. Nothing is clicked. Give places, or area with columns and rows, or only area to have the things in it found.', {
+    places: z.array(z.strictObject({ x: coordinate, y: coordinate })).min(1).max(40).optional(),
+    area: z.strictObject(box).optional(),
+    columns: z.number().int().min(1).max(40).optional(), rows: z.number().int().min(1).max(40).optional(),
+    hover: z.boolean().optional().describe('true: rest the mouse on all of them, false: on none.'),
+    scroll: z.boolean().optional().describe('Goes on below what is in view.'),
+    goOn: z.boolean().optional().describe('Alone: the rest after a stop.'),
+  }, 'look'),
   find_windows: tool('Find open Windows apps or windows on any display by their title or app name. It can find minimized windows. Search for the app named by the user.', {
     query: z.string().trim().min(2).max(100),
   }),
@@ -316,20 +325,23 @@ const desktopTools = {
     how: z.enum(['camera', 'cursor', 'keys']).optional(),
     asBefore: z.number().int().min(1).optional().describe('The number of a setup from playedBefore. Leave out all that it knows'),
     stop: z.boolean().optional(),
-    target: z.array(thing).max(4).optional().describe('What to go for. With keys or cursor, leave it out if you are not sure: then it goes for whatever moves. Give each by a learned object, a color (colorX,colorY takes the exact one from your frame, a place in the middle of the thing), or a tight box imageX,imageY to imageToX,imageToY around it if it always looks the same. A strong color that nothing else has is quickest. If the game can change the color of targets or of the sight, that helps'),
+    target: z.array(thing).max(4).optional().describe('What to go for. With keys or cursor, leave it out if you are not sure: then it goes for whatever moves. Give each by a learned object, a color (colorX,colorY takes the exact one from your frame, a place in the middle of the thing), a tight box imageX,imageY to imageToX,imageToY around it if it always looks the same, or, with keys or cursor, the name over it. A strong color that nothing else has is quickest. If the game can change the color of targets or of the sight, that helps'),
     avoid: z.array(thing).max(4).optional().describe('With keys: what must not touch the figure. With the mouse: what must not be aimed at, such as health bars of targets, by object or image'),
-    me: thing.optional().describe('With keys, and with cursor if the figure walks: the own figure, or atX,atY if it always stays at one place. Left out, it is found by what follows the keys'),
+    me: thing.optional().describe('With keys, and with cursor if the figure walks: the own figure, best by the name over it if it has one, or atX,atY only if the view follows it, so that it always stays at one place. Never atX,atY for where it just stands. Left out, it is found by what follows the keys'),
     runs: z.boolean().optional().describe('With keys, when the figure, car, or ball always moves forward into the picture by itself and has to dodge what comes, as in endless runners and lane games. It sees by itself what stands in the way, so give no target and no avoid: only keys (left, right, up to jump, down to duck) and me with atX,atY at the feet of the figure'),
     actions: z.array(z.string().trim().min(1).max(300)).min(1).max(12).optional().describe('Every key that does more than walk and fire, also buttons of the mouse, in every way of playing: the key, what it does, when it helps (close, far, danger, hurt, often), and its waiting time, as far as you know them: "Q: spin attack, close, every 8 s", "RightMouse: block, danger". A key can be a hold or a sequence: "L:250" (held for 250 ms), "J+K" (together), "down toward+J" (one after the other, toward and away go by the nearest thing). They are remembered for this game. With how keys, give only the keys if nobody knows what they do: it then tries them and learns from the gauges, the points, and the length of a round when each helps. Leave out keys that can quit, buy, chat, or throw something away'),
     gauges: z.array(z.strictObject({ ...box, better: z.enum(['more', 'less', 'neither']).describe('Whether it is good when it gets fuller. neither: it only says what is possible, such as energy') })).max(3).optional().describe('Tight boxes around other bars that show how it goes. Points as a number are found without it'),
+    amounts: z.array(z.string().trim().min(3).max(120)).min(1).max(8).optional().describe('Other numbers that matter: "1240: gold, stock" (what it shows now, its name, and points, stock, limit, progress, or ignore), "Arrows: low 10" (you hear of it then), "Q: costs 30 mana" (Q then waits until there is enough). Kept for this game'),
     prefer: z.enum(['closest', 'any']).optional().describe('closest: always the nearest target first, as the user wants it or when targets come at the player.'),
     fire: z.enum(['none', 'tap', 'hold']).optional().describe('tap: one shot or click at each target, the default. hold: pressed for as long as the aim is on it, for targets that take many hits. none: only follow. With keys, none is the default, and tap or hold strikes with fireWith when a target is within reach, as in a fighting game: then target is the opponent and not a place'),
     fireWith: fireKey.optional().describe('LeftMouse by default, or RightMouse, or a key'),
-    keys: z.strictObject({ left: gameKeys(2).optional(), right: gameKeys(2).optional(), up: gameKeys(2).optional(), down: gameKeys(2).optional(), quick: gameKeys(2).optional().describe('Pressed just before something to avoid arrives, such as jump'), reload: gameKeys(2).optional().describe('With camera or cursor') }).optional().describe('Only those that the game has. With camera or cursor, give the keys that walk if the figure can walk, so that it can step aside, keep a distance, and back off while the mouse aims'),
+    keys: z.strictObject({ left: gameKeys(2).optional(), right: gameKeys(2).optional(), up: gameKeys(2).optional(), down: gameKeys(2).optional(), quick: gameKeys(2).optional().describe('The one key that jumps or dodges, pressed just before something to avoid arrives. Never an attack: those go in actions'), reload: gameKeys(2).optional().describe('With camera or cursor') }).optional().describe('Only those that the game has. With camera or cursor, give {} to let it stand still, and otherwise the keys that walk if the figure can walk, so that it can step aside, keep a distance, and back off while the mouse aims'),
+    seen: z.enum(['side', 'above']).optional().describe('With keys. side: the figure stands on ground and falls down without it, as on platforms or in many fighting games. Then it finds the ground by itself, stays on it, comes back when it is over the edge, and jumps only with a reason. above: it walks freely in all directions'),
+    stay: z.strictObject(box).optional().describe('With keys: a box that the own figure must not leave. Only when the view stands still, and the ground or the edge is not enough'),
     health: z.strictObject(box).optional().describe('A tight box around the bar that shows the own health, if there is one. With it, it backs off and heals in time'),
     targetsFrom: z.enum(['around', 'ahead']).optional().describe('With camera. ahead: targets only ever come up in front, as in an aim trainer or at a shooting range, or when the user says that they spawn in front, so it waits there and never turns away, also during a countdown. around, the default: they can be anywhere'),
     game: z.string().trim().min(1).max(60).optional().describe('The name of the game, once, in a program that runs many games'),
-    about: z.string().trim().min(1).max(400).optional().describe('What you found out about this game and is not known yet: its goal and rules, in short sentences. It is kept for next time'),
+    about: z.string().trim().min(1).max(1500).optional().describe('What you found out about this game and is not known yet: its goal and rules, in short sentences. It is kept for next time. It changes nothing in how it plays now: for that use target, actions, seen, stay, and the others'),
     area: z.strictObject(box).optional().describe('Only when parts of the window have to be left out, such as a list in the same color'),
     first: z.strictObject({ x: coordinate, y: coordinate }).optional().describe('Click here right before, such as the start button'),
     begin: z.array(z.strictObject({ press: keyList(3).optional(), click: z.string().trim().min(1).max(60).optional() })).min(1).max(8).optional().describe('Instead of first, all that it takes to begin or restart a round, such as [{"press":["Escape"]},{"click":"Restart"},{"click":"Yes"}]. click takes the words on the button, so it needs no picture'),
@@ -352,7 +364,7 @@ const desktopTools = {
       until: z.enum(['near', 'stuck']).optional().describe('End it earlier, when the place is close or nothing moves any more'),
     })).min(1).max(12), reply,
   }, 'walk'),
-  react: tool('Fixed reactions, up to 90 times a second and without you, for what play does not cover: press a key when a color or picture shows up, or hold one while it does. Without seconds it goes on while you think, and calling it again with other rules replaces the old ones without a break. Empty rules stop everything that plays, also play. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (color as #rrggbb, or better colorX,colorY to take it from your frame), image_appears or image_gone (a tight box imageX,imageY to imageToX,imageToY around the thing, which is then found anywhere in the area), changes, object_appears or object_gone (object: a name from learn_object), always. do: press, hold (as long as the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (bring it to the middle of the view; speed is the percent of the way for each step). share is the percent of the area that must match, 2 by default. It rests while the user uses the PC and ends when another window stays in front.', {
+  react: tool('Fixed reactions, up to 90 times a second and without you, for what play does not cover: press a key when a color or picture shows up, or hold one while it does. Without seconds it goes on while you think, and calling it again with other rules replaces the old ones without a break. It ends a running play, because both cannot run together: keys that play can use go into its actions instead. Empty rules stop everything that plays, also play. Each rule watches the area x,y to toX,toY. when: color_appears or color_gone (color as #rrggbb, or better colorX,colorY to take it from your frame), image_appears or image_gone (a tight box imageX,imageY to imageToX,imageToY around the thing, which is then found anywhere in the area), changes, object_appears or object_gone (object: a name from learn_object), always. do: press, hold (as long as the condition is true), click (at the match, or at atX,atY), follow (keep the cursor on it), turn (bring it to the middle of the view; speed is the percent of the way for each step). share is the percent of the area that must match, 2 by default. It rests while the user uses the PC and ends when another window stays in front.', {
     frameId: frameToStart,
     reply,
     seconds: z.number().int().min(1).max(86_400).optional().describe('Only when the user names a time. Up to 15, you wait for the end. Otherwise leave it out, and it goes on until the user or you stop it or nothing has happened for idleSeconds. Never play in short rounds, because the game goes on in between.'),
@@ -425,7 +437,27 @@ const desktopTools = {
     target: z.string().trim().min(1).max(200).optional().describe('Visible name of the button or item it is about.'),
     choices: z.array(z.string().trim().min(1).max(40)).min(2).max(4).optional().describe('Answers to choose from, instead of Allow and Decline.'),
     remember: z.string().trim().min(1).max(60).optional().describe('With choices: what is chosen, in a few plain words such as “account for work mail”, if the answer should also count the next time'),
+    job: z.strictObject({
+      does: z.array(z.enum(['sell', 'drop', 'destroy', 'buy', 'delete'])).min(1).max(5),
+      things: z.array(z.strictObject({
+        name: z.string().trim().min(1).max(80).describe('As it stands on the screen'), price: z.number().positive().optional(), count: z.number().int().min(1).max(999).optional(),
+        is: z.string().trim().max(40).optional().describe('What marks it, such as rare or worn'),
+      })).min(1).max(40),
+      keep: z.array(z.string().trim().min(1).max(80)).max(40).optional().describe('Names of what stays'),
+      most: z.number().positive().optional().describe('The most to spend. Needed for buy.'), money: z.string().trim().max(30).optional().describe('Name of the money on the screen, such as gold'),
+    }).optional().describe('One question for many such steps in the window in front'),
   }),
+};
+
+// The field job of confirm and what to know about it. Only requests about many things at once get them.
+const wholeJob = {
+  fits: new RegExp([
+    String.raw`\b(?:sell|delete|remove|clear|clean|throw|get rid|drop|salvage|dismantle|scrap|destroy|buy|order|trash|discard)\b.*\b(?:all|every|everything|my|what|these|those|them|both|rest|old|junk|duplicates?|\d+|e?mails?|messages|photos|files|newsletters|items|things)\b`,
+    String.raw`\b(?:up to|at most|no more than|max(?:imum)?|budget|limit|under|spend)\b.*\d|\d.*\b(?:or less|tops|max|budget)\b`,
+    String.raw`\b(?:lösche?n?|verkauf\w*|entfern\w*|wirf|kauf\w*|bestell\w*)\b.*(?:\b(?:alle\w*|diese|die|\d+)\b)|\b(?:höchstens|maximal|budget)\b.*\d`,
+    String.raw`\b(?:vend[ea]\w*|borra\w*|elimina\w*|compra\w*|supprim\w*|achet\w*)\b.*\b(?:tod[oa]s?|estos|los|las|tout\w*|ces|les|tutt\w*|\d+)\b|\b(?:como máximo|hasta|au maximum|au plus|al massimo|no máximo)\b.*\d`,
+  ].join('|'), 'i'),
+  note: 'To sell, drop, destroy, buy, or delete several things, call confirm once with job before the first one, also with full access in a game: each thing by its name and price on the screen, what stays, and the most to spend. Then do them one by one, each opened or selected first. WormDive compares every step with that and asks the user about anything different. Put in only what the user asked for.',
 };
 
 // Limits that a model keeps anyway are left out of what it reads, and are still checked here. So are those that only say that
@@ -510,10 +542,14 @@ const special = {
       // What people say between two rounds, without the word game
       String.raw`\b(?:world|personal) records?\b|\b(?:beat|break|broke|broken|smash)\w* (?:\w+ ){0,3}(?:records?|scores?)\b|\b(?:high ?scores?|leaderboards?)\b|\b(?:next|last|previous|another|new|same) (?:challenge|level|round|match|boss|stage)\b(?! (?:of|on|in)\b)|\b(?:re)?(?:start|play|try)\w* (?:(?:the|this|that|a|another) )?(?:round|match|level|challenge)\b`,
     ].join('|'), 'i'),
-    like: ['beat this level for me', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
+    like: ['beat this level for me', 'okay we are going to practice now', 'let us warm up a bit', 'go against some bots', 'you need to train first', 'hop into a quick one', 'get us into a lobby', 'win this match', 'get a high score', 'dodge the obstacles', 'steer the car around the track', 'collect all the coins', 'learn what the monsters look like', 'recognize the barrels',
       'this is a monster, remember it', 'memorize what this creature looks like', 'find more creatures like this one', 'run away from the ghosts', 'chop the trees and mine the ore', 'where are the treasure chests', 'walk to the nearest castle door', 'watch for zombies and click them',
       'be ready before the round begins', 'go beat that record', 'go to a challenge you have not beaten yet', 'you missed most of the targets', 'hit every target without missing'],
-    note: 'For a game, look once, then call play one time with the goal and set reply. The PC plays by itself from there, and you are called again when the round ends or something goes wrong, so do not look again in between and do not wait. Get everything ready before a timed round starts: what the target looks like, its color, and the keys. Then let play begin or restart the round, with first or begin, and never do that in a call of its own, because the round would run while you think. Use react only for what play does not cover, such as keys at certain signs. For things without a color of their own that turn or grow, teach them with learn_object and use object. In games where thinking matters more than speed, such as chess or puzzles, plan several moves ahead and give them to run_plan or perform_steps in one call.',
+    note: 'In a game the user says little: do the rest without being led. Take the mode that fits all they want (training or bots for practice), not the first button that looks alike. Go through every choice, such as character and map, and decide what they left open. In a game that is new to you, first learn its controls and rules, from its controls page or the web. ' +
+      'Before the round starts, know the keys and the look and color of the target. Leave the button that starts or restarts the round to play, in first or begin, or the round runs while you think. Then call play one time, with the goal and reply. The PC then plays by itself, and you are called when the round ends or something goes wrong, so do not look or wait in between. ' +
+      'A remark about how it plays is a wish: change play at once, not only a note. After praise, let it go on as it is. Use react only for what play does not cover. For things without a color of their own that turn or grow, use learn_object, then object. Where thinking matters more than speed, as in chess, give run_plan several moves in one call.',
+    // Only when the request is about what somebody has in the game
+    things: 'Play rests while a bag, shop, map, or menu is open and goes on after it. Work in there with click, drag, and scroll, with the words on a button as its name, or with perform_steps for several at once. Sell, drop, or destroy only what the user asked for.',
   },
 };
 
@@ -525,11 +561,22 @@ const older = {
     note: 'Use highlight for anything that has words or a name, and annotate only for places without one.',
   },
   inputs: {
-    tools: ['find_windows', 'focus_window', 'move', 'drag', 'perform_steps'], about: 'Single steps that run_plan cannot do because nothing there has a name',
+    tools: ['find_windows', 'focus_window', 'move', 'drag', 'perform_steps'], about: 'Single steps where nothing has a name',
     note: 'run_plan switches to windows, drags, and does several steps in one call, by name. Use these only where names are missing.',
   },
+  comparing: {
+    tools: ['look_over'], about: 'To compare many things',
+    fits: new RegExp([
+      String.raw`\bcompar(?:e|es|ing|ison)\b(?!.*\b(?:python|history|countries)\b)|\b(?:cheap|dear|pric[ie]|b|strong|weak|fast|heav[iy]|light|new|old|short|long|larg|bigg?|small|rar|high|low)(?:e?st)\b.*\b(?:here|these|those|one|ones|of (?:them|all|my|the)|i(?:.ve)? (?:have|own|got)|on (?:this|the) (?:page|list|screen|site)|in (?:this|my|the (?:list|shop|store|bag|inventory|cart)))\b`,
+      String.raw`\b(?:which|what)(?: \w+){0,3} (?:of (?:these|those|them|my)|here|should i (?:buy|take|pick|wear|equip|use|keep|sell|get|choose))\b|\b(?:find|get|pick|choose|show|take|buy|equip|wear|select|give) (?:me )?(?:the |my )?(?:\w+ )?(?:best|cheapest|strongest|lightest|fastest|highest|lowest|most \w+|least \w+)\b`,
+      String.raw`\bmy (?:best|strongest|worst|weakest|cheapest|most \w+)\b|\b(?:go|look|read|check) (?:through|over) (?:all |each |every )?(?:of )?(?:my|these|those|them|the) (?:\w+ )?(?:items?|things|gear|offers?|results?|products?|bag|inventory|list|options|files|flights|slots)\b|\b(?:which|what)(?: \w+){1,3} (?:has|have|gives?|deals?|does|do|costs?) (?:the )?(?:best|most|least|more|less|highest|lowest)\b(?!(?<=\b(?:country|countries|city|planet|animal|language|team|player|state|sport|food|job)\b.*)|.*\b(?:world|history|ever)\b)|\bwhich (?:\w+ ){1,2}(?:are|is) (?:better|worse|best|cheaper|stronger)\b|\b(?:any|which) of (?:these|those|them|my)\b.*\b(?:worth|good|better)\b|\b(?:better|worse) than (?:what|the one) (?:i|i.m|i am)\b`,
+      String.raw`\b(?:vergleich\w*|compara\w*|comparer?|confronta\w*|billigste\w*|günstigste\w*|stärkste\w*|más barat[oa]s?|moins chère?s?|più economic[oa]|mais barat[oa]s?)\b`,
+    ].join('|'), 'i'),
+    like: ['which of these is best', 'compare these', 'what is my best armor', 'find the cheapest', 'which one should I buy', 'is any of this better than what I am wearing', 'go through my bag and tell me what is good', 'what is the difference between these models', 'which flight is the shortest', 'rank these by price', 'what do all of these items do', 'tell me the stats of everything in my inventory'],
+    note: 'To compare things in a list or grid, call look_over once instead of pointing at each of them. For the rows of a file list or a table, read_controls with table is faster. Choose by its numbers, and say so when something was not read clearly.',
+  },
   notes: {
-    tools: ['forget', 'learn_way', 'forget_way', 'change_personality'], about: 'To change what WormDive remembers, notes, and how it talks',
+    tools: ['forget', 'learn_way', 'forget_way', 'change_personality'], about: 'To change what WormDive remembers and how it talks',
     like: ['call me captain from now on', 'from now on talk to me like a pirate', 'stop being so formal with me', 'always answer me in German', 'be less chatty in the future', 'forget that I live in Berlin', 'that is not my name anymore', 'you remember that wrong', 'remove what you know about my job', 'never do it that way again', 'change your personality'],
     note: 'These change what counts for later tasks too. Use them only for that.',
   },
@@ -570,5 +617,5 @@ const instructions = lines.map((line) => line.outside ?? line.own ?? line).join(
 // What a task can use that runs without the screen, next to the one that has the mouse.
 const SIDE_TOOLS = new Set(['find_files', 'write_file', 'run_command', 'use_connection', 'recent_sound', 'recent_screen', 'watch_for', 'confirm', 'read_web', 'use_web']);
 
-module.exports = { isButton, gameKey, SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, talkInstructions, workInstructions, special, older };
+module.exports = { isButton, gameKey, SIDE_TOOLS, desktopTools, jsonSchema, instructions, ownInstructions, talkInstructions, workInstructions, special, older, wholeJob };
 

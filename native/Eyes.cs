@@ -61,6 +61,7 @@ internal static partial class Desktop
     //   read: "deep" (also single words that are hard to read, for when something was not found), "all" (every way of reading, on several cores), "some" or any other text (two ways, cheaper), or null for no reading.
     //   area: optional { x, y, width, height } as shares from 0 to 1 of the inside of the window. Only that part is looked at, read,
     //     kept, and sent. Small parts are enlarged more. What was read is remembered for each area on its own.
+    //   screen: the same part as { x, y, width, height } in pixels of the screen, for who knows only a point and not where the window is. Only for a window.
     //   places: true adds "words" and "inside" to the answer.
     // The answer has the "text" line by line, and with places:
     //   inside: { x, y, width, height } of the whole inside of the window, in pixels of the screen like the places of controls.
@@ -83,6 +84,11 @@ internal static partial class Desktop
         // WormDive never looks at itself.
         if (process == appProcess || process == HelperProcess) return new { own = true };
         if (IsIconic(window)) return new { minimized = true };
+        if (part == null && request.ContainsKey("screen"))
+        {
+            part = ShareOf(window, (Dictionary<string, object>)request["screen"]);
+            if (part == null) return new { outside = true };
+        }
         Viewed viewed = ViewedOf(window.ToInt64().ToString(), process, part);
         // Two looks at one window at once would mix up what is known about it.
         if (!Monitor.TryEnter(viewed, 8000)) throw new InvalidOperationException("The window is still being read.");
@@ -163,6 +169,17 @@ internal static partial class Desktop
         float x = Convert.ToSingle(area["x"]), y = Convert.ToSingle(area["y"]), width = Convert.ToSingle(area["width"]), height = Convert.ToSingle(area["height"]);
         if (!(x >= 0 && y >= 0 && width > 0 && height > 0 && x < 1 && y < 1)) throw new InvalidOperationException("An area needs x, y, width, and height as shares of the window, from 0 to 1.");
         return new RectangleF(x, y, Math.Min(width, 1 - x), Math.Min(height, 1 - y));
+    }
+
+    // A part of the screen as a part of the inside of a window, or null when it lies beside it.
+    private static RectangleF? ShareOf(IntPtr window, Dictionary<string, object> place)
+    {
+        Rect inner;
+        var corner = new Point();
+        if (!GetClientRect(window, out inner) || !ClientToScreen(window, ref corner) || inner.right < 1 || inner.bottom < 1) return null;
+        float left = Convert.ToSingle(place["x"]) - corner.X, top = Convert.ToSingle(place["y"]) - corner.Y, right = left + Convert.ToSingle(place["width"]), bottom = top + Convert.ToSingle(place["height"]);
+        left = Math.Max(0, left); top = Math.Max(0, top); right = Math.Min(inner.right, right); bottom = Math.Min(inner.bottom, bottom);
+        return right > left && bottom > top ? new RectangleF(left / inner.right, top / inner.bottom, (right - left) / inner.right, (bottom - top) / inner.bottom) : (RectangleF?)null;
     }
 
     // The points of that part. A strip that is too thin to read becomes a little larger.

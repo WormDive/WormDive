@@ -32,6 +32,8 @@ internal static partial class Desktop
 
     private static void Fresh(Way how)
     {
+        // What an earlier round still holds belongs to another Windows.
+        ((System.Collections.IList)typeof(Fingers).GetField("keys", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Clear();
         way = how; game = new Rectangle(200, 200, 400, 400); cover = null; cursor = Middle; front = GameWindow;
         user = false; physical = looks = refuse = 0; sendsUntilRefusal = Int32.MaxValue; gain = 1; log.Clear(); down.Clear(); countX = countY = 0; onLook = null;
         sessionActive = true; generation = 1; carried = -1; StopMouseSample(); ownButtons = 0; rawMouseReady = true; mouseGain = 1;
@@ -280,13 +282,13 @@ internal static partial class Desktop
 
         group = "the order"; hands = new GameHands(); Fresh(Way.Free);
         Act(hands, Do(0, 0, 1, 87, 16)); log.Clear(); Act(hands, Do(8, 0, 2, 65));
-        Is(String.Join(" ", log), "-button2 -key16 -key87 +key65 to +button8@408,400", "one move after another");
-        log.Clear(); Act(hands, Do(0, 0, 0, 17)); Is(String.Join(" ", log), "-button8 -key65 +key17", "before a key that makes shortcuts");
-        log.Clear(); LetGoOfGame(hands); Is(String.Join(" ", log), "-key17", "the end");
+        Is(String.Join(" ", log), "-button2 -key160 -key87 +key65 to +button8@408,400", "one move after another");
+        log.Clear(); Act(hands, Do(0, 0, 0, 17)); Is(String.Join(" ", log), "-button8 -key65 +key162", "before a key that makes shortcuts");
+        log.Clear(); LetGoOfGame(hands); Is(String.Join(" ", log), "-key162", "the end");
 
         group = "a refusal"; hands = new GameHands(); Fresh(Way.Free); sendsUntilRefusal = 1; refuse = 1;
         end = Act(hands, Do(0, 0, 1, 87, 65)); Is(end.StartsWith("window: Windows rejected"), true, "the reason " + end);
-        refuse = 3; sendsUntilRefusal = 0; LetGoOfGame(hands); Is(down.Count, 0, "still down"); Is(hands.Keys.Count + hands.Buttons, 0, "noted as down");
+        refuse = 3; sendsUntilRefusal = 0; LetGoOfGame(hands); for (int i = 0; i < 300 && Fingers.Left > 0; i++) System.Threading.Thread.Sleep(10); Is(down.Count, 0, "still down"); Is(hands.Keys.Count + hands.Buttons, 0, "noted as down");
     }
 
     private static object Round(Action<int> happens, params object[] more)
@@ -372,6 +374,13 @@ internal static partial class Desktop
 
     private static int Main()
     {
+        Fingers.Send = delegate(List<Fingers.Stroke> all)
+        {
+            int taken = 0;
+            foreach (Fingers.Stroke one in all)
+                try { Send(one.Key > 4 ? Key((ushort)one.Key, 0, one.Down ? 0u : 2u) : Mouse(0, 0, 0, (one.Key == 1 ? 2u : one.Key == 2 ? 8u : 32u) << (one.Down ? 0 : 1))); taken++; } catch (InvalidOperationException) { break; }
+            return taken;
+        };
         Even(); Recorded(); Looked(); Moves(); Rounds(); Marks();
         return wrong == 0 ? 0 : 1;
     }

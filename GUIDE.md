@@ -103,7 +103,9 @@ WormDive opens the app or site a request starts with right away: while the AI is
 
 Before WormDive says that something is done, it looks at the result itself, on your PC and without another question to the AI: whether the document still counts as not saved, the slider moved, the window closed or got smaller, the page loaded, the message went out, and the file it names is there. If something is wrong, it tries to put that right or tells you. Some apps show nothing that it could check.
 
-When the AI wants to wait for something to load, WormDive goes on as soon as the screen has changed and stands still, and never waits longer than the AI said.
+When the AI wants to wait for something to load, WormDive goes on as soon as the screen has changed and stands still. A game or video that moves all the time counts as ready after a moment. It never waits longer than the AI said.
+
+Ask “which of these is best?”, “compare these”, or “find the cheapest one”, and WormDive looks over up to 40 things in a list or grid in one go, such as products, files, or the gear in a game. It reads what is there, rests the mouse on things that only show their details that way, and compares them. It clicks nothing, puts the mouse back, and tells you what it could not read clearly. It pauses when you take the mouse or say “hold on”, and goes on afterwards. A game that it is playing rests in the meantime. It reads nothing in private windows and in those you left out.
 
 Ask it to show, find, or explain something on a page, as in “show me where the return policy is”. It marks the words like a highlighter pen, or draws a box around a button. The marks move with the page. They go about 45 seconds after the task, or when a new task starts.
 
@@ -156,6 +158,18 @@ Say “in the background” with a big job, as in “in the background, go throu
 - If your AI plan is used up or the internet is gone, it pauses and goes on by itself. It notes what is done, so it also goes on where it stopped after WormDive or the PC was restarted.
 - Ask “what are you doing?” at any time, or look at the list in the window.
 
+### Goals that take days
+
+A move, a tax return, or a long quest takes more than one sitting. WormDive can keep how far you are: what is done, the next step, what did not work, and what shows that all of it is done. When you ask for something that sounds like this, the AI can start such a goal, and the chat says so.
+
+- Say “continue my taxes” and it goes on, also days later. First it checks what the screen shows, because you may have gone on alone.
+- Ask “where were we with the move?” or “what are my goals?” for an answer without the AI. Nothing starts until you say “go on”.
+- If several goals fit, it asks which one you mean. Say “I finished the tax return” or “delete the tax project”, and it asks before it changes that.
+- A bare “continue” is about what is paused or running, if there is something. During a game, what you say is about the game.
+- A goal never uses the mouse or starts by itself. After three weeks without a word about it, WormDive asks once whether to keep it, if offers are on.
+
+**Personal > Memory** lists your goals. There you can change, finish, open again, or delete each of them, remove single steps, or turn this off. What is done goes after 30 days, and nothing else goes by itself.
+
 ### What it offers by itself
 
 WormDive speaks up first when that helps you:
@@ -171,9 +185,13 @@ It is always an offer. It comes at most three times a day, apart from urgent war
 
 Choose this under **Controls**:
 
-- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request, before it closes several windows at once, and before it restarts, shuts down, or signs out. It also asks before your AI looks at a window again and again to tell you when something happens, and before it plans to do something later, when that happens.
+- **Full access**: does what you ask without stopping for approval, also when it sends, pays, or deletes. A mistake by the AI can then send a message, spend money, or delete files before you notice. It still asks before it throws away unsaved work, unless you said so in your request, before it closes several windows at once, and before it restarts, shuts down, or signs out. It also asks before your AI looks at a window again and again to tell you when something happens, and before it plans to do something later, when that happens. In a game it always asks before something that costs real money, or when it cannot tell whether it does.
 - **Ask when it matters** (the default): asks before it sends, publishes, pays, deletes, accepts terms, or runs a program file.
 - **Always ask**: asks before every app it opens and everything it clicks, types, or presses.
+
+With **Ask when it matters**, it also asks once per task before it sells, drops, or destroys something that you have in a game. If you asked for just that, as in “sell my junk”, it does not ask.
+
+**One yes for a whole job:** “Sell these nine, keep what I wear, and spend up to 500.” WormDive shows one question with every thing, its price, what stays, and the limit. After your yes it goes through the list without more questions, in games and when you delete many emails or other things in an app. Before each step it reads the screen again. It stops and asks when a price is different, the limit is reached, something else is selected, a thing is not on the list or is marked as rare, worn, or locked, or when it cannot read it clearly. Your yes ends with the task, when you say something new, when you say no to a step, or when another window is used. It never covers what is gone for good, orders outside of games, or real money. WormDive asks about those each time. With full access outside of games there is no such question, and nothing checks the list or the limit.
 
 The AI can also run commands without a window, with PowerShell, the bash of Git if you have it, and the other programs on your PC. One command can replace many clicks, for example to count, search, rename, or convert files. WormDive checks each command itself:
 
@@ -284,6 +302,7 @@ You do not need special words. WormDive compares what a request means with the t
 
 When the AI finishes a task, WormDive keeps the steps, with blanks for the names and words that change. Ask for the same thing again, also with another name or message, and it does the steps at once, without the AI. If a step no longer works, the AI takes over from there and WormDive keeps the new steps.
 
+- Some apps and most games draw their own screens. WormDive remembers which key or button led to one, such as a bag or a map, so “open my bag” works the next time without the AI. It checks after each step, and the AI takes over when something has changed. It never goes through a button that buys, sells, sends, deletes, or quits, or presses a key you have forbidden.
 - It repeats steps only when your words clearly fit. If they are only similar, the AI gets the old steps as a hint, so it needs fewer tries.
 - Tasks that depend on the moment, such as “open the newest email”, always go to the AI. So does anything it has to read for you.
 - Sending, paying, and deleting still ask you first, just as they do when the AI does them.
@@ -318,7 +337,19 @@ All of this happens on this PC, without an extra AI request. What you dictated o
 
 With **Repeat steps that worked** on, WormDive can also learn which kinds of tools help with similar requests in different apps. It needs evidence from at least two apps and a clear match to the kind of work. This only helps it choose tools; it never repeats a click in another app or changes what needs approval. Clear the learned tasks to remove these hints as well.
 
+### Did it help?
+
+Steps can run without an error and still change nothing. So WormDive compares what the app shows before and after a task. When you ask “archive my unread emails”, it looks at the number of unread ones. For “turn on dark mode” it looks at the switch, and for “clean up my downloads” at how many files are in the folder. It does this only if your request names something that the app shows. If there is nothing to compare, or if you used the PC yourself meanwhile, it notes nothing.
+
+One try proves nothing. Steps that ran at least three times and hardly ever changed anything are not repeated by themselves any more, and the AI is told to find another way. They count again when they help.
+
+This happens on this PC without an extra AI request. **did-it-help.json** in the data folder keeps the name of what should change, the steps, and how often they helped, unencrypted. The numbers themselves and what was typed are not kept. **Personal > Learned** lists them under **Did it help?**, where you can remove each one. **Repeat steps that worked** turns this off too.
+
 ### Games
+
+If a game is open already, “open”, “play”, and “play this game” use that one, also when it is minimized or behind other windows. “Open another one” starts a second. “Play this” and “keep playing” mean music when music was used last, and otherwise the open game. If it runs without showing a window, WormDive asks before it starts it again. A game or app that breaks down while it starts, or right after its first window, is started once more. If that fails too, WormDive stops and tells you.
+
+When the AI does the same few clicks or steps again and again and nothing in the window changes, it is warned after 3 rounds and stopped after about 12 steps, and you hear why. Something you want done many times still works: say how often, as in “click both buttons 20 times”.
 
 WormDive gets better at a game by playing it, as described below. It can also learn a game on this PC without an AI account. The plugin **Game training** adds this to **Games**: choose the open game, press **Watch me play**, and play a few rounds for a minute or two. WormDive copies you and also remembers how you lost. Press **Practice** and it plays on its own for a few minutes, learns from its losses, and keeps the version that did best. If the game shows a score, choose it under **Games**, and it practices for points. It waits while you use the mouse or the keyboard, and goes on when you return to the game or have left the PC for a minute.
 
@@ -339,33 +370,56 @@ WormDive plays with everything a game offers, and does it at the same time: it m
 - **It checks whether it helps.** If its attacks change nothing or it only gets hit, it says so to your AI, which changes the plan while the round goes on. That happens at most three times in one play.
 - In a program that runs many games, say which game it is once, so that the notes of one do not get into another.
 
+You need few words to begin. “Let's practice” or “go play against some bots” is enough: your AI picks the mode, the character, the map, and the start by itself. In a game that is new to it, it first looks at the page with the controls, or looks them up on the web.
+
+What you say while it plays changes how it plays:
+
+- “You keep falling off” or “be more aggressive” changes something at once and is kept for this game. A newer remark takes the place of an older one about the same thing.
+- “Don't press Q” takes that key out of the running play and keeps it out. “You can use Q again” brings it back.
+- “Stop”, in any way that plainly means it, lets go of every key at once. “Stop attacking” is a correction and does not end the game. If it is not clear which one you mean, WormDive lets go of the keys first and then asks your AI.
+
 While it plays by such a goal, WormDive looks after the round by itself:
 
 - In a replay, a loading screen, or a menu it presses nothing. It goes on when the game does, and ends when the round is over or the wait takes longer than about ten seconds.
+- While a bag, shop, map, or pause menu is open, it waits for up to three minutes and then goes on with the round.
+- In a menu or shop of a game, it does not click on something without a name that it cannot read. Your AI has to say first what is there.
+- Before such a click it also reads the small part of the screen around it, which takes about 30 milliseconds. If a price in real money or a word such as “Buy” stands there, it asks, whatever your AI called the button. The same goes for dragging something onto a place to sell, trade, or throw away.
 - When the view ends up at the sky, at the floor, or turned away, it looks around until it finds something to go for again.
 - It goes on while you talk to it. A change, such as another target, more time, or “leave the health bars alone”, applies without a break. “Stop” still works at once.
 - You or your AI can say what a part of the game is for: a target, something not to aim at, or your own health.
 - It does not aim at the health bar of a figure, but it uses it: a bar that gets shorter means that the shots hit, and a bar alone shows where to look for the figure. If the bar itself is the target, say so. Things that belong to the screen and not to the game are left out.
 - In games with jumps it learns how long a jump takes and when to begin it.
+- It picks things up on the way when no fight is going on, and takes what heals sooner. It reads the key from the prompt, such as “Press E to loot”, and uses it only for taking, opening, and using things, never for what buys, sells, drops, or leaves. In games where it sees its figure from outside, it also learns what gives something when it is walked over, and goes there. Say “pick up everything” or “leave that stuff” at any time. When the bag is full, it stops and tells your AI.
+- It follows other numbers on the screen, such as gold, ammunition, energy, the room in a bag, or your level. What a number is comes from its name, from how it behaves, or from your AI. Gold that you spend does not count as a loss. An ability waits while there is not enough of what it costs, and your AI hears when a bag is full or something runs low. A number that is not clear is left alone. What WormDive found out about the numbers of a game, but not how much you had, is kept with what it learned by playing and goes away when you delete that. This is new and has not been tried in a real game yet.
+- **It follows who it is after.** In games played with keys, an opponent can be named by where it stands right now. WormDive takes the color that only this figure has and follows it wherever it goes, whether it stands still or runs. Someone with a name over the head can be named by that: “I'm the one with Alex over my head”, or “the one without my name is the enemy”.
+- **It sees how a fight goes.** Someone who is hit flies back, and someone who is knocked out is gone. WormDive counts that from the movement alone, for both sides, also where the game shows no bar and no points. Hits and knockouts count for it, and being hit and falling count against it. In games where nobody moves when hit, this tells nothing, and it goes by points and bars as before.
+- **It finds out what each key does** to its own figure, such as how high a jump goes, how far a dash carries, and how often an attack hits, and keeps that in its notes for the game.
+- **It tunes how it fights,** also where no health bar is shown: from how far it strikes, how quickly it strikes again, and how much it steps back in between. It keeps what brought more hits for fewer taken.
+- **It changes the plan when one does not work.** If its attacks hit nobody, or it is hit more than it hits, your AI gets told what was tried already, looks at the last seconds, and tries something else. It looks up once how skilled players play the game and tries their combinations: at the start of a fight for which it only knows single keys, or when nothing else helped. Those that land are kept.
+- **It tells figures from everything else that moves.** An opponent goes somewhere and changes its mind, while lights, platforms, and clouds do the same thing again and again. In the first seconds, before it has seen an opponent act, it can still be wrong.
+- **It knows the ground it can see.** In games from the side it stays off the edge when an opponent goes over it, and when it is knocked out, it goes back to the ground that it reaches first and saves a jump for the way.
+- **It rests when the round is over.** When the screen shows another page than while it played, such as the results, its hands rest after two looks, and the round ends a few seconds later.
 - In endless runners and lane games it finds the free way by itself: whatever differs from the ground that the figure has run over is in the way, and it moves aside, jumps, or ducks. This is new and was only tried in a simulated runner so far.
-- In games played with keys it can find out by itself what each key is good for. Your AI names the keys, holds, and short sequences of the game. WormDive tries them, notices what happens to the points, to bars on the screen, and to how long a round lasts, and uses what helps in each situation more often. Without being told, it also finds what moves and which figure follows the keys. What it learns is kept for the next time. It starts out clumsy, needs points, a bar, or rounds to learn from, and was only tried in simple simulated games so far.
+- In games played with keys it can find out by itself what each key is good for. Your AI names the keys, holds, and short sequences of the game. WormDive tries them, notices what happens to the points, to bars on the screen, and to how long a round lasts, and uses what helps in each situation more often. Without being told, it also finds what moves and which figure follows the keys. What it learns is kept for the next time. It starts out clumsy, needs points, a bar, or rounds to learn from, and was only tried in simple simulated games so far. You do not have to say when a key helps either. A key such as one for crouching or using something is tried now and then in different moments, for example when an opponent is close, when health is low, or when nothing goes on. WormDive keeps the moments in which it helped for the next round. It never presses a key that is known to pause, restart, or leave the game, or to buy something.
+- After a round it never presses a key or a button that quits, leaves, or buys something.
 - When a round went well, it keeps how it was done and begins with that the next time in this game. **Games > What worked in your games** lists this. You can delete each one there. It stays in **game-setups.json** in the WormDive data folder.
 
 It also gets better by playing, with nothing to press and nobody to watch first:
 
-- It scores what it does: by the points on the screen if it can read them, and otherwise by hits, by how well it aims, or by how long a round lasts.
+- It scores what it does by everything that the game shows. Points, hits, and what an opponent loses count for it, and its own lost health, falls, and lost rounds count against it. Where a game shows none of that, it goes by how well it aims or how long a round lasts. A round that was won is never counted as a loss.
+- It remembers what hurt it and from where, how far its attacks reach, which jump gets over a gap, and how the figure is steered, also one that slides or turns like a vehicle. It begins the next round with all of that. Vehicles that turn only while they drive are still hard for it.
 - It begins a round only when everything is ready, and can restart one from the middle. If you want a record and the score and the clock on the screen show that a round cannot reach it any more, it restarts early. After three short rounds it plays one to the end.
 - It learns what real targets look like, by shape, proportions, colors, and movement. What its shots hit is preferred. What they never change, or what stays in place on the screen, such as a crosshair, a health bar, or a red sky, comes last.
 - It finds out the mouse speed, the delay, and how wide the view is while it plays, for left and right and for up and down, and measures again when they change. After a shot it holds still for one picture, because many games turn first and shoot then.
 - It remembers where targets come up. If that is always in one area, it goes back there and waits. Otherwise it looks around in one smooth turn. When things flicker, what is far from the aim has to stay for a moment before it counts. It goes straight to a new target, and follows one softly, more so when it notices that it swings from side to side. How strong all of this is gets tried and learned for each game.
 - It learns how far ahead to aim from its single shots, which takes about a minute of shooting instead of many rounds. It also tries other ways to aim on the movement that it has just recorded, and brings only the good ones into the game.
 - It tries small changes, such as shooting sooner, keeping more distance, or jumping earlier. A new game begins with an idea from games that are played the same way. It takes turns between the best way so far and the changed one, and keeps a change only when it does better by more than luck. One that is clearly worse is dropped at once. A comparison goes on the next time you play. What it corrects from its shots is checked the same way, and taken back when it lowers the score.
-- When a round is over and the screen shows how to go on, such as “Play again”, it begins the next one by itself until you stop it. Say “play one round” if you want just one. Where the screen does not show how, it waits a few seconds for the game or for you to begin it. If nothing happens, your AI looks once. WormDive remembers what you or your AI pressed and does it alone from then on. It never leaves a pause by itself, and never repeats a click on something that costs money or leaves the game.
+- When a round is over and the screen shows how to go on, such as “Play again”, it begins the next one by itself until you stop it. Say “play one round” if you want just one. Where the screen does not show how, it waits a few seconds for the game or for you to begin it. If nothing happens, your AI looks once. WormDive remembers what you or your AI pressed and does it alone from then on. A button that plays the same round again comes first, and one that turned out to open something else is not pressed again. It never leaves a pause by itself, and never repeats a click on something that costs money or leaves the game.
 - In games with the mouse in which the figure can walk, it tries tactics: stepping sideways while it aims, a better distance, which target goes first, backing off when the health is low, and reloading when nobody is there. For the last two it needs a health bar on the screen and the key for reloading.
 - About every 10 rounds, your AI can coach it: it gets a short summary and a small picture of the last seconds of a round, and names one change to try. That is one AI call each time. Turn it off under **Games > Let your AI suggest tactics**.
 - In games that are played with keys, it also trains a small player of its own from these rounds, and from yours when you take over. With the mouse it only tries that where it can read the points and its usual aim misses most of the time, and never where a visible cursor clicks. The small player gets a few turns, which can go worse than usual. It takes over only after it did clearly better over several whole rounds, and it is given up when it slows the game or does not help.
 - The learned player looks and acts at its own pace on this PC. When the screen has not changed, it can reuse the same observation; when a decision runs late, it does not rush through the missed decisions. If the PC is busy, learning in the background gives the game more time. The best version is checked without changing what it learned during the check.
-- When independently learned tuning worked in at least two games with the same kinds of mechanics, it can suggest that tuning to a new game. It has to prove itself there too. It does not copy another game's keys, targets, controls or maps. Different kinds of play in a game can keep separate tuning. Other keys, abilities, or bars in the same game go on with the same learning.
+- When independently learned tuning worked in at least two games with the same kinds of mechanics, it can suggest that tuning to a new game. It has to prove itself there too. It does not copy another game's keys, targets, controls or maps. Different kinds of play in a game can keep separate tuning. Other keys, abilities, or bars in the same game go on with the same learning. In a game seen from the side, where the figure falls down, WormDive finds the ground under it, stays on it, comes back when it is over the edge, and jumps only with a reason. If it still falls, say where it has to stay. When it opens the page of a game that shows its keys, it reads and keeps them.
 - The next time it begins with the best way so far.
 - What it found out about a game stays for the next round and the next start of WormDive: how far the mouse turns the view, how wide it is, the delay, what real targets look like, what belongs to the screen, and how the figure jumps. That is only a beginning. The first turn and the first shots show whether it still fits, for example after another mouse speed or in another level, and what does not fit is found out again. **Start over** forgets it too.
 
@@ -387,7 +441,7 @@ The ordinary screen preview looks less often when little changes, but a task's r
 
 ### On your screen
 
-The edge of the screen glows softly from the moment a task first looks at the screen or works on it, until the task ends. While a task can move the mouse, a glow and a short trail follow the cursor. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Controls**.
+The edge of the screen glows softly from the moment a task first looks at the screen or works on it, until the task ends. While a task can move the mouse, a glow and a short trail follow the cursor, except while it plays a game, where they would take time from the game. Both turn blue while you move the mouse, and back when WormDive takes over again. The AI never sees any of this. Change the color and strength, or turn them off, under **Controls**.
 
 Talking to WormDive never pauses it, and moving the mouse only pauses a task that is using the mouse or keyboard itself.
 
@@ -427,6 +481,7 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - A meeting is written down on this PC and is not sent to any AI, unless you have it translated. Then the lines in another language go to the AI you chose, as text. The same goes for “what did he say in English?”. The meetings folder is not encrypted.
 - Timers and reminders are stored in **reminders.json** in the data folder, unencrypted. The last 20 texts you copied are kept in memory only, until WormDive closes, without those that a password manager marks as private. What is on the clipboard is not sent to an AI when you ask for it with a simple command.
 - For its offers, WormDive looks at your history of tasks and at the names of the apps that are open some minutes after the PC starts. **offers.json** in the data folder keeps those names and what you turned down. No AI is asked. **Clear history** deletes it too.
+- Goals that take days are stored in **goals.json** in the data folder, unencrypted, with the name of the app, page, or game you were in, and for a page the name of its site if the browser extension is connected. WormDive leaves out passwords, account numbers, email addresses, and full web addresses that it recognizes, and notes no place for private windows and apps you hide from it. Your AI gets a goal when your request is about it. If that is only possible, it gets the name of the goal and can read the notes.
 - A job in the background and its notes are stored in **jobs.json** in the data folder, unencrypted, until the job is done.
 - What is needed to take a task back, such as the text it typed, is kept in memory only.
 - The apps you like and turn down are stored in **app-choices.json** in the data folder.
@@ -435,6 +490,7 @@ If something WormDive needs is missing or blocked on your PC, **Overview** says 
 - To find the mail servers for your address, WormDive asks Thunderbird’s public list, your provider, and DNS. It sends only the part after the @.
 - The error list keeps the last 600 entries on this PC, unencrypted, with keys and passwords it recognizes left out. It can name files and apps.
 - The file **app-maps.json** in your WormDive data folder holds the names of buttons that WormDive saw in your apps and how to get to them. **app-icons.json** holds the names of buttons that show only an icon, each with a tiny gray picture of 16 × 16 points to know it again. Neither is encrypted, and only the names that a task needs go to the AI. **Delete all** next to **Steps and wordings** empties both.
+- **screen-maps.json** in the same folder holds the short words on screens that apps and games draw by themselves, and which key or click opened them. Private windows, apps you hide, other PCs, and web pages that are no game are left out. Sentences are not kept. **Personal > Learned** clears it together with the learned steps.
 - History keeps about the last 500 tasks in your WormDive data folder, unencrypted. For each task it stores the text of your request, whether you typed or spoke it, and of anything you added to it. It also stores the AI's final reply or the error, but no replies about what you copied or what was said on this PC. It stores the steps, including the start of each command, the time, and how much the AI was used and for what. Steps can name apps, windows, controls, and files. For text that WormDive types into apps, the steps record only its length, but your request or the reply may contain the same words. No images or audio are stored. Memory and WORMDIVE.md are separate unencrypted files in the same folder, and go to the AI you chose with each task. **Clear history** deletes it, and **Keep a history of tasks on this PC** under **History** turns it off.
 
 ## Common questions

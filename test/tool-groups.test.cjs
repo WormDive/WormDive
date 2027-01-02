@@ -147,3 +147,11 @@ test('what was missing in an app is remembered and comes along in the third task
   assert.ok(!(await run([], { runTool, habits, app: 'Writer' })).requests[0].tools.some(({ name }) => name === 'draw'));
   fs.rmSync(folder, { recursive: true });
 });
+
+// Nobody says the word game here. With a game in front, each of these has to bring what it takes to play.
+test('a few words are enough to go on in a game, however they are said', { skip: !ready }, () => {
+  const said = ['okay we are going to practice', "let's get some practice in", 'we gotta train first', 'warm up a little', 'go fight some bots', 'put us up against the computer', 'get us in there', 'run it back', 'one more', 'hop in', 'do the tutorial first', 'you need to learn this one',
+    'pick somebody good and go', 'figure it out and go for it', 'try the hard one', 'stop falling off', 'you keep dying to the same thing', 'use your abilities', 'quit jumping so much', 'pick up the weapon', 'go back in and do better', 'just mess around in there for a while', 'see how far you get', 'show me what you got'];
+  const missing = said.filter((text) => !choose(text, { inGame: true }).tools.some(({ name }) => name === 'play'));
+  assert.deepEqual(missing, []);
+});

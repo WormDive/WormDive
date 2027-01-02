@@ -69,6 +69,17 @@ test('an app starts behind, and not while somebody types', async () => {
   await assert.rejects(app().use({ open: 'Photoshop' }), /No installed app/);
 });
 
+test('a game that is open is not started a second time behind the others', async () => {
+  const start = (...found) => { const asked = [], task = app({ idle: () => 5000, answer: () => ({ window: '7', title: 'Budget - Sheets' }), there: async () => found.length > 1 ? found.shift() : found[0] }); return { task, asked, open: (answer) => task.use({ open: 'sheets' }, { ask: async (_session, question) => { asked.push(question); return answer; } }) }; };
+  const launched = ({ task }) => task.sent.filter(([method]) => method === 'launchBehind').length, use = { handle: '7', process: 1, title: 'Budget - Sheets' };
+  for (const found of [[{ use }], [{ loads: true }, { loads: true }, { use }]]) { const one = start(...found); assert.match((await one.open()).text.done[0], /open already/); assert.equal(launched(one), 0); }
+  for (const found of [{ use: { ...use, hidden: true } }, { loads: true }]) { const one = start(found); await assert.rejects(one.open(), /not started again/); assert.equal(launched(one), 0); }
+  const no = start({ windowless: true }), yes = start({ windowless: true });
+  await assert.rejects(no.open(false), /does not want it started again/);
+  await yes.open(true);
+  assert.deepEqual([launched(no), launched(yes), no.asked.length], [0, 1, 1]);
+});
+
 test('long texts come in parts', async () => {
   const first = (await app().use({ window: 'budget', text: true })).text;
   assert.deepEqual([first.text.length, first.next], [12_000, 12_000]);

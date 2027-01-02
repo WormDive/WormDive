@@ -5,7 +5,7 @@
 // at counts moments of a recording or ticks of a round. A box is { x, y, width, height } as shares of the window, 0 to 1.
 const { setTimeout: delay } = require('node:timers/promises');
 const { likeness } = require('./word-sense.cjs');
-const { meant, closenessOf, theSense } = require('./nearest.cjs');
+const { kindByWords, isStock } = require('./amount-words.cjs');
 
 const RATE = 30, GAP = 45, PAUSE = 250, LARGE = 0.35;
 
@@ -239,6 +239,9 @@ function rowOf(readings, way, most = Infinity) {
 // A number that begins again is a new round and not a loss of points.
 const beginsAgain = (before, now, { way, start }) => (before - now) * way > 0 && (now - start) * way <= Math.max(0, (before - start) * way * 0.1);
 
+// A stock begins again only where it began. Anywhere else something was paid, also with less than there was at first.
+const backAt = (before, now, first) => before > first && Math.abs(now - first) <= (before - first) * 0.1;
+
 // Numbers that stay in one place and grow, or only go down, while the person plays. Best first.
 function numbersFrom(readings, count) {
   const tracks = [];
@@ -262,12 +265,13 @@ function numbersFrom(readings, count) {
     const sizes = first.slice(1).map(({ value }, i) => (value - first[i].value) * way).filter((step) => step > 0).sort((a, b) => a - b), { row } = rowOf(seen, way, (sizes[Math.floor(sizes.length * 0.8)] ?? Infinity) * 6);
     // A place where most readings make no sense is not a number that somebody can follow.
     if (row.length < 6 || row.length < seen.length * 0.5) continue;
+    const [label = ''] = [...labels].sort((a, b) => b[1] - a[1])[0] ?? [], stock = isStock({ label });
     const steps = [], falls = [], begins = [row[0].value], paces = [];
     let gained = 0, time = 0;
     for (let i = 1; i < row.length; i++) {
       const step = (row[i].value - row[i - 1].value) * way, gap = row[i].at - row[i - 1].at;
       if (step > 0) steps.push(step);
-      if (step < 0) { falls.push(row[i].at); begins.push(row[i].value); }
+      if (step < 0) { if (!stock || backAt(row[i - 1].value, row[i].value, row[0].value)) { falls.push(row[i].at); begins.push(row[i].value); } }
       else if (gap < GAP * 4) { gained += step; time += gap; }
       const later = row[i + 6];
       if (later && !row.slice(i + 1, i + 7).some(({ value }, k) => (value - row[i + k].value) * way < 0)) paces.push((later.value - row[i].value) * way / (later.at - row[i].at));
@@ -278,7 +282,6 @@ function numbersFrom(readings, count) {
     const steady = paces.length > 5 && paces.filter((one) => Math.abs(one - even) <= even * 0.25).length > paces.length * 0.7;
     // A usual gain is one that points mostly come from, or what one second brings where the number runs all the time.
     const usual = Math.max(steps.reduce((sum, step) => sum + step * step, 0) / total, pace);
-    const [label = ''] = [...labels].sort((a, b) => b[1] - a[1])[0] ?? [];
     found.push({
       label, way, start: middle(begins), usual, most: Math.max(...steps) * 4, box, steady, falls,
       values: row.filter(({ value }, i) => !i || value !== row[i - 1].value).slice(0, 6).map(({ value }) => value), worth: Math.min(40, steps.length) + (way > 0 ? 40 : 0),
@@ -290,8 +293,8 @@ function numbersFrom(readings, count) {
   return found.sort((a, b) => worth(b) - worth(a)).filter((entry, i, list) => !list.slice(0, i).some(({ box }) => over(box, entry.box))).slice(0, 5).map(({ worth: _, ...number }) => number);
 }
 
-const POINTS = ['score', 'points', 'kills', 'hits', 'coins', 'eliminations', 'total', 'distance', 'apples', 'goals'];
-const OTHERS = ['ammo', 'health', 'time', 'fps', 'ping', 'level', 'round', 'high score', 'best', 'lives', 'wave', 'speed', 'accuracy', 'record'];
+// These say how well it goes in many games and are no points in all of them.
+const COUNTED = ['total', 'distance', 'apples'];
 
 // A number without a name has to rise in several steps. A digit that is read wrong now and then looks like points too.
 const clearNumber = ({ label, values }) => !!label || (values?.length ?? 6) >= 6;
@@ -299,13 +302,10 @@ const clearNumber = ({ label, values }) => !!label || (values?.length ?? 6) >= 6
 // Which of the numbers on the screen are the points. A clock, a best score of before, and what goes down are not.
 function pointsAmong(numbers) {
   const likely = (label) => {
-    const text = label.toLowerCase();
-    if (OTHERS.some((one) => text === one || one.includes(' ') && text.includes(one))) return 0;
-    if (POINTS.includes(text)) return 3;
-    if (!theSense() || !label) return label ? 0 : 0.5;
-    const near = (list) => Math.max(...list.map((one) => closenessOf(meant(label), meant(one))));
-    const points = near(POINTS);
-    return points > 0.8 && points > near(OTHERS) ? points : 0;
+    if (!label) return 0.5;
+    const { kind, watch } = kindByWords(label) ?? {};
+    // Coins are collected like points. Ammunition is not.
+    return kind === 'points' || COUNTED.includes(label.toLowerCase()) ? 3 : kind === 'stock' && !watch ? 2 : 0;
   };
   const rising = numbers.filter((one) => one.way > 0 && !one.steady && clearNumber(one)).map((number) => ({ number, sure: likely(number.label) })).filter(({ sure }) => sure > 0).sort((a, b) => b.sure - a.sure);
   // Without a name in front of it, it has to be the only one.
@@ -313,14 +313,14 @@ function pointsAmong(numbers) {
 }
 
 // What the readings of a round brought. points: a reward for each move, scaled so that a usual gain is one and nothing
-// is more. total: what was gained, as the game counts it. The gain belongs to all moves since the reading before.
+// is more. total: what was gained, as the game counts it. The gain belongs to all moves since the reading before. spends: what goes down was only spent.
 function gainsOf(readings, moves, number) {
-  const { way, most, usual, better = 'more' } = number, sign = better === 'less' ? -1 : 1, points = new Float32Array(moves);
+  const { way, most, usual, better = 'more', spends = isStock(number) } = number, sign = better === 'less' ? -1 : 1, points = new Float32Array(moves);
   const { row } = rowOf(readings, way, most);
   let total = 0;
   for (let i = 1; i < row.length; i++) {
     const from = Math.max(0, row[i - 1].at), to = Math.min(moves, row[i].at), change = row[i].value - row[i - 1].value;
-    if (!change || to <= from || beginsAgain(row[i - 1].value, row[i].value, number)) continue;
+    if (!change || to <= from || beginsAgain(row[i - 1].value, row[i].value, number) || spends && sign > 0 && change < 0) continue;
     total += change * sign;
     const each = Math.max(-1, Math.min(1, change * sign / usual)) / (to - from);
     for (let k = from; k < to; k++) points[k] += each;
@@ -383,7 +383,7 @@ class GameReader {
             const values = valuesAt(await this.lines(window, this.numberArea), this.number);
             if (values.length) {
               // The number began again, so the round ended unseen. Twice, because once may be a misreading.
-              const { way, start, usual } = this.number, back = way > 0 && values.every((value) => value <= start) && high >= 3;
+              const { way, start, usual } = this.number, stock = isStock(this.number), back = way > 0 && values.every((value) => stock ? Math.abs(value - start) <= usual * 0.1 : value <= start) && high >= 3;
               if (back && again !== null) { end = { from: readings.at(-2).at, to: again, result: 'lost' }; readings.pop(); }
               else readings.push({ at: tick, values });
               again = back ? tick : null;
@@ -422,4 +422,4 @@ class GameReader {
   }
 }
 
-module.exports = { GameReader, pointsAmong, clearNumber, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, gainsOf, rowOf, valuesAt, resultOf };
+module.exports = { GameReader, pointsAmong, clearNumber, isStock, readAlong, endsFrom, linesOf, numberIn, numbersFrom, phrasesFrom, gainsOf, rowOf, valuesAt, resultOf };

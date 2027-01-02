@@ -157,7 +157,7 @@ internal static partial class SoundState
     }
 
     // Windows keeps a list of what it takes for games, whatever shop they are from.
-    private static HashSet<string> Games()
+    internal static HashSet<string> Games()
     {
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try

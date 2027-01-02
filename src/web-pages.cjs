@@ -36,7 +36,7 @@ class WebPages {
       if (app && !plain(browser.name).includes(plain(app).replace(/^ms/, ''))) continue;
       const tabs = (await this.link.ask(browser, 'tabs', {}, null, 3000).catch(() => [])).filter((tab) => !tab.private && tab.title && /^https?:/.test(tab.url));
       const found = named ? tabs.find((tab) => plain(tab.title + ' ' + tab.url.split(/[?#]/)[0]).includes(plain(named))) : tabs.find((tab) => tab.active && plain(title).startsWith(plain(tab.title)));
-      if (found) return { browser: browser.name, tab: found.id, title: found.title };
+      if (found) return { browser: browser.name, tab: found.id, title: found.title, site: new URL(found.url).hostname };
     }
     return null;
   }

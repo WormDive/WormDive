@@ -34,3 +34,15 @@ test('the AI is asked while it plays on, and not again at once', { timeout: 40_0
   over({ ended: 'time', played: {} });
   assert.equal(await play.guard(), null);
 });
+
+test('falling down again and again is told, and is no way to play that is worth keeping', () => {
+  const { useless } = require('../src/playing.cjs'), { worked } = require('../src/game-setups.cjs');
+  assert.match(useless({ falls: 4, groundKnown: false }, { falls: 1 }, { abilities: [] }), /fell down 3 times.*give seen side and stay/);
+  assert.equal(useless({ falls: 1 }, { falls: 1 }, {}), null);
+  assert.deepEqual([worked({ how: 'keys' }, { seconds: 73, ownFigureSeenPercent: 90, falls: 9 }), worked({ how: 'keys' }, { seconds: 73, ownFigureSeenPercent: 90 })], [false, true]);
+});
+
+test('a view that never turned is no way to play that worked', () => {
+  const { worked } = require('../src/game-setups.cjs'), went = { seconds: 40, targetSeenPercent: 90, onTargetPercent: null };
+  assert.deepEqual([worked({ how: 'camera', fire: 'hold' }, { ...went, viewMeasured: false }), worked({ how: 'camera', fire: 'hold' }, { ...went, viewMeasured: true })], [false, true]);
+});

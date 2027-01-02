@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { Live, LiveWork, Meter, PRICES, Spending, WHY, adapters, dollars, roughly } = require('./live.cjs');
 const { heardOver, withoutNods } = require('./echo.cjs');
 const { parseAnswer, parseSignal, parseWake } = require('./wake-phrase.cjs');
+const { stopsPlay } = require('./play-words.cjs');
 
 const DEFAULTS = { on: false, with: 'openai', model: '', limit: 1 };
 // From the settings window.
@@ -130,7 +131,8 @@ class LiveTalk {
     const over = live.aloud(began), own = over ? heardOver(text, over, this.name())?.text : text;
     if (!own) return;
     const { review } = controller, named = parseWake(own, false, this.name()).kind !== 'ignore', said = parseWake(own, true, this.name());
-    if (said.kind === 'stop') {
+    const playing = controller.playing?.(controller.session), ends = !playing ? null : said.kind === 'stop' && !said.text ? /never ?mind/i.test(own) ? 'maybe' : 'stop' : stopsPlay(said.text ?? own);
+    if (playing ? ends === 'stop' : said.kind === 'stop') {
       live.hush(true);
       if (controller.session) controller.stop('Stopped by voice');
       return;
@@ -143,6 +145,8 @@ class LiveTalk {
     if (parseSignal(said.text ?? own) === 'quiet') return live.hush(true);
     if (this.ends(said.text ?? own)) return this.stop();
     if (live.phase !== 'resting') {
+      if (ends === 'maybe') controller.letGo?.(controller.session, 15_000);
+      if (controller.session) controller.heard?.(controller.session, own).catch((error) => this.note('What was said about the game could not be kept: ' + error.message));
       controller.message('user', own);
       return live.heard(own, ended);
     }

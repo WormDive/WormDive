@@ -57,14 +57,19 @@ test('"A bit more" and "too much" are about what was just done', { skip }, (t) =
 test('What the AI did for new words is remembered, also in words close to them, until the user says it was wrong', { skip }, (t) => {
   const { file, meaning } = fresh(t);
   const said = 'the neighbors will complain about this noise', steps = parseCommand('turn the volume down');
-  meaning.keep(said, null);
-  assert.equal(meaning.understand(said, APPS), null);
   assert.equal(meaning.learn(said, steps, parseCommand), 'turn the volume down');
   const later = new Meaning(built, file);
   assert.equal(later.understand('hey, ' + said + '!', APPS)?.deed, 'turn the volume down');
   assert.equal(later.list().length, 1);
   later.wrong(said);
   assert.equal(later.understand(said, APPS), null);
+  assert.equal(later.learn(said, steps, parseCommand), null, 'The AI doing the same again does not undo what the user said');
+  assert.equal(later.understand(said, APPS), null);
+  // Only what it was wrongly taken for is refused, also after a restart. What was really meant can still be learned.
+  const again = new Meaning(built, file);
+  assert.equal(again.learn(said, steps, parseCommand), null);
+  again.keep(said, null, 'mute');
+  assert.equal(new Meaning(built, file).learn(said, steps, parseCommand), 'turn the volume down');
   later.drop(later.list()[0].say);
   assert.deepEqual(later.list(), []);
 });

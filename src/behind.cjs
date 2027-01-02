@@ -2,6 +2,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const appMap = require('./app-map.cjs');
 const { rank, score } = require('./match.cjs');
 const { controlRisk, losesWork, forGood } = require('./risk.cjs');
+const { windowlessQuestion } = require('./desktop-plan.cjs');
 
 // Work in the windows behind the one that the user works in. The app itself is asked to press, switch, choose, and write, the way a screen
 // reader does it, so the mouse, the keyboard, and the window in front stay with the user.
@@ -26,7 +27,8 @@ const USE_WINDOW = {
 
 class Behind {
   // hidden(window): whether the user wants nobody to look into it. ask(session, reason, signal, options): asks the user.
-  constructor({ native, apps = async () => [], hidden = () => false, wait = delay }) { Object.assign(this, { native, apps, hidden, wait }); }
+  // there(app, request): what is open of a game already, or null for whatever may be opened again.
+  constructor({ native, apps = async () => [], there = async () => null, hidden = () => false, wait = delay }) { Object.assign(this, { native, apps, there, hidden, wait }); }
 
   async windows() { return (await this.native.request('findWindows', { query: '' })).filter((window) => !this.hidden(window)); }
 
@@ -41,9 +43,23 @@ class Behind {
   }
 
   // Waits for a moment in which nobody types, because a new window can take the keyboard for a blink.
-  async open(name, signal) {
+  async open(name, signal, { request, ask } = {}) {
     const apps = await this.apps(), [best, next] = rank(name, apps);
     if (!best || best.score < 72 || next && next.score === best.score && next.item.name !== best.item.name) throw new Error('No installed app is clearly meant by ' + quote(name) + (best ? '. Close: ' + rank(name, apps).slice(0, 6).map(({ item }) => quote(item.name)).join(', ') : '') + '.');
+    for (let tries = 0; ; tries++) {
+      const found = await this.there(best.item, request), { use } = found ?? {};
+      if (use?.hidden || use?.away) throw new Error(best.item.name + ' runs already, but its window is hidden or on another desktop, so it was not started again. Use needs_screen to bring it back.');
+      if (use && !this.hidden(use)) return { ...use, app: best.item.name, there: true };
+      if (use) throw new Error(best.item.name + ' runs already, and the user wants nobody to look into it.');
+      if (found?.loads) {
+        // It was started a moment ago and has no window yet.
+        if (tries > 14) throw new Error(best.item.name + ' is still starting and shows no window yet, so it was not started again. Look for it again later.');
+        await this.wait(1000, undefined, { signal });
+        continue;
+      }
+      if (found?.windowless && !await ask?.(windowlessQuestion(best.item.name))) throw new Error(best.item.name + ' runs without a window, and the user does not want it started again.');
+      break;
+    }
     for (let waited = 0; waited < LONGEST_WAIT && await this.native.request('idle', { any: true }) < QUIET; waited += 500) await this.wait(500, undefined, { signal });
     signal?.throwIfAborted();
     const made = await this.native.request('launchBehind', { app: best.item.id });
@@ -108,10 +124,11 @@ class Behind {
 
   async use(session, { window: words, open, steps = [], text, from = 0, look }, { ask, always = false, signal, log = () => {}, note = () => {} }) {
     if (!words && !open) return { text: { windows: (await this.windows()).slice(0, 60).map(({ title, app, focused }) => ({ title, app, ...(focused && { theUserIsInIt: true }) })) } };
-    let window = open ? await this.open(open, signal) : await this.find(words);
+    let window = open ? await this.open(open, signal, { request: session?.request ?? session?.title, ask: (question) => ask(session, question, signal, { must: true }) }) : await this.find(words);
     signal?.throwIfAborted();
-    const done = open ? ['opened ' + window.app] : [], first = window.handle;
-    if (open) {
+    const done = open ? [window.there ? 'found ' + window.app + ', which was open already' : 'opened ' + window.app] : [], first = window.handle;
+    if (window.there) log(done[0]);
+    else if (open) {
       log(done[0]);
       const { handle, process, app } = window;
       note({ what: 'opened ' + app, opens: handle, undo: async ({ session, plan, signal }) => { const all = await plan.allWindows(), here = all.find((one) => one.handle === handle && one.process === process); return here ? await plan.close(session, here, all, undefined, signal) && 'closed ' + app : null; } });

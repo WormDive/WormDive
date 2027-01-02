@@ -152,7 +152,7 @@ internal static partial class Desktop
 
     private static readonly object Queue = new object();
     private static readonly IntPtr GameWindow = new IntPtr(100), Other = new IntPtr(200);
-    private static readonly Rectangle Whole = new Rectangle(100, 50, 800, 450), Inside = new Rectangle(160, 90, World.Wide, World.High);
+    private static Rectangle Whole = new Rectangle(100, 50, 800, 450), Inside = new Rectangle(160, 90, World.Wide, World.High);
     private static int generation = 1, refuse = -1;
     private static bool armed = true;
     private static uint appProcess = 7;
@@ -166,7 +166,7 @@ internal static partial class Desktop
     private sealed class Place { public Rectangle Bounds; }
     private sealed class Rule
     {
-        public string When, Do; public Rectangle Area; public Color Wanted; public int Tolerance, Cooldown, Hold, Fired, Speed; public double Share; public bool AtMatch, Down; public Point Target;
+        public string When, Do; public Rectangle Area; public Color Wanted; public int Tolerance, Cooldown, Hold, Fired, Speed; public double Share; public bool AtMatch, Down, Stays; public Point Target;
         public List<ushort> Keys = new List<ushort>(); public long Next, Release; public Bitmap Image; public Graphics Reader;
     }
     private static double Instant { get { return World.Time; } }
@@ -201,16 +201,27 @@ internal static partial class Desktop
         foreach (Input one in all)
         {
             if (one.Key == 0) { World.Turn(one.X, one.Y); continue; }
-            if (one.Up && refuse-- == 0) throw new InvalidOperationException("Windows rejected the input.");
+            if (one.Up && refuse > 0 && refuse-- > 0) throw new InvalidOperationException("Windows rejected the input.");
             if (one.Up) World.Down.Remove(one.Key); else { World.Down.Add(one.Key); presses++; }
             log.Add((one.Up ? "-" : "+") + (char)one.Key + "@" + World.Time);
         }
     }
-    private static void Press(Rule rule, bool down) { rule.Down = down; foreach (ushort key in rule.Keys) Send(new Input { Key = key, Up = !down }); }
+    private static void Push(Rule rule, bool down) { rule.Down = false; if (!down) { Fingers.Up(rule); return; } Fingers.Down(rule, rule.Keys, !rule.Stays); rule.Down = true; }
+    private static void Drop(Rule rule) { rule.Down = false; Fingers.Up(rule, true); }
+    private static bool OnDisplays(Rectangle place) { return Whole.Contains(place); }
+    // How often it looked beside the window after that had been moved
+    private static int beside;
+    private static int Strokes(List<Fingers.Stroke> all)
+    {
+        int taken = 0;
+        foreach (Fingers.Stroke one in all) try { Send(new Input { Key = (ushort)one.Key, Up = !one.Down }); taken++; } catch (InvalidOperationException) { break; }
+        return taken;
+    }
     private static bool Fresh(Rectangle area, double last, out double shown) { shown = World.Time; bool is_new = World.Shown[7] != seen; seen = World.Shown[7]; return is_new; }
     private static double seen = -1;
     private static void Grab(Graphics reader, Bitmap image, Point from, Size size)
     {
+        if (reader != null && from != Inside.Location && World.Time > 850) beside++;
         var points = new int[World.Wide * World.High];
         World.Draw(World.Shown, points);
         BitmapData data = image.LockBits(new Rectangle(0, 0, World.Wide, World.High), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
@@ -247,6 +258,7 @@ internal static partial class Desktop
         request["picture"] = picture;
         object result; string error = null;
         try { result = WalkRoute(request); } catch (InvalidOperationException problem) { result = null; error = problem.Message; }
+        for (int i = 0; i < 300 && Fingers.Left > 0; i++) System.Threading.Thread.Sleep(10);
         refuse = -1;
         return new { result = result, error = error, down = World.Down.Count, playing = game != null, x = Math.Round(World.X, 2), y = Math.Round(World.Y, 2), yaw = Math.Round(World.Yaw / Math.PI * 180, 1), pitch = Math.Round(World.Pitch / Math.PI * 180, 1), turned = Math.Round(World.Turned / Math.PI * 180, 1), jerk = Math.Round(World.MostTurn / Math.PI * 180, 1), time = World.Time, presses = presses, log = log.Count < 60 ? string.Join(" ", log) : null };
     }
@@ -258,6 +270,7 @@ internal static partial class Desktop
 
     private static void Main(string[] only)
     {
+        Fingers.Send = Strokes;
         string part = only[0];
         if (part == "opening")
         {
@@ -323,8 +336,11 @@ internal static partial class Desktop
             end("user", delegate { lastHumanInput = DateTime.UtcNow.Ticks; });
             end("stop", delegate { armed = false; });
             end("window", delegate { front = Other; });
+            Rectangle stood = Inside;
+            end("resized", delegate { Inside.Height -= 20; }); Inside = stood;
+            beside = 0; end("moved", delegate { Inside.Offset(-12, 7); }); Inside = stood; Say("beside", new { walk = new { down = 0, playing = false }, count = beside });
             end("menu", delegate { game.Tell("a menu"); });
-            end("refused", delegate { refuse = 0; });
+            end("refused", delegate { refuse = 4; });
             // Another window passes by, and it goes on.
             World.Begin(Hall, 1.5, 2.5, 0); int most = -1;
             World.At = delegate { if (World.Time == 600) front = Other; if (World.Time == 900) most = World.Down.Count; if (World.Time == 1100) front = GameWindow; };

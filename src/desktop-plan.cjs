@@ -1,6 +1,6 @@
 const { layout, largest, told, known, shapeEdit } = require('./shapes.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
-const { rank, score, compact, keyLabel } = require('./match.cjs');
+const { rank, score, compact, keyLabel, words: wordsOf } = require('./match.cjs');
 const { start, choose } = require('./browsers.cjs');
 const { colorControl, colorFields, hexOf, MIXER } = require('./drawing.cjs');
 const pictureWords = require('./picture-words.cjs');
@@ -15,6 +15,7 @@ const { loadError, there, unsavedMark } = require('./proof.cjs');
 const { appOf, brief } = require('./setbacks.cjs');
 const { changed, counted, told: toldText } = require('./text-work.cjs');
 const { OtherWays, once, left, appsIn } = require('./other-ways.cjs');
+const { LookOver } = require('./look-over.cjs');
 
 const SETUP = /\b(?:uninstall|help|readme|documentation|website|release notes|license|repair)\b/i;
 const DISCARDS = /\b(?:without saving|(?:don.?t|do not|no need to) save|discard|throw (?:it|them|that) away)\b/i;
@@ -183,6 +184,56 @@ function needsSpace(before, text) {
 
 const within = (item, area) => item.x + item.width / 2 >= area.x && item.x + item.width / 2 < area.x + area.width && item.y + item.height / 2 >= area.y && item.y + item.height / 2 < area.y + area.height;
 const lettered = (text) => /[\p{L}\p{N}]/u.test(text ?? '');
+// Endings are written onto Korean words. What of an unusual sign lies in two halves counts as joined too.
+const ATTACHED = new RegExp(UNSPACED.source + '|[\\p{Script=Hangul}\\p{Surrogate}]', 'u');
+// Whether words stand in a text that an app gives, as whole words: “OK” is not in “Facebook”. How they are divided does not count, so “Sign in” is in “Sign-in”.
+// Words in a picture can be read wrong, and picture-words.cjs looks for those.
+function mentions(text, wanted) {
+  const want = compact(wanted), all = String(text ?? '');
+  if (!want) return all.includes(wanted);
+  // “Inbox12 unread” is an inbox with a number.
+  const parts = wordsOf(all.replace(/(\p{L})(?=\p{N})/gu, '$1 ')), joined = parts.join('');
+  let at = joined.indexOf(want);
+  if (at < 0) return false;
+  const edges = new Set([0]);
+  let end = 0;
+  for (const part of parts) edges.add(end += part.length);
+  const free = (place) => edges.has(place) || ATTACHED.test(joined.slice(place - 1, place)) || ATTACHED.test(joined.slice(place, place + 1));
+  for (; at >= 0; at = joined.indexOf(want, at + 1)) if (free(at) && free(at + want.length)) return true;
+  return false;
+}
+
+// How well a window fits the name of an app: 3 by its title, 2 by its program, 1 or less when only a part of it does, 0 when nothing says so.
+// others: the names of the other apps here. What is called like one of them belongs to that one.
+function windowFits({ app, title = '' }, name, others = []) {
+  const wanted = compact(name), process = compact(app), last = title.trim().split(/\s[-–—|]\s/).at(-1), ending = compact(last);
+  if (compact(title) === wanted || ending === wanted) return 3;
+  if (process === wanted) return 2;
+  if (process.length > 3 && wanted.includes(process) && !others.includes(process)) return 1;
+  // Programs and their windows often carry only a part of the name, or more than it. Both have to agree then, because “Studio” is not “Studio Code”.
+  if (wanted.length < 4 || !process.startsWith(wanted) || /^\d/.test(process.slice(wanted.length)) || others.some((other) => other !== wanted && (other === process || other === ending || other === compact(title)))) return 0;
+  const own = wordsOf(name), part = (said) => {
+    const have = wordsOf(said), same = Math.min(own.length, have.length);
+    // A second part of something is another thing.
+    return same > 0 && own.slice(0, same).every((word, i) => word === have[i]) && !/^(?:\d+|i{2,3}|i?v|vi{1,3})$/.test(have[same] ?? '') && !/^\d+$/.test(own[same] ?? '');
+  };
+  return part(title) || part(last) ? 0.5 : 0;
+}
+// A link that is handed to another program, as a store does for what it has installed. That program shows a window of its own first.
+const HANDED_ON = /^(?!https?:|file:)[a-z][a-z\d+.-]*:\/\//i;
+// How long something that was started may take to show a window before it may be started again.
+const STARTS = 120_000;
+// What breaks down so soon after its first window has still been starting. That window was often only a picture to wait with.
+const SETTLES = 20_000;
+// What only starts, updates, or watches over an app. Its window is not the one that is meant.
+const BESIDE = /launch|bootstrap|updat|patch|crash|report|setup|install|unins|helper|webhelper/i;
+// What Windows puts in front when an app broke down
+const BROKE = /^werfault$/i;
+// A game without its name: the one that is open.
+const SOME_GAME = /^(?:(?:the|this|that|my|our|current|open|running|same|das|dieses|mein|el|este|mi|le|ce|mon|o|meu|il|questo)\s+)*(?:(?:video ?)?game|spiel|juego|jeu|jogo|gioco|it|this|that)(?:\s+(?:here|again|(?:that(?:.?s| is) |which is )?(?:already |currently )?(?:open|running|on)|(?:that )?(?:i.?m|i am|we.?re|we are) (?:in|on|playing)))*$/i;
+// The user wants one more of something that is open. An AI can also ask for that by itself, and two of the same game are hardly ever meant.
+const ANOTHER = /\b(?:another|(?:a|the) (?:second|2nd|third)|one more|two|both|three|several|multiple|extra|additional|separate|twice|side by side|new (?:window|instance|copy|client|one)|\d+ (?:copies|windows|instances|clients|of)|noch ein\w*|zweite\w*|weitere\w*|zusätzlich\w*|neues fenster|zwei|beide|otr[ao]|segund[ao]|dos|amb[ao]s|nueva ventana|autre|deuxième|deux|nouvelle fenêtre|outr[ao]|du[ao]s|dois|nova janela|altr[ao]|second[ao]|due|nuova finestra)\b(?! (?:round|match|try|go|turn|level|time|run|player|minutes?|seconds?|hours?|runde|ronda|partida)s?\b)|ещ[её] од|втор|もう(?:一つ|ひとつ|1つ)|二つ|再开一个|另一个|第二个|하나 더|두 개/iu;
+
 // What a new window shows first can be empty. Only one that stays so is read from its picture.
 const SETTLED = 700;
 
@@ -216,12 +267,20 @@ function nearest(found, marks) {
   return order[0].far < order[1].far ? [order[0].entry] : found;
 }
 
+const windowlessQuestion = (name) => name + ' runs already, but shows no window. Start it again?';
+const brokeTwice = (name) => name + ' ended twice while it was starting, so it is not started again. Tell the user that plainly. It may need an update, a repair, or a restart of the PC, or show its own message when the user starts it.';
+
 class DesktopPlan {
   constructor(controller, { openAddress, beforeLaunch } = {}) {
     this.controller = controller;
     this.openAddress = openAddress;
     // Windows WormDive opened itself, in this task or an earlier one. Windows can give an old number to a new window, so the process counts too.
     this.owned = new Map();
+    // What was started and has shown no window of its own yet, and the program that an app turned out to be, both by the id of the app.
+    this.starting = new Map();
+    this.ran = new Map();
+    // How often an app ended before it showed a window, by its id: { times, session, at }.
+    this.broke = new Map();
     this.beforeLaunch = beforeLaunch;
   }
 
@@ -235,6 +294,7 @@ class DesktopPlan {
     const read = () => ask().catch(() => delay(300).then(ask));
     const seen = await read();
     const now = follow && await this.controller.followDisplay(this.controller.session, seen.display) ? await read() : seen;
+    if (!this.controller.watcher?.hidden?.(now)) this.controller.session?.helps?.sees(now);
     this.maps?.see(now, { web: this.isWeb(now) || !!this.controller.watcher?.hidden?.(now) });
     return now;
   }
@@ -326,15 +386,18 @@ class DesktopPlan {
       if (appMap.common(wanted)) this.lastPlace = { app: within.app, topics: wanted.topics, at: Date.now() };
       const now = await this.state(), here = !now.own && Math.max(score(within.app, now.app), score(within.app, now.title)) >= 72;
       if (here && fresh && appMap.common(wanted)) return [{ do: 'use', request: within.rest, seconds: 3 }];
-      if (here) return await this.meantHere(within.rest).then((found) => this.isClear(found)) ? [{ do: 'use', request: within.rest, seconds: 1 }] : null;
+      if (here) return await this.meantHere(within.rest).then((found) => this.isClear(found)) || this.screens?.wants(within.rest, now) ? [{ do: 'use', request: within.rest, seconds: 1 }] : null;
       return appMap.common(wanted) ? [{ do: 'open_app', target: within.app }, { do: 'use', request: within.rest, seconds: 3 }] : null;
     }
-    if (understood && !clicks) return null;
+    // “Open my bag” sounds like an app, and none is called so.
+    if (understood && !clicks) return this.screens?.wants(request, await this.state()) ? [{ do: 'use', request, seconds: 1 }] : null;
     const wanted = appMap.understand(request);
     if (!wanted) return null;
     // “Open a Paint” is about the app, whatever the one in front has a button for.
     if (wanted.asks && !wanted.clicks && !wanted.where && !wanted.near && named(wanted.words)) return null;
     if (this.isClear(await this.meantHere(request))) return [{ do: 'use', request, seconds: 1 }];
+    // A screen that the app draws by itself, and that was seen before.
+    if (this.screens && !wanted.clicks && !wanted.where && !wanted.near && this.screens.wants(request, await this.state())) return [{ do: 'use', request, seconds: 1 }];
     // “Unmute me” a moment after “mute me on Discord” is about Discord, also with another app in front.
     const last = this.lastPlace;
     if (last && Date.now() - last.at < 180_000 && appMap.common(wanted) && wanted.topics.every((topic) => last.topics.includes(topic))) return [{ do: 'open_app', target: last.app }, { do: 'use', request, seconds: 3 }];
@@ -356,9 +419,15 @@ class DesktopPlan {
   // Does what a request means in this window. Several clicks when the way to it is known.
   async use(session, { request, seconds = 0 }, signal) {
     const done = [];
+    let asked = !this.screens;
     for (const until = Date.now() + seconds * 1000; ;) {
       this.controller.require(session, signal);
       const here = await this.meantHere(request), found = here?.found;
+      if (!found && !asked && !done.length) {
+        asked = true;
+        const went = this.screens.wants(request, await this.state()) && await this.screens.go(session, request, signal);
+        if (went) return went;
+      }
       if (found?.probe) {
         const control = await this.probe(session, here.wanted, found.probe, here.seen, signal);
         if (control) return [...done, await this.clickOn(session, { do: 'click' }, { control, seen: here.seen }, signal)].join(', then ');
@@ -427,6 +496,8 @@ class DesktopPlan {
       this.installed = await this.native.request('apps');
       if (Array.isArray(this.installed)) knowApps(this.installed.map(({ name }) => name));
       this.listed = Date.now();
+      // The first look at where the apps are on the disk takes a second, so it is done before anybody waits for it.
+      void this.whatRuns();
     }
     return this.installed;
   }
@@ -442,16 +513,15 @@ class DesktopPlan {
 
   async openWindows(name) {
     const listed = await this.allWindows(), here = (window) => window.display === this.controller.display;
-    const wanted = compact(name);
+    const others = this.otherApps();
     return listed.map((window) => {
-      const process = compact(window.app), title = window.title.trim();
-      const ending = compact(title.split(/\s[-–—|]\s/).at(-1));
-      const score = compact(title) === wanted || ending === wanted ? 3 :
-        process === wanted ? 2 : process.length > 3 && wanted.includes(process) ? 1 : 0;
+      const score = windowFits(window, name, others);
       return { window, score };
     }).filter(({ score }) => score).sort((a, b) => b.score - a.score || b.window.focused - a.window.focused || a.window.minimized - b.window.minimized || here(b.window) - here(a.window))
       .map(({ window }) => window);
   }
+
+  otherApps() { return Array.isArray(this.installed) ? this.installed.map((app) => compact(app.name)) : []; }
 
   allWindows() { return this.native.request('findWindows', { query: '' }); }
 
@@ -548,6 +618,7 @@ class DesktopPlan {
     // mouse, because “Next song” and “Copy” show nothing, and one on a switch whose app asks something first.
     const top = switches || web ? null : await this.controller.under(at(control, seen.bounds), seen).catch(() => null), reached = !!top && !elsewhere(top, control);
     const used = web || reached || switches && news?.came.length ? null : await this.operate(session, { control, seen }, switches ? { how: 'switch', on: !control.on } : { how: 'press' }).catch((error) => { this.controller.require(session, signal); if (/Paused for user input|stopped/.test(error.message)) throw error; return null; });
+    if (used?.sent) session.passed = null;
     if (used?.sent) await this.settled(session, signal);
     if (!used?.sent || await unmoved()) this.doubt = switches ? 'clicked ' + quote(control.name) + ', but it is still ' + (control.on ? 'on' : 'off') : 'clicked ' + quote(control.name) + ', but nothing in the window changed';
   }
@@ -560,21 +631,52 @@ class DesktopPlan {
 
   // Asks where a click would ask.
   async allowed(session, { control, seen }, signal) {
+    session.passed = null;
     if (!await this.controller.guard(session, seen, { type: 'click', ...at(control, seen.bounds), control }, signal)) throw Object.assign(new Error('The user declined this step. Do not retry it.'), { declined: true });
     this.controller.require(session, signal);
     // One yes is enough, also when the mouse has to do it after all.
     session.granted = true;
+    session.passed = { ...at(control, seen.bounds), until: Date.now() + 3000 };
   }
 
   async openApp(session, name, step, signal) {
     const { sure } = step;
     const { best: likely, choices } = await this.resolveApp(name);
+    if (SOME_GAME.test(name) && !(likely?.score >= 100)) return this.openGame(session, name, signal);
     const best = sure && likely?.score < 72 ? null : likely;
+    const broke = best && this.broke.get(best.item.id);
+    if (broke?.times > 1 && broke.session === session && Date.now() - broke.at < 600_000) throw new Error(brokeTwice(best.item.name));
     // "Open" never touches a window the user opened. A window that WormDive opened before is used again.
-    const open = await this.openWindows(best?.item.name ?? name);
+    const [listed, runs] = await Promise.all([this.openWindows(best?.item.name ?? name), best && !step.launched ? this.whatRuns(best.item) : null]);
+    const game = !!best && this.isGame(best.item, runs, listed), open = game ? listed.filter((window) => !this.isBeside(window, best.item.name, runs)) : listed;
     const current = (window) => this.mine(window) && this.owned.get(window.handle).session === session;
     const own = open.find(current) ?? open.find((window) => this.mine(window));
     let window = own ?? open[0];
+    let begun = best && !step.launched ? this.begunBefore(best.item) : null;
+    // A game runs once, and so does whatever fills the screen. Everything else gets a window of its own, as it always did.
+    if (best && !step.launched && (game || !own) && !(step.new && (!game || ANOTHER.test(session.request ?? '')))) {
+      const there = this.runningWindows(runs, open);
+      const use = game ? there[0] : step.new === undefined && !runs?.files && there.find((one) => one.full && !this.isWeb(one)) || step.new === false && !open.length && there[0];
+      if (use && !(begun && begun.known.has(use.handle))) { this.starting.delete(best.item.id); return this.useOpen(session, use, signal); }
+      // It was started a moment ago, by the user or by its store, and is still loading.
+      const loads = game && !use && !begun && runs?.processes.filter((one) => !one.beside && one.age < STARTS);
+      if (loads?.length) this.starting.set(best.item.id, begun = { at: Date.now(), known: await this.openNow(), before: new Set(), seen: new Set(loads.map(({ id }) => id)) });
+      if (game && !use && !begun && !step.agreed && this.windowless(runs)) {
+        if (!await this.controller.askReview(session, windowlessQuestion(best.item.name), signal, { must: true })) throw Object.assign(new Error(best.item.name + ' runs without a window, and the user does not want it started again.'), { declined: true });
+        step.agreed = true;
+      }
+    }
+    if (begun) {
+      // Starting it once more would give two of them, or a message that it runs already.
+      const came = open.find(({ handle }) => !begun.known.has(handle));
+      if (came && (!step.new || game)) { await this.controller.focusWindow(session, came, signal); return this.opened(session, await this.inFront(came), best.item, begun.known, signal); }
+      // It is there, so another one is really another one.
+      if (came) { begun = null; this.starting.delete(best.item.id); } else { step.launched = true; step.known = begun.known; }
+    } else if (!window && step.new === false && best) {
+      // Its window can be called anything. The program that it was before is still that app.
+      const ran = this.ran.get(best.item.id);
+      window = ran && (await this.allWindows()).find(({ process, app, owner }) => process === ran.process && app === ran.app && !owner);
+    }
     const fresh = step.fresh ??= step.new ?? (!own || (this.typesNext && !current(own) && await this.holdsText(session, own, signal)));
     if (!window && !best) {
       // A document or page title is a fair way to name an open window.
@@ -583,8 +685,9 @@ class DesktopPlan {
     }
     // If the user interrupts right after a launch, the same step continues with that window instead of opening another.
     const again = !!step.known;
-    const known = step.known ??= new Set((await this.allWindows()).map(({ handle }) => handle));
-    if (window && (!fresh || !best)) {
+    let { known } = step;
+    if (!known) known = step.known = await this.openNow();
+    if (window && (!fresh || !best) && !begun) {
       await this.controller.focusWindow(session, window, signal);
       return 'switched to ' + quote(window.title.slice(0, 80));
     }
@@ -594,36 +697,187 @@ class DesktopPlan {
     const before = await this.state();
     await this.beforeLaunch?.();
     this.controller.require(session, signal);
-    if (!again || !step.launched) await this.native.request('launch', { app: best.item.id, generation: session.generation });
+    if (!begun && (!again || !step.launched)) {
+      await this.native.request('launch', { app: best.item.id, generation: session.generation });
+      // What ran of it before, such as a service, says nothing about this start.
+      this.starting.set(best.item.id, { at: Date.now(), known, before: new Set((runs?.processes ?? []).map(({ id }) => id)), seen: new Set() });
+    }
     step.launched = true;
-    for (const until = Date.now() + 15_000; Date.now() < until;) {
+    const handed = HANDED_ON.test(best.item.id), others = this.otherApps(), start = Date.now();
+    for (let until = start + 15_000; Date.now() < until;) {
       await this.pause(session, signal, 80);
-      const now = await this.state();
+      const now = await this.state(), record = this.starting.get(best.item.id);
+      if (record) this.followStart(record, best.item);
+      if (record?.ended && !(fresh && window)) {
+        const times = (broke?.session === session ? broke.times : 0) + (step.broke = (step.broke ?? 0) + 1);
+        this.broke.set(best.item.id, { times, session, at: Date.now() });
+        this.starting.delete(best.item.id);
+        if (times > 1) throw new Error(brokeTwice(best.item.name));
+        this.controller.require(session, signal);
+        await this.native.request('launch', { app: best.item.id, generation: session.generation });
+        this.starting.set(best.item.id, { at: Date.now(), known, before: new Set([...record.before, ...record.seen]), seen: new Set() });
+        until = Date.now() + 15_000;
+        continue;
+      }
+      // Its window can have any name. The program tells whose it is.
+      const its = record?.windows?.find((one) => !known.has(one.handle) && !one.hidden && !one.away && !one.beside);
+      if (its && !(fresh && window)) {
+        if (now.foreground !== its.handle) await this.controller.focusWindow(session, its, signal);
+        return this.opened(session, await this.inFront(its), best.item, known, signal, true);
+      }
       if (fresh && window) {
         const added = (await this.openWindows(best.item.name)).find(({ handle }) => !known.has(handle));
         if (added) {
           if (now.foreground !== added.handle) await this.controller.focusWindow(session, added, signal);
-          return this.opened(session, await this.state(), best.item.name, known, signal);
+          return this.opened(session, await this.inFront(added), best.item, known, signal);
         }
         // Some apps only ever have one window, and bring that one forward when they are started again.
-        const waited = Date.now() - (until - 15_000);
+        const waited = Date.now() - start;
         const came = now.foreground === window.handle && before.foreground !== window.handle;
         if (waited < (came && !this.typesNext ? 1000 : 4000)) continue;
         if (this.typesNext && !this.mine(window)) throw new Error(best.item.name + ' did not open a new window, so nothing was typed into the one that was already open.');
+        this.starting.delete(best.item.id);
         await this.controller.focusWindow(session, window, signal);
         return 'switched to ' + quote(window.title.slice(0, 80));
       }
-      if (!now.own && now.foreground !== before.foreground && now.foreground !== '0' && now.app !== 'explorer') return this.opened(session, now, best.item.name, known, signal);
+      // The window of the program that only passes it on is not it. Without another one for a while, that is what there is to go on with.
+      if (!now.own && now.foreground !== before.foreground && now.foreground !== '0' && now.app !== 'explorer' && !BROKE.test(now.app) && (!handed || windowFits(now, best.item.name, others) || Date.now() - start > 8000)) return this.opened(session, now, best.item, known, signal);
       const [started] = await this.openWindows(best.item.name);
       if (started) {
         if (!started.focused) await this.controller.focusWindow(session, started, signal);
-        return this.opened(session, await this.state(), best.item.name, known, signal);
+        return this.opened(session, await this.inFront(started), best.item, known, signal);
       }
     }
-    throw new Error(best.item.name + ' was started, but no window appeared yet.');
+    throw new Error(best.item.name + ' was started, but no window appeared yet. It may still be starting. open_app waits for it again and does not start it twice.' + (this.controller.laterHint?.(session) ?? ''));
   }
 
-  async opened(session, state, name, known, signal) {
+  // A window that was just brought forward can need a moment until Windows says that it is in front.
+  async inFront({ handle, process, title, app }) {
+    const now = await this.state();
+    return now.foreground === handle ? now : { ...now, foreground: handle, process, title, app };
+  }
+
+  // What runs of an app, whatever its windows are called, or every game that is open. Null when nobody can tell soon.
+  // record: an earlier start of it, to hear how that ended.
+  async whatRuns(app, record) {
+    const fields = app ? { app: app.id, name: app.name, ...(record && { seen: [...record.seen] }) } : {};
+    const found = await Promise.race([this.native.request('machine', { act: 'running', ...fields }).catch(() => null), delay(2500, null, { ref: false })]).catch(() => null);
+    return Array.isArray(found?.windows) && Array.isArray(found.processes) ? found : null;
+  }
+
+  // Every game that is open, the one that was used last first. Which ones these are is read ahead while the user types or talks, and again only after a new window
+  // came. So where no game is open, nobody waits for it.
+  async gamesOpen() {
+    const all = await this.allWindows().catch(() => null);
+    if (!Array.isArray(all)) return [];
+    const read = this.readGames(all), found = this.gamesRead?.handles && all.every(({ handle }) => this.gamesRead.handles.has(handle)) ? this.gamesRead.found : await Promise.race([read, delay(600, null, { ref: false })]);
+    return all.filter((window) => !BESIDE.test(window.app) && (found?.has(window.handle) || this.playedIn(window)));
+  }
+
+  async readGames(all) {
+    all ??= await this.allWindows().catch(() => null);
+    if (!Array.isArray(all) || this.gamesRead?.handles && all.every(({ handle }) => this.gamesRead.handles.has(handle))) return this.gamesRead?.found ?? null;
+    return this.readingGames ??= this.whatRuns().then((runs) => {
+      const found = new Set((runs?.windows ?? []).filter(({ beside }) => !beside).map(({ handle }) => handle));
+      this.gamesRead = { handles: new Set(all.map(({ handle }) => handle)), found };
+      return found;
+    }).finally(() => { this.readingGames = null; });
+  }
+
+  async openNow() {
+    const all = await this.allWindows();
+    return Object.assign(new Set(all.map(({ handle }) => handle)), { programs: new Set(all.map(({ process }) => process)) });
+  }
+
+  // Windows and the stores know most games. Others were played with WormDive before, or look like one.
+  isGame({ id, name }, runs, windows) {
+    if (runs?.files) return false;
+    return !!runs?.game || HANDED_ON.test(id) || [...runs?.windows ?? [], ...windows].some((window) => this.playedIn(window));
+  }
+
+  playedIn(window) {
+    const { controller } = this, seen = controller.gameSeen;
+    return !this.isWeb(window) && (!!seen?.is && seen.place === [window.handle, window.process].join() || !!controller.knowsGame?.({ ...window, foreground: window.handle }));
+  }
+
+  isBeside(window, name, runs) {
+    return !!runs?.windows.find(({ handle }) => handle === window.handle)?.beside || BESIDE.test(window.app) && !BESIDE.test(name);
+  }
+
+  // Whether an app has run for a while and shows no window. One that does not answer any more, and what only belongs beside it, do not count.
+  windowless(runs) { return !!runs?.processes.some((one) => !one.beside && !one.hung && one.age >= STARTS); }
+
+  // For work behind the other windows: what is there of a game already, as { use, loads, windowless }. Null for everything that may be opened again.
+  async openAlready(app, request) {
+    const [listed, runs] = await Promise.all([this.openWindows(app.name), this.whatRuns(app)]);
+    if (!this.isGame(app, runs, listed) || ANOTHER.test(request ?? '')) return null;
+    const [use] = this.runningWindows(runs, listed.filter((window) => !this.isBeside(window, app.name, runs)));
+    return { use, loads: !use && !!runs?.processes.some((one) => !one.beside && one.age < STARTS), windowless: !use && this.windowless(runs) };
+  }
+
+  // The windows of an app that are really its own, the one that was used last first. Those that are only known by their title come after the others.
+  runningWindows(runs, open = []) {
+    const own = (runs?.windows ?? []).filter(({ beside }) => !beside), order = (one) => one.focused ? 0 : one.hidden ? 4 : one.away ? 3 : one.minimized ? 2 : 1;
+    return [...own, ...open.filter(({ handle, owner }) => !owner && !own.some((one) => one.handle === handle))].sort((a, b) => order(a) - order(b));
+  }
+
+  async useOpen(session, window, signal) {
+    let use = window;
+    if (window.hidden || window.away) {
+      this.controller.require(session, signal);
+      await this.native.request('allowForeground', { any: true });
+      await this.native.request('machine', { act: 'show', window: window.handle, process: window.process });
+      for (let tries = 0; ; tries++) {
+        await this.pause(session, signal, 100);
+        use = (await this.allWindows()).find(({ handle }) => handle === window.handle);
+        if (use) break;
+        if (tries > 20) throw new Error('It runs already, but its window ' + quote(window.title.slice(0, 80)) + ' is hidden and did not come back. It was not started a second time. Ask the user to bring it up.');
+      }
+    }
+    await this.controller.focusWindow(session, use, signal);
+    return 'switched to ' + quote(use.title.slice(0, 80));
+  }
+
+  // “Play this game”, without a name: the one that is open, and of several the one that was used last.
+  async openGame(session, name, signal) {
+    const [runs, all] = await Promise.all([this.whatRuns(), this.allWindows()]);
+    const [use] = this.runningWindows(runs, all.filter((window) => !BESIDE.test(window.app) && this.playedIn(window)));
+    if (!use) throw new Error('No open game was found for ' + quote(name) + '. If one is in front, go on with it. Otherwise open it by its name, or ask which one.');
+    return this.useOpen(session, use, signal);
+  }
+
+  // Looks now and then whether what was started still runs. Nobody waits for it, so an app that opens at once is not held up.
+  followStart(record, app) {
+    if (record.asking || Date.now() - (record.asked ?? 0) < 500 || !record.seen) return;
+    record.asking = true;
+    record.asked = Date.now();
+    void this.whatRuns(app, record).then((found) => {
+      if (!found) return;
+      const lives = found.processes.filter(({ id }) => !record.before.has(id)), now = Date.now();
+      for (const { id } of lives) record.seen.add(id);
+      record.windows = found.windows.filter(({ process }) => lives.some(({ id }) => id === process));
+      for (const { id, code } of found.ended ?? []) if (record.seen.has(id)) record.failed = code !== 0;
+      if (lives.length || !record.seen.size) { record.gone = null; return; }
+      // One that ends well has often only passed it on to a store, which takes a moment to start the real one.
+      record.gone ??= now;
+      record.ended = now - record.gone >= (record.failed ? 1000 : 6000);
+    }).finally(() => { record.asking = false; });
+  }
+
+  // An app that was started a moment ago and has not shown a window of its own yet: { at, known }, or null.
+  begunBefore({ id }) {
+    const begun = this.starting.get(id);
+    if (begun && Date.now() - begun.at < STARTS) return begun;
+    this.starting.delete(id);
+    return null;
+  }
+
+  // sure: its program says that it is the one.
+  async opened(session, state, { id, name }, known, signal, sure = false) {
+    const fits = sure || !!windowFits(state, name, this.otherApps()), passes = !fits && HANDED_ON.test(id);
+    // A window with another name can be that of something that only starts it, and then its own one comes later.
+    this.awaited = fits ? null : { session, id, name, known, until: Date.now() + STARTS };
+    if (!passes) { this.settles(session, { id, name }); this.noteProgram(id, state, known); }
     session.focusedWindow = state.foreground;
     session.focusedProcess = state.process;
     // A window that was there before still belongs to the user.
@@ -631,7 +885,37 @@ class DesktopPlan {
     // A step that looks for something in the new window waits for it anyway.
     await (this.looksNext ? this.pause(session, signal, 150) : this.calm(session, signal, 500, 200));
     await this.followActive(session);
-    return 'opened ' + name;
+    return passes ? 'started ' + name + ', and “' + state.title.slice(0, 60) + '” is in front so far' : 'opened ' + name;
+  }
+
+  // Its first window is there. For a while, somebody still looks whether it breaks down after all. Nothing waits for that.
+  settles(session, { id, name }) {
+    const record = this.starting.get(id);
+    this.starting.delete(id);
+    if (!record?.seen) { this.broke.delete(id); return; }
+    const until = Date.now() + SETTLES, look = () => {
+      if (record.ended && record.failed) {
+        const before = this.broke.get(id);
+        this.broke.set(id, { times: (before?.session === session ? before.times : 0) + 1, session, at: Date.now(), name, process: record.seen });
+      } else if (Date.now() > until) this.broke.delete(id);
+      else if (!record.ended) { this.followStart(record, { id, name }); setTimeout(look, 1000).unref(); }
+    };
+    look();
+  }
+
+  // A program that ran before is one that many things open in, such as a browser.
+  noteProgram(id, { process, app }, { programs }) { if (!programs?.has(process)) this.ran.set(id, { process, app }); }
+
+  // Whether this is the window of the app that was opened, which came after the one that started it.
+  cameLater(session, frame) {
+    const { awaited } = this;
+    if (awaited?.session !== session || Date.now() > awaited.until || frame.own || awaited.known.has(frame.foreground) || !windowFits(frame, awaited.name, this.otherApps())) return false;
+    this.awaited = null;
+    this.settles(session, awaited);
+    this.noteProgram(awaited.id, frame, awaited.known);
+    this.owned.set(frame.foreground, { process: frame.process, session });
+    Object.assign(session, { focusedWindow: frame.foreground, focusedProcess: frame.process });
+    return true;
   }
 
   async openSite(session, address, signal, browser) {
@@ -878,7 +1162,9 @@ class DesktopPlan {
     const got = await view({ read: 'all', area });
     if (!Array.isArray(got?.words)) return null;
     const words = got.words.filter((line) => within(line, seen.bounds));
+    if (!area) this.lastWords = { window, words, time: Date.now() };
     if (words.length && !drawn) this.pictured = window;
+    if (!drawn) this.screens?.saw(seen, words);
     // Reads what was hard to read as well. That takes longer, so only what is missing asks for it.
     const deeper = async () => {
       const more = await view({ read: 'deep', area });
@@ -1706,12 +1992,12 @@ class DesktopPlan {
 
   // or: other words that will do. next: what comes after it. When that was not there and has come to stay, the words were only guessed wrong.
   async waitFor(session, target, seconds, signal, { or = [], next = null } = {}) {
-    const all = [target, ...or], wanted = all.map(compact), has = (text) => wanted.some((one) => compact(text).includes(one));
-    let before = null, came = 0;
+    const all = [target, ...or], has = (text) => all.some((one) => mentions(text, one));
+    let before = null, came = 0, first = null, shown = null, since = 0;
     for (const began = Date.now(), until = began + seconds * 1000; ;) {
       this.controller.require(session, signal);
       const seen = await this.controls(true);
-      if (has(seen.title + ' ' + seen.text) || visible(seen.controls).some(({ name }) => has(name))) return;
+      if (has(seen.title) || has(seen.text) || visible(seen.controls).some(({ name }) => has(name))) return;
       if (next) {
         const there = next.some((name) => rank(name, visible(seen.controls))[0]?.score >= 84);
         before ??= there;
@@ -1723,7 +2009,16 @@ class DesktopPlan {
       this.controller.require(session, signal);
       if (picture && all.some((text) => pictureWords.shows(picture.words, text))) return;
       if (last && picture?.deeper) { await picture.deeper(); if (all.some((text) => pictureWords.shows(picture.words, text))) return; }
-      if (last) throw Object.assign(new Error(quote(target) + ' did not appear within ' + seconds + ' seconds.' + (picture?.words.length ? ' Words read in the picture of the window: ' + listNames(pictureWords.listed(picture.words), 20) + '.' : '')), { absent: true });
+      // Another screen than the one it began with has come and stays, such as the next menu of a game: the words were only guessed wrong, and
+      // more waiting shows nothing else. What takes long by its nature is given more time than this.
+      let other = false;
+      if (picture?.words.length > 2 && seconds <= 15) {
+        const words = pictureWords.listed(picture.words).map((name) => String(name?.name ?? name).replace(/\d+/g, '').trim().toLowerCase()).filter((name) => name.length > 2);
+        first ??= words;
+        if (!shown || !alike(shown, words)) { shown = words; since = Date.now(); }
+        other = Date.now() - since > OTHER_STAYS && !alike(first, words) && !words.some((name) => LOADS.test(name));
+      }
+      if (last || other) throw Object.assign(new Error(quote(target) + ' did not appear' + (other ? ', and something else came instead.' : ' within ' + seconds + ' seconds.') + (picture?.words.length ? ' Words read in the picture of the window: ' + listNames(pictureWords.listed(picture.words), 20) + '.' : '')), { absent: true });
       // Reading a picture is work for the PC, so it rests longer than that took.
       if (picture) await this.pause(session, signal, Math.max(400, (Date.now() - looked) * 2));
       else await this.news(session, signal, Math.min(800, Math.max(50, until - Date.now())));
@@ -1763,8 +2058,11 @@ class DesktopPlan {
 
   async sameApp(session, frame) {
     if (frame.own) throw new Error('No other app is active. Open or focus the intended app first.');
-    if (session.focusedWindow && frame.foreground !== session.focusedWindow && frame.process !== session.focusedProcess)
+    if (session.focusedWindow && frame.foreground !== session.focusedWindow && frame.process !== session.focusedProcess && !this.cameLater(session, frame)) {
+      const broke = [...this.broke.values()].find((one) => one.session === session && one.process?.has(session.focusedProcess));
+      if (broke) throw new Error(broke.times > 1 ? brokeTwice(broke.name) : broke.name + ' ended by itself right after its first window came, so no keys were sent. open_app starts it once more.');
       throw new Error('Another window came forward (' + quote(frame.title.slice(0, 60)) + '), so no keys were sent.');
+    }
   }
 
   // What is left of a step after the user stepped in, or null when repeating it could do something twice.
@@ -1872,6 +2170,7 @@ class DesktopPlan {
         const done = await this.step(session, step, signal);
         // What was waited for has come, so a click before it did work.
         if (step.do === 'wait' && done.endsWith('” appeared')) this.doubts = this.doubts.filter(({ why }) => !why.endsWith('nothing in the window changed'));
+        if (step.do === 'click') await this.controller.sawKeys?.(session, step.target).catch(() => {});
         if (this.doubt) this.doubts.push({ at: completed.length, why: this.doubt });
         session.done?.push({ step: whole, kind: this.hit });
         if (!this.doubt) this.setbacks?.passed(appOf(whole, this.within), whole);
@@ -1893,6 +2192,7 @@ class DesktopPlan {
           catch (problem) {
             signal?.throwIfAborted();
             session.abort.signal.throwIfAborted();
+            session.detourAt = session.done?.length;
             return { performed: completed.length > 0, completed, stopped: problem.message };
           }
           if (rest.do === 'type' && !rest.text) {
@@ -1917,18 +2217,79 @@ class DesktopPlan {
         if (last) this.setbacks.failed(appOf(last.whole, this.within), last.whole);
         const advice = open && !last ? this.setbacks?.advice(app, brief(whole)) : last ? 'This only took the place of the step before it, which failed first: ' + last.error.message : '';
         if (open && !last) (session.slips ??= []).push({ app, step: whole, rest: plan.slice(1).map((entry) => entry.whole), why: error.message, at: session.done?.length ?? 0 });
-        // What follows may contain a wrong turn, so it is no recipe until the same steps worked twice.
-        session.detourAt ??= session.done?.length;
+        // Where it failed last. When nothing was done after that, the task itself has failed. What follows may contain a wrong turn, so it is
+        // no recipe until the same steps worked without one.
+        session.detourAt = session.done?.length;
         if (error.declined) session.refused = true;
         return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + (feed ? '' : ' of ' + steps.length) + ' (' + step.do + '): ' + error.message + (step.do === 'send' && this.sending && !/^(?:The app says|The message is still)/.test(error.message) ? ' The message may have gone out. Look before anything is sent again.' : '') + (advice && ' ' + advice), ...(error.declined ? { declined: true } : left(plan, completed.length)), ...(error.question && { question: error.question }) };
       }
     }
+    if (feed?.problem) session.detourAt = session.done?.length;
     if (feed?.problem) return { performed: completed.length > 0, completed, stopped: 'Step ' + (completed.length + 1) + ': ' + feed.problem };
     this.doubt = this.doubts.map(({ why }) => why).join('. It also ');
     // The last step seems to have done nothing. What the AI does next may show what it should have been.
     const idle = this.doubts.at(-1)?.at === completed.length - 1 ? session.done?.at(-1)?.step : null, advice = idle ? this.setbacks?.advice(appOf(idle, this.within), brief(idle)) : '';
     if (idle) (session.slips ??= []).push({ app: appOf(idle, this.within), step: idle, why: this.doubts.at(-1).why, at: session.done.length, doubt: true });
     return { performed: true, completed, ...(this.doubt && { note: 'WormDive ' + this.doubt + '.' + (advice && ' ' + advice) }) };
+  }
+
+  // Compares many things in the window in front with one decision of the AI. look-over.cjs has the work, and this is its way to the PC.
+  async lookOver(session, frame, { goOn, ...input }, signal) {
+    const { controller, native } = this, { watcher } = controller, { foreground } = frame, ends = AbortSignal.any([session.abort.signal, ...(signal ? [signal] : [])]);
+    if (goOn && !session.looking) throw new Error('Nothing is left from before. Give places, or an area.');
+    const front = await native.request('peek', { window: foreground, text: false });
+    if (front?.gone || front?.own) throw new Error('That window is not there any more. Look again.');
+    if (watcher?.hidden?.(front)) throw new Error('This window is private or was left out by the user, so nothing in it was read.');
+    const from = await native.request('cursor').catch(() => null), put = async (point, more = { type: 'move' }) => {
+      const { bounds } = frame;
+      if (!await controller.input(session, frame, { ...more, ...at({ ...point, width: 0, height: 0 }, bounds) }, signal, 0)) throw new Error('The user declined this step. Do not retry it.');
+    };
+    const world = {
+      state: async () => {
+        const now = await this.state();
+        // Another page in the same window can be one that is left out.
+        if (now.foreground === foreground && watcher?.leftOut?.(now)) throw new Error('The user left out what is in this window now, so it is not read.');
+        return { foreground: now.own ? '' : now.foreground, bounds: now.bounds ?? frame.bounds };
+      },
+      controls: () => this.controls(true, false),
+      words: async () => {
+        const seen = await native.request('view', { window: foreground, read: 'all', keep: null, send: null, places: true });
+        if (seen?.gone || seen?.own || seen?.minimized) throw new Error('That window is not in view any more.');
+        return seen?.ocr === false || !Array.isArray(seen?.words) ? null : { inside: seen.inside, words: seen.words.filter((line) => within(line, frame.bounds)) };
+      },
+      tip: () => native.request('tip').catch(() => null),
+      still: (wait) => native.request('calm', wait).catch(() => this.pause(session, signal, wait.limit)),
+      idle: () => native.request('idle'),
+      paused: () => session.paused,
+      wait: (time) => this.pause(session, signal, time),
+      move: (point) => put(point),
+      scroll: (point) => put(point, { type: 'scroll', vertical: -2, horizontal: 0 }),
+      home: async () => { if (from && within({ ...from, width: 0, height: 0 }, frame.bounds)) await put(from); },
+      pictures: async (boxes) => (await native.request('icons', { window: foreground, boxes: boxes.map(({ x, y, width, height }) => [x, y, width, height]) }))?.items,
+      things: async () => this.icons && !watcher?.hidden?.(front) ? this.icons.drawn({ ...front, foreground, bounds: frame.bounds }).catch(() => []) : [],
+    };
+    // What it says about worn and locked things also counts when the user agrees to a whole job.
+    const look = session.looked = session.looking = goOn ? Object.assign(session.looking, { world }) : Object.assign(new LookOver({ most: 40, ...input }, world), { window: { foreground, bounds: frame.bounds } });
+    for (let tries = 0; ; tries++) {
+      const told = await look.run(ends), why = look.stopped?.why;
+      controller.require(session, signal);
+      const interrupted = why === 'user' || why === 'paused';
+      if (why === 'paused') await controller.waitForFollowUp(session, signal);
+      else if (why === 'user') {
+        controller.status = 'Paused while you use the PC';
+        controller.update();
+        await controller.waitForUser(session, signal);
+      }
+      // The rest needs no new decision of the AI. After a few times, or with another window in front, it has to look by itself.
+      if (interrupted && tries < 3 && (await this.state()).foreground === foreground) {
+        controller.status = 'Looking over them';
+        controller.update();
+        continue;
+      }
+      session.log?.push('looked over ' + told.read + ' things');
+      if (!told.left && !told.next) session.looking = null;
+      return told;
+    }
   }
 
   // A text description costs a small fraction of a screenshot.
@@ -1960,6 +2321,7 @@ class DesktopPlan {
       const drawn = await this.icons.drawn(seen, seen.controls).catch(() => []);
       listed.lines.push(...appMap.listed(drawn, { at, bounds: seen.bounds, most: 40 }).lines);
     }
+    const knownWay = read.length && !find && !offset ? this.screens?.hint(this.controller.session, seen.foreground) : '';
     if (read.length) {
       const note = 'This app gives no text, so these words were read from its picture and can have wrong letters. run_plan can click them and wait for them by name.';
       if (find) {
@@ -1970,7 +2332,7 @@ class DesktopPlan {
       const chosen = query ? rank(query, read).map(({ item }) => item) : read, own = listControls(), text = read.map(({ name }) => name).join('\n');
       // A scanned page has too many words to give the place of each one.
       if (includeText && read.length > 60 || offset) return { ...window, ...(!offset && { controls: own.slice(0, 120) }), ...textPart(text, offset), note };
-      return { ...window, controls: [...own.slice(0, 60), ...chosen.slice(0, 120).map((item) => { const { x, y } = at(item, seen.bounds); return 'words ' + quote(item.name.slice(0, 80)) + ' ' + x + ',' + y; })], ...(chosen.length > 120 && { more: chosen.length - 120 }), note };
+      return { ...window, controls: [...own.slice(0, 60), ...chosen.slice(0, 120).map((item) => { const { x, y } = at(item, seen.bounds); return 'words ' + quote(item.name.slice(0, 80)) + ' ' + x + ',' + y; })], ...(chosen.length > 120 && { more: chosen.length - 120 }), ...(knownWay && { knownWay }), note };
     }
     const last = this.told, whole = told ? { ...seen, controls: shown, rest: [] } : null;
     if (told) this.told = { session: this.controller.session, seen: whole, text: seen.text };
@@ -1990,4 +2352,8 @@ class DesktopPlan {
 
 DesktopPlan.prototype.at = at;
 
-module.exports = { at, DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };
+// For a wait: how long another screen has to stay, and words of one that is still on its way
+const OTHER_STAYS = 3000, LOADS = /\b(?:load|loading|connect|connecting|waiting|wait|searching|matchmaking|finding|joining|starting|preparing|downloading|installing|updating|laden|lädt|verbinden|suche|cargando|conectando|buscando|chargement)\b|…$|\.\.\.$/i;
+const alike = (a, b) => a.filter((name) => b.includes(name)).length >= Math.max(a.length, b.length) * 0.7;
+
+module.exports = { windowlessQuestion, at, DesktopPlan, textPart, findText, placeDisplays, chooseDisplay, sameBounds, needsSpace };

@@ -45,8 +45,13 @@ internal static partial class Desktop
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
         SetProcessDpiAwarenessContext(new IntPtr(-4));
+        Fingers.Send = Strokes;
+        Fingers.IsDown = Held;
+        // Also when this ends in the middle of an input.
+        AppDomain.CurrentDomain.ProcessExit += delegate { Fingers.Close(); HeldNotes.Close(); };
+        AppDomain.CurrentDomain.UnhandledException += delegate { Fingers.Close(); };
         // Before the hooks, which would only slow this down.
-        if (args.Length > 1 && args[1] == "again") LetGo();
+        HeldNotes.Open(args.Length > 1 && args[1] == "again");
         IntPtr module = GetModuleHandle(null);
         mouse = SetWindowsHookEx(14, MouseHook, module, 0);
         keyboard = SetWindowsHookEx(13, KeyboardHook, module, 0);
@@ -71,16 +76,46 @@ internal static partial class Desktop
         return 0;
     }
 
-    // A helper that crashed in the middle of an input may have left a key or a button down.
-    private static void LetGo()
+    // A helper that crashed in the middle of an input may have left a key or a button down. So each one that goes down is noted in a small file, which costs no
+    // more than memory and is still there afterwards. What the user holds is not in it.
+    private static class HeldNotes
     {
-        var input = new List<Input>();
-        // Shift, Control, and Alt are 16 to 18, and again as a left and a right key further on.
-        for (ushort key = 8; key < 255; key++) if ((key < 16 || key > 18) && Held(key)) input.Add(Key(key, 0, 2 | Extended(key)));
-        if (Held(1)) input.Add(Mouse(0, 0, 0, 4));
-        if (Held(2)) input.Add(Mouse(0, 0, 0, 16));
-        if (Held(4)) input.Add(Mouse(0, 0, 0, 64));
-        if (input.Count > 0) SendInput((uint)input.Count, input.ToArray(), Marshal.SizeOf(typeof(Input)));
+        private static readonly object writing = new object();
+        private static string file;
+        private static System.IO.MemoryMappedFiles.MemoryMappedFile notes;
+        private static System.IO.MemoryMappedFiles.MemoryMappedViewAccessor view;
+
+        public static void Open(bool again)
+        {
+            file = Path.Combine(Path.GetTempPath(), "wormdive-held-" + appProcess);
+            try
+            {
+                // A file of another size is not ours, or damaged.
+                if (File.Exists(file) && new FileInfo(file).Length > 256) File.Delete(file);
+                notes = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(file, FileMode.OpenOrCreate, null, 256);
+                view = notes.CreateViewAccessor(0, 256);
+                Fingers.Noted = delegate(int key, bool down) { lock (writing) if (view != null) view.Write(key, (byte)(down ? 1 : 0)); };
+                for (int key = 1; key < 255; key++)
+                {
+                    bool left = view.ReadByte(key) == 1 && again && Held(key);
+                    if (!left) { view.Write(key, (byte)0); continue; }
+                    // A key that the user holds repeats itself, and the hooks hear that. One that WormDive pressed is quiet. Buttons of the mouse never say anything.
+                    Fingers.Owe(key, key <= 6 ? 0 : 300);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+        }
+
+        public static void Close()
+        {
+            lock (writing) { if (view != null) view.Dispose(); view = null; }
+            if (notes == null) return;
+            notes.Dispose();
+            // What could not be let go is still needed by the next helper.
+            try { if (Fingers.Left == 0) File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static void ReadRequests()
@@ -224,14 +259,16 @@ internal static partial class Desktop
             case "tune": return Tune(request);
             case "playFor": return PlayFor(request);
             case "walk": return WalkRoute(request);
+            case "barsAgain": return BarsAgain(request);
             case "pointer": return new { shown = CursorShown() };
             case "playing": return HowItGoes(NowPlaying());
             case "playStyle": return ChangeStyle(request);
             case "playGain": return NoteGain(request);
+            case "playAround": { Game played = NowPlaying(); return played.Around == null ? null : played.Around(request); }
             case "playShots": return ShotsOf();
             case "rehearse": return Rehearse(request);
             case "tellPlay": { Game played = NowPlaying(); if (played.Tell != null) played.Tell(request.ContainsKey("what") ? (string)request["what"] : null); return true; }
-            case "quit": NowPlaying().Quit = (string)request["why"]; return true;
+            case "quit": return QuitPlay(request);
             case "moments": return Recent(request);
             case "samePlace": return SamePlace(request);
             case "noticed": return Noticed(request);
@@ -321,6 +358,14 @@ internal static partial class Desktop
             return true;
         }, IntPtr.Zero);
         return found;
+    }
+
+    // Whether all of a place is on some display
+    private static bool OnDisplays(Rectangle place)
+    {
+        long seen = 0;
+        foreach (DisplayArea one in DisplayAreas()) { Rectangle part = Rectangle.Intersect(one.Bounds, place); seen += (long)part.Width * part.Height; }
+        return seen >= (long)place.Width * place.Height;
     }
 
     private static DisplayArea Display(string id)
@@ -1197,7 +1242,8 @@ internal static partial class Desktop
         public Color Wanted;
         public int Tolerance, Cooldown, Hold, Fired, Speed;
         public double Share;
-        public bool AtMatch, Down;
+        // Stays: it only has to be down, as for walking. Without it the game has to see a press.
+        public bool AtMatch, Down, Stays;
         public Point Target;
         public List<ushort> Keys = new List<ushort>();
         public long Next, Release;
@@ -1453,13 +1499,13 @@ internal static partial class Desktop
                 bool turns = rules.Exists(delegate(Rule one) { return one.Do == "turn"; });
                 foreach (Rule rule in rules)
                 {
-                    if (rule.Down && rule.Do == "press" && Clock.ElapsedMilliseconds >= rule.Release) Press(rule, false);
+                    if (rule.Down && rule.Do == "press" && Clock.ElapsedMilliseconds >= rule.Release) Push(rule, false);
                     Point match;
                     bool met = Met(rule, out match);
                     if (met) lively = tick;
                     // An input of the AI in between can have let go of the same key.
                     if (beside && rule.Do == "hold" && met && rule.Down && !Held(rule.Keys[rule.Keys.Count - 1])) rule.Down = false;
-                    if (rule.Do == "hold") { if (met != rule.Down) { Press(rule, met); if (met) { rule.Fired++; total++; } } continue; }
+                    if (rule.Do == "hold") { if (met != rule.Down) { Push(rule, met); if (met) { rule.Fired++; total++; } } continue; }
                     if (!met || rule.Down || Clock.ElapsedMilliseconds < rule.Next) continue;
                     if (rule.Do == "turn")
                     {
@@ -1477,7 +1523,7 @@ internal static partial class Desktop
                         rule.Next = Clock.ElapsedMilliseconds + 16;
                         continue;
                     }
-                    if (rule.Do == "press") { Press(rule, true); rule.Release = Clock.ElapsedMilliseconds + rule.Hold; }
+                    if (rule.Do == "press") { Push(rule, true); rule.Release = Clock.ElapsedMilliseconds + rule.Hold; }
                     else
                     {
                         Point target = rule.AtMatch ? match : rule.Target;
@@ -1489,7 +1535,7 @@ internal static partial class Desktop
                         CheckControl(version);
                         // In a view that the mouse turns, a click goes to its middle, and moving the mouse would spoil the aim.
                         if (!turns || rule.Do != "click") Move(target, 0, version);
-                        if (rule.Do == "click") Send(Mouse(0, 0, 0, 2), Mouse(0, 0, 0, 4));
+                        if (rule.Do == "click") Fingers.Tap(new[] { 1 });
                     }
                     rule.Next = Clock.ElapsedMilliseconds + rule.Cooldown;
                     rule.Acted = Clock.ElapsedMilliseconds;
@@ -1519,6 +1565,52 @@ internal static partial class Desktop
         foreach (Rule rule in rules) counts.Add(rule.Fired);
         double seconds = Math.Max(1, Clock.ElapsedMilliseconds - began) / 1000.0;
         return new { reactions = counts, checksPerSecond = (int)Math.Round(checks / seconds), seconds = Math.Round(seconds, 1), ended = ended };
+    }
+
+    // Looks whether bars are where they were said to be before anybody noted the window: at that place of the display, or at the same place in the window.
+    // Each comes back as a place in the window with how it was found, or as null.
+    private static object BarsAgain(Dictionary<string, object> request)
+    {
+        IntPtr window = GetForegroundWindow();
+        if ((string)request["foreground"] != window.ToInt64().ToString()) throw new InvalidOperationException("The focused window changed. Observe again.");
+        Rectangle bounds = Display((string)request["display"]).Bounds;
+        Rect inner;
+        var corner = new Point();
+        if (!GetClientRect(window, out inner) || !ClientToScreen(window, ref corner)) throw new InvalidOperationException("The window closed.");
+        var client = new Rectangle(corner.X, corner.Y, inner.right, inner.bottom);
+        Rectangle area = Rectangle.Intersect(bounds, client);
+        if (area.Width < 60 || area.Height < 60) throw new InvalidOperationException("The game is not on this display.");
+        var found = new List<object>();
+        using (var image = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb))
+        {
+            using (Graphics reader = Graphics.FromImage(image)) Grab(reader, image, area.Location, area.Size);
+            BitmapData data = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                var bars = new Bars(delegate(int x, int y) { return Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4); }, image.Width, image.Height);
+                foreach (object item in (System.Collections.IEnumerable)request["places"])
+                {
+                    var place = (Dictionary<string, object>)item;
+                    var boxes = new List<Bars.Box>();
+                    int? color = place.ContainsKey("color") && place["color"] is string ? (int?)(ColorTranslator.FromHtml((string)place["color"]).ToArgb() & 0xFFFFFF) : null;
+                    // Of one that is known to be a place in the window, only that is right.
+                    bool inWindow = InWindow(place);
+                    foreach (Rectangle whole in inWindow ? new[] { client } : new[] { bounds, client })
+                    {
+                        Point first = PlaceAt(whole, whole, place, "x", "y"), last = PlaceAt(whole, whole, place, "toX", "toY");
+                        boxes.Add(new Bars.Box { Left = Math.Min(first.X, last.X) - area.X, Top = Math.Min(first.Y, last.Y) - area.Y, Right = Math.Max(first.X, last.X) + 1 - area.X, Bottom = Math.Max(first.Y, last.Y) + 1 - area.Y, Color = color });
+                    }
+                    int which;
+                    Bars.Box? one = bars.Find(boxes, out which);
+                    Func<double, int, int, double> part = delegate(double value, int start, int size) { return Math.Round((value - start) * 1000 / (size - 1), 2); };
+                    found.Add(one == null ? null : (object)new {
+                        x = part(one.Value.Left + area.X, client.X, client.Width), y = part(one.Value.Top + area.Y, client.Y, client.Height),
+                        toX = part(one.Value.Right - 1 + area.X, client.X, client.Width), toY = part(one.Value.Bottom - 1 + area.Y, client.Y, client.Height), found = which == 0 && !inWindow ? "display" : which >= 0 ? "window" : "elsewhere" });
+                }
+            }
+            finally { image.UnlockBits(data); }
+        }
+        return new { inside = new { x = client.X, y = client.Y, width = client.Width, height = client.Height }, places = found };
     }
 
     private static int Part(int distance, int speed)
@@ -1558,15 +1650,27 @@ internal static partial class Desktop
         }
     }
 
-    private static void Press(Rule rule, bool down)
+    // Strokes of keys and of mouse buttons for Windows. The buttons have key numbers too, but Windows takes them only as mouse input.
+    private static int Strokes(List<Fingers.Stroke> strokes)
     {
-        rule.Down = down;
-        var inputs = new List<Input>();
-        // The buttons of the mouse have key numbers too, but Windows takes them only as mouse input.
-        foreach (ushort key in rule.Keys) inputs.Add(key == 1 || key == 2 || key == 4 ? Mouse(0, 0, 0, (key == 1 ? 2u : key == 2 ? 8u : 32u) << (down ? 0 : 1)) : Key(key, 0, Extended(key) | (down ? 0u : 2u)));
-        if (!down) inputs.Reverse();
-        Send(inputs.ToArray());
+        return (int)Put(strokes.ConvertAll(delegate(Fingers.Stroke one)
+        {
+            var key = (ushort)one.Key;
+            return key == 1 || key == 2 || key == 4 ? Mouse(0, 0, 0, (key == 1 ? 2u : key == 2 ? 8u : 32u) << (one.Down ? 0 : 1)) : Key(key, 0, Extended(key) | (one.Down ? 0u : 2u));
+        }).ToArray());
     }
+
+    // The key of a rule or of a play goes down or comes up. Letting go never fails.
+    private static void Push(Rule rule, bool down)
+    {
+        rule.Down = false;
+        if (!down) { Fingers.Up(rule); return; }
+        Fingers.Down(rule, rule.Keys, !rule.Stays && rule.Do != "hold");
+        rule.Down = true;
+    }
+
+    // Lets go at once. Also what was to go down only a moment later stays up.
+    private static void Drop(Rule rule) { rule.Down = false; Fingers.Up(rule, true); }
 
     private static bool Met(Rule rule, out Point match)
     {
@@ -1704,7 +1808,7 @@ internal static partial class Desktop
                 CheckControl(version);
                 if (foreground != GetForegroundWindow().ToInt64().ToString())
                     throw new InvalidOperationException("Typing paused because the focused window changed.");
-                Send(Key((ushort)Keys.ControlKey, 0, 0), Key((ushort)Keys.V, 0, 0), Key((ushort)Keys.V, 0, 2), Key((ushort)Keys.ControlKey, 0, 2));
+                Fingers.Tap(new[] { Keys.ControlKey, Keys.V });
             }); }
             catch (Exception error) { problem = error; }
         }) { IsBackground = true };
@@ -1944,19 +2048,17 @@ internal static partial class Desktop
                     throw new InvalidOperationException("Unknown Windows key: " + value);
                 keys.Add((ushort)key);
             }
-            var inputs = new List<Input>();
-            foreach (ushort key in keys) inputs.Add(Key(key, 0, Extended(key)));
-            for (int i = keys.Count - 1; i >= 0; i--) inputs.Add(Key(keys[i], 0, Extended(keys[i]) | 2));
             CheckControl(version);
             int hold = action.ContainsKey("holdMs") ? Int(action, "holdMs") : 0;
-            if (hold <= 0) { Send(inputs.ToArray()); return; }
+            if (hold <= 0) { Fingers.Tap(keys); return; }
             // Games read the keyboard once per frame and miss a press that ends at once.
-            Send(inputs.GetRange(0, keys.Count).ToArray());
+            Fingers.Down(keys, keys, true);
             try
             {
                 for (long until = Clock.ElapsedMilliseconds + hold; Clock.ElapsedMilliseconds < until; Thread.Sleep(5)) CheckControl(version);
             }
-            finally { Send(inputs.GetRange(keys.Count, keys.Count).ToArray()); }
+            catch { Fingers.Up(keys, true); throw; }
+            finally { Fingers.Up(keys); }
             return;
         }
         if (kind == "turn")
@@ -2058,7 +2160,7 @@ internal static partial class Desktop
         }
         if (kind == "drag")
         {
-            Send(Mouse(0, 0, 0, down));
+            Fingers.Down(action, new[] { ButtonKey(down) }, true);
             try
             {
                 // Drag and drop needs a moment to pick the item up and to notice where it is dropped.
@@ -2068,7 +2170,8 @@ internal static partial class Desktop
                 Thread.Sleep(120);
                 CheckControl(version);
             }
-            finally { Send(Mouse(0, 0, 0, down << 1)); }
+            catch { Fingers.Up(action, true); throw; }
+            finally { Fingers.Up(action); }
             return;
         }
         throw new InvalidOperationException("Unknown desktop action.");
@@ -2108,7 +2211,7 @@ internal static partial class Desktop
                     throw new InvalidOperationException("The WormDive panel covers that point. Move or hide it, then observe again.");
                 if (action.ContainsKey("named")) MustBeClear(points[0]);
                 Move(points[0], pace > 3 ? 8 : 24, version);
-                Send(Mouse(0, 0, 0, down));
+                Fingers.Down(action, new[] { ButtonKey(down) }, true);
                 try
                 {
                     Thread.Sleep(pace > 3 ? 6 : 16);
@@ -2123,7 +2226,8 @@ internal static partial class Desktop
                     }
                     Thread.Sleep(pace > 3 ? 6 : 12);
                 }
-                finally { Send(Mouse(0, 0, 0, down << 1)); }
+                catch { Fingers.Up(action, true); throw; }
+                finally { Fingers.Up(action); }
                 Thread.Sleep(pace > 3 ? 6 : 16);
             }
         }
@@ -2404,11 +2508,15 @@ internal static partial class Desktop
     // between two of them was never there.
     private static void Click(uint down)
     {
+        var who = new object();
         Thread.Sleep(18);
-        Send(Mouse(0, 0, 0, down));
+        Fingers.Down(who, new[] { ButtonKey(down) }, true);
         try { Thread.Sleep(36); }
-        finally { Send(Mouse(0, 0, 0, down << 1)); }
+        finally { Fingers.Up(who); }
     }
+
+    // The number of a button as a key, from its flag for pressing it
+    private static int ButtonKey(uint flag) { return flag == 8 ? 2 : flag == 32 ? 4 : 1; }
 
     private static void Move(Point target, int duration, int version, bool even = false)
     {
@@ -2512,6 +2620,7 @@ internal static partial class Desktop
             if (input.extra.ToUInt64() != Marker && !still)
             {
                 if ((kind == 0x20B || kind == 0x20C) && OnBinding((input.data >> 16) == 1 ? 5u : 6u, kind == 0x20B)) return new IntPtr(1);
+                if (kind >= 0x201 && kind <= 0x208 && kind != 0x203 && kind != 0x206) Fingers.User(kind < 0x204 ? 1 : kind < 0x207 ? 2 : 4, kind == 0x201 || kind == 0x204 || kind == 0x207);
                 ShownMouse(kind, input.point.X, input.point.Y, input.data);
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && kind != 0x201 && kind != 0x204) Interlocked.Exchange(ref forgiven, now);
@@ -2537,6 +2646,7 @@ internal static partial class Desktop
             if (input.extra.ToUInt64() != Marker)
             {
                 if (OnBinding(input.key, (input.flags & 0x80) == 0)) return new IntPtr(1);
+                Fingers.User((int)input.key, (input.flags & 0x80) == 0);
                 ShownKey(input.key, input.scan, (input.flags & 0x80) != 0);
                 long now = DateTime.UtcNow.Ticks;
                 if (now <= Interlocked.Read(ref settledUntil) && (input.flags & 0x80) != 0) Interlocked.Exchange(ref forgiven, now);
@@ -2587,32 +2697,23 @@ internal static partial class Desktop
             x = x, y = y, data = data, flags = flags, extra = new UIntPtr(Marker) } } };
     }
 
-    private static void Send(params Input[] input)
+    private static uint Put(Input[] input)
     {
-        if (input.Length == 0) return;
         foreach (Input item in input) if (item.type == 1 || (item.data.mouse.flags & 1) == 0) acted = true;
         uint sent = SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input)));
         for (int i = 0; i < sent; i++) SampleSentMouse(input[i]);
-        if (sent != input.Length)
-        {
-            var releases = new List<Input>();
-            for (int index = (int)sent - 1; index >= 0; index--)
-            {
-                Input item = input[index];
-                if (item.type == 1 && (item.data.keyboard.flags & 2) == 0)
-                {
-                    item.data.keyboard.flags |= 2;
-                    releases.Add(item);
-                }
-                if (item.type == 0 && (item.data.mouse.flags == 2 || item.data.mouse.flags == 8 || item.data.mouse.flags == 32))
-                {
-                    item.data.mouse.flags <<= 1;
-                    releases.Add(item);
-                }
-            }
-            if (releases.Count > 0) SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf(typeof(Input)));
-            throw new InvalidOperationException("Windows rejected the input. Check which window has focus and whether it is elevated.");
-        }
+        return sent;
+    }
+
+    // Text, and movements of the mouse. What is held goes through Fingers.cs, and so does an Enter or a tab in a text that Windows took only half.
+    private static void Send(params Input[] input)
+    {
+        if (input.Length == 0) return;
+        uint sent = Put(input);
+        if (sent == input.Length) return;
+        // A letter without a key is there as soon as it goes down, and no app asks whether it is still held.
+        if (sent > 0) { Input last = input[sent - 1]; if (last.type == 1 && (last.data.keyboard.flags & 6) == 0) Fingers.Owe(last.data.keyboard.key); }
+        throw new InvalidOperationException(Fingers.Refusal);
     }
 
     private delegate IntPtr Hook(int code, IntPtr message, IntPtr data);

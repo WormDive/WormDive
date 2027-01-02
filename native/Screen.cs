@@ -170,6 +170,61 @@ internal static partial class Desktop
         }
     }
 
+    // Tells a picture that moves all the time, and is ready as it is, from one in which something new happens.
+    private sealed class Lively
+    {
+        private const int Across = 32, Down = 18, Few = 6;
+        private readonly double[] usual = new double[Across * Down];
+        private int[] last;
+        // flicker: how many places do something new in one look where that goes on all the time, as sparks in the menu of a game do
+        private double since = -1, flicker;
+
+        public void Begin(double now) { since = now; last = null; flicker = 0; Array.Clear(usual, 0, usual.Length); }
+
+        public void See(Bitmap picture, double now)
+        {
+            if (since < 0) since = now;
+            var cells = new int[Across * Down];
+            BitmapData data = picture.LockBits(new Rectangle(Point.Empty, picture.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    int sum = 0;
+                    for (int k = 0; k < 36; k++)
+                    {
+                        int x = (int)((i % Across + (k % 6 + 0.5) / 6) * picture.Width / Across), y = (int)((i / Across + (k / 6 + 0.5) / 6) * picture.Height / Down);
+                        int color = Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4);
+                        sum += (color & 255) + (color >> 8 & 255) + (color >> 16 & 255);
+                    }
+                    cells[i] = sum;
+                }
+            }
+            finally { picture.UnlockBits(data); }
+            if (last != null)
+            {
+                int fresh = 0;
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    bool moved = Math.Abs(cells[i] - last[i]) > 36;
+                    if (moved && usual[i] < 0.25) fresh++;
+                    usual[i] += 0.1 * ((moved ? 1 : 0) - usual[i]);
+                }
+                if (fresh > Few + 2.5 * flicker) since = now;
+                flicker += 0.04 * (Math.Min(fresh, 2 * flicker + 2 * Few) - flicker);
+            }
+            last = cells;
+        }
+
+        // A small part that moves can be the sign that something still loads, so that gets more time than a whole scene.
+        public bool Settled(double now, int quiet)
+        {
+            int moving = 0;
+            foreach (double one in usual) if (one > 0.25) moving++;
+            return now - since > (moving > usual.Length / 4 || flicker > 2 * Few ? quiet : Math.Max(4000, quiet));
+        }
+    }
+
     private static readonly Pair Shot = new Pair(), Answer = new Pair();
     private static long remembered = -10000;
     // When the window had last answered and stood still, and since when. Nothing was put in after that.
@@ -278,12 +333,14 @@ internal static partial class Desktop
 
     // Waits for something that takes its time, such as a page that loads: until the window in front looks different from the last
     // time somebody waited for it, stands still, and is not empty. The limit is what the AI thought it would take at most.
+    // A game or a video never stands still. What moves all the time does not count after a moment, so only something new is waited for.
     private static object Ready(Dictionary<string, object> request)
     {
         int limit = Int(request, "limit"), quiet = Int(request, "quiet");
         long began = Clock.ElapsedMilliseconds, moved = began;
         bool changed = false, ready = false;
         var pair = new Pair();
+        var lively = new Lively();
         IntPtr front = GetForegroundWindow();
         try
         {
@@ -292,12 +349,13 @@ internal static partial class Desktop
             for (; Clock.ElapsedMilliseconds - began < limit; Thread.Sleep(50))
             {
                 IntPtr window = GetForegroundWindow(), nothing;
-                if (window != front) { front = window; changed = true; moved = Clock.ElapsedMilliseconds; }
+                if (window != front) { front = window; changed = true; moved = Clock.ElapsedMilliseconds; lively.Begin(moved); }
                 Rectangle area = AreaInFront(window);
                 if (area.Width <= 0 || area.Height <= 0) continue;
                 if (!pair.Take(area) && !first) { changed = true; moved = Clock.ElapsedMilliseconds; }
                 first = false;
-                if (!changed || Clock.ElapsedMilliseconds - moved < quiet) continue;
+                lively.See(pair.Now, Clock.ElapsedMilliseconds);
+                if (!changed || Clock.ElapsedMilliseconds - moved < quiet && !lively.Settled(Clock.ElapsedMilliseconds, quiet)) continue;
                 if (pair.Empty() || SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 200, out nothing) == IntPtr.Zero) continue;
                 ready = true;
                 break;

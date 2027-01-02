@@ -12,7 +12,7 @@ function walk(part) {
   const program = path.join(folder ??= mkdtempSync(path.join(os.tmpdir(), 'wormdive-route-')), 'route.exe');
   if (!walk.built) {
     const built = spawnSync(path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/optimize+', '/nowarn:0649,0169,0414', '/out:' + program, '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', '/r:System.Core.dll',
-      ...['native/Route.cs', 'native/Game.cs', 'native/Referee.cs', 'test/fixtures/route-world.cs'].map((file) => path.join(root, file))], { encoding: 'utf8' });
+      ...['native/Route.cs', 'native/Whereabouts.cs', 'native/Game.cs', 'native/Referee.cs', 'native/Fingers.cs', 'test/fixtures/route-world.cs'].map((file) => path.join(root, file))], { encoding: 'utf8' });
     assert.equal(built.status, 0, built.stdout);
     walk.built = true;
   }
@@ -79,6 +79,10 @@ test('every ending lets go of every key, and a step follows without a gap', wind
   assert.match(ends.stop.error, /stopped/);
   assert.match(ends.window.result.ended, /another window/);
   assert.match(ends.menu.result.ended, /a menu/);
-  assert.match(ends.refused.error, /rejected/);
+  // The window was moved, and it looks where that is now. In another size it stops.
+  assert.deepEqual([ends.moved.result.ended, ends.beside.count], ['done', 0]);
+  assert.match(ends.resized.result.ended, /another size/);
+  // Windows refuses to let go for a while, and that ends nothing.
+  assert.deepEqual([ends.refused.error, ends.refused.result.ended, ends.refused.down], [null, 'done', 0]);
   assert.deepEqual([ends.passes.rested, ends.passes.walk.result.ended], [0, 'done']);
 });

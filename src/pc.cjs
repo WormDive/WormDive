@@ -45,6 +45,7 @@ if(!$all.Count){'none';exit}
 switch('ACT'){
 'pause'{if($on.Count){foreach($s in $on){[void](Wait-For ($s.TryPauseAsync()) ([bool]))}};'ok'}
 'play'{if(!$on.Count){if(!(Wait-For ($g.GetCurrentSession().TryPlayAsync()) ([bool]))){'refused';exit}};'ok'}
+'who'{[Console]::OutputEncoding=[Text.Encoding]::UTF8;foreach($s in $all){$i=Wait-For ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]);$s.SourceAppUserModelId+[char]9+$s.GetPlaybackInfo().PlaybackStatus+[char]9+$i.Title}}
 'song'{$s=if($on.Count){$on[0]}else{'quiet';exit};$i=Wait-For ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]);[Console]::OutputEncoding=[Text.Encoding]::UTF8;$i.Title+[char]10+$i.Artist}}`;
 
 const ASK = { restart: 'Restart the PC now?', shutdown: 'Shut down the PC now?', signout: 'Sign out of Windows now? This closes your apps.', empty: 'Empty the Recycle Bin? This deletes everything in it for good.' };
@@ -83,6 +84,11 @@ class Pc {
     this.startup = new Startup(this);
     // Windows 11 has a page for each app among the default apps.
     this.openers = new Openers({ native: this.native, open: this.open, newer: Number(os.release().split('.')[2]) >= 22000 });
+  }
+
+  // What has music or a video ready: [{ app, playing, title }]
+  async media() {
+    return (await this.shell(MEDIA.replace('ACT', 'who'))).split(/\r?\n/).map((line) => line.split('\t')).filter((parts) => parts.length > 2).map(([app, state, title]) => ({ app, playing: state === 'Playing', title: title.trim() }));
   }
 
   async do(step, ask) {
@@ -157,6 +163,7 @@ class Pc {
         const said = await this.shell(MEDIA.replace('ACT', target));
         if (target === 'song') return /^(?:none|quiet)$/.test(said) ? 'Nothing is playing right now.' : 'This is “' + said.split(/\r?\n/)[0] + '”' + (said.split(/\r?\n/)[1] ? ' by ' + said.split(/\r?\n/)[1] : '') + '.';
         if (said !== 'ok') throw new Error(said === 'none' ? 'No app has music or a video ready.' : 'The app did not start playing.');
+        this.mediaAt = this.now();
         return target === 'play' ? 'It’s playing.' : 'It’s paused.';
       }
       case 'folder': {

@@ -114,18 +114,19 @@ class Meaning {
     } catch { return []; }
   }
 
-  known({ say, deed }) { return { say, deed, of: this.sense.of(say) }; }
+  known({ say, deed, not }) { return { say, deed, ...(typeof not === 'string' && { not }), of: this.sense.of(say) }; }
 
-  keep(say, deed) {
+  // not: what the words were wrongly taken for. Something else can still be learned for them.
+  keep(say, deed, not) {
     if (SECRET.test(say)) return false;
-    this.items = [...this.items.filter((item) => item.say !== say), this.known({ say, deed })].filter(({ of }) => of).slice(-MOST);
+    this.items = [...this.items.filter((item) => item.say !== say), this.known({ say, deed, not })].filter(({ of }) => of).slice(-MOST);
     this.write();
     return true;
   }
 
   write() {
     mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file + '.tmp', JSON.stringify(this.items.map(({ say, deed }) => ({ say, deed })), null, 1), { mode: 0o600 });
+    writeFileSync(this.file + '.tmp', JSON.stringify(this.items.map(({ say, deed, not }) => ({ say, deed, ...(not && { not }) })), null, 1), { mode: 0o600 });
     renameSync(this.file + '.tmp', this.file);
   }
 
@@ -227,18 +228,20 @@ class Meaning {
   // "Yes, go ahead" and "that one" say nothing by themselves, whatever the AI did after them.
   speaksOf(text, deed) { return likely(features(this.sense, text), this.numbers, this.starts, this.sizes)[this.deeds.indexOf(deed) + 1] >= HINT; }
 
-  // The AI has done something that WormDive can do by itself. The next time these words are enough.
+  // The AI has done something that WormDive can do by itself. The next time these words are enough, unless the user said that this was wrong.
   learn(raw, steps, parse) {
     const text = plain(raw), deed = this.deedOf(steps, parse);
     if (!deed || !text || MORE.test(text) || LATER.test(text) || words(text).length < 2 || words(text).length > 18) return null;
+    const refused = (say) => this.items.some((item) => item.say === say && item.deed === null && (!item.not || item.not === deed.do));
+    if (refused(text)) return null;
     if (!deed.app) return this.speaksOf(text, deed) && this.keep(text, deed.do) ? deed.do : null;
     // What Windows itself does for an app has its name in the text.
     const reading = this.readings(text, [steps[0].do === 'pc' ? steps[0].text ?? '' : steps[0].target]).find(({ app }) => app);
-    return reading && this.speaksOf(reading.text, deed) && this.keep(reading.text, deed.do) ? deed.do : null;
+    return reading && !refused(reading.text) && this.speaksOf(reading.text, deed) && this.keep(reading.text, deed.do) ? deed.do : null;
   }
 
   // The user said that this was not meant. From now on the AI decides about such words.
-  wrong(text) { this.keep(text, null); }
+  wrong(text) { const had = this.items.find((item) => item.say === text); this.keep(text, null, had?.deed ?? had?.not); }
 }
 
 module.exports = { Meaning, LATER, features, likely, plain, SIZE };

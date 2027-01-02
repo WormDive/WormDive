@@ -565,7 +565,8 @@ class LiveWork {
   heard(text) {
     this.last = text;
     this.halted = false;
-    if (this.session) this.session.request = text;
+    // The same words again are a new request too, so what was agreed to for the last one ends.
+    if (this.session) Object.assign(this.session, { request: text, job: null, jobBefore: null });
     // New words are a new request, so the count of its steps begins again.
     if (this.budget) this.budget.remaining = STEPS;
     this.told?.();

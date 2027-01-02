@@ -3,7 +3,7 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { desktopTools } = require('../src/protocol.cjs');
 const { Controller } = require('../src/controller.cjs');
-const { fitted } = require('../src/tidy-input.cjs');
+const { fitted, colorOf } = require('../src/tidy-input.cjs');
 
 const fit = (name, input, current) => fitted(desktopTools[name], input, name, current), frameId = 'f';
 const rule = { when: 'color_appears', x: 0, y: 0, toX: 900, toY: 900, color: '#ff0000', do: 'click' };
@@ -21,7 +21,7 @@ test('small slips in any tool are put right', () => {
     ['press_keys', { frameId, keys: ['KeyA', 'Digit1', 'the Enter key', 'left ctrl'] }, ({ keys }) => keys.join() === 'A,D1,Return,ControlKey'],
     ['play', { frameId, how: 'keys', me: { color: 'blue' }, target: [{ color: 'rgb(1,2,3)' }], keys: { left: ['A'], quick: ['C', 'X', 'V'] } }, ({ keys, target }) => keys.quick.length === 2 && target[0].color === '#010203'],
     ['highlight', { items: [{ text: 'Save', color: 'like the sky' }] }, ({ items }) => !items[0].color],
-    ['highlight', { items: [{ text: 'Save', color: 'light green' }] }, ({ items }) => items[0].color === '#00c000'],
+    ['highlight', { items: [{ text: 'Save', color: 'light green' }] }, ({ items }) => items[0].color === '#a8e61d'],
     ['use_web', { steps: [{ do: 'click', ref: '[ab12]' }] }, ({ steps }) => steps[0].ref === 'ab12'],
     ['use_web', { steps: { do: 'open', url: 'example.com/a' } }, ({ steps }) => steps[0].url === 'https://example.com/a'],
     ['click', { frameId, x: '500', y: 400.4 }, ({ x, y }) => x === 500 && y === 400],
@@ -89,4 +89,25 @@ test('play can use the unnamed latest look, but cannot move a positional target 
   task.look.time -= 181_000;
   await assert.rejects(task.controller.frameToPlay(task.session, { target: [{ atX: 500, atY: 300 }] }), /stale/);
   assert.equal((await task.controller.frameToPlay(task.session, { target: [{ color: '#ff0000' }] })).foreground, '1');
+});
+
+test('a text that is only said or only explains is shortened, and a name that says which thing is meant is not', () => {
+  const long = 'word '.repeat(300);
+  for (const [tool, input] of [['say', { text: long }], ['play', { frameId: 'f', how: 'keys', target: [{ color: '#ff0000' }], game: long, about: long }], ['click', { frameId: 'f', x: 5, y: 5, name: long }]])
+    assert.doesNotThrow(() => fitted(desktopTools[tool], input, tool), tool);
+  assert.throws(() => fitted(desktopTools.learn_object, { frameId: 'f', name: long, boxes: [[1, 1, 9, 9]] }, 'learn_object'), /too long/);
+});
+
+test('a color in words is understood, also with light or dark and when two are named, and other words are not', () => {
+  const channels = (words) => { const color = colorOf(words); assert.match(color ?? '', /^#[\da-f]{6}$/, words); return [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)); }, sum = (words) => channels(words).reduce((all, one) => all + one, 0);
+  for (const words of ['gold yellow', 'golden yellow and orange', 'Golden-yellow', 'a bright yellow/orange', 'yellowish orange', 'the color gold']) { const [r, g, b] = channels(words); assert.ok(r > 230 && g > 120 && g < 240 && b < 60, words + ' ' + [r, g, b]); }
+  for (const color of ['red', 'blue', 'green', 'purple', 'brown']) assert.ok(sum('dark ' + color) < sum(color) && sum(color) < sum('light ' + color), color);
+  // Two that are far apart have no middle that anybody could see.
+  assert.equal(colorOf('red and blue'), colorOf('red'));
+  assert.equal(colorOf('reddish brown'), colorOf('brown'));
+  const [r, g, b] = channels('blue green');
+  assert.ok(r < 60 && g > 100 && b > 100, [r, g, b].join());
+  for (const words of ['like the sky', 'light', 'dark', 'the enemy', 'red dragon', 'yellow and the other one', 'and', '']) assert.equal(colorOf(words), null, words);
+  const { input } = fit('play', { frameId, how: 'keys', me: 'light blue', target: [{ color: 'golden yellow and orange' }] });
+  assert.match(input.target[0].color + input.me.color, /^#[\da-f]{6}#[\da-f]{6}$/);
 });

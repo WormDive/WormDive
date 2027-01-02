@@ -783,21 +783,8 @@ internal static partial class Desktop
     private static void HoldKeys(Dictionary<ushort, Rule> held, HashSet<ushort> wanted)
     {
         // First down and then up, so that nothing stops between two steps.
-        foreach (ushort key in wanted) { Rule rule; if (!held.TryGetValue(key, out rule)) { rule = new Rule(); rule.Keys.Add(key); held[key] = rule; } if (!rule.Down) Press(rule, true); }
-        foreach (var one in held) if (one.Value.Down && !wanted.Contains(one.Key)) { try { Press(one.Value, false); } catch (InvalidOperationException) { one.Value.Down = true; throw; } }
-    }
-
-    // When Windows refuses one of them, the others are still let go, and that one is tried again.
-    private static void LetGo(Dictionary<ushort, Rule> held)
-    {
-        Exception refused = null;
-        for (int tries = 0; tries < 2; tries++)
-        {
-            refused = null;
-            foreach (Rule rule in held.Values) if (tries == 0 ? rule.Down : rule.Fired < 0)
-            { rule.Fired = 0; try { Press(rule, false); } catch (InvalidOperationException error) { refused = error; rule.Fired = -1; } }
-        }
-        if (refused != null) throw refused;
+        foreach (ushort key in wanted) { Rule rule; if (!held.TryGetValue(key, out rule)) { rule = new Rule { Stays = true }; rule.Keys.Add(key); held[key] = rule; } if (!rule.Down) Push(rule, true); }
+        foreach (var one in held) if (one.Value.Down && !wanted.Contains(one.Key)) Push(one.Value, false);
     }
 
     private static object WalkRoute(Dictionary<string, object> request)
@@ -828,9 +815,9 @@ internal static partial class Desktop
         var route = new Route(steps, camera, keys["jump"].Count > 0, keys["left"].Count > 0 && keys["right"].Count > 0, keys["forward"].Count > 0,
             half, Number(view, "x") * by, Number(view, "y") * by, Number(view, "lag"), Number(view, "wide") * (width > 0 ? by * width / inner.right : 1));
         int grain = Math.Max(1, (int)Math.Round(inner.right / 320.0));
-        double midX = middle.X - area.X, midY = middle.Y - area.Y, lookedAt = -1e9, shownLast = -1, restedFrom = -1;
+        double midX = middle.X - area.X, midY = middle.Y - area.Y, lookedAt = -1e9, shownLast = -1, restedFrom = -1, placeAt = Instant;
+        var still = new Whereabouts(new Rectangle(corner.X, corner.Y, inner.right, inner.bottom));
         var held = new Dictionary<ushort, Rule>();
-        var none = new HashSet<ushort>();
         var referee = new Referee();
         long away = 0, filmed = -1000, frames = 0;
         Game now = null;
@@ -850,7 +837,7 @@ internal static partial class Desktop
                 if (now.Quit != null) { route.Stop(now.Quit, Instant); break; }
                 if (Rests(now, ref version, ref away))
                 {
-                    HoldKeys(held, none);
+                    foreach (Rule rule in held.Values) Drop(rule);
                     // Whoever moved the mouse or walked is somewhere else now, and the rest of the way begins at another place. A pause changes nothing.
                     if (!resting && UserHasIt()) { route.Stop("the user took over", Instant); break; }
                     if (restedFrom < 0) restedFrom = Instant;
@@ -863,6 +850,21 @@ internal static partial class Desktop
                     CheckControl(version);
                     if (GetForegroundWindow() != window) { route.Stop("another window came forward", Instant); break; }
                     double time = Instant, shown;
+                    if (time - placeAt > 200)
+                    {
+                        placeAt = time;
+                        // A window that was moved takes its picture along. In another size, every turn and every place is another one.
+                        Point went;
+                        if (!still.Look(window, area, time, out went)) { route.Stop(OtherSize, Instant); break; }
+                        area.Offset(went);
+                    }
+                    if (still.Other)
+                    {
+                        foreach (Rule rule in held.Values) Drop(rule);
+                        if (restedFrom < 0) restedFrom = time;
+                        Monitor.Wait(Queue, 40);
+                        continue;
+                    }
                     if (restedFrom >= 0) { route.Rested(time - restedFrom, time); restedFrom = -1; }
                     // A picture that stands still is news too: it may be a wall.
                     if (time - lookedAt >= 6 && Fresh(area, shownLast, out shown) || time - lookedAt > 100 && (shown = time) > 0)
@@ -902,7 +904,7 @@ internal static partial class Desktop
             reader.Dispose();
             image.Dispose();
             timeEndPeriod(1);
-            LetGo(held);
+            foreach (Rule rule in held.Values) Drop(rule);
         }
         var told = new List<object>();
         foreach (Route.Told one in route.Done) told.Add(new { done = one.Done, stuck = one.Stuck, lost = one.Lost, freed = one.Freed ? (bool?)true : null, ms = (int)Math.Round(one.Time) });

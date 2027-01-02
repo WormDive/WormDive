@@ -3,10 +3,9 @@
 // Nothing here knows games. dials: { name: { least, most, step, start } }.
 // FUTILE: after so many of each, one that is no better so far is dropped, because the time is better spent on the next.
 const LEAST = 3, FUTILE = 5, MOST = 8, KEPT = 12, CHECK = 6;
-// RESTARTS: how often a change from outside may begin a comparison again before it has to wait for the end of one.
 // MOVES: how many changes from outside are taken over before one comparison has to end. Small ones that come faster than a score does would
 // otherwise wander back and forth for ever, and nothing would show whether they help.
-const RESTARTS = 2, REFUSED = 10, MOVES = 6;
+const REFUSED = 10, MOVES = 6;
 
 const mean = (list) => list.reduce((sum, value) => sum + value, 0) / (list.length || 1);
 const spread = (list) => { const middle = mean(list); return list.length < 2 ? 0 : list.reduce((sum, value) => sum + (value - middle) ** 2, 0) / (list.length - 1); };
@@ -77,12 +76,11 @@ class Improver {
     const way = { ...this.best };
     for (const [name, value] of Object.entries(change)) if (this.names.includes(name) && !this.refuses(name, value)) way[name] = this.within(name, value);
     if (this.same(way, this.best)) return false;
-    // Each change begins the running comparison again. If they never end, nothing would ever be compared.
+    // A comparison that has begun goes on to its end. Changes from outside come often, and each of them would begin it again, so that nothing ever got better.
+    // The next ones come between two comparisons.
+    if (this.trial && this.trial.before.length + this.trial.after.length > 0) return false;
     if (this.moves >= MOVES) return false;
     this.moves = (this.moves ?? 0) + 1;
-    const scored = !!this.trial && this.trial.before.length + this.trial.after.length > 0;
-    if (scored && this.dropped >= RESTARTS) return false;
-    if (scored) this.dropped++;
     if (!this.proof) {
       this.versions = [...this.versions, { way: this.best, score: this.recent.length ? mean(this.recent) : this.now }].slice(-KEPT);
       this.proof = { was: {}, before: this.recent, after: [] };

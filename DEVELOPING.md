@@ -39,17 +39,17 @@ Most files begin with a comment that says what they are for.
 | Part | Files in `src` |
 | --- | --- |
 | Start, windows, settings | `early`, `main`, `preload`, `ui-feed`, and the pages in `ui` |
-| Tasks and tools | `controller`, `desktop-plan`, `protocol`, `more-tools`, `tool-habits`, `tidy-input`, `side-tasks`, `behind`, `take-back`, `ahead`, `commands` |
-| Finding and checking controls | `app-map`, `scene`, `other-ways`, `icons`, `icon-sense`, `picture-words`, `match` |
+| Tasks and tools | `controller`, `desktop-plan`, `protocol`, `more-tools`, `tool-habits`, `tidy-input`, `side-tasks`, `behind`, `take-back`, `ahead`, `commands`, `one-ok` |
+| Finding and checking controls | `app-map`, `scene`, `other-ways`, `icons`, `icon-sense`, `picture-words`, `match`, `look-over`, `screen-maps`, `screen-ways` |
 | Connecting an AI | `providers`, `provider-router`, `answer-stream`, `ai-clients`, `ai-acp`, `ai-ready`, `ai-setup`, `accounts`, `local-servers`, `local-model`, `model-guide`, `sight` |
 | Requests without an AI | `local-commands`, `everyday`, `meaning`, `when`, `files`, `file-work` |
 | The PC | `pc` and `pc-words`, with a pair for each subject, such as `network` and `network-words` or `programs` and `program-words`. Also `installed`, `printers`, `displays`, `mixer`, `power`, `startup`, `openers`, `disk-use`, `pc-health` |
 | Voice | `voice-input`, `voice-worker`, `voice-watch`, `turn-end`, `echo`, `wake-phrase`, `aside`, `reply-voice`, `pronounce`, `live`, `live-talk` |
-| Learning and memory | `memory`, `chat-memory`, `recipes`, `skills`, `showing`, `watch-me`, `lessons`, `dictionary`, `personality`, `history` |
+| Learning and memory | `memory`, `chat-memory`, `recipes`, `skills`, `showing`, `watch-me`, `lessons`, `did-it-help`, `dictionary`, `personality`, `history`, `goals`, `goal-sense` |
 | Watching and reminding | `watcher`, `events`, `reminders`, `downloads`, `offers` |
 | Meetings and sound | `meeting`, `meeting-listener`, `speakers`, `talking`, `hearing`, `recorder`, `moments`, `translate` |
 | Drawing and pictures | `drawing`, `shapes`, `own-tools`, `picture-fix`, `make-picture` |
-| Games | `playing`, `play-plan`, `game-notes`, `screen-keys`, `play-learning`, `improve`, `action-steps`, `game-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
+| Games | `playing`, `play-plan`, `play-keys`, `play-loot`, `play-places`, `name-tags`, `play-words`, `still-playing`, `game-notes`, `screen-keys`, `play-learning`, `improve`, `action-steps`, `game-words`, `amounts`, `amount-words`, `game-setups`, `restarts`, `trainer`, `games`, `objects` |
 | Shared visual timing | `perception`, `controller`, `native/Screen.cs`, `native/FramePace.cs` |
 | Connections and plugins | `connections`, the `connect-` files, `browser-link`, `web-pages`, `bridge`, `mcp`, `plugins`, `plugin-store`, `macros` |
 

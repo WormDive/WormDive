@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const { SECRET } = require('./memory.cjs');
 const { wordsOf } = require('./lessons.cjs');
 const { desktopTools } = require('./protocol.cjs');
@@ -63,16 +64,18 @@ function turned(list) {
   if (last > 1 && last < list.length - 1) ways.push([...list.slice(last), ...list.slice(0, last)]);
   return ways.map((way) => { const next = LEAD.has(way[0].word) ? way.slice(1) : way; return Object.hasOwn(VERBS, next[0].word) ? [{ ...next[0], word: VERBS[next[0].word] }, ...next.slice(1)] : next; });
 }
-// Going back or closing something after a step failed means that a wrong turn was taken before.
-const TURNS_BACK = (step) => step.do === 'undo' || step.do === 'window' && step.change === 'close' || step.do === 'press' && ['Escape', 'ControlKey,Z', 'Menu,Left', 'Back'].includes(step.keys?.join()) || /^(?:back|cancel|close|undo)$/i.test(step.target ?? '');
+// A mark of the steps, by which those that the user called wrong are known again
+const markOf = ({ steps, fills }) => createHash('sha256').update(JSON.stringify([steps, fills])).digest('hex').slice(0, 24);
+const isWrong = (recipe, made = recipe) => Array.isArray(recipe.wrong) && recipe.wrong.includes(markOf(made));
 const check = (step) => step.do === 'hand' ? ByHand.check(step) : STEP.parse(step);
 const tidy = (step) => step.do === 'hand' ? ByHand.check(step) : STEP.parse(Object.fromEntries(FIELDS.filter((field) => step[field] !== undefined).map((field) => [field, step[field]])));
 
 // Turns a task that worked into steps with blanks. Null when the same steps could do something else the next time.
 // done: [{ step, kind }], where kind is the sort of control that the target turned out to be. front: the app that was in front, if no step opened one.
+// detourAt: how many steps were done when one failed last. With none after it, the task was not done, and with some, one of them can be a wrong turn.
 function recipeFrom({ request, name, done, front, detourAt }) {
   const list = ask(request ?? '', name);
-  if (!done?.length || done.length > 20 || !list.length || list.length > 80 || /\n/.test(request.trim()) || SECRET.test(request)) return null;
+  if (!done?.length || detourAt >= done.length || done.length > 20 || !list.length || list.length > 80 || /\n/.test(request.trim()) || SECRET.test(request)) return null;
   if (READS.test(list.map(({ word }) => word).join(' '))) return null;
   const slots = [], fills = [], taken = new Array(list.length).fill(null);
   let steps;
@@ -120,7 +123,7 @@ function recipeFrom({ request, name, done, front, detourAt }) {
   }
   if (steps.length > 20) return null;
   return {
-    say, steps, fills, ready: !twice && !(detourAt !== undefined && done.slice(detourAt).some(({ step }) => TURNS_BACK(step))),
+    say, steps, fills, ready: !twice && detourAt === undefined,
     slots: slots.map(({ at, text }) => text ? { text: true } : { seen: [list.slice(at.from, at.to).map(({ word }) => word).join(' ')] }),
   };
 }
@@ -196,7 +199,8 @@ function fitTurned(recipe, request, list) {
 
 // Steps that worked, for the next time somebody asks for the same thing. The AI is only needed when nothing fits or a step fails.
 class Recipes {
-  constructor(skills) { this.skills = skills; }
+  // doubt: tells what steps that were done several times did not change, or null. See did-it-help.cjs.
+  constructor(skills, { doubt = () => null } = {}) { this.skills = skills; this.doubt = doubt; }
 
   list() {
     return this.skills.list('recipe').map((item) => ({ id: item.id, name: item.watched?.name ?? wording(item), steps: item.steps.length, ...(item.shown && { shown: true }), ready: item.ready && item.score.fails < 2, ...item.score, earlier: item.versions?.length ?? 0 }));
@@ -212,7 +216,9 @@ class Recipes {
       .map((recipe) => ({ recipe, ...(fit(recipe, request, list) ?? fitTurned(recipe, request, list)) })).filter(({ steps }) => steps)
       .map((entry) => ({ ...entry, fixed: entry.recipe.say.filter((part) => typeof part === 'string').length })).sort((a, b) => b.fixed - a.fixed || b.recipe.score.wins - a.recipe.score.wins);
     if (!found.length || found[1]?.fixed === found[0].fixed && !same(found[0].steps, found[1].steps)) return null;
-    return { id: found[0].recipe.id, steps: found[0].steps, names: found[0].names };
+    const [{ recipe, steps, names }] = found;
+    // They ran to the end each time and changed nothing. So the AI does it, and DidItHelp tells it about that.
+    return this.doubt(steps) ? null : { id: recipe.id, steps, names };
   }
 
   async learn(task) {
@@ -220,6 +226,8 @@ class Recipes {
     if (!made) return null;
     const { skills } = this, shape = (slots) => slots.map(({ text }) => !!text);
     const old = skills.list('recipe').find((item) => !item.watched && same(item.say, made.say) && same(shape(item.slots), shape(made.slots)));
+    // What the user called wrong does not become right because the AI does it again.
+    if (old && isWrong(old, made)) return null;
     if (!old) {
       const item = skills.add('recipe', made);
       await skills.save();
@@ -228,18 +236,21 @@ class Recipes {
     for (const [i, slot] of old.slots.entries()) if (slot.seen) slot.seen = [...new Set([...made.slots[i].seen, ...slot.seen])].slice(0, 40);
     if (same(old.steps, made.steps) && same(old.fills, made.fills)) {
       // The AI came to the same steps twice, so they do not depend on what happened to be on the screen.
-      old.ready = true;
-      old.score.fails = 0;
+      if (task.detourAt === undefined) {
+        old.ready = true;
+        old.score.fails = 0;
+      }
     } else skills.improve(old, { steps: made.steps, fills: made.fills, ready: made.ready });
     await skills.save();
     return old;
   }
 
-  // The user said that a task was done wrong, right after its steps were noted.
+  // The user said that a task was done wrong, right after its steps were noted or done again. They stay off until it is done in another way, or shown.
   async wrong(id) {
     const recipe = this.skills.items.find((item) => item.id === id);
     if (!recipe) return;
     recipe.ready = false;
+    recipe.wrong = [...new Set([...Array.isArray(recipe.wrong) ? recipe.wrong : [], markOf(recipe)])].slice(-10);
     await this.skills.save();
   }
 
@@ -261,7 +272,7 @@ class Recipes {
   // For the AI, when a request is only similar: the steps that worked, so that it needs one call instead of many.
   // Meaning only offers steps here. What runs without the AI is decided by match alone.
   hint(request, apps) {
-    const all = this.skills.list('recipe').filter(({ score }) => score.fails < 2);
+    const all = this.skills.list('recipe').filter((recipe) => recipe.score.fails < 2 && (recipe.ready || !isWrong(recipe)) && !this.doubt(recipe.steps));
     const fixed = ({ say }) => say.filter((part) => typeof part === 'string').join(' '), appsOf = ({ steps }) => steps.filter((step) => step.do === 'open_app').map(({ target }) => target).join(' ');
     const near = nearest(request, all.map((recipe) => ({ recipe, text: fixed(recipe), app: appsOf(recipe) })), { apps });
     const found = near ? near.slice(0, 2).map(({ entry }) => entry) : this.sharing(request, all, (recipe) => fixed(recipe) + ' ' + appsOf(recipe));

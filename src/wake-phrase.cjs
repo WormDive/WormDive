@@ -169,6 +169,11 @@ const GREETING = /^\W*(?:hello|hi|hey|good (?:morning|afternoon|evening))(?: the
 
 const corrects = (text) => text.trim().split(/\s+/).length <= 40 && CORRECTION.test(text.trim());
 
+// Whether words say that what was just done is wrong, or are to take it back. tone: see toneOf in remarks.cjs. “No, now open Discord” only asks for the next thing.
+const LEADS = String.raw`(?:no|nope|nah|okay|ok|alright|yes|yeah|thanks|thank you|good|great|cool)\b[\s,.!]*`, NEXT = new RegExp('^\\W*(?:' + LEADS + String.raw`)*(?:(?:and|so|then|but)[\s,]+)*(?:now|next|then|also|after that)\b`, 'i');
+const DENIES = /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i;
+const judgesLast = (text, tone = '') => !(NEXT.test(text) && !/\b(?:instead|rather|meant|wrong|undo|not|didn.?t|other one)\b/i.test(text)) && (tone === 'wrong' || DENIES.test(text));
+
 // after: a task is running ("during") or has just ended ("done"), so a remark is about that.
 // unsure: nobody can tell from the words alone, so the AI decides from what it was doing. free: no name is wanted at all.
 function parseFollowUp(raw, name, after = '', free = false) {
@@ -259,4 +264,4 @@ function loosely(raw, choices) {
   return /\b(?:you (?:pick|choose|decide)|your (?:choice|call|pick)|up to you|whatever|whichever|either|surprise me|(?:doesnt|dont) (?:matter|care|mind)|any(?: of them| one)?|whats best|best one)\b/.test(text) ? ways[0] : null;
 }
 
-module.exports = { otherName, corrects, parseChoice, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer };
+module.exports = { otherName, corrects, judgesLast, parseChoice, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer };

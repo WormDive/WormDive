@@ -11,12 +11,13 @@ const user32 = require('koffi').load('user32.dll');
 const { NativeDesktop } = require('./native.cjs');
 const { Controller } = require('./controller.cjs');
 const { startBridge, home } = require('./bridge.cjs');
-const { EFFORTS, listModels, providers, configFor, testProvider } = require('./providers.cjs');
+const { EFFORTS, listModels, providers, configFor, testProvider, besidesGame } = require('./providers.cjs');
 const { DEFAULT_ACCOUNT, providerProfiles, activeAccount, savedAccount, removeAccount, accountPlan } = require('./accounts.cjs');
 const { ProviderRouter } = require('./provider-router.cjs');
 const { pauseFor, dictates, lacksWords } = require('./turn-end.cjs');
 const { VoiceInput, VoiceDraft, VoiceLine, SAMPLE_RATE, MAX_SECONDS } = require('./voice-input.cjs');
-const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice } = require('./wake-phrase.cjs');
+const { otherName, parseSignal, GOES_ON, ENDS, parseWake, parseFollowUp, parseAnswer, parseChoice, judgesLast } = require('./wake-phrase.cjs');
+const { stopsPlay, oneOrder } = require('./play-words.cjs');
 const { spawn } = require('node:child_process');
 const { parseCommand, openingStep, leadingSteps, knowBrowsers } = require('./local-commands.cjs');
 const { pastOf, quiet, secret, elsewhere, WHOSE } = require('./pc-words.cjs');
@@ -55,6 +56,7 @@ const { Memory, parseMemory } = require('./memory.cjs');
 const { Skills } = require('./skills.cjs');
 const { Recipes, valid } = require('./recipes.cjs');
 const { Setbacks } = require('./setbacks.cjs');
+const { DidItHelp } = require('./did-it-help.cjs');
 const { Meaning } = require('./meaning.cjs');
 const { useSense } = require('./nearest.cjs');
 const { spotOf, placeBar, besideBar, overlap } = require('./bar-place.cjs');
@@ -71,6 +73,9 @@ const standing = require('./standing.cjs');
 const { ENDED, WRONG, GOES_ON: PLAYS_ON } = require('./playing.cjs');
 const { GameSetups } = require('./game-setups.cjs');
 const { GameNotes } = require('./game-notes.cjs');
+const { Goals } = require('./goals.cjs');
+const { ScreenMaps } = require('./screen-maps.cjs');
+const { ScreenWays } = require('./screen-ways.cjs');
 const { PlayLearning } = require('./play-learning.cjs');
 const { asksProgress, progress } = require('./progress.cjs');
 const { TakeBack } = require('./take-back.cjs');
@@ -155,6 +160,7 @@ const settingInput = z.strictObject({
   bindings: z.strictObject({ talk: z.string().max(60), handsFree: z.string().max(60), bubble: z.string().max(60), clip: z.string().max(60) }).optional(),
   saveHistory: z.boolean().optional(),
   useMemory: z.boolean().optional(),
+  keepGoals: z.boolean().optional(),
   useRecipes: z.boolean().optional(),
   useCommands: z.boolean().optional(),
   learnGames: z.boolean().optional(),
@@ -194,7 +200,7 @@ const updater = new Updater({
 let settings = {
   provider: 'openai', backup: '', speed: 'balanced', tasksAtOnce: 3, shortcut: 'Control+Shift+Space',
   approvals: 'important', mode: 'control', autoSend: true, localFirst: true, quickModel: false, webSearch: true, followUps: true, speakReplies: true, speakTyped: false, replyVoice: 'bella', wakeWord: 'WormDive', needName: true, listenAtStart: false, pushToTalk: false,
-  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, useRecipes: true, useCommands: true, learnGames: true, coachGames: true, checkUpdates: true, speaksUp: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
+  bindings: { talk: 'Control+Alt+Space', handsFree: 'Control+Alt+H', bubble: 'Control+Alt+W', clip: 'Control+Alt+R' }, saveHistory: true, useMemory: true, keepGoals: true, useRecipes: true, useCommands: true, learnGames: true, coachGames: true, checkUpdates: true, speaksUp: true, soundNotices: true, recentSound: false, screenDiary: false, diaryMinutes: 30, diarySkip: '', meetingLanguage: '', recordingFrom: 'both', keepMoments: false, momentsLength: 30, momentsRate: 30, momentsVoice: false, momentsScreen: '', listenFor: ADDED, nods: true, screenGlow: true, cursorGlow: true, cursorTrail: true, glowColor: '#ff2a1f', glowStrength: 'slight', bubblePosition: 'center', microphone: { id: '', label: '' }, speaker: { id: '', label: '' }, profiles: {},
 };
 let panel, hud, overlay, card, tray, native, controller, closeBridge, run, quitting, shortcut, hudState;
 // The sound test on the Voice page is running.
@@ -214,9 +220,11 @@ const history = new History(home);
 const problems = new Problems(home, (area) => send(panel, 'problems', area));
 const memory = new Memory(home);
 const skills = new Skills(path.join(home, 'skills.json'), valid);
-const recipes = new Recipes(skills);
+const recipes = new Recipes(skills, { doubt: (steps) => helped.doubt(steps) });
 // What went wrong and what worked instead
 const setbacks = new Setbacks(path.join(home, 'setbacks.json'), { on: () => settings.useRecipes });
+// Whether steps changed what they should change, as far as an app shows it
+const helped = new DidItHelp(path.join(home, 'did-it-help.json'), { on: () => settings.useRecipes });
 // A small model on this PC for single plain steps, if the user turned it on
 const quickModel = new LocalModel({ file: path.join(home, 'local-model.json') });
 // The recipe that was used last, in case the user says right away that it was wrong.
@@ -224,7 +232,7 @@ let replayed = null;
 // What requests mean, in whatever words. Without its files, unknown words go to the AI.
 let meaning = null;
 const personality = new Personality(home);
-const SWITCHES = ['autoSend', 'localFirst', 'quickModel', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'speaksUp', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
+const SWITCHES = ['autoSend', 'localFirst', 'quickModel', 'webSearch', 'followUps', 'speakReplies', 'speakTyped', 'needName', 'listenAtStart', 'pushToTalk', 'saveHistory', 'useMemory', 'keepGoals', 'useRecipes', 'useCommands', 'learnGames', 'coachGames', 'checkUpdates', 'speaksUp', 'soundNotices', 'recentSound', 'nods', 'screenGlow', 'cursorGlow', 'cursorTrail'];
 // With hands-free on, the microphone is open anyway, and looking at a result takes a while.
 const FOLLOW_UP_TIME = 60_000;
 // What the AI answers when words were not meant for it.
@@ -673,8 +681,16 @@ function warmAi() {
   } catch { /* The task says what is wrong. */ }
 }
 
+// What is in front is looked at on this PC while the user still types or talks, and nothing waits for it. Not while nobody is here, a task is there,
+// paused or not, or no screen may be used.
+function peekAhead() {
+  if (away.size || controller.session || !controller.display) return;
+  controller.lookAhead().catch(() => {});
+}
+
 async function openComposer() {
   await rememberFocus();
+  peekAhead();
   if (settings.quickModel) quickModel.prepare();
   bubbleVisible = true;
   composing = true;
@@ -748,7 +764,8 @@ function selectedElectronDisplay() {
 function overlayView() {
   const { session, markings } = controller;
   const seen = !!session?.seen || !!glowPreview;
-  const moves = seen && (session?.mode ?? 'control') === 'control';
+  // While a game is played, nothing that moves is drawn over it. The pictures leave it out, but each change would count as a new one and take time from the game.
+  const moves = seen && (session?.mode ?? 'control') === 'control' && (!!glowPreview || !controller.playing(session));
   const { area } = controller.review ?? {}, screenArea = controller.displays.find(({ id }) => id === controller.display)?.bounds;
   const asked = area && screenArea ? [{ shape: 'ask', x: (area.x - screenArea.x) * 1000 / screenArea.width, y: (area.y - screenArea.y) * 1000 / screenArea.height,
     toX: (area.x + area.width - screenArea.x) * 1000 / screenArea.width, toY: (area.y + area.height - screenArea.y) * 1000 / screenArea.height }] : [];
@@ -1220,9 +1237,13 @@ function keepOnTop() {
   if (card.isVisible()) card.moveTop();
 }
 
+let playedBefore = false;
+
 function renderState(state) {
   // Something can still finish while WormDive quits and its windows are already gone.
   if (hud.isDestroyed()) return;
+  // The glow at the cursor goes when a game begins, and comes back after it.
+  if (playedBefore !== (playedBefore = !!controller.playing(controller.session))) renderMarks();
   // While WormDive watches the user, the bar cannot be hidden.
   if (showing?.on) bubbleVisible = true;
   // What WormDive does itself is no part of what the user shows.
@@ -1306,6 +1327,15 @@ async function chat(session, request, after, signal) {
 // What is set or runs here now, so that "the timer" can be told from the one in a game.
 const ownThings = () => ({ kinds: [...(reminders?.items ?? []).map(({ kind }) => kind), ringing?.kind], recording: !!recorder?.since, watching: !!watcher?.active });
 
+// “Play this” with a game behind the other windows: the AI decides what is meant, and has to know that it is there.
+const openGameNote = (text) => controller.openGame?.is && controller.openGame.text === text ? 'The game “' + controller.openGame.name.slice(0, 80) + '” is open behind the other windows, and these words are probably about it. open_app brings it forward and starts no second one. If music or a video is meant after all, run_plan can play it.' : '';
+
+// Words that may mean the end of a game let its keys go until the AI has answered. When nobody is asked after all, it plays on.
+const playsOn = (session) => { if (session && !run?.asking) controller.goesOn?.(session); };
+
+// What this PC would do for these words, or null when they are about a game that is open.
+const ofThisPc = async (text, steps, { existing, mode, guessed }) => steps && !existing && mode === 'control' && await controller.meantForGame(text, steps, { guessed }).catch(() => false) ? null : steps;
+
 // The user shows a task, ends that, or gives it a name. False when the words are about something else.
 async function showingTalk(text, spoken, named) {
   const { session } = controller;
@@ -1336,6 +1366,7 @@ function tellShowing(answer, spoken) {
 
 // The user says that the words just before were for somebody else. They are dropped, and the task goes on as it was.
 function takeBack(goesOn) {
+  controller.goesOn?.(controller.session);
   const { session } = controller, last = taken;
   taken = null;
   // A longer task was hardly begun by mistake, and "continue" says that it was not.
@@ -1346,7 +1377,7 @@ function takeBack(goesOn) {
     if (last.task) side.stop([last.task]);
     else if (last.began) controller.stop('Ready');
     else {
-      session.approval = null;
+      session.approval = session.job = null;
       renewControl(session);
       session.request = last.request;
       session.standing = last.standing;
@@ -1358,8 +1389,57 @@ function takeBack(goesOn) {
   renderState(controller.snapshot());
 }
 
+const HEARD = [
+  'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for. If a word makes no sense, take the likely word that sounds like it. Names on the screen and in your last replies help: a word that sounds like something just talked about usually means that. If the end of the sentence is missing, ask for it. If it is still unclear and goes into something that gets sent, ask.',
+  'When the user dictates a short phrase to type, use lowercase without that final period. Write full sentences, messages, and documents with normal capitals and punctuation. Keep proper names, and follow any case, spelling, or punctuation the user asks for.',
+];
+// Also for words that sound like a request: they can be for somebody in the room, or about the game and not about the PC.
+const OPEN_MICROPHONE = 'The microphone is always open, so if this is plainly part of a talk with someone else, carry on with the task as if it was not said, and do not mention it.';
+const ADVICE = 'It can be advice on how to do the task you are working on: then keep it in mind and go on that way. Words such as timer, score, map, level, record, restart, or settings mean what is in the app or game you are working in, unless the user names the PC. If it says that something before was not meant for you, forget that as well and go on.';
+const MAY_END = 'This may mean that the user wants the whole game to end, so its keys are let go until you answer or call play. If they want it to end, call react with no rules, and say so. If it is only about one thing in the game, change that with play.';
+// The first instruction says what the task is, and these are the newest ones.
+const LAST_REMARKS = 11, REPEATED = 6000;
+const promptsWith = (prompts, more) => [...prompts.slice(0, 1), ...prompts.slice(1).slice(1 - LAST_REMARKS), more];
+// What an AI has to know about all of it, for a conversation that begins anew.
+const withHow = (session, text) => [...session.how ?? [], text].join('\n');
+
+// A game is what the task on the screen is about, also in its menu and between two rounds.
+const inGame = (session) => !!session && session.source !== 'MCP client' && (!!controller.playing(session) || !!session.gameWindow || !!session.kinds?.includes('games'));
+// 'stop', 'maybe', or null for words during a game.
+const endsPlay = (text) => {
+  if (!inGame(controller.session)) return null;
+  const { kind, text: bare = text } = parseWake(text, false, settings.wakeWord);
+  return kind === 'stop' ? /never ?mind/i.test(text) ? 'maybe' : 'stop' : stopsPlay(bare);
+};
+// Whether words stop the task at once. In a game, “stop attacking” does not, and “okay, stop, stop” does.
+// With nothing being played, “never mind” ends the task as it always does.
+const saysStop = (text) => {
+  const ends = endsPlay(text), plain = parseFollowUp(text, settings.wakeWord).kind === 'stop';
+  return ends === 'stop' || plain && (!inGame(controller.session) || ends === 'maybe' && !controller.playing(controller.session));
+};
+// Whether words during a game are about something outside of it
+const outsideGame = (text) => besidesGame(text, meaning?.sense, meaning?.groupsOf(text) ?? null);
+
+// Loudness and music are of this PC, and change nothing about a game. Gives steps that need no window, or null.
+async function soundSteps(steps, text) {
+  if (!steps?.length) return null;
+  const made = [];
+  for (const step of steps) {
+    const way = step.do === 'press' && step.keys.length === 1 && { VolumeUp: 1, VolumeDown: -1 }[step.keys[0]];
+    if (way) {
+      const now = await controller.native.request('machine', { act: 'volume' }).catch(() => null);
+      if (!now) return null;
+      // One press of the key changes it by two.
+      made.push({ do: 'pc', target: 'volume', amount: Math.max(0, Math.min(100, now.level + way * 2 * (step.count ?? 1))) });
+    } else if (step.do === 'pc' && (['volume', 'mute', 'app sound'].includes(step.target) || ['play', 'pause'].includes(step.target) && outsideGame(text))) made.push(step);
+    else return null;
+  }
+  return made;
+}
+
 // unsure: heard without the name, and it may have been said to someone else.
-async function turn({ text: said, mode, spoken, early, unsure, pictures: given, place, later, done = [] }, { onAccepted, onDone }) {
+// goal: the number of the goal that it goes on with, when that is known already.
+async function turn({ text: said, mode, spoken, early, unsure, pictures: given, place, later, done = [], goal = null }, { onAccepted, onDone }) {
   if (spoken) taken = null;
   const before = lastTask && Date.now() - lastTask.ended < 120_000 ? lastTask.request : null;
   // With the name turned off, the AI decides what was meant for WormDive. A plain request for an app that is here needs no such check.
@@ -1394,20 +1474,21 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   }
   // An app that is still being opened for a sentence in progress gives way to a finished request.
   if (controller.session?.early) controller.end(controller.session, 'Finished', true);
-  const existing = controller.session;
+  const existing = controller.session, gaming = inGame(existing), ends = gaming ? endsPlay(text) : null;
   const generation = controller.generation;
   const isMcp = existing?.source === 'MCP client';
   const pool = isMcp ? null : existing ? run.pool : providerPool(settings.provider);
   // "Make it bigger" is about the shapes that were just drawn, and else about a window.
   const changed = simple && !existing && mode === 'control' ? controller.plan.shapeChange(text, lastTask?.request) : null;
-  const plain = later ? later.steps : simple && !existing && mode === 'control' && settings.useRecipes && shownTask(skills.list('recipe'), text) ? null : changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : simple ? dictionary?.understand(text, parseCommand) ?? parseCommand(text) : null;
+  const plain = later ? later.steps : simple && !existing && mode === 'control' && settings.useRecipes && shownTask(skills.list('recipe'), text) ? null : changed ? [{ do: 'pc', target: 'shape', again: true, items: changed }] : simple ? dictionary?.understand(text, parseCommand) ?? await ofThisPc(text, parseCommand(text), { existing, mode }) : null;
   // The timer of the game that is being played is none of ours.
-  const understood = existing && !later && elsewhere(plain, text, ownThings()) ? null : plain, known = quiet(understood);
+  const own = existing && !later && elsewhere(plain, text, ownThings()) ? null : plain, sound = gaming && mode === 'control' ? await soundSteps(own, text) : null, understood = sound ?? own, known = !!sound || quiet(understood);
   // The time or a timer needs no window, so a running task goes on meanwhile.
   if (known && (existing || mode === 'guide') && !controller.waiting) {
     // What fails here is left to the AI.
     const answer = await Promise.all(understood.map((step) => controller.plan.pc.do({ ...step, meanwhile: !!existing }))).then((said) => said.join(' '), () => null);
     if (answer !== null) {
+    playsOn(existing);
     controller.message(later ? 'event' : 'user', later ? 'As you wanted: ' + said : said);
     onAccepted();
     controller.message('model', answer, secret(understood));
@@ -1419,17 +1500,26 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     return;
     }
   }
+  // What takes days: how far it is, or going on with it. What a game or a command of this PC is meant by comes first.
+  const lasting = controller.goals?.open.length && !goal && !later && !given && !unsure && !early && !understood && !gaming && !isMcp && !controller.waiting ? await aboutGoal(text, existing) : null;
+  if (lasting && lasting.how !== 'hint' && !(lasting.goal && (lasting.how === 'continue' || lasting.goal.id === existing?.goal))) {
+    controller.message('user', said);
+    onAccepted();
+    talkOfGoal(lasting, spoken).then((id) => id ? turn({ text: said, mode, spoken, place, goal: id }, { onAccepted() {}, onDone }) : onDone({})).catch((error) => { controller.reportError(error.message); onDone({ failure: error.message }); });
+    return;
+  }
+  if (lasting?.how === 'continue' && lasting.goal) goal = lasting.goal.id;
   // A separate job does not disturb the task on the screen.
   if (mode === 'control' && !unsure && !isMcp && !early && !controller.waiting && place !== 'change' && place !== 'now') {
     const running = existing && !existing.early ? existing : null;
-    const { where, text: job = text } = place ? { where: place } : placeOf(text, running?.request ?? '', (words, examples) => !!meaning?.near(words, examples));
+    const { where, text: job = text } = place ? { where: place } : placeOf(text, running?.request ?? '', (words, examples) => !!meaning?.near(words, examples), gaming ? { outside: outsideGame(text) } : null);
     // With nothing on the screen, only the words "in the background" and the like make a difference. In "what is running in the background"
     // they belong to the question.
     if (running ? where !== 'change' : !known && where === 'beside' && job !== text) {
       if (where === 'ask') {
         onAccepted();
-        controller.askReview(running, 'Is “' + short(text) + '” part of what I’m doing, or a separate task?', undefined, { choices: ['Part of it', 'Separate task', NOT_MINE] }).then((answer) => answer === NOT_MINE ? onDone({}) :
-          turn({ text: said, mode, spoken, unsure, pictures: given, place: answer === 'Separate task' ? 'beside' : 'change' }, { onAccepted() {}, onDone })).catch((error) => { if (controller.session === running) controller.reportError(error.message); });
+        controller.askReview(running, 'Is “' + short(text) + '” part of what I’m doing, or a separate task?', undefined, { choices: ['Part of it', 'Separate task', NOT_MINE] }).then((answer) => answer === NOT_MINE ? (playsOn(running), onDone({})) :
+          turn({ text: said, mode, spoken, unsure, pictures: given, goal, place: answer === 'Separate task' ? 'beside' : 'change' }, { onAccepted() {}, onDone })).catch((error) => { if (controller.session === running) controller.reportError(error.message); });
         return;
       }
       const steps = simple ? parseCommand(job) : null, screen = where === 'after' || !!steps || (job === text || needsFront(job)) && usesScreen(job, controller.plan.installed?.map(({ name }) => name), browserLink.connected);
@@ -1437,8 +1527,9 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
         if (!steps && !running && !aiReady()) { onAccepted(); return onDone({ answer: await withoutAi(job, said, spoken) }); }
         if (!steps && !aiReady()) throw new Error('Choose an account for ' + providers[settings.provider].label + ' under AI.');
         controller.message(later ? 'event' : 'user', later ? 'As you wanted: ' + said : said);
-        const task = side.add({ text: job, spoken, source: providerPool(settings.provider).label, pictures: given, screen });
+        const task = side.add({ text: job, spoken, source: providerPool(settings.provider).label, pictures: given, screen, ...(goal && { goal }) });
         if (spoken) taken = { said, at: Date.now(), task };
+        playsOn(running);
         onAccepted();
         await closeComposer();
         tell(screen ? 'Okay, right after this.' : task.desk ? 'Okay, I’m doing that on the side.' : 'Okay, as soon as another task is done.', spoken);
@@ -1447,29 +1538,29 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       }
     }
   }
-  if (!later && replayed && Date.now() < replayed.until && /^\W*(?:no\b(?! problem)|nope|wrong|undo (?:that|it)|take (?:that|it) back|not (?:that|like that)|that.?s (?:not|wrong)|i (?:meant|said))/i.test(text)) {
+  const tone = later || unsure ? '' : toneOf(text);
+  if (!later && replayed && Date.now() < replayed.until && judgesLast(text, tone)) {
+    // “No thanks” and “undo that” do not say that it was wrong.
+    const mistaken = !/^\W*(?:no\W+(?:thanks?|thank you|need|worries|that.?s (?:all|it|fine|ok))|undo|take)\b/i.test(text);
     if (replayed.quick) quickModel.wrong(replayed.quick);
-    else if (replayed.meant) meaning.wrong(replayed.meant);
-    else if (replayed.task) {
-      // “No thanks” and “undo that” do not say that it was wrong.
-      if (!/^\W*(?:no\W+(?:thanks?|thank you|need|worries|that.?s (?:all|it|fine|ok))|undo|take)\b/i.test(text)) {
-        setbacks.wrong(replayed.task, text);
-        if (replayed.task.recipe) recipes.wrong(replayed.task.recipe).catch(() => {});
-      }
+    if (replayed.meant && (mistaken || !replayed.task)) meaning.wrong(replayed.meant);
+    if (replayed.task && mistaken) {
+      setbacks.wrong(replayed.task, text);
+      if (replayed.task.recipe) recipes.wrong(replayed.task.recipe).catch(() => {});
     }
-    else recipes.result(replayed.match, false).catch(() => {});
+    if (replayed.match && mistaken) recipes.wrong(replayed.match.id).catch(() => {});
   }
   // “No, the other one”: what is clicked instead is what those words mean in that app from now on.
-  if (!later && mode === 'control' && (corrects(text) || !unsure && toneOf(text) === 'wrong')) controller.plan.words?.wrong(text);
+  if (!later && mode === 'control' && (corrects(text) || tone === 'wrong')) controller.plan.words?.wrong(text);
   replayed = null;
   // "Do it again with Bob", right after it was shown or learned
-  const redo = later || given || understood || existing || unsure || mode !== 'control' ? null : showing.again(text, lastTask?.ended);
-  const recipe = redo?.steps ? redo : later || given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
+  const redo = goal || later || given || understood || existing || unsure || mode !== 'control' ? null : showing.again(text, lastTask?.ended);
+  const recipe = redo?.steps ? redo : goal || later || given || understood || existing || unsure || mode !== 'control' || !settings.useRecipes ? null : recipes.match(text, settings.wakeWord);
   // Other words for something that WormDive can do by itself
-  const likely = !simple || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
-  const meant = likely && !elsewhere(parseCommand(likely.say), text, ownThings()) ? likely : null;
+  const likely = !simple || goal || understood || recipe || existing || mode !== 'control' ? null : meaning?.understand(text, controller.plan.installed?.map(({ name }) => name)) ?? null;
+  const meant = likely && !elsewhere(parseCommand(likely.say), text, ownThings()) && await ofThisPc(text, parseCommand(likely.say), { existing, mode, guessed: true }) ? likely : null;
   // The app in front is a map: what is a place on it needs no AI.
-  const placed = simple && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early, before).catch(() => null), delay(1500, null)]) : null;
+  const placed = simple && !goal && !existing && !later && !changed && !recipe && mode === 'control' ? await Promise.race([controller.plan.stepsFor(text, understood ?? undefined, !!early, before).catch(() => null), delay(1500, null)]) : null;
   const local = placed === false ? null : placed ?? (!existing && mode === 'control' ? understood ?? recipe?.steps ?? (meant && pastOf(parseCommand(meant.say)?.map((step) => step.translate ? { ...step, translate: languageIn(text) ?? step.translate } : step), text)) : null);
   // Skip what was opened while the user was speaking, unless a new window is needed and an old one came forward.
   if (early && JSON.stringify(openingStep(text)) !== JSON.stringify(early.step)) early = null;
@@ -1501,20 +1592,19 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     await releaseTaskFocus(hold);
     throw new Error('The desktop session changed before this request started. Review the draft and send again.');
   }
-  const instruction = spoken ? [
-    'The following command was transcribed from speech, which can mishear words and add Title Case or a final period the user did not ask for. If a word makes no sense, take the likely word that sounds like it. Names on the screen and in your last replies help: a word that sounds like something just talked about usually means that. If the end of the sentence is missing, ask for it. If it is still unclear and goes into something that gets sent, ask.',
-    'When the user dictates a short phrase to type, use lowercase without that final period. Write full sentences, messages, and documents with normal capitals and punctuation. Keep proper names, and follow any case, spelling, or punctuation the user asks for.',
+  // The same for every remark, so an AI gets it once in each conversation.
+  const fixed = spoken ? [...HEARD, ...(existing && !unsure && !settings.needName ? [OPEN_MICROPHONE] : []), ...(existing ? [ADVICE] : [])] : [];
+  const words = [
     ...(unsure ? ['It was heard without your name, so it may have been said to someone else. ' + (existing
       ? 'If it could be about this task, such as a correction of a name, a place, or what you understood, follow it. If it is plainly about something else, carry on with the task as if it was not said, and do not mention it.'
       : 'If it could be a request, or a correction of what you just did, follow it. If it is plainly part of a talk with someone else, use no tool and answer only ' + NOT_FOR_ME + '.')] : []),
-    // Also for words that sound like a request: they can be for somebody in the room, or about the game and not about the PC.
-    ...(existing && !unsure && !settings.needName ? ['The microphone is always open, so if this is plainly part of a talk with someone else, carry on with the task as if it was not said, and do not mention it.'] : []),
-    ...(existing ? ['It can be advice on how to do the task you are working on: then keep it in mind and go on that way. Words such as timer, score, map, level, record, restart, or settings mean what is in the app or game you are working in, unless the user names the PC. If it says that something before was not meant for you, forget that as well and go on.'] : []),
+    ...(ends === 'maybe' ? [MAY_END] : []),
+    ...(goal && existing ? [controller.goals.forAi(controller.goals.get(goal))] : []),
     text,
-  ].join('\n') : text;
+  ].join('\n');
   if (isMcp) {
     renewControl(existing);
-    existing.steering.push(instruction);
+    existing.steering.push([...fixed, words].join('\n'));
     controller.message(later ? 'event' : 'user', later ? 'As you wanted: ' + said : said);
     onAccepted();
     return;
@@ -1528,13 +1618,20 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     throw error;
   }
   if (existing?.paused) controller.resumeTask();
-  // People repeat themselves when nothing seems to happen yet. That is not a second task.
+  // The steps of the last time are done, so each time goes on from what the screen shows.
+  if (goal && !existing) session.goal = goal;
+  if (!existing && !goal && session.mode === 'control') session.helps = helped.task(text, { done: () => session.done?.map(({ step }) => step), folder: (name) => controller.plan.pc?.folder?.(name), alive: () => controller.session === session });
+  // People repeat themselves when nothing seems to happen yet. That is not a second task. Later it means that it happened again.
   const same = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  if (existing && !given && same(existing.request.split('\n').at(-1)) === same(text)) {
+  if (existing && !given && Date.now() - (existing.saidAt ?? existing.began) < REPEATED && same(existing.request.split('\n').at(-1)) === same(text)) {
+    playsOn(existing);
     onAccepted();
     onDone({});
     return;
   }
+  // What is said during a game is often about the game, and is kept for it, whether the AI thinks right now or not.
+  if (existing && gaming && !later) controller.heard(existing, text).catch((error) => controller.emit('problem', error.message));
+  session.saidAt = Date.now();
   // "Also do this" joins a simple task that is running. It finishes what it was doing first.
   const more = existing && !given && run.local && !/\b(?:instead|actually|rather|no|don.?t|stop|not)\b/i.test(text) ? parseCommand(text.replace(/^(?:(?:and|also|then|oh|plus)[\s,.]+)+/i, '')) : null;
   if (more && existing.working?.plan.length) {
@@ -1547,6 +1644,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
   }
   // Only a question about how far it is. The work goes on meanwhile.
   if (existing && !given && !later && !existing.paused && asksProgress(text, meaning)) {
+    playsOn(existing);
     controller.message('user', said);
     onAccepted();
     // What the AI says next is about its work, so this stands by itself.
@@ -1558,16 +1656,15 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     return;
   }
   // The AI hears it in the same conversation when WormDive or the program of that AI keeps it. What runs now stops at once, and an earlier yes covers nothing new.
-  if (spoken) taken = existing ? { said, at: Date.now(), session, instruction, request: session.request, standing: session.standing } : unsure ? { said, at: Date.now(), session, began: true } : null;
-  if (existing && !run.local && session.remarks?.add({ text: instruction, pictures: given, tone: later || unsure ? '' : toneOf(text, existing.request.split('\n').slice(-3)) })) {
-    // What is said during a game is often about the game, and is kept for it.
-    controller.heard(session, text).catch((error) => controller.emit('problem', error.message));
-    session.approval = null;
+  if (spoken) taken = existing ? { said, at: Date.now(), session, instruction: words, request: session.request, standing: session.standing } : unsure ? { said, at: Date.now(), session, began: true } : null;
+  if (existing && !run.local && session.remarks?.add({ text: [...fixed.filter((line) => !session.how?.has(line)), words].join('\n'), pictures: given, tone: later || unsure ? '' : toneOf(text, existing.request.split('\n').slice(-3)) })) {
+    session.how = new Set([...session.how ?? [], ...fixed]);
+    session.approval = session.job = null;
     session.standing = standing.heldBy(text, session.standing);
     renewControl(session);
     // What was being said answers the request as it was before.
     session.telling?.drop(true);
-    run.prompts = [...run.prompts.slice(0, 1), ...run.prompts.slice(1).slice(-4), instruction];
+    run.prompts = promptsWith(run.prompts, words);
     session.steered = true;
     session.request = [session.request, later ? later.asked : text].filter(Boolean).join('\n');
     session.spoken = spoken;
@@ -1598,8 +1695,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
     renewControl(session);
   }
   const attempt = {
-    // The first one says what the task is, however many remarks follow.
-    pool, abort: new AbortController(), prompts: [...prior.slice(0, 1), ...prior.slice(1).slice(-4), instruction],
+    pool, abort: new AbortController(), prompts: promptsWith(prior, words),
     account: existing ? run.account : undefined,
     progress: existing ? { ...run.progress, remaining: 48 } : { remaining: 48, effects: [...done, ...(early ? ['WormDive already ' + early.done + ' while the user was speaking.' + heldBefore(early.done)] : [])] },
   };
@@ -1609,8 +1705,10 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       ...(plan.length ? ['Still to do from the first instruction, unless the user replaced it: ' + JSON.stringify(plan.map(({ step: { known, launched, fresh, ...step } }) => step)) + '.'] : []));
   }
   attempt.local = !!local;
+  attempt.asking = !local;
   attempt.recipe = recipe;
   if (existing) session.steered = true;
+  session.how = new Set([...session.how ?? [], ...fixed]);
   // The app or site a request begins with is opened while the AI is still thinking about the rest.
   const opening = !existing && !local && !unsure && mode === 'control' && settings.localFirst && settings.approvals !== 'always' ? leadingSteps(text).slice(early ? 1 : 0) : [];
   run = attempt;
@@ -1660,6 +1758,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           attempt.answer = answer;
           onAccepted();
           session.secret = secret(local);
+          sawHelp(session, recipe?.steps ?? local, true);
           controller.message('model', answer, session.secret);
           if (!local.some(({ translate }) => translate)) controller.message('event', 'Done on this PC. No model calls.');
           showReply();
@@ -1667,14 +1766,14 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           return;
         }
       }
-      const prompt = attempt.prompts.length > 1
+      const prompt = withHow(session, attempt.prompts.length > 1
         ? 'Continue from the current desktop state. A newer instruction adds to the earlier ones unless it changes or replaces them, so finish everything still open. The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')
-        : instruction;
+        : words);
       if (!unsure) chat(session, text, context.includes('model: '), AbortSignal.any([signal, talk.signal]));
       if (opening.length) startOpening(opening, session, attempt);
-      const art = unsure || existing ? null : await makePicture(session, text, signal, given);
+      const art = unsure || existing || goal ? null : await makePicture(session, text, signal, given);
       if (run !== attempt || signal.aborted) return;
-      const wish = art?.answer ? art : unsure || session.mode !== 'control' ? {} : (!art && await namedAi(text, session, signal)) || await chooseApp(art?.by === 'hand' ? 'draw ' + text : text, session, attempt, signal, { opening, existing, early });
+      const wish = art?.answer ? art : unsure || session.mode !== 'control' ? {} : (!art && await namedAi(text, session, signal)) || (goal ? {} : await chooseApp(art?.by === 'hand' ? 'draw ' + text : text, session, attempt, signal, { opening, existing, early }));
       if (art?.note) wish.note = [wish.note, art.note].filter(Boolean).join(' ');
       if (run !== attempt || signal.aborted) return;
       if (wish.answer) {
@@ -1687,7 +1786,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
         return;
       }
       // Only what begins anew and is about the window in front. The small model knows nothing of what was said before.
-      const quick = settings.quickModel && session.mode === 'control' && !existing && !local && !unsure && !later && !early && !opening.length && !session.head && !session.pictures && !wish.note && !session.standing && !session.stood && !session.remarks.first && !controller.playing(session)
+      const quick = settings.quickModel && !goal && session.mode === 'control' && !existing && !local && !unsure && !later && !early && !opening.length && !session.head && !session.pictures && !wish.note && !session.standing && !session.stood && !session.remarks.first && !controller.playing(session)
         ? await quickModel.begin({ request: text, read: () => controller.plan.read({ brief: true }), apps: () => controller.plan.apps(), signal }) : null;
       if (run !== attempt || signal.aborted) return;
       if (quick?.steps) {
@@ -1699,6 +1798,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
         if (!session.refused) quickModel.result(quick, sure);
         if (sure || session.refused) {
           if (sure && !session.refused) replayed = { quick, until: Date.now() + 120_000 };
+          sawHelp(session, quick.steps, sure);
           attempt.answer = answer;
           onAccepted();
           controller.message('model', answer);
@@ -1713,7 +1813,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       tellAlong(session, attempt);
       const ask = (prompt) => router.run({
         extra, pool, preferred: attempt.account, controller, session, prompt, progress: attempt.progress,
-        context: [context && 'Prior conversation:\n' + context, before, redo?.note, !existing && session.mode === 'control' && wrongBefore(text), othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? PLAYS_ON : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
+        context: [context && 'Prior conversation:\n' + context, before, redo?.note, !existing && session.mode === 'control' && wrongBefore(text), !existing && openGameNote(text), othersNote(), TELLS[session.remarks.first], wish.note, controller.playing(session) && (controller.playing(session).goal ? PLAYS_ON : 'The rules you set with react are playing right now and go on while you think. react with new rules changes them without a break, and react with no rules stops them.'), (session.standing || session.stood) && session.mode === 'control' && standing.note(session.standing ?? session.stood, !session.standing), !existing && !unsure && settings.useRecipes && session.mode === 'control' && recipes.hint(text, controller.plan.installed?.map(({ name }) => name))].filter(Boolean).join('\n'),
         signal, onResponse: onAccepted, onWords: (text, sure) => run === attempt && !session.standing && session.telling?.write(text, sure),
         offer: (account, error, tried) => offerBackup(session, pool, account, error, tried, signal),
         onAccount(account, previous) {
@@ -1729,7 +1829,10 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       let answer = '';
       for (let next = prompt, before = -1, brief = 0; next;) {
         before = attempt.progress.effects.length;
-        answer = await ask(next);
+        attempt.asking = true;
+        answer = await ask(next).finally(() => { attempt.asking = false; });
+        // What was let go while nobody knew whether it is to end goes on, unless it has ended.
+        controller.goesOn(session);
         // What the AI started plays on after its answer. That costs no calls, and the AI is asked again when it is over.
         if (controller.playing(session) && run === attempt && !signal.aborted && !answer.includes(NOT_FOR_ME)) {
           controller.message('model', answer);
@@ -1741,18 +1844,18 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
           brief = Date.now() - began < 10_000 ? brief + 1 : 0;
           if (over && (over.playing || brief < 3)) {
             tellAlong(session, attempt);
-            next = (over.playing ? WRONG : ENDED) + (session.standing ? ' ' + standing.AGAIN : '') + (over.playing ? ' How it goes: ' : ' How it ended: ') + JSON.stringify(over) + '\nThe user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n');
+            next = (over.playing ? WRONG : ENDED) + (session.standing ? ' ' + standing.AGAIN : '') + (over.playing ? ' How it goes: ' : ' How it ended: ') + JSON.stringify(over) + '\n' + withHow(session, 'The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n'));
             continue;
           }
           answer = 'It ended again right after it began, so I stopped.';
         }
         // Only the user ends what they wanted to go on. When a round got nothing done, or asks something, there is a reason to stop.
         const more = session.standing && session.mode === 'control' && !signal.aborted && run === attempt && attempt.progress.effects.length > before && !answer.includes(NOT_FOR_ME) && !/\?\s*$/.test(answer);
-        next = more ? standing.AGAIN + ' The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n') : '';
+        next = more ? standing.AGAIN + '\n' + withHow(session, 'The user’s instructions, oldest to newest:\n' + attempt.prompts.join('\n')) : '';
       }
       if (answer.includes(NOT_FOR_ME) && !signal.aborted) {
         // The task itself still has to be finished.
-        if (prior.length) answer = await ask('Continue from the current desktop state. The user’s instructions, oldest to newest:\n' + prior.join('\n'));
+        if (prior.length) answer = await ask(withHow(session, 'Continue from the current desktop state. The user’s instructions, oldest to newest:\n' + prior.join('\n')));
         if (answer.includes(NOT_FOR_ME)) {
           await session.head;
           if (run !== attempt || signal.aborted) return;
@@ -1770,6 +1873,8 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       attempt.answer = answer;
       if (!session.steered) quickModel.finished(quick, session.done?.map(({ step }) => step), attempt.progress.thinking).catch(() => {});
       learnRecipe(session, text, answer);
+      // A question at the end means that nothing is finished.
+      if (!/\?\s*$/.test(answer) && !session.progress?.trouble) sawHelp(session, session.done?.map(({ step }) => step), true);
       controller.message('model', answer);
       reportUsage(attempt.progress);
       showReply();
@@ -1780,6 +1885,7 @@ async function turn({ text: said, mode, spoken, early, unsure, pictures: given, 
       // When the AI cannot take over either, what stopped the simple command is the useful part.
       session.failure = [attempt.stuck, error.message].filter(Boolean).map((message) => explain(message, providers[attempt.provider ?? settings.provider].label)).join(' ');
       learnSetbacks(session, text, { failed: true });
+      sawHelp(session, session.done?.map(({ step }) => step), false);
       controller.end(session, 'Needs attention', true);
       controller.reportError(session.failure);
       const using = attempt.provider ?? settings.provider;
@@ -1822,6 +1928,8 @@ async function workBeside(desk, task, signal) {
 }
 
 function reportBeside(task, session, { answer, error, moved, paused }) {
+  // Where it goes on, it is still about the same goal.
+  if (session.goal) { task.goal = session.goal; if (session.progress?.effects.length) controller.goals.touch(session.goal); }
   const name = '“' + short(task.text) + '”';
   if (!paused) controller.takeBack?.finish(session);
   if (session.progress) reportUsage(session.progress);
@@ -1836,9 +1944,50 @@ function reportBeside(task, session, { answer, error, moved, paused }) {
   keepHistory(session, error ? 'Needs attention' : 'Finished', text);
 }
 
+// Where somebody works. What the user hides from WormDive is not noted.
+// site: in a browser also the name of the site, if the extension knows it. Nothing else of the address is asked for.
+async function goalFront(site = true) {
+  const front = await controller.behindOwn().catch(() => null), hidden = !!front && !!controller.watcher?.hidden(front);
+  const tab = site && front && !hidden && controller.web?.link.connected && controller.plan.isWeb(front) ? await Promise.race([controller.web.locate({ title: front.title, app: front.app }).catch(() => null), delay(1500, null)]) : null;
+  return front && { ...front, hidden, ...(tab?.site && { url: 'https://' + tab.site }) };
+}
+
+// What the words want with a goal. While something else runs or waits, a bare “continue” is about that, and after a task “where were we” is too.
+async function aboutGoal(text, existing) {
+  return controller.goals.pick(text, { front: await Promise.race([goalFront(false), delay(400, null)]), busy: !!existing || side.tasks.length > 0 || !!abilities.macros?.running, talking: !!lastTask && Date.now() - lastTask.ended < 600_000 });
+}
+
+// Answers from the notes, without the AI. Gives the number of a goal that is to go on, and null when that was all. It never starts by itself.
+async function talkOfGoal({ how, goal, several }, spoken) {
+  const { goals } = controller, ask = (words, choices) => controller.question({ goal: true, abort: new AbortController() }, words, undefined, { choices });
+  if (how === 'list') { tell(goals.summary(), spoken); return null; }
+  if (several) {
+    // Two can begin with the same words.
+    const names = several.map(({ id, text }, i) => { const name = short(text); return several.some((other, at) => at !== i && short(other.text) === name) ? name + ' (' + id + ')' : name; }), none = 'None of these';
+    const answer = await ask(how === 'done' ? 'Which one is done?' : how === 'drop' ? 'Which one should I delete?' : 'Which one do you mean?', [...names, none]);
+    goal = several[names.indexOf(answer)];
+    if (!goal) { tell('Okay, I left them as they are.', spoken); return null; }
+  }
+  // While the question was open, it can have been deleted in the window.
+  const there = () => goals.open.some(({ id }) => id === goal.id);
+  if (how === 'continue') return there() ? goal.id : null;
+  const name = '“' + goal.text + '”';
+  if (how === 'tell') tell(goals.words(goal), spoken);
+  else if (how === 'done') {
+    const yes = 'Yes, it is done', done = await ask('Is all of ' + name + ' done? Then I stop keeping track of it.', [yes, 'Not yet']) === yes && there();
+    if (done) goals.finish(goal.id);
+    tell(done ? 'Done: ' + name + '. You can still open it again under Personal, Memory.' : 'Okay, ' + name + ' stays open.', spoken);
+  } else {
+    const yes = 'Delete it', gone = await ask('Delete what I keep about ' + name + '? Your files and apps stay as they are.', [yes, 'Keep it']) === yes && there();
+    if (gone) goals.remove(goal.id);
+    tell(gone ? 'Okay, I no longer keep track of ' + name + '.' : 'Okay, I keep ' + name + '.', spoken);
+  }
+  return null;
+}
+
 // The words that are about the tasks themselves. True when that was all.
 function manageTasks(text, spoken) {
-  const wanted = parseTaskTalk(text, [...side.list(), ...(controller.session?.request ? [{ text: controller.session.request.split('\n')[0], state: 'screen' }] : [])]);
+  const wanted = parseTaskTalk(text, [...side.list(), ...(controller.session?.request ? [{ text: controller.session.request.split('\n')[0], state: 'screen' }] : [])], { playing: inGame(controller.session) });
   if (!wanted || wanted.what === 'stop' && !wanted.sure && parseCommand(text)) return false;
   // Only the task on the screen: the stop words and the AI know that one already.
   if (wanted.what === 'stop-all' && !side.tasks.length) return false;
@@ -1870,6 +2019,25 @@ function keepScore(recipe, session, worked) {
   if (worked) replayed = { match: recipe, until: Date.now() + 120_000 };
 }
 
+// After a task: whether the app shows now that it helped. It looks once more, a moment later, and only if there was something to compare.
+// The answer does not wait for this.
+async function sawHelp(session, steps, worked) {
+  const task = session.helps;
+  session.helps = null;
+  if (!task || !steps?.length || session.refused || session.secret || session.pictures) return;
+  try {
+    const hands = await native.request('idle', { firm: true }).catch(() => 0), busy = Date.now() - task.began;
+    if (worked && task.waits) {
+      await delay(700);
+      if (!controller.session || controller.session === session) await native.request('controls', { display: controller.display, text: false }).then((now) => { if (!watcher?.hidden(now)) task.sees(now, true); }, () => {});
+    }
+    // What the user or the next task did meanwhile is not the merit of these steps.
+    const others = session.steered || session.byHand || !(hands >= busy - 500) || !!controller.session && controller.session !== session;
+    const result = await helped.end(task, { steps, worked, others });
+    if (result?.verdict === 'helped') session.log?.push('“' + result.name + '” shows that it helped');
+  } catch { /* Then nobody knows. */ }
+}
+
 // After a task, done or not: what failed in it, and what worked instead. Returns the task, in case the user says right away that it was wrong.
 function learnSetbacks(session, request, { failed, asks }) {
   if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.refused || session.secret || session.pictures) return null;
@@ -1884,9 +2052,17 @@ function learnSetbacks(session, request, { failed, asks }) {
 // The AI has finished a task. If the same steps can do it the next time, they are kept.
 function learnRecipe(session, request, answer) {
   const done = session.done?.map(({ step }) => step), task = learnSetbacks(session, request, { asks: /\?\s*$/.test(answer) });
+  // “Continue my taxes” is something else each time.
+  if (session.goal) return;
+  // What did not work out is no way to do it, whichever tool failed.
+  if (session.progress?.trouble) return;
   if (!session.pictures) meaning?.did(done, parseCommand);
   if (!settings.useRecipes || session.mode !== 'control' || session.steered || session.byHand || session.refused || session.secret || session.pictures) return;
-  if (settings.localFirst && meaning?.learn(request, done, parseCommand)) return controller.message('event', 'Learned what you mean by this. The next time needs no AI.');
+  if (settings.localFirst && meaning?.learn(request, done, parseCommand)) {
+    // A “no” right after it also takes these words back.
+    replayed = { ...(task && { task }), meant: meaning.items.at(-1).say, until: Date.now() + 120_000 };
+    return controller.message('event', 'Learned what you mean by this. The next time needs no AI.');
+  }
   recipes.learn({ request, name: settings.wakeWord, done: session.done, front: session.front, detourAt: session.detourAt }).then((item) => {
     if (item && task) task.recipe = item.id;
     if (item) controller.message('event', item.ready ? 'Learned the steps for this. The next time needs no AI.' : 'Noted the steps for this.');
@@ -1957,7 +2133,7 @@ async function chooseApp(text, session, attempt, signal, { opening, existing, ea
 }
 
 // The task before this one, so that "make it bigger" means something, however long ago it ended.
-const wrongBefore = (text) => settings.useRecipes ? setbacks.hint(text, controller.plan.installed?.map(({ name }) => name)) : '';
+const wrongBefore = (text) => settings.useRecipes ? [setbacks.hint(text, controller.plan.installed?.map(({ name }) => name)), helped.hint(text)].filter(Boolean).join('\n') : '';
 
 async function recall() {
   if (!lastTask) return '';
@@ -1976,6 +2152,9 @@ const speaksFor = (session) => !!session && !session.live && session.source !== 
 function finished(session, status) {
   controller.takeBack?.finish(session);
   if (session.early) return side?.next();
+  if (session.goal && session.log.length) controller.goals?.touch(session.goal);
+  // After other work, a bare “go on” is no longer about the goal that was talked of before.
+  else if (!session.goal && controller.goals) controller.goals.talked = null;
   // Whoever stops a task wants a quiet mouse, so what waits for the screen waits for a word.
   if (session.source !== 'MCP client' && !['Finished', 'Ready', 'Needs attention'].includes(status) && side?.hold()) setTimeout(() => tell('The next task is still waiting. Say “do the next one”, or start it in the window.', false), 50);
   else setTimeout(() => side?.next(), 900);
@@ -2046,8 +2225,10 @@ async function runMacroStep(text, { signal }) {
   } finally { signal.removeEventListener('abort', stop); }
 }
 
+// In a game, “faster” is about how it is played, and not about how quickly WormDive clicks.
+const signalIn = (text) => { const signal = parseSignal(text); return ['faster', 'slower'].includes(signal) && inGame(controller.session) ? null : signal; };
 // What is meant by a word to the task itself, such as "hold on".
-const signalOf = (text) => parseSignal(text) ?? (controller.session?.paused && meaning?.near(text, GOES_ON) && !meaning.near(text, ENDS) ? 'resume' : null);
+const signalOf = (text) => signalIn(text) ?? (controller.session?.paused && meaning?.near(text, GOES_ON) && !meaning.near(text, ENDS) ? 'resume' : null);
 
 // Pause, continue, and the like. Returns false when the words are an ordinary request.
 function obey(signal) {
@@ -2153,14 +2334,15 @@ async function manageConnections(raw) {
 }
 
 async function manageRecipes(raw) {
-  const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear', 'remove-setback']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
+  const { what, id, say } = z.strictObject({ what: z.enum(['list', 'remove', 'back', 'clear', 'remove-setback', 'remove-help']), id: z.number().int().optional(), say: z.string().max(200).optional() }).parse(raw);
   if (what === 'remove-setback') setbacks.drop(id);
+  else if (what === 'remove-help') helped.drop(id);
   else if (what === 'remove' && say) meaning?.drop(say);
   else if (what === 'remove') skills.remove(id);
   if (what === 'back') skills.back(id);
-  if (what === 'clear') { await setbacks.clear(); skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.words.clear(); controller.habits.clear(); await controller.plan.icons?.clear(); }
+  if (what === 'clear') { await setbacks.clear(); await helped.clear(); skills.clear('recipe'); meaning?.forget(); await controller.plan.maps.clear(); await controller.plan.screens.maps.clear(); await controller.plan.words.clear(); controller.habits.clear(); await controller.plan.icons?.clear(); }
   if (what !== 'list') await skills.save();
-  return [...recipes.list(), ...meaning?.list() ?? [], ...setbacks.list().map((item) => ({ ...item, setback: true }))];
+  return [...recipes.list(), ...meaning?.list() ?? [], ...setbacks.list().map((item) => ({ ...item, setback: true })), ...helped.list().map((item) => ({ ...item, help: true }))];
 }
 
 // The hidden page that recognizes objects, while it is needed.
@@ -2267,6 +2449,18 @@ async function manageMemory(raw) {
   return memory.list();
 }
 
+function manageGoals(raw) {
+  const { goals } = controller, { what, id, part, index, ...fields } = z.strictObject({
+    what: z.enum(['list', 'change', 'finish', 'reopen', 'remove', 'remove-step', 'clear']), id: z.number().int().optional(), part: z.enum(['done', 'failed']).optional(), index: z.number().int().min(0).optional(),
+    text: z.string().max(200).optional(), next: z.string().max(200).optional(), proof: z.string().max(200).optional(),
+  }).parse(raw);
+  if (what === 'change') goals.change(id, fields);
+  else if (what === 'remove-step') goals.removeStep(id, part, index);
+  else if (what === 'clear') goals.clear();
+  else if (what !== 'list') goals[what](id);
+  return goals.list();
+}
+
 async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = false) {
   if (submitting) throw new Error('A request is already starting.');
   submitting = true;
@@ -2305,12 +2499,13 @@ async function submitPrompt(raw, spokenDirectly = false, early = null, unsure = 
       tell('Okay, I stopped everything.', spokenDirectly);
       return { accepted: true };
     }
-    if (controller.session && parseFollowUp(prompt.text, settings.wakeWord).kind === 'stop') {
+    if (controller.session && saysStop(prompt.text)) {
       settle(true);
       controller.stop('Stopped');
       await closeComposer();
       return { accepted: true };
     }
+    if (endsPlay(prompt.text) === 'maybe') controller.letGo(controller.session);
     const signal = signalOf(prompt.text);
     if (signal && obey(signal)) {
       settle(true);
@@ -2452,7 +2647,7 @@ async function sendVoice(text, { message, follows, started, stops, place }) {
   if (starting && prefix === starting.text) prefix = '';
   // Another request is on its way. “Stop” and “hold on” do not wait for it, and everything else does.
   if (submitting && !prefix) {
-    if (parseFollowUp(text, settings.wakeWord).kind === 'stop') return void controller.stop('Stopped by voice');
+    if (saysStop(text)) return void controller.stop('Stopped by voice');
     if (signalOf(text) === 'pause' && obey('pause')) return;
   }
   const free = await place.turn();
@@ -2529,6 +2724,8 @@ function understand(text, began, listening) {
   const heard = parseFollowUp(text, name, following && listening.after ? controller.session ? 'during' : 'done' : '', !needName);
   // "Yeah" answers something. When nothing was asked, it is said to somebody else or means nothing.
   if (heard.kind === 'command' && heard.unsure && parseAnswer(text) === true && !asksUser() && !controller.review && !controller.session?.paused) return { kind: 'ignore' };
+  // “Block” and “left” are whole orders in a game.
+  if (heard.kind === 'ignore' && following && listening.after && inGame(controller.session) && oneOrder(text)) return { kind: 'command', text, unsure: true };
   // While a message is on its way, or its words are shown before it goes out, more words can belong to it.
   if (heard.kind === 'ignore' && following && listening.after && (controller.review?.message || began < (controller.session?.dictatedUntil ?? 0)) && !controller.session?.paused && /[\p{L}\p{N}]{2}/u.test(text)) return { kind: 'command', text, unsure: true };
   // One word can be the whole answer to what WormDive just asked: "Which app?" "Discord."
@@ -2708,6 +2905,10 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
     heard = understand(text, began, listening);
     if (heard.kind === 'command' && !named) heard.unsure = true;
   }
+  // In a game, its keys must not go on for as long as an AI thinks about such words.
+  const ends = heard.kind !== 'wake' && (named || !settings.needName || began < listening.followUntil) ? other?.stop ? 'stop' : endsPlay(heard.text ?? text) : null;
+  if (ends === 'stop') heard = { kind: 'stop', text: heard.text ?? text };
+  else if (heard.kind === 'stop' && inGame(controller.session) && !saysStop(text) || ends === 'maybe' && heard.kind === 'ignore') heard = { kind: 'command', text: heard.text ?? text, ...(!named && { unsure: true }) };
   const missed = () => {
     listening.missedUntil = Date.now() + 6000;
     renderState(controller.snapshot());
@@ -2715,7 +2916,7 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
   };
   // A paused or running task hears "hold on" and "continue" without the name.
   const plain = heard.text ?? text;
-  const last = controller.session ? parseSignal(plain.split(/[.!?]+\s+/).at(-1)) : null;
+  const last = controller.session ? signalIn(plain.split(/[.!?]+\s+/).at(-1)) : null;
   const signal = heard.kind === 'command' || began < listening.followUntil ? signalOf(plain) ?? (last === 'pause' ? last : null) : null;
   if (signal && !controller.review && obey(signal)) return;
   // A question with choices is about the task itself, so its exact answers count without the name, like any change to the task.
@@ -2761,6 +2962,7 @@ async function answerSpeech({ audio, same, over, nodded, began, listening, lates
     controller.stop('Stopped by voice');
     return;
   }
+  if (ends === 'maybe') controller.letGo(controller.session);
   // A request with the name also continues what "hold on" paused, or it would wait for it forever.
   if (controller.session?.early && controller.session.paused) controller.resumeTask();
   await before;
@@ -2842,11 +3044,14 @@ function speakUp() {
     file: path.join(home, 'offers.json'), on: () => settings.speaksUp !== false && !quitting, free: calm, tell: (text) => tell(text, false), macros: abilities.macros,
     entries: () => settings.saveHistory ? history.list() : [], same: (text) => { const steps = parseCommand(text); return steps ? JSON.stringify(steps) : text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); },
     ask: (words, choices) => controller.question({ offer: true, abort: new AbortController() }, words, undefined, { choices }), run: (apps) => run('open ' + (apps.length > 1 ? apps.slice(0, -1).join(', ') + ' and ' : '') + apps.at(-1)),
-    checks: warnings({
+    checks: [...warnings({
       run, busy: () => !!side.working, battery: () => native.request('machine', { act: 'battery' }), disks: async () => (await native.request('about', { what: 'disks' })) ?? [],
       disk: async () => { const name = path.parse(app.getPath('home')).root, { bavail, bsize, blocks } = await fs.statfs(name); return { name: name.replace(/[\\/]+$/, ''), free: bavail * bsize, total: blocks * bsize }; },
       front: async () => { const handle = (await controller.plan.state().catch(() => null))?.foreground; return handle ? { handle, ...await native.request('peek', { window: handle, text: false }) } : null; },
-    }),
+    }), async () => {
+      const due = controller.goals.due((key) => offers.may({ key }));
+      return due && { ...due, act: (answer) => controller.goals.answered(due.goal, answer) };
+    }],
   });
   setInterval(() => offers.look({ habits: false }).catch(() => {}), 30_000);
   // Right after the PC was started, the apps that come up by themselves are told from those that somebody opens.
@@ -3030,6 +3235,7 @@ function initializeIpc() {
       case 'clear-history': controller.activity.clear(); offers?.clear(); return history.clear();
       case 'memory': return manageMemory(value);
       case 'recipes': return manageRecipes(value);
+      case 'goals': return manageGoals(value);
       case 'connections': return manageConnections(value);
       case 'browser-link': return manageBrowserLink(value);
       case 'games': return manageGames(value);
@@ -3093,6 +3299,7 @@ function initializeIpc() {
         talkBegan = Date.now();
         localSpeech.prepare();
         warmAi();
+        peekAhead();
         if (settings.speakReplies) replyVoice.prepare();
         controller.reportError('');
         return capture;
@@ -3123,7 +3330,10 @@ function initializeIpc() {
         if (!Object.hasOwn(allowed, channel) || !allowed[channel]) return null;
         if (!(audio instanceof ArrayBuffer) || !audio.byteLength || audio.byteLength % 4 !== 0 || audio.byteLength > SAMPLE_RATE * 4) throw new Error('Invalid sound.');
         const listening = channel === 'request' ? handsFree : null, voice = await voiceWatch.hear(channel, audio, fresh === true);
-        if (voice && listening) listening.voiceAt = Date.now();
+        if (voice && listening) {
+          if (Date.now() - (listening.voiceAt ?? 0) > 1500) peekAhead();
+          listening.voiceAt = Date.now();
+        }
         // It left while nobody talked.
         if (voice && channel !== 'test') localSpeech.prepare();
         return voice;
@@ -3363,6 +3573,10 @@ async function started() {
   controller.setbacks = controller.plan.setbacks = setbacks;
   controller.plan.maps = new AppMaps(path.join(app.getPath('userData'), 'app-maps.json'), { on: () => settings.useRecipes });
   controller.plan.maps.load();
+  // The screens that an app or a game draws by itself
+  const drawnScreens = new ScreenMaps(path.join(app.getPath('userData'), 'screen-maps.json'), { on: () => settings.useRecipes });
+  drawnScreens.load();
+  controller.plan.screens = new ScreenWays(controller.plan, drawnScreens);
   controller.habits = new ToolHabits(path.join(app.getPath('userData'), 'tool-habits.json'), { on: () => settings.useRecipes });
   controller.plan.words = new AppWords(path.join(app.getPath('userData'), 'app-words.json'), { on: () => settings.useRecipes });
   try { controller.plan.icons = new Icons({ native, sense: new IconSense(), file: path.join(app.getPath('userData'), 'app-icons.json'), on: () => settings.useRecipes }); }
@@ -3425,11 +3639,11 @@ async function started() {
   setInterval(() => { if (settings.keepMoments || rest.on) restMoments(); }, 2000);
   controller.protectedWindows = ownHandles;
   side = controller.sideTasks = new SideTasks({
-    file: path.join(home, 'jobs.json'), behind: new Behind({ native, apps: () => controller.plan.apps(), hidden: (window) => !!controller.watcher?.hidden?.(window) }),
+    file: path.join(home, 'jobs.json'), behind: new Behind({ native, apps: () => controller.plan.apps(), there: (app, request) => controller.plan.openAlready(app, request), hidden: (window) => !!controller.watcher?.hidden?.(window) }),
     controller, work: workBeside, limit: () => settings.tasksAtOnce, busy: () => !!controller.session && !run?.local, changed: () => controller.update(),
     report: reportBeside,
     free: () => !controller.session && !controller.waiting && !controller.review && !submitting && !composing && !taskFocus && voiceInput.phase === 'idle',
-    show: (task) => turn({ text: task.text, mode: 'control', spoken: task.spoken, unsure: false, pictures: task.pictures, place: 'now', done: [...task.done, ...(task.left ? ['Left to do on the screen: ' + task.left] : []), ...(task.notes ? ['Your notes for this job: ' + task.notes] : [])] }, { onAccepted() {}, onDone() {} })
+    show: (task) => turn({ text: task.text, mode: 'control', spoken: task.spoken, unsure: false, pictures: task.pictures, place: 'now', goal: controller.goals.open.some(({ id }) => id === task.goal) ? task.goal : null, done: [...task.done, ...(task.left ? ['Left to do on the screen: ' + task.left] : []), ...(task.notes ? ['Your notes for this job: ' + task.notes] : [])] }, { onAccepted() {}, onDone() {} })
       .catch((error) => { showReply(); controller.reportError('“' + short(task.text) + '” did not start. ' + error.message); }),
   });
   controller.on('ended', finished);
@@ -3451,6 +3665,7 @@ async function started() {
   });
   controller.setups = new GameSetups(path.join(home, 'game-setups.json'));
   controller.notes = new GameNotes(path.join(home, 'game-notes.json'));
+  controller.goals = new Goals(path.join(home, 'goals.json'), { on: () => settings.keepGoals !== false });
   controller.commands = new Commands({ home: app.getPath('home'), resolve: (folder) => controller.files.resolve(folder) });
   controller.connections = new Connections({
     file: path.join(app.getPath('userData'), 'connections.json'), encrypt, decrypt: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')),
@@ -3672,7 +3887,7 @@ async function started() {
     // A scheduled macro waits until nobody is using the PC. What happens while it is locked waits for the user to come back.
     follow: (...about) => watcher.follow(...about), leave: (id) => watcher.leave(id),
     isIdle: async (macro) => !(macro?.schedule?.on && away.size) && !controller.session && !controller.waiting && !submitting && !composing && await native.request('idle', { any: true }) > 15_000,
-    runTask: runMacroStep, onChange: () => send(panel, 'plugins-changed', null),
+    runTask: runMacroStep, goalFront, onChange: () => send(panel, 'plugins-changed', null),
     onProblem: (source, text, kind) => { problems.note('plugins', text, { source, kind }); },
   });
   abilities.lessons.ready().catch(() => {});

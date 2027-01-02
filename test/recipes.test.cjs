@@ -72,10 +72,45 @@ test('small differences in the wording do not matter', async (t) => {
   assert.equal(recipes.match('tell Sam that the soup is hot').steps.at(-1).text, 'The soup is hot');
 });
 
-test('a wrong turn is left out, and what worked counts at once', async (t) => {
-  const { recipes } = await store(t), steps = done(open('Krita'), click('File', 'menu item'), click('Export'));
-  assert.equal((await recipes.learn({ request: 'Export this drawing'.replace('this', 'the'), done: steps, detourAt: 1 })).ready, true);
+test('after a failed step, the steps count once they worked without one', async (t) => {
+  const { recipes } = await store(t), steps = done(open('Krita'), click('File', 'menu item'), click('Export')), task = { request: 'Export the drawing', done: steps };
+  assert.equal((await recipes.learn({ ...task, detourAt: 1 })).ready, false);
+  assert.match(recipes.hint('export the drawing in Krita'), /Export/, 'The AI can still use them');
+  assert.equal((await recipes.learn({ ...task, detourAt: 1 })).ready, false, 'The same wrong turn again proves nothing');
+  assert.equal((await recipes.learn(task)).ready, true);
+  assert.equal(recipes.match(task.request).steps.length, 3);
   assert.equal((await recipes.learn({ request: 'Print the drawing', done: done(open('Krita'), click('Edit'), { do: 'press', keys: ['Escape'] }, click('Print')), detourAt: 1 })).ready, false);
+});
+
+test('a task that ended with a failed step is no recipe', async (t) => {
+  const { recipes } = await store(t), task = { request: 'Archive my old notes', done: done(open('Krita')) };
+  assert.equal(await recipes.learn({ ...task, detourAt: 1 }), null);
+  assert.equal(await recipes.learn({ ...task, detourAt: 1 }), null);
+  assert.deepEqual([recipes.match(task.request), recipes.hint(task.request)], [null, '']);
+});
+
+test('what the user called wrong stays off until it is done in another way', async (t) => {
+  const { recipes, again } = await store(t), task = { request: 'Clean up my sketches', done: done(open('Krita'), click('Archive')) };
+  const { id } = await recipes.learn(task), match = recipes.match(task.request);
+  await recipes.result(match, true, 100);
+  await recipes.wrong(match.id);
+  for (let i = 0; i < 3; i++) {
+    const now = again();
+    assert.equal(await now.learn(task), null, 'The same steps again are as wrong as before');
+    assert.deepEqual([now.match(task.request), now.hint(task.request)], [null, '']);
+  }
+  const other = { ...task, done: done(open('Krita'), click('Sort')) }, later = again();
+  assert.deepEqual([(await later.learn(other)).id, later.match(task.request).steps[1].target], [id, 'Sort']);
+  assert.equal(await later.learn(task), null);
+  assert.equal(again().match(task.request).steps[1].target, 'Sort', 'The wrong way does not replace the good one');
+});
+
+test('recipes of an older version are still used', async (t) => {
+  const { recipes, again, file } = await store(t), task = { request: 'Export the plan', done: done(open('Krita'), click('Export')) };
+  await recipes.learn(task);
+  const [item] = JSON.parse(await readFile(file, 'utf8'));
+  assert.ok(!('wrong' in item));
+  for (const wrong of [undefined, null, 'x', {}]) { await writeFile(file, JSON.stringify([{ ...item, wrong }])); assert.ok(again().match(task.request)); }
 });
 
 test('clicks and drawings by position are kept too', async (t) => {
